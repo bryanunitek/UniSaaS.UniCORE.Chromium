@@ -24,6 +24,7 @@ BASE_DECLARE_FEATURE(kWebViewAwClassPreloader);
 BASE_DECLARE_FEATURE(kWebViewBackForwardCache);
 BASE_DECLARE_FEATURE(kWebViewBackgroundClassPreloading);
 BASE_DECLARE_FEATURE(kWebViewBackgroundTracingInit);
+BASE_DECLARE_FEATURE(kWebViewBlockNetworkLoadsForWebSockets);
 BASE_DECLARE_FEATURE(kWebViewBoostRendererPriorityOnNavigation);
 // TODO(crbug.com/455296998): Remove this code for M145.
 BASE_DECLARE_FEATURE(kWebViewBypassHttpCacheForPrefetchFromHeader);
@@ -71,6 +72,7 @@ BASE_DECLARE_FEATURE(kWebViewInitInConstructor);
 BASE_DECLARE_FEATURE(kWebViewInitRendererDuringWebContentsCreation);
 BASE_DECLARE_FEATURE(kWebViewInvokeZoomPickerOnGSU);
 BASE_DECLARE_FEATURE(kWebViewLatchedCookiePolicy);
+BASE_DECLARE_FEATURE(kWebViewLimitCrossOriginNonActivatedPaintHolding);
 BASE_DECLARE_FEATURE(kWebViewMemoryProfilingClient);
 BASE_DECLARE_FEATURE(kWebViewMigrateVisitedLinks);
 BASE_DECLARE_FEATURE(kWebViewMixedContentAutoupgrades);
@@ -88,6 +90,7 @@ BASE_DECLARE_FEATURE(kWebViewPrefetchNativeLibrary);
 BASE_DECLARE_FEATURE(kWebViewPrefetchOffTheMainThread);
 BASE_DECLARE_FEATURE(kWebViewPrefetchPruneStaleWrappers);
 BASE_DECLARE_FEATURE(kWebViewPreloadServingMetrics);
+BASE_DECLARE_FEATURE(kWebViewPreserveGoogleAccountMirroring);
 enum class AwPrewarmDictionaryCleanupMode {
   kEventsOnly = 0,
   kTimerOnly = 1,
@@ -119,11 +122,13 @@ BASE_DECLARE_FEATURE(kWebViewSubFrameCreatedDoNotUpdateClientMap);
 BASE_DECLARE_FEATURE(kWebViewTestFeature);
 BASE_DECLARE_FEATURE(kWebViewTestNonembeddedLowEntropySource);
 BASE_DECLARE_FEATURE(kWebViewUnreducedProductVersion);
+BASE_DECLARE_FEATURE(kWebViewUpdateDisplayObserverOnDisplayChanges);
 BASE_DECLARE_FEATURE(kWebViewUseMetricsUploadServiceOnlySdkRuntime);
 BASE_DECLARE_FEATURE(kWebViewUseWVLESForLayeredStudy);
 BASE_DECLARE_FEATURE(kWebViewVizDirectCompositorThreadIpcFrameSinkManager);
 BASE_DECLARE_FEATURE(kWebViewWarmupNetworkService);
 BASE_DECLARE_FEATURE(kWebViewWebAuthnRequiresSecureOrigin);
+BASE_DECLARE_FEATURE(kWebViewWebGraphicsSwitchEnabled);
 BASE_DECLARE_FEATURE(kWebViewWebPerformanceMetricsReporting);
 // Don't add new features to the end! Insert them in alphabetical order to
 // reduce conflicts.

@@ -6,41 +6,60 @@ package org.chromium.chrome.browser.tips;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyBoolean;
+import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
+import android.app.NotificationManager;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.Robolectric;
+import org.robolectric.Shadows;
+import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.shared_preferences.SharedPreferencesManager;
 import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProviderSupplier;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions;
+import org.chromium.chrome.browser.notifications.channels.ChromeChannelDefinitions.ChannelId;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.tips.TipsPromoProperties.FeatureTipPromoData;
+import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+import org.chromium.components.browser_ui.notifications.BaseNotificationManagerProxyFactory;
+import org.chromium.components.browser_ui.notifications.NotificationFeatureMap;
 import org.chromium.components.browser_ui.notifications.NotificationProxyUtils;
+import org.chromium.components.browser_ui.notifications.channels.ChannelsInitializer;
 import org.chromium.ui.base.WindowAndroid;
 
 import java.util.Map;
@@ -56,14 +75,25 @@ public class TipsUtilsUnitTest {
     @Mock private Callback<TipsOptInCoordinator> mOnShowCallback;
 
     @Mock private BrowserControlsStateProvider mBrowserControlsStateProvider;
+    @Mock private TipsSchedulerBridge.Natives mTipsSchedulerBridgeJni;
+    @Mock private Profile mProfile;
+    @Mock private ProfileProvider mProfileProvider;
+    @Mock private TipsPromoHandler mTipsPromoHandler;
+    @Mock private SnackbarManager mSnackbarManager;
+    @Mock private Callback<Boolean> mOnOptInComplete;
+    @Captor private ArgumentCaptor<Snackbar> mSnackbarCaptor;
 
     private Activity mActivity;
     private WindowAndroid mWindowAndroid;
 
     @Before
     public void setUp() {
+        ChannelsInitializer.resetForTesting();
         mActivity = Robolectric.buildActivity(Activity.class).create().get();
         mWindowAndroid = new WindowAndroid(mActivity, /* occlusionTrackingAllowed= */ false);
+        TipsSchedulerBridgeJni.setInstanceForTesting(mTipsSchedulerBridgeJni);
+        when(mProfileProvider.getOriginalProfile()).thenReturn(mProfile);
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
     }
 
     @After
@@ -385,17 +415,18 @@ public class TipsUtilsUnitTest {
     public void testShouldShowTipsOptInPromo_AllConditionsMet() {
         assertTrue(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
     }
 
     @Test
-    public void testShouldShowTipsOptInPromo_NotificationsEnabled() {
+    public void testShouldShowTipsOptInPromo_TipsChannelCreated() {
+        // The channel exists once the user accepted (enabled) or declined (blocked) the promo.
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ true,
+                        /* tipsChannelCreated= */ true,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -409,7 +440,7 @@ public class TipsUtilsUnitTest {
 
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -423,7 +454,7 @@ public class TipsUtilsUnitTest {
 
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -445,7 +476,7 @@ public class TipsUtilsUnitTest {
 
         assertTrue(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -466,7 +497,7 @@ public class TipsUtilsUnitTest {
 
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -479,19 +510,43 @@ public class TipsUtilsUnitTest {
         ChromeFeatureList.USER_EDUCATION_INTERRUPTIVE_COOLDOWN_GROUP
     })
     public void testMaybeShowTipsOptInPromo_CooldownGroupEnabledAndNullProfile_DoesNotShow() {
+        maybeShowTipsOptInPromo(/* profile= */ null);
+
+        verify(mOnShowCallback, never()).onResult(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_TIPS_NOTIFICATIONS)
+    @DisableFeatures(ChromeFeatureList.USER_EDUCATION_INTERRUPTIVE_COOLDOWN_GROUP)
+    public void testMaybeShowTipsOptInPromo_ConditionsMet_Shows() {
+        maybeShowTipsOptInPromo(mProfile);
+
+        verify(mOnShowCallback).onResult(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_TIPS_NOTIFICATIONS)
+    @DisableFeatures(ChromeFeatureList.USER_EDUCATION_INTERRUPTIVE_COOLDOWN_GROUP)
+    public void testMaybeShowTipsOptInPromo_AppNotificationsDisabled_DoesNotShow() {
         NotificationProxyUtils.setNotificationEnabledForTest(false);
 
+        maybeShowTipsOptInPromo(mProfile);
+
+        verify(mOnShowCallback, never()).onResult(any());
+    }
+
+    private void maybeShowTipsOptInPromo(@Nullable Profile profile) {
         TipsUtils.maybeShowTipsOptInPromo(
                 mActivity,
-                /* profile= */ null,
+                profile,
                 mock(BottomSheetController.class),
                 mock(SnackbarManager.class),
                 mSharedPreferences,
                 /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                         TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1),
                 mOnShowCallback);
-
-        verify(mOnShowCallback, never()).onResult(any());
+        // Let the asynchronous channel lookup finish.
+        ShadowLooper.idleMainLooper();
     }
 
     @Test
@@ -506,7 +561,7 @@ public class TipsUtilsUnitTest {
 
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO + 1)));
@@ -516,10 +571,83 @@ public class TipsUtilsUnitTest {
     public void testShouldShowTipsOptInPromo_TimeSinceBackgroundedTooShort() {
         assertFalse(
                 TipsUtils.shouldShowTipsOptInPromo(
-                        /* notificationsEnabled= */ false,
+                        /* tipsChannelCreated= */ false,
                         mSharedPreferences,
                         /* timeSinceLastBackgroundedMs= */ TimeUnit.HOURS.toMillis(
                                 TipsUtils.APP_BACKGROUNDED_HOURS_FOR_PROMO - 1)));
+    }
+
+    @Test
+    @EnableFeatures(NotificationFeatureMap.CACHE_NOTIIFICATIONS_ENABLED)
+    public void testAcceptOptIn_CreatesChannelAndReportsEnabled() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+
+        TipsUtils.acceptOptIn(mActivity, mSharedPreferences, mOnOptInComplete);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_PROMO_ACCEPTED, true);
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+        verify(mOnOptInComplete).onResult(true);
+        BaseNotificationManagerProxyFactory.create()
+                .getNotificationChannel(
+                        ChannelId.TIPS_V2,
+                        (channel) -> {
+                            assertNotNull(channel);
+                            assertEquals(
+                                    NotificationManager.IMPORTANCE_DEFAULT,
+                                    channel.getImportance());
+                        });
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test
+    public void testAcceptOptIn_AppNotificationsDisabled_ReportsNotEnabled() {
+        NotificationProxyUtils.setNotificationEnabledForTest(false);
+
+        TipsUtils.acceptOptIn(mActivity, mSharedPreferences, mOnOptInComplete);
+        ShadowLooper.idleMainLooper();
+
+        verify(mOnOptInComplete).onResult(false);
+        // Sending the user to settings is left to the caller.
+        assertNull(Shadows.shadowOf(mActivity).getNextStartedActivity());
+    }
+
+    @Test
+    @EnableFeatures(NotificationFeatureMap.CACHE_NOTIIFICATIONS_ENABLED)
+    public void testAcceptOptIn_ChannelDisabled_KeepsChannelAndReportsNotEnabled() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        new ChannelsInitializer(
+                        BaseNotificationManagerProxyFactory.create(),
+                        ChromeChannelDefinitions.getInstance(),
+                        mActivity.getResources())
+                .ensureInitializedAndDisabled(ChannelId.TIPS_V2);
+        ShadowLooper.idleMainLooper();
+
+        TipsUtils.acceptOptIn(mActivity, mSharedPreferences, mOnOptInComplete);
+        ShadowLooper.idleMainLooper();
+
+        verify(mOnOptInComplete).onResult(false);
+        // The existing channel is left as is; only the OS settings can turn it back on.
+        BaseNotificationManagerProxyFactory.create()
+                .getNotificationChannel(
+                        ChannelId.TIPS_V2,
+                        (channel) -> {
+                            assertNotNull(channel);
+                            assertEquals(
+                                    NotificationManager.IMPORTANCE_NONE, channel.getImportance());
+                        });
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test
+    public void testShowOptInSnackbar() {
+        TipsUtils.showOptInSnackbar(mActivity, mSnackbarManager);
+
+        verify(mSnackbarManager).showSnackbar(mSnackbarCaptor.capture());
+        assertEquals(
+                Snackbar.UMA_TIPS_OPT_IN, mSnackbarCaptor.getValue().getIdentifierForTesting());
     }
 
     @Test
@@ -579,5 +707,168 @@ public class TipsUtilsUnitTest {
         BrowserControlsStateProviderSupplier.attach(
                 mWindowAndroid.getUnownedUserDataHost(),
                 ObservableSuppliers.createMonotonic(mBrowserControlsStateProvider));
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_TIPS_NOTIFICATIONS,
+        ChromeFeatureList.TIPS_SELF_SERVICE
+    })
+    public void testScheduleOrCancelTipsNotification_NoRemainingTips_StopsBeforeScheduling() {
+        when(mTipsSchedulerBridgeJni.hasRemainingTips(mProfile)).thenReturn(false);
+        TipsPromoHandlerFactory.register(
+                TipsNotificationsFeatureType.BOTTOM_OMNIBOX, () -> mTipsPromoHandler);
+
+        scheduleOrCancelTipsNotification();
+
+        verify(mTipsSchedulerBridgeJni).hasRemainingTips(mProfile);
+        verify(mTipsPromoHandler, never()).getCustomSignals(any());
+        verify(mTipsSchedulerBridgeJni, never()).maybeScheduleNotification(any(), any());
+        verify(mTipsSchedulerBridgeJni, never()).removePendingNotifications(any());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.ANDROID_TIPS_NOTIFICATIONS,
+        ChromeFeatureList.TIPS_SELF_SERVICE
+    })
+    public void testScheduleOrCancelTipsNotification_RemainingTips_ContinuesScheduling() {
+        when(mTipsSchedulerBridgeJni.hasRemainingTips(mProfile)).thenReturn(true);
+        TipsPromoHandlerFactory.register(
+                TipsNotificationsFeatureType.BOTTOM_OMNIBOX, () -> mTipsPromoHandler);
+        // Stop after collecting signals, at the notifications-enabled check.
+        NotificationProxyUtils.setNotificationEnabledForTest(false);
+
+        scheduleOrCancelTipsNotification();
+
+        verify(mTipsPromoHandler).getCustomSignals(mWindowAndroid);
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_Eligible() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, true);
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_Unchanged_SkipsWrite() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences, never())
+                .writeBoolean(
+                        eq(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE), anyBoolean());
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_AppNotificationsOff() {
+        NotificationProxyUtils.setNotificationEnabledForTest(false);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_AlreadyAccepted() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_PROMO_ACCEPTED, false))
+                .thenReturn(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences, never())
+                .writeBoolean(
+                        eq(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE), anyBoolean());
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_AcceptedDuringLookup() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_PROMO_ACCEPTED, false))
+                .thenReturn(false, true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_ChannelEnabled() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+        new ChannelsInitializer(
+                        BaseNotificationManagerProxyFactory.create(),
+                        ChromeChannelDefinitions.getInstance(),
+                        mActivity.getResources())
+                .ensureInitialized(ChannelId.TIPS_V2);
+        ShadowLooper.idleMainLooper();
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.ANDROID_TIPS_NOTIFICATIONS)
+    public void testUpdateTipsNotificationsOptInEligibilityPref_FeatureDisabled() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+    }
+
+    @Test
+    public void testUpdateTipsNotificationsOptInEligibilityPref_UnsupportedDevice() {
+        NotificationProxyUtils.setNotificationEnabledForTest(true);
+        DeviceInfo.setIsAutomotiveForTesting(true);
+        when(mSharedPreferences.readBoolean(
+                        ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false))
+                .thenReturn(true);
+
+        TipsUtils.updateTipsNotificationsOptInEligibilityPref(mSharedPreferences);
+        ShadowLooper.idleMainLooper();
+
+        verify(mSharedPreferences)
+                .writeBoolean(ChromePreferenceKeys.TIPS_NOTIFICATIONS_OPT_IN_ELIGIBLE, false);
+    }
+
+    private void scheduleOrCancelTipsNotification() {
+        OneshotSupplierImpl<ProfileProvider> profileProviderSupplier = new OneshotSupplierImpl<>();
+        profileProviderSupplier.set(mProfileProvider);
+        TipsUtils.scheduleOrCancelTipsNotification(profileProviderSupplier, mWindowAndroid);
+        ShadowLooper.idleMainLooper();
     }
 }

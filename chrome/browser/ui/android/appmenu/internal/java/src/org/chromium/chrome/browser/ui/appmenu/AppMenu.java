@@ -36,7 +36,6 @@ import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.content.res.AppCompatResources;
 
 import org.chromium.base.Callback;
-import org.chromium.base.DeviceInfo;
 import org.chromium.base.SysUtils;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.task.PostTask;
@@ -54,6 +53,7 @@ import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter;
 import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter.HighlightParams;
 import org.chromium.components.browser_ui.widget.highlight.ViewHighlighter.HighlightShape;
 import org.chromium.ui.UiUtils;
+import org.chromium.ui.base.UiAndroidFeatureList;
 import org.chromium.ui.hierarchicalmenu.FlyoutController;
 import org.chromium.ui.hierarchicalmenu.FlyoutController.FlyoutHandler;
 import org.chromium.ui.hierarchicalmenu.HierarchicalMenuController;
@@ -63,6 +63,7 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.ui.widget.FlyoutPopupSpecCalculator;
 import org.chromium.ui.widget.RectProvider;
+import org.chromium.ui.widget.UiWidgetFactory;
 
 import java.util.List;
 
@@ -322,7 +323,6 @@ class AppMenu implements OnKeyListener {
 
         mTempLocation = new int[2];
         mHierarchicalMenuController = hierarchicalMenuController;
-        mPositionBelowAnchor = DeviceInfo.isDesktop();
     }
 
     /**
@@ -350,6 +350,8 @@ class AppMenu implements OnKeyListener {
      *     must not cover (plus {@code R.dimen.bottom_bar_app_menu_top_margin}). 0 for no
      *     constraint. Only honored when {@code isFromBottomBar} is true and the menu is not opened
      *     by a permanent hardware button.
+     * @param isFromPointer Whether the menu was opened by a pointer device (mouse or trackpad). If
+     *     true, the menu is positioned below the anchor view.
      */
     void show(
             Context context,
@@ -365,9 +367,13 @@ class AppMenu implements OnKeyListener {
             boolean addTopPaddingBeforeFirstRow,
             boolean isFromBottomBar,
             int reservedTopSpace,
+            boolean isFromPointer,
             FlyoutHandler<AppMenuPopup> flyoutHandler) {
         mContext = context;
-        PopupWindow popup = new PopupWindow(context);
+        PopupWindow popup =
+                UiAndroidFeatureList.sAndroidUnifiedKeyboardShortcuts.isEnabled()
+                        ? UiWidgetFactory.getInstance().createPopupWindow(context)
+                        : new PopupWindow(context);
         popup.setFocusable(true);
         popup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
 
@@ -530,7 +536,7 @@ class AppMenu implements OnKeyListener {
                         Math.abs(mTempLocation[1] - visibleDisplayFrame.top),
                         Math.abs(mTempLocation[1] - visibleDisplayFrame.bottom));
 
-        mPositionBelowAnchor = DeviceInfo.isDesktop();
+        mPositionBelowAnchor = isFromPointer;
 
         // The cap's padding math assumes the bottom-bar branch of getPopupPosition(), which the
         // permanent-button branch takes precedence over.

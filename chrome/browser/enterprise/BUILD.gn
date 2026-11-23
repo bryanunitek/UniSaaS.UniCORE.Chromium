@@ -112,6 +112,7 @@ source_set("enterprise") {
     "//components/url_matcher",
     "//content/public/browser",
     "//extensions/buildflags",
+    "//google_apis",
     "//services/data_decoder/public/cpp",
     "//ui/base/idle",
     "//ui/base/unowned_user_data",
@@ -126,6 +127,7 @@ source_set("enterprise") {
 
   if (is_android) {
     public += [
+      "net/enterprise_proxy_tab_helper_platform_delegate_android.h",
       "platform_auth/entra_provider_android.h",
       "reporting/browser_report_generator_android.h",
       "reporting/report_scheduler_android.h",
@@ -485,6 +487,7 @@ source_set("impl") {
     "//chrome/browser/enterprise/core",
     "//chrome/browser/enterprise/platform_auth:features",
     "//chrome/browser/glic",
+    "//chrome/browser/history",
     "//chrome/browser/image_fetcher",
     "//chrome/browser/interstitials",
     "//chrome/browser/invalidation",
@@ -508,7 +511,6 @@ source_set("impl") {
     "//components/device_event_log",
     "//components/device_signals/core/browser",
     "//components/device_signals/core/common",
-    "//components/dom_distiller/core",
     "//components/enterprise",
     "//components/enterprise/browser/identifiers",
     "//components/enterprise/client_certificates/core",
@@ -532,6 +534,7 @@ source_set("impl") {
     "//components/enterprise/net",
     "//components/guest_view/browser",
     "//components/image_fetcher/core",
+    "//components/keyed_service/core",
     "//components/policy/proto",
     "//components/pref_registry",
     "//components/reporting/storage:storage_configuration",
@@ -546,6 +549,8 @@ source_set("impl") {
     "//components/safe_browsing/core/common/proto:csd_proto",
     "//components/sessions",
     "//components/user_prefs",
+    "//components/web_distiller/core",
+    "//google_apis",
     "//ui/base/unowned_user_data",
     "//ui/message_center/public/cpp",
   ]
@@ -553,6 +558,7 @@ source_set("impl") {
   if (is_android) {
     sources += [
       "connectors/device_trust/signals/android/signals_service_factory_android.cc",
+      "net/enterprise_proxy_tab_helper_platform_delegate_android.cc",
       "platform_auth/entra_provider_android.cc",
       "reporting/browser_report_generator_android.cc",
       "reporting/report_scheduler_android.cc",
@@ -563,6 +569,7 @@ source_set("impl") {
       "//chrome/android:chrome_jni_headers",
       "//chrome/browser/android:tabs_public",
       "//chrome/browser/enterprise/util:jni_headers",
+      "//chrome/browser/flags:flags_android",
       "//chrome/browser/ui/android/tab_model",
       "//components/enterprise/browser/reporting/android:jni_headers",
       "//components/enterprise/browser/reporting/android:signals_reporting_scheduler",
@@ -858,29 +865,43 @@ source_set("impl") {
 source_set("unit_tests") {
   testonly = true
 
-  sources = [ "util/managed_browser_utils_unittest.cc" ]
+  sources = [
+    "net/enterprise_proxy_tab_helper_delegate_unittest.cc",
+    "util/managed_browser_utils_unittest.cc",
+  ]
 
   deps = [
     ":impl",
     "//base",
     "//chrome/browser/content_settings:content_settings_factory",
-    "//chrome/test:test_support",
+    "//chrome/browser/signin",
+    "//chrome/browser/signin:identity_test_support",
+    "//chrome/common:constants",
     "//chrome/test/base:chrome_render_view_host_test_harness",
     "//chrome/test/base:testing_browser_process",
+    "//components/policy/core/common:test_support",
+    "//components/signin/public/base",
+    "//components/signin/public/identity_manager:test_support",
+    "//content/public/browser",
+    "//google_apis",
+    "//net:test_support",
+    "//testing/gmock",
     "//testing/gtest",
+    "//url",
   ]
 
   if (is_android) {
-    sources += [ "net/enterprise_proxy_tab_helper_delegate_unittest.cc" ]
+    sources += [
+      "net/enterprise_proxy_tab_helper_platform_delegate_android_unittest.cc",
+    ]
     deps += [
       "//chrome/browser/android:tabs_impl",
       "//chrome/browser/android:tabs_public",
-      "//chrome/browser/signin",
-      "//chrome/browser/signin:identity_test_support",
-      "//components/signin/public/identity_manager:test_support",
+      "//chrome/browser/flags:flags_android",
+      "//chrome/browser/profiles:profile",
+      "//components/keyed_service/core",
+      "//components/signin/public/identity_manager",
       "//content/test:test_support",
-      "//testing/gmock",
-      "//url",
     ]
   }
 }
@@ -898,8 +919,9 @@ if (!is_android) {
       "//chrome/browser/policy:test_support",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/browser_window",
-      "//chrome/test:test_support",
+      "//chrome/browser/ui/browser_window:create_browser_window",
       "//components/enterprise:test_support",
+      "//components/policy/core/common:test_support",
       "//content/test:test_support",
       "//testing/gmock",
     ]

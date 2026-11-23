@@ -8,6 +8,8 @@ import {                             //
   ActuationTarget,                   //
   CancelActionsResult,               //
   ClientCapabilities,                //
+  DataTransferAction,                //
+  DataTransferActionsBlockedReason,  //
   ExperimentalTriggeringUpdateType,  //
   FileUploadPolicyState,             //
   FormFactor,                        //
@@ -25,26 +27,27 @@ import {                             //
   WebClientMode,                     //
   WebUseCounter,                     //
 } from '/glic/glic_api/glic_api.js';
-import type {                               //
-             AdditionalContext,             //
-             CounterAbuseVerdict,           //
-             ExperimentalTriggeringUpdate,  //
-             FocusedTabData,                //
-             GetPinCandidatesOptions,       //
-             GlicBrowserHost,               //
-             GlicWebClient,                 //
-             InvokeOptions,                 //
-             Observable,                    //
-             Observable2,                   //
-             OpenPanelInfo,                 //
-             PageMetadata,                  //
-             PanelOpeningData,              //
-             PanelState,                    //
-             ScrollToError,                 //
-             TabContextResult,              //
-             TabData,                       //
-             UserConfirmationDialogRequest, //
-             UserProfileInfo,               //
+import type {                                  //
+             AdditionalContext,                //
+             CounterAbuseVerdict,              //
+             DataTransferActionsBlockedNotice, //
+             ExperimentalTriggeringUpdate,     //
+             FocusedTabData,                   //
+             GetPinCandidatesOptions,          //
+             GlicBrowserHost,                  //
+             GlicWebClient,                    //
+             InvokeOptions,                    //
+             Observable,                       //
+             Observable2,                      //
+             OpenPanelInfo,                    //
+             PageMetadata,                     //
+             PanelOpeningData,                 //
+             PanelState,                       //
+             ScrollToError,                    //
+             TabContextResult,                 //
+             TabData,                          //
+             UserConfirmationDialogRequest,    //
+             UserProfileInfo,                  //
 } from '/glic/glic_api/glic_api.js';
 import type {GlicBrowserHostImpl} from '/glic/glic_api_impl/glic_api_client.js';
 import {Subject} from '/glic/observable.js';
@@ -906,16 +909,13 @@ class ApiTests extends ApiTestFixtureBase {
     const capabilities: Set<HostCapability> =
         await this.host.getHostCapabilities();
     const expectedCapabilities: HostCapability[] = this.testParams ?? [];
-    assertTrue(
-        expectedCapabilities.every(
-            (expected: HostCapability) => capabilities.has(expected)),
-        `Expect each of ${
-            this.capabilitiesToString(expectedCapabilities)} is in ${
-            this.capabilitiesToString(Array.from(capabilities))}`);
+    assertEquals(
+        this.capabilitiesToString(Array.from(capabilities)),
+        this.capabilitiesToString(expectedCapabilities));
   }
 
   private capabilitiesToString(capabilities: HostCapability[]): string {
-    return `[${capabilities.map(this.capabilityToString).join(',')}]`;
+    return `[${capabilities.map(this.capabilityToString).sort().join(',')}]`;
   }
 
   private capabilityToString(capability: HostCapability): string {
@@ -1001,6 +1001,72 @@ class ApiTests extends ApiTestFixtureBase {
     assertEquals(metaTag.name, 'author');
     assertEquals(metaTag.content, 'George');
   }
+
+  // Returns the focused tab's innerText and decoded annotated page content,
+  // after checking that the context is for the focused tab.
+  async getFocusedTabTextContext():
+      Promise<{innerText: string, annotatedPageContent: string}> {
+    assertDefined(this.host.getFocusedTabStateV2);
+    assertDefined(this.host.getContextFromFocusedTab);
+    assertDefined(this.host.setTabContextPermissionState);
+    await this.host.setTabContextPermissionState(true);
+    const focus =
+        await observeSequence(this.host.getFocusedTabStateV2()).next();
+    const focusedTab = checkDefined(focus.hasFocus?.tabData);
+
+    const result = await this.host.getContextFromFocusedTab({
+      innerText: true,
+      annotatedPageContent: true,
+    });
+    assertEquals(focusedTab.tabId, result.tabData.tabId);
+    assertEquals(focusedTab.url, result.tabData.url);
+    const annotatedPageData = checkDefined(result.annotatedPageData);
+    const annotatedPageContent =
+        await new Response(annotatedPageData.annotatedPageContent).text();
+    return {
+      innerText:
+          checkDefined(checkDefined(result.webPageData).mainDocument.innerText),
+      annotatedPageContent,
+    };
+  }
+
+  async testGetContextFromFocusedTabWithModalDialog() {
+    const {innerText, annotatedPageContent} =
+        await this.getFocusedTabTextContext();
+    // The modal dialog makes the rest of the page inert, but the background
+    // text is still extracted.
+    for (const text of ['Background report text', 'Modal dialog text']) {
+      assertTrue(
+          innerText.includes(text),
+          `innerText should include '${text}', got: ${innerText}`);
+      assertTrue(
+          annotatedPageContent.includes(text),
+          `annotatedPageContent should include '${text}'`);
+    }
+  }
+
+  async testGetContextFromFocusedTabWithTable() {
+    const {innerText, annotatedPageContent} =
+        await this.getFocusedTabTextContext();
+    // innerText separates cells with tabs and rows with newlines.
+    for (const row
+             of ['Region\tTarget\tActual', 'Europe\t1250.5\t1078.25',
+                 'Latin America\t640.75\t525.4']) {
+      assertTrue(
+          innerText.includes(row),
+          `innerText should include row '${row}', got: ${
+              JSON.stringify(innerText)}`);
+    }
+    // Annotated page content is a serialized proto, so this only checks that
+    // the cell strings are in it.
+    for (const cell
+             of ['Region', 'Europe', '1078.25', 'Latin America', '525.4']) {
+      assertTrue(
+          annotatedPageContent.includes(cell),
+          `annotatedPageContent should include cell '${cell}'`);
+    }
+  }
+
   async testPinTabsFailsWhenIncognitoWindow() {
     assertDefined(this.host.pinTabs);
     assertDefined(this.host.getPinnedTabs);
@@ -2012,6 +2078,43 @@ class ApiTests extends ApiTestFixtureBase {
     await additionalContextPromise;
   }
 
+  async testDataTransferActionsBlockedNotices() {
+    assertDefined(this.host.getDataTransferActionsBlockedNotices);
+    const notices: DataTransferActionsBlockedNotice[] = [];
+    this.host.getDataTransferActionsBlockedNotices().subscribe(notice => {
+      notices.push(notice);
+    });
+    await this.advanceToNextStep();
+    await runUntil(() => notices.length === 3);
+    assertEquals(notices[0]!.action, DataTransferAction.PASTE);
+    assertEquals(
+        notices[0]!.reason,
+        DataTransferActionsBlockedReason.INELIGIBLE_PAGE_CONTEXT);
+    assertEquals(notices[1]!.action, DataTransferAction.PASTE);
+    assertEquals(
+        notices[1]!.reason, DataTransferActionsBlockedReason.CROSS_PROFILE);
+    assertEquals(notices[2]!.action, DataTransferAction.DROP);
+    assertEquals(
+        notices[2]!.reason,
+        DataTransferActionsBlockedReason.UNSUPPORTED_OR_EXPIRED_SOURCE);
+
+    // Late subscribers must not replay already-emitted notices, and only
+    // receive subsequent live emissions.
+    const lateNotices: DataTransferActionsBlockedNotice[] = [];
+    this.host.getDataTransferActionsBlockedNotices().subscribe(notice => {
+      lateNotices.push(notice);
+    });
+    assertEquals(lateNotices.length, 0);
+
+    await this.advanceToNextStep();
+    await runUntil(() => lateNotices.length === 1);
+    assertEquals(notices.length, 4);
+    assertEquals(lateNotices[0]!.action, DataTransferAction.DROP);
+    assertEquals(
+        lateNotices[0]!.reason,
+        DataTransferActionsBlockedReason.INELIGIBLE_PAGE_CONTEXT);
+  }
+
   async testCancelActions() {
     assertDefined(this.host.cancelActions);
     // Task with id 12345 does not exist.
@@ -2904,6 +3007,7 @@ class ApiTests extends ApiTestFixtureBase {
     assertDefined(metrics.onSessionTerminated);
     assertDefined(metrics.onClosedCaptionsShown);
     assertDefined(metrics.onTooltipImpression);
+    assertDefined(metrics.onTooltipHidden);
     metrics.onResponseRated(true);
     metrics.onUserInputSubmitted(WebClientMode.TEXT);
     metrics.onContextUploadStarted();
@@ -2914,6 +3018,7 @@ class ApiTests extends ApiTestFixtureBase {
     metrics.onSessionTerminated();
     metrics.onClosedCaptionsShown();
     metrics.onTooltipImpression(TooltipImpressionType.TOOLTIP1);
+    metrics.onTooltipHidden();
   }
 
   async testUserInputSubmittedPromptType() {
@@ -3020,6 +3125,23 @@ class ApiTests extends ApiTestFixtureBase {
     assertEquals(null, storage.getItem('k1'));
     assertEquals(null, storage.getItem('k2'));
     assertEquals(null, storage.getItem('external_key'));
+  }
+
+  async testSetGuestUrlQueryParam() {
+    assertDefined(this.host.setGuestUrlQueryParam);
+    const params = new URLSearchParams(window.location.search);
+
+    if (this.testParams === 'set') {
+      assertEquals(null, params.get('forced_rollout_stage'));
+      await this.host.setGuestUrlQueryParam('forced_rollout_stage', 'dogfood');
+    } else if (this.testParams === 'verify_and_clear') {
+      assertEquals('dogfood', params.get('forced_rollout_stage'));
+      await this.host.setGuestUrlQueryParam('forced_rollout_stage', null);
+    } else if (this.testParams === 'verify_cleared') {
+      assertEquals(null, params.get('forced_rollout_stage'));
+    } else {
+      assertTrue(false, 'Unexpected testParams');
+    }
   }
 }
 

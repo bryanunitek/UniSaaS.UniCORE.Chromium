@@ -39,11 +39,6 @@ constexpr static int kDefaultInterestAreaSizeInPixels = 3000;
 constexpr static int kDefaultInterestAreaSizeInPixelsWhenEnabled = 500;
 CC_BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kInterestAreaSizeInPixels);
 
-// When enabled, old prepaint tiles in the "eventually" region get reclaimed
-// after some time.
-CC_BASE_EXPORT BASE_DECLARE_FEATURE(kReclaimOldPrepaintTiles);
-CC_BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kReclaimDelayInSeconds);
-
 // When enabled, TileManager running into OOM will forcibly mark tiles as OOM so
 // that it doesn't wait for resource releases that will never come.
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(kTileOOMFreezeMitigation);
@@ -270,12 +265,6 @@ CC_BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kScrollJankV4MetricFlingContinuityThreshold);
 
-// When enabled, the fast scroll continuity rule of the V4 scroll jank metric
-// only applies if the previous and current frames' total raw scroll deltas have
-// the same sign.
-CC_BASE_EXPORT BASE_DECLARE_FEATURE(
-    kScrollJankV4MetricFastScrollContinuityRequiresSameDirection);
-
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, the V4 scroll jank metric will report statistics via
 // `View.reportAppJankStats()` on Android at the end of each damaging scroll.
@@ -359,6 +348,13 @@ CC_BASE_EXPORT BASE_DECLARE_FEATURE(
 // regular render pass.
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(
     kViewTransitionsAvoidDuplicateCaptureRenderPass);
+
+// When enabled, cross-document ViewTransition snapshot `kSave` directives
+// invoke their capture callback at `POST_COMMIT` (immediately after
+// `UpdateDrawProperties()` computes element capture rects) and use
+// `ViewTransitionSnapshotState` to finish producing the `kSave` CompositorFrame
+// in parallel with the incoming navigation commit.
+CC_BASE_EXPORT BASE_DECLARE_FEATURE(kViewTransitionEarlySnapshotRelease);
 
 }  // namespace features
 

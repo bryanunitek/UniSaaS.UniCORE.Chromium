@@ -41,6 +41,7 @@
 #include "chrome/browser/ui/singleton_tabs.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/user_education/show_promo_in_page.h"
+#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/bookmarks/bookmarks_ui.h"
 #include "chrome/browser/ui/webui/settings/site_settings_helper.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
@@ -314,7 +315,9 @@ BrowserWindowInterface* GetOrCreateBrowserForProfile(Profile* profile) {
   BrowserWindowInterface* browser =
       ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
   if (!browser) {
-    return CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
+    return waap::CreateBrowserWindowAndRecordCreationSource(
+        BrowserWindowCreateParams(profile, true),
+        waap::NewWindowCreationSource::kNewEmptyWindow);
   }
   return browser;
 }
@@ -671,21 +674,9 @@ void ShowTravel(BrowserWindowInterface* bwi) {
   ShowSettingsSubPage(bwi, kTravelSubPage);
 }
 
-void ShowAllSitesSettingsFilteredByRwsOwner(
-    BrowserWindowInterface* browser,
-    const std::string& rws_owner_host_name) {
-  GURL url = GetSettingsUrl(kAllSitesSettingsSubpage);
-  if (!rws_owner_host_name.empty()) {
-    GURL::Replacements replacements;
-    std::string query("searchSubpage=");
-    query += base::EscapeQueryParamValue(
-        base::StrCat({"related:", rws_owner_host_name}),
-        /*use_plus=*/false);
-    replacements.SetQueryStr(query);
-    url = url.ReplaceComponents(replacements);
-  }
-
-  ShowSingletonTabIgnorePathOverwriteNTP(browser, url);
+void ShowOffersAndLoyaltyCards(BrowserWindowInterface* bwi) {
+  base::RecordAction(UserMetricsAction("Options_ShowOffersAndLoyaltyCards"));
+  ShowSettingsSubPage(bwi, kOffersAndLoyaltyCardsSubPage);
 }
 
 void ShowEnterpriseManagementPageInTabbedBrowser(

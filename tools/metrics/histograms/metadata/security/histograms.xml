@@ -161,16 +161,6 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
-<histogram name="OSCrypt.FreedesktopSecretKeyProvider.InitStatus"
-    enum="FreedesktopSecretKeyProviderInitStatus" expires_after="2025-12-17">
-  <owner>thomasanderson@chromium.org</owner>
-  <owner>thestig@chromium.org</owner>
-  <summary>
-    The broad outcome of the org.freedesktop.secrets OSCrypt Async Key Provider
-    initialization, recorded once during browser startup (Linux only).
-  </summary>
-</histogram>
-
 <histogram name="OSCrypt.Mac.FindGenericPasswordError"
     enum="MacSecurityFrameworkOSStatus" expires_after="2027-04-18">
   <owner>avi@chromium.org</owner>
@@ -404,7 +394,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.HttpsFirstMode.InterstitialReason"
-    enum="HttpsFirstModeInterstitialReason" expires_after="2027-03-07">
+    enum="HttpsFirstModeInterstitialReason" expires_after="2027-05-09">
   <owner>meacer@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -427,7 +417,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.HttpsFirstMode.SettingChanged2"
-    enum="HttpsFirstModeSetting" expires_after="2027-03-07">
+    enum="HttpsFirstModeSetting" expires_after="2027-05-09">
   <owner>cthomp@chromium.org</owner>
   <owner>trusty-transport@chromium.org</owner>
   <summary>
@@ -637,19 +627,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Security.PageInfo.Cookies.HasFPSInfo" enum="Boolean"
-    expires_after="2025-09-10">
-  <owner>tommasin@chromium.org</owner>
-  <owner>sauski@google.com</owner>
-  <owner>olesiamarukhno@google.com</owner>
-  <summary>
-    Tracks whether the FPS section was shown in the Cookies subpage. Recorded
-    every time Cookie subpage from PageInfo is opened.
-
-    Note: This histogram was expired from M119 until M136.
-  </summary>
-</histogram>
-
 <histogram name="Security.PageInfo.MerchantTrustEngagement.{Event}"
     units="EngagementScore" expires_after="2027-04-18">
   <owner>tommasin@chromium.org</owner>
@@ -731,7 +708,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PopupBypassAllowedType" enum="PopupBypassType"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>evasu@chromium.org</owner>
   <owner>extensions-core@chromium.org</owner>
   <summary>
@@ -743,7 +720,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Security.PopupBypassDeniedByContentEmbedder" enum="Boolean"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>evasu@chromium.org</owner>
   <owner>extensions-core@chromium.org</owner>
   <summary>
@@ -1278,7 +1255,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SiteIsolation.MainFrameProcessReuse.BlockReason2"
-    enum="MainFrameProcessReuseBlockReason" expires_after="2027-03-07">
+    enum="MainFrameProcessReuseBlockReason" expires_after="2027-05-09">
   <owner>bashi@chromium.org</owner>
   <owner>gjc@google.com</owner>
   <owner>blink-network-stack@google.com</owner>

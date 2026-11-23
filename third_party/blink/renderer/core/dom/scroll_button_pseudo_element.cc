@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/no_destructor.h"
 #include "cc/input/scroll_snap_data.h"
 #include "cc/input/snap_selection_strategy.h"
 #include "third_party/blink/renderer/core/css/style_change_reason.h"
@@ -36,41 +37,47 @@ PseudoId ScrollButtonPseudoElement::PseudoIdFromScrollButtonArgument(
   // direction keywords are ASCII case-insensitive.
   const AtomicString argument = raw_argument.ToAsciiLower();
 
-  DEFINE_STATIC_LOCAL(AtomicString, wildcard, ("*"));
-  DEFINE_STATIC_LOCAL(AtomicString, block_start, ("block-start"));
-  DEFINE_STATIC_LOCAL(AtomicString, inline_start, ("inline-start"));
-  DEFINE_STATIC_LOCAL(AtomicString, inline_end, ("inline-end"));
-  DEFINE_STATIC_LOCAL(AtomicString, block_end, ("block-end"));
+  static base::NoDestructor<AtomicString> block_start(
+      AtomicString::FromLiteral<"block-start">());
+  static base::NoDestructor<AtomicString> inline_start(
+      AtomicString::FromLiteral<"inline-start">());
+  static base::NoDestructor<AtomicString> inline_end(
+      AtomicString::FromLiteral<"inline-end">());
+  static base::NoDestructor<AtomicString> block_end(
+      AtomicString::FromLiteral<"block-end">());
 
-  if (argument == wildcard) {
+  if (argument == g_star_atom) {
     return kPseudoIdScrollButton;
   }
-  if (argument == block_start) {
+  if (argument == *block_start) {
     return kPseudoIdScrollButtonBlockStart;
   }
-  if (argument == inline_start) {
+  if (argument == *inline_start) {
     return kPseudoIdScrollButtonInlineStart;
   }
-  if (argument == inline_end) {
+  if (argument == *inline_end) {
     return kPseudoIdScrollButtonInlineEnd;
   }
-  if (argument == block_end) {
+  if (argument == *block_end) {
     return kPseudoIdScrollButtonBlockEnd;
   }
 
-  DEFINE_STATIC_LOCAL(AtomicString, up, ("up"));
-  DEFINE_STATIC_LOCAL(AtomicString, right, ("right"));
-  DEFINE_STATIC_LOCAL(AtomicString, down, ("down"));
-  DEFINE_STATIC_LOCAL(AtomicString, left, ("left"));
+  static base::NoDestructor<AtomicString> up(AtomicString::FromLiteral<"up">());
+  static base::NoDestructor<AtomicString> right(
+      AtomicString::FromLiteral<"right">());
+  static base::NoDestructor<AtomicString> down(
+      AtomicString::FromLiteral<"down">());
+  static base::NoDestructor<AtomicString> left(
+      AtomicString::FromLiteral<"left">());
 
-  if (argument != up && argument != right && argument != down &&
-      argument != left) {
+  if (argument != *up && argument != *right && argument != *down &&
+      argument != *left) {
     return kPseudoIdScrollButton;
   }
 
   PhysicalToLogical<bool> mapping(
-      originating_element_style.GetWritingDirection(), argument == up,
-      argument == right, argument == down, argument == left);
+      originating_element_style.GetWritingDirection(), argument == *up,
+      argument == *right, argument == *down, argument == *left);
   if (mapping.BlockStart()) {
     return kPseudoIdScrollButtonBlockStart;
   }

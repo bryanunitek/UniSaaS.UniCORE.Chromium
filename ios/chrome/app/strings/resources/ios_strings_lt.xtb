@@ -27,6 +27,7 @@
 <translation id="1062138828266376352">PIN kodas nepakeistas. Patikrinkite interneto ryšį ir bandykite dar kartą</translation>
 <translation id="1063070031224282617">Pasirinkite, kur noite išsaugoti <ph name="BEGIN_BOLD" /><ph name="FILENAME" /><ph name="END_BOLD" /> (<ph name="FILE_SIZE" />)</translation>
 <translation id="1063300264396686489">Automatiškai atidaryti skirtukų grupes iš kitų įrenginių</translation>
+<translation id="1064922761238321287">Nuorodas atidarykite čia</translation>
 <translation id="1072476005125066234">Atsiliepimai pagal jūsų pomėgius</translation>
 <translation id="1072679792409426431">Išjungė administratorius</translation>
 <translation id="1074827084851510304">Ketina ištrinti tiek slaptažodžių: {password_count} ir svetainių bei programų, kurių prisijungimo informacijos pasirinkote niekada nesaugoti, sąrašą. Jokia sukurta svetainių ir programų paskyra nebus ištrinta.</translation>
@@ -260,7 +261,6 @@
 <translation id="1739364174357629566">Atnaujinkite žinomo keliautojo numerį</translation>
 <translation id="1740468249224277719">Dukart palieskite, kad įdiegtumėte.</translation>
 <translation id="1740650426894359238">Perjungimas į kitą profilį</translation>
-<translation id="1741219894094057085">Išmanusis laikrodis</translation>
 <translation id="1743244221910283364">Atmesti pakeitimus</translation>
 <translation id="1748975028205587434">Pasirinkti failą</translation>
 <translation id="1749733017156547309">Būtina nurodyti slaptažodį</translation>
@@ -284,7 +284,6 @@
 <translation id="1810976980198522421">Atšaukti</translation>
 <translation id="1815941218935345331">Slaptažodis</translation>
 <translation id="1818687879307252150">{count,plural, =0{Pažeistų slaptažodžių nėra}=1{{count} pažeistas slaptažodis}one{{count} pažeistas slaptažodis}few{{count} pažeisti slaptažodžiai}many{{count} pažeisto slaptažodžio}other{{count} pažeistų slaptažodžių}}</translation>
-<translation id="1819374301217551116">Kainų stebėjimas ir įžvalgos</translation>
 <translation id="1820195936249950412">Prisijungimas naudojant galiojančią paskyrą</translation>
 <translation id="1820259098641718022">Pridėta prie skaitymo sąrašo</translation>
 <translation id="1823768272150895732">Šriftas</translation>
@@ -361,6 +360,7 @@
 <translation id="2015722694326466240">Jei norite matyti slaptažodžius, pirmiausia turite nustatyti įrenginio slaptažodį.</translation>
 <translation id="201759455285471444">Išskleisti skirtukų grupę.</translation>
 <translation id="2022431790688770637">Tvarkyti „Gemini“ pasiūlymus</translation>
+<translation id="2023265063803387188">„Gemini“ nepasiekiama inkognito režimu</translation>
 <translation id="2031515492007104071">Naujas lygis</translation>
 <translation id="2044394949148788042">Atidarykite skirtuko tinklelį</translation>
 <translation id="2044681667265133332">Paskyrą <ph name="USER_EMAIL" /> tvarko svetainė <ph name="HOSTED_DOMAIN" />, kuri gali peržiūrėti tam tikrą informaciją. <ph name="BEGIN_LINK" />Sužinokite daugiau<ph name="END_LINK" /></translation>
@@ -382,11 +382,11 @@
 <translation id="2089180529062519164">Įjunkite mikrofoną</translation>
 <translation id="2096239473850415494">Nepavyko atsisiųsti</translation>
 <translation id="2096716221239095980">Ištrinti visus duomenis</translation>
+<translation id="2097502812000646256"><ph name="SITE_DOMAIN" /> leidimai bus iš naujo nustatyti kaip išjungti, kai išeisite iš šios svetainės</translation>
 <translation id="2102396546234652240">Neleisti svetainėms naudoti mikrofono</translation>
 <translation id="2104436223719117661">Populiarios paieškos</translation>
 <translation id="21133533946938348">Pažymėti skirtuką</translation>
 <translation id="2117650889962717098">Toliau naršykite privačiai perjungę į inkognito režimą</translation>
-<translation id="2119126821484134587">Kad galėtų teikti pritaikytą pagalbą, „Gemini“ bendrina kai kuriuos jūsų duomenis (pvz., pokalbių dalis, vietovės ir kitą susijusią informaciją) su kitomis „Google“ paslaugomis, pvz., Žemėlapiais ir Skrydžiais. Šios paslaugos gali naudoti šią informaciją tobulinimo tikslu, net jei vėliau ištrinsite „Gemini Apps“ istoriją. Sužinokite daugiau <ph name="BEGIN_LINK" />„Gemini Apps“ privatumo pagalbos centre<ph name="END_LINK" />.</translation>
 <translation id="2119636449201577317">Atidaryti…</translation>
 <translation id="2119962645034852864">Kai kurios paslaugos jūsų paskyroje nepasiekiamos</translation>
 <translation id="2120553909046681540">Organizacija išjungė privatų naršymą.</translation>
@@ -413,7 +413,6 @@
 <translation id="2199562093267256223">Grupė bus ištrinta iš visų įrenginių, kuriuose prisijungta prie <ph name="USER_EMAIL" />.</translation>
 <translation id="2202084845446535117">Nėra el. pašto pask.</translation>
 <translation id="2214453882118345682">Pirkite, verskite ir nustatykite, ką matote, naudodami fotoaparatą.</translation>
-<translation id="2216366330550244277">Eikite į produkto puslapį</translation>
 <translation id="2218389616572918761">Svetainės gali prašyti leidimo naudoti mikrofoną</translation>
 <translation id="2219935992754556187">„Chrome“ apsaugo neskelbtinus duomenis, kai naudojamas „Face ID“</translation>
 <translation id="2220529011494928058">Pranešti apie problemą</translation>
@@ -519,6 +518,7 @@
 <translation id="2524699375503213836">Perkelkite duomenis iš „Safari“</translation>
 <translation id="2526166285241366046">Slaptažodžio išsaugojimas</translation>
 <translation id="2529021024822217800">Atidaryti viską</translation>
+<translation id="2536421147135705892">Leisti nustatyti geografinę vietovę?</translation>
 <translation id="2536991091671391962">Išsaugotus slaptažodžius galite naudoti bet kuriame įrenginyje. Jie išsaugomi „Google“ slaptažodžių tvarkyklėje kaip priskirti el. pašto adresui <ph name="EMAIL" />.</translation>
 <translation id="2538103551183528357">Paslėptas slaptažodis</translation>
 <translation id="2538705697765638552">Išsaugokite informaciją ir sparčiau atlikite užduotis, pvz., užpildykite formas „Google“ produktuose. Informaciją galite tvarkyti „Google Wallet“, naudodami „<ph name="USER_EMAIL" />“.</translation>
@@ -538,7 +538,6 @@
 <translation id="2584994295315085351">Atidarykite naują skirtuką, kai po keturių valandų grįšite į „Chrome“</translation>
 <translation id="2592917252160773942">Svetainės gali prašyti leidimo naudoti vaizdo kamerą</translation>
 <translation id="2593272815202181319">Lygiaplotis</translation>
-<translation id="2601778637777010194">Stebėkite sumažintas produktų kainas</translation>
 <translation id="2602372807870028932">Bus ištrinta pasirinkta informacija, išsaugota šiame įrenginyje</translation>
 <translation id="260378315836159338">Ekrano viršuje palieskite +</translation>
 <translation id="2612625650119459859">Veiksmas „Prisegti skirtuką“ atliktas!</translation>
@@ -563,7 +562,6 @@
 <translation id="2664621323652615289">Sustabdyti</translation>
 <translation id="2666092431469916601">Į viršų</translation>
 <translation id="2669454659051515572">Visi šį įrenginį naudojantys asmenys gali peržiūrėti atsisiųstus failus</translation>
-<translation id="2671316366021598595"><ph name="SITE_DOMAIN" /> neleidžiama pasiekti fotoaparato</translation>
 <translation id="2671423594960767771">Bendrinti grupę</translation>
 <translation id="2672512470874391563"><ph name="OWNER_NAME" /> • <ph name="DEVICE_NAME" /></translation>
 <translation id="2673183423393669407">Mokėjimas per tam tikrą laiką</translation>
@@ -648,11 +646,13 @@
 <translation id="2941680850471407949">Žr. šaltinius</translation>
 <translation id="2952278131021475699">„Lens“ fotoaparato paieška</translation>
 <translation id="2953821385349876107">Pasirinkite kitą „Google“ paskyrą</translation>
+<translation id="2957817184363338604">Pokalbiai bus išsaugoti „Gemini“ istorijoje. Istorija apima jūsų garso įrašus, „Gemini Live“ vaizdo įrašus ir bendrinamus ekrano vaizdus, tai, ką bendrinate su „Gemini“ (pvz., užklausas, <ph name="BEGIN_LINK" />priedus<ph name="END_LINK" /> ir <ph name="BEGIN_LINK" />ekranus<ph name="END_LINK" />), „Gemini“ atsakymus, užduotis ir įrankių skambučius, atsiliepimus, informaciją iš svetainių, kuriose lankotės naudodami „Gemini“, produktų naudojimo duomenis, bendrąją įrenginio vietovę, IP adresą ir „Google“ paskyroje nurodytus namų ar darbo adresus. Ji taip pat gali apimti duomenis iš programų, kurias susiejate su „Gemini“.</translation>
 <translation id="2962516096219646456">Peržiūrėti visus automatinio pildymo duomenis</translation>
 <translation id="2965594942405840553">Šio veiksmo anuliuoti negalima</translation>
 <translation id="2969979262385602596">Nepavyko prisijungti. Bandykite dar kartą vėliau.</translation>
 <translation id="2975761176769946178">Būtina nurodyti URL</translation>
 <translation id="297667759942911166">Bendradarbiavimas skirtukų grupėse</translation>
+<translation id="2986080119218811913">Atgal į puslapį „<ph name="ACTOR_NAME" />“</translation>
 <translation id="298696743524648170">Jei norite naudoti „Gemini“ naršyklėje „Chrome“, prisijunkite prie „Chrome“ naudodami „Google“ paskyrą</translation>
 <translation id="2987670534697681860">Patvirtinkite savo tapatybę, kad galėtumėte pasiekti visus slaptažodžius šiame įrenginyje.</translation>
 <translation id="2989523299700148168">Neseniai lankyta</translation>
@@ -821,6 +821,7 @@
 <translation id="3533436815740441613">Naujas skirtukas</translation>
 <translation id="3534738261102690620">Klausti „Gemini“</translation>
 <translation id="3540141921715814660">Pridėti prie žymių</translation>
+<translation id="3543157674386493176"><ph name="SITE_DOMAIN" /> leidžiama naudoti mikrofoną, kai lankotės šioje svetainėje</translation>
 <translation id="3546122170015471515">Žemėlapių peržiūros Google.com</translation>
 <translation id="3547356470684043247">Perskaitykite klientų pateiktus produktų, paslaugų ar funkcijų įvertinimus, kurie padės priimti sprendimus</translation>
 <translation id="3547933853190131743">Ieškokite naudodami DI režimą</translation>
@@ -913,6 +914,7 @@
 <translation id="3858860766373142691">Pavadinimas</translation>
 <translation id="386224966259596343">Turėsite galimybę išsaugoti šią informaciją „Wallet“ kitą kartą, kai užpildysite atitinkamą formą.</translation>
 <translation id="3868495844258915202">Rodyti visą URL</translation>
+<translation id="3870931306085184145">Nėra išsaugotų <ph name="DOMAIN" /> slaptažodžių</translation>
 <translation id="3875783148670536197">Peržiūrėti, kaip tai padaryti</translation>
 <translation id="3878657761594430423">Lapo laikiklis</translation>
 <translation id="3884810423191119660">Saugiai išsaugokite slaptažodžius, kad galėtumėte lengvai prisijungti prie svetainių ir programų</translation>
@@ -1110,14 +1112,12 @@
 <translation id="4470766488397113689">Ką norite daryti?</translation>
 <translation id="4471472356135655769">Nepavyksta eksportuoti slaptažodžių</translation>
 <translation id="4472575034687746823">Pradėkite</translation>
-<translation id="4473565697543262065">Bus ištrinta pasirinkta informacija, išsaugota šiame įrenginyje ir „Google“ paskyroje <ph name="USER_EMAIL" /></translation>
 <translation id="4473608001744970767">Slėpti parinktį „Stebėti kainą“</translation>
 <translation id="4474142134969976028">Nėra jokių atitinkančių rezultatų</translation>
 <translation id="4474494258097106883">Sukurta specialiai „iPhone“</translation>
 <translation id="4488754974567924717">Jei jūsų slaptažodžiai bus pažeisti, informuosime jus apie tai</translation>
 <translation id="4489536976005181779">{count,plural, =1{Puslapis pridėtas prie skaitymo sąrašo paskyroje ({email})}one{Puslapiai pridėtas prie skaitymo sąrašo paskyroje ({email})}few{Puslapiai pridėtas prie skaitymo sąrašo paskyroje ({email})}many{Puslapiai pridėtas prie skaitymo sąrašo paskyroje ({email})}other{Puslapiai pridėtas prie skaitymo sąrašo paskyroje ({email})}}</translation>
 <translation id="4493604894403585654">Esate prisijungę kaip <ph name="USER_EMAIL" />. Galite bet kada sustabdyti sinchronizavimą skiltyje „Nustatymai“. „Google“ gali suasmeninti Paiešką ir kitas paslaugas pagal jūsų istoriją.</translation>
-<translation id="4495251723189610737">Pokalbiai bus išsaugoti „Gemini“ istorijoje. Istorija apima jūsų garso įrašus, „Gemini Live“ vaizdo įrašus ir bendrinamus ekrano vaizdus, tai, ką bendrinate su „Gemini“ (pvz., užklausas, <ph name="BEGIN_LINK" />įkėlimus<ph name="END_LINK" /> ir <ph name="BEGIN_LINK" />ekranus<ph name="END_LINK" />), „Gemini“ atsakymus, užduotis ir įrankių skambučius, atsiliepimus, informaciją iš svetainių, kuriose lankotės naudodami „Gemini“, produktų naudojimo duomenis, bendrąją įrenginio vietovę, IP adresą ir „Google“ paskyroje nurodytus namų ar darbo adresus. Ji taip pat gali apimti duomenis iš programų, kurias susiejate su „Gemini“.</translation>
 <translation id="4502423230170890588">Pašalinti iš šio įrenginio</translation>
 <translation id="4508486880075514067">Išskleisti viso ekrano režimu</translation>
 <translation id="4508750114462689118">Uždaryti prisijungimo reklamą</translation>
@@ -1191,7 +1191,6 @@
 <translation id="4719927025381752090">Siūlyti versti</translation>
 <translation id="4720530280568305198">Pasirinkimas atidarytas naujame skirtuke</translation>
 <translation id="4720782081196952026">Sumažinti teksto dydį</translation>
-<translation id="472259426228234149">Kaina 100–180 USD</translation>
 <translation id="4735849923335729414">Prisijunkite kaip <ph name="EMAIL" />, kurį valdo jūsų organizacija.</translation>
 <translation id="473775607612524610">Atnaujinti</translation>
 <translation id="4738968082443868320">„Google“ diskas</translation>
@@ -1214,6 +1213,7 @@
 <translation id="479628432297359449">Sustabdyti atsisiuntimą?</translation>
 <translation id="4796496140132859135">Skirtukų grupė. Sutraukta.</translation>
 <translation id="4800912004582762296">Spustelėjimas</translation>
+<translation id="4800930308997591052">Perjunkite į <ph name="EMAIL" />, kad galėtumėte sklandžiai bendrinti skirtukus tarp įrenginių ir gauti slaptažodžius, žymes ir kt. iš „Google“ paskyros.</translation>
 <translation id="4802185666270672526">Slėpti parinktį „Pateikti užklausą dėl svetainės kompiuteriams“</translation>
 <translation id="4803185665210547709">Valdo jūsų organizacija.
 <ph name="BEGIN_LINK" />Sužinokite daugiau<ph name="END_LINK" /></translation>
@@ -1244,6 +1244,7 @@
 <translation id="4869146460927742717">Adreso juostos pozicija</translation>
 <translation id="4870911314065352661">Uždaryti visus skirtukus?</translation>
 <translation id="4872664437015695612">Atidaryti „Atsisiuntimų“ aplanke</translation>
+<translation id="4875498861824207343">Atsakėte</translation>
 <translation id="4876237378696925987">Pradėti</translation>
 <translation id="4876305945144899064">Nėra naudotojo vardo</translation>
 <translation id="4876665338492917862">Atidaryta <ph name="LAST_OPENING_DATE" /></translation>
@@ -1254,6 +1255,7 @@
 <translation id="4884937942297374058">Sustiprinta apsauga išjungta</translation>
 <translation id="4887391901725877182">Uždarų antraščių pateikimas</translation>
 <translation id="488785315393301722">Rodyti išsamią informaciją</translation>
+<translation id="488838826386625696">Pageidaujama nuorodų paskirties vieta</translation>
 <translation id="4889521386764567563">Dabartinis profilis</translation>
 <translation id="4893713555726946316">Slėpti paiešką puslapyje</translation>
 <translation id="4894963374040315706">Galite ieškoti balsu</translation>
@@ -1290,6 +1292,7 @@
 <translation id="499122600724363620"><ph name="NAME" />, <ph name="EMAIL" />, valdo jūsų organizacija.</translation>
 <translation id="4991383000638469704"><ph name="USER_NAME" />, <ph name="EMAIL" />. <ph name="AI_TIER" />.</translation>
 <translation id="4992255726304765516">Skirtukų grupės spalva <ph name="COLOR" /></translation>
+<translation id="500126251490468002">„Google“ slaptažodžių tvarkyklėje nėra šios svetainės slaptažodžio. Grįžkite į „<ph name="ACTOR_NAME" />“ ir prisijunkite arba pridėkite slaptažodį prie „Google“ slaptažodžių tvarkyklės.</translation>
 <translation id="5005498671520578047">Kopijuoti slaptažodį</translation>
 <translation id="5007392906805964215">Peržiūrėti</translation>
 <translation id="5009127379503001909">Naršyti toliau</translation>
@@ -1299,6 +1302,7 @@
 <translation id="5020732097997376541">Palieskite „Lens“ piktogramą</translation>
 <translation id="5021500396464456616">Susisiekite su asmeniu, kuris atsiuntė šią nuorodą</translation>
 <translation id="503173149952522259">Paspauskite ir palaikykite, kad prisegtumėte šį skirtuką</translation>
+<translation id="5032446794387264213"><ph name="SITE_DOMAIN" /> neleidžiama pasiekti mikrofono</translation>
 <translation id="5039804452771397117">Leisti</translation>
 <translation id="5050042263972837708">Grupės pavadinimas</translation>
 <translation id="5050810143224996149">Slaptažodžio bendrinimas</translation>
@@ -1312,7 +1316,6 @@
 <translation id="5061202435354361813">Pagerinkite naršymą</translation>
 <translation id="5062321486222145940">Įdiegti „Google“ diską</translation>
 <translation id="5067540696062462445">Atsisiuntimai</translation>
-<translation id="5070314445039955096"><ph name="SITE_DOMAIN" /> leidimai bus iš naujo nustatyti kaip išjungti, kai išeisite iš šios svetainės</translation>
 <translation id="507187271399539513">{count,plural, =1{{position} mokėjimo metodas iš {count}}one{{position} mokėjimo metodas iš {count}}few{{position} mokėjimo metodas iš {count}}many{{position} mokėjimo metodas iš {count}}other{{position} mokėjimo metodas iš {count}}}</translation>
 <translation id="5075939510584558547">Išsaugoti be šifruotės</translation>
 <translation id="5076534614343816664">Kainų stebėjimas</translation>
@@ -1330,13 +1333,13 @@
 <translation id="5116347248003317626">Neleisti svetainėms naudoti jūsų vietovės informacijos</translation>
 <translation id="5118462200606189584">Pridėti paskyrą…</translation>
 <translation id="5118764316110575523">Išjungta</translation>
-<translation id="5119329531859909472">Jei norite stebėti produktą, palieskite „Stebėti“</translation>
 <translation id="5121618895923301719">Jau stebite šį produktą. Šis puslapis išsaugotas skiltyje <ph name="BEGIN_LINK" />„Žymės mobiliesiems“<ph name="END_LINK" />.</translation>
 <translation id="512533434554095351">Iškilo kelios slaptažodžio problemos.</translation>
 <translation id="5126335625961252141">planšetinis kompiuteris</translation>
 <translation id="5128788795241319992">Naujo meniu naršymas</translation>
 <translation id="5132942445612118989">Sinchronizuokite slaptažodžius, istoriją ir daugiau visuose įrenginiuose</translation>
 <translation id="5137568953923142260">Leisti kartą</translation>
+<translation id="5139344197062265975">Kalbėkite su „Gemini“ naudodami mikrofoną. Kai kalbate su „Gemini“, garso įrašas saugomas „Gemini“ istorijoje (jei ji įjungta). Jūsų duomenys nenaudojami generatyviniams DI modeliams tobulinti</translation>
 <translation id="5141363746588976328">Slėpti sumažintų kainų skirtukuose kortelę</translation>
 <translation id="514154868070499296">Šriftas: <ph name="FONT" /></translation>
 <translation id="5145331760738811130">Išjungti skirtukų perjungiklį</translation>
@@ -1410,7 +1413,6 @@
 <translation id="5351613737248079168">Turite būti prisijungę, kad galėtumėte naudoti „Level Up“</translation>
 <translation id="5352128922772839949">Išsaugoti failą</translation>
 <translation id="5355191726083956201">Sustiprinta apsauga įjungta</translation>
-<translation id="5355871759168485600"><ph name="SITE_DOMAIN" /> leidžiama naudoti mikrofoną, kai lankotės šioje svetainėje</translation>
 <translation id="5359436665022446585">Geresnis nuorodų atidarymas</translation>
 <translation id="536067926684072644">Rodyti žymes</translation>
 <translation id="5364647308446127983">{count,plural, =1{Nepavyko importuoti {count} prieigos rakto}one{Nepavyko importuoti {count} prieigos rakto}few{Nepavyko importuoti {count} prieigos raktų}many{Nepavyko importuoti {count} prieigos rakto}other{Nepavyko importuoti {count} prieigos raktų}}</translation>
@@ -1422,7 +1424,6 @@
 <translation id="5414763847370083940">Jei kurioje nors svetainėje sumažės kaina, gausite įspėjimą.</translation>
 <translation id="5415289094036440596">Prieigos raktų negalima bendrinti</translation>
 <translation id="5416455648658732408">Perkelti į skirtukų grupę</translation>
-<translation id="5423269318075950257">Kainos stebėjimas</translation>
 <translation id="542659109038405424">Iki</translation>
 <translation id="5429624150850059322">Kai grįšite, skirtukai bus sulieti, kol paliesite norėdami tęsti</translation>
 <translation id="5431239785743546285">Perskaityti puslapiai</translation>
@@ -1434,7 +1435,6 @@
 <translation id="5443636120437209490">Geresnis naršymas pagal numatytuosius nustatymus</translation>
 <translation id="5444892875087332195">Žymės</translation>
 <translation id="5447973833955560753">Atkūrimo slaptažodis</translation>
-<translation id="5448623529214315261">Išsaugota nuotrauka <ph name="INDEX" /></translation>
 <translation id="5452354193031718372">Naudokite sudėtingą slaptažodį:</translation>
 <translation id="5454211924362324495">Jei nenorite, kad kiti asmenys naudotų jūsų slaptažodį, <ph name="BEGIN_LINK" />pakeiskite jį <ph name="WEBSITE" /><ph name="END_LINK" /></translation>
 <translation id="5457082343331641453">Pridėkite prie paieškos</translation>
@@ -1485,6 +1485,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="5612225021788368236">Uždaryti raginimo nustatyti numatytąją naršyklę skydelį</translation>
 <translation id="561269594905823128">Palieskite <ph name="BEGIN_BOLD" />Pasirinkite failą<ph name="END_BOLD" /></translation>
 <translation id="5613297089029360427">Rūšiuoti pagal naujausią</translation>
+<translation id="561349411957324076">Baigta</translation>
 <translation id="5614553682702429503">Išsaugoti slaptažodį?</translation>
 <translation id="5617769621178348890">Atidaryti Failų programoje</translation>
 <translation id="5619871095170816857">Šioje kortelėje rodomas paskutinis naudotas atidarytas skirtukas visuose sinchronizuojamuose įrenginiuose per pastarąsias dvidešimt keturias valandas.</translation>
@@ -1517,6 +1518,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="570209299585559496">Galite pakeisti numatytąjį svetainės rodinį į stalinį kompiuterį skiltyje „Nustatymai“, „Turinio nustatymai“</translation>
 <translation id="5702108177581350218">Kai bendrinate naudotojo vardo ir slaptažodžio kopiją, šeimos grupės narys gali juos užpildyti naudodamas „Google“ slaptažodžių tvarkyklę.</translation>
 <translation id="5704908597376970822">Nepavyksta prisijungti.</translation>
+<translation id="5705806772157965834">Užduotis baigta</translation>
 <translation id="5709005673595820640">{count,plural, =1{Turite {count} pakartotinai naudojamą slaptažodį, dėl kurio gali kilti saugos pavojus. Pataisykite dabar, kad užtikrintumėte saugą.}one{Turite {count} pakartotinai naudojamą slaptažodį, dėl kurio gali kilti saugos pavojus. Pataisykite dabar, kad užtikrintumėte saugą.}few{Turite {count} pakartotinai naudojamus slaptažodžius, dėl kurių gali kilti saugos pavojus. Pataisykite dabar, kad užtikrintumėte saugą.}many{Turite {count} pakartotinai naudojamo slaptažodžio, dėl kurių gali kilti saugos pavojus. Pataisykite dabar, kad užtikrintumėte saugą.}other{Turite {count} pakartotinai naudojamų slaptažodžių, dėl kurių gali kilti saugos pavojus. Pataisykite dabar, kad užtikrintumėte saugą.}}</translation>
 <translation id="57094364128775171">Siūlyti sudėtingą slaptažodį…</translation>
 <translation id="5718049162805123412">Turėtumėte pakeisti juos dabar</translation>
@@ -1607,6 +1609,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="6000893618966378846">Veiksmas „Ištrinti naršymo duomenis“ atliktas!</translation>
 <translation id="6004988584831654445">Viskas nustatyta! Gaukite pranešimus, kai gaunamos naujos užduotys.</translation>
 <translation id="6006672969046233841">Naujas skirtukas</translation>
+<translation id="6006758170939001741">Taikomos mūsų <ph name="BEGIN_LINK" />sąlygos<ph name="END_LINK" />, <ph name="BEGIN_LINK" />Korėjos vietovės informacijos sąlygos<ph name="END_LINK" /> ir <ph name="BEGIN_LINK" />privatumo pranešimas<ph name="END_LINK" />. Pokalbiai peržiūrimi ir naudojami generatyviniams DI modeliams mokyti. „Gemini“ yra DI ir gali klysti, įskaitant su žmonėmis susijusias klaidas. Tam tikras turinys gali būti tinkamas ne visiems. Galite <ph name="BEGIN_LINK" />tvarkyti istoriją<ph name="END_LINK" />, įskaitant <ph name="BEGIN_LINK" />informaciją apie vietovę<ph name="END_LINK" />. <ph name="BEGIN_LINK" />Sužinokite daugiau apie pasirinkimus<ph name="END_LINK" />.</translation>
 <translation id="6011308810877101166">Paieškos pasiūlymų tobulinimas</translation>
 <translation id="6012140227487808125">Šifruojama...</translation>
 <translation id="6014801569448771146">Patikrinkite slaptažodžius</translation>
@@ -1761,6 +1764,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="6436318499800111867">Bendrinama su manimi <ph name="SHARED_WITH_ME_DATE" /></translation>
 <translation id="6442327260099531031"><ph name="BEGIN_LINK" />Gerbkite kitų privatumą<ph name="END_LINK" /> ir paprašykite leidimo prieš įrašydami ar įtraukdami į pokalbį „Live“ režimu.</translation>
 <translation id="6442697326824312960">Atsegti skirtuką</translation>
+<translation id="6442784376230121293">„<ph name="RESPONSE" />“</translation>
 <translation id="6443118737398455446">Netinkama galiojimo pabaigos data</translation>
 <translation id="6444435711855078002">Daugiau parinkčių</translation>
 <translation id="6445051938772793705">Šalis</translation>
@@ -1798,6 +1802,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="6537746030088321027">example.com</translation>
 <translation id="6538776393003671043">„Chrome“ pasiūlys išsaugoti ją „Google Wallet“ kitą kartą, kai ją naudosite</translation>
 <translation id="6543899060872618437">Atsiskaitykite greičiau naudodami automatinį pildymą įvairiuose įrenginiuose</translation>
+<translation id="6545387723662397265">Nuorodas automatiškai atidarykite čia.</translation>
 <translation id="6550675742724504774">Parinktys</translation>
 <translation id="6550891580932862748">Neapsaugo jūsų nuo pavojingų svetainių, atsisiuntimų ir plėtinių. Tai neturės įtakos Saugaus naršymo nustatymams kituose „Google“ produktuose.</translation>
 <translation id="6556501700899673703">Lexend</translation>
@@ -1845,6 +1850,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="6670729408462528018">Galerija</translation>
 <translation id="6671294218820966278">Pažymėti kaip skaitytą</translation>
 <translation id="6672697278890207089">Įveskite slaptafrazę</translation>
+<translation id="6673666785752667010">Uždaryti DI režimą</translation>
 <translation id="6674917187596384849">Galite lengvai perjungti paskyras</translation>
 <translation id="6676349090816247042">Prisijungimo parinktys.</translation>
 <translation id="667999046851023355">Dokumentas</translation>
@@ -1852,6 +1858,7 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="6682680306647339111">Priminimas pašalintas</translation>
 <translation id="6683022854667115063">Ausinės</translation>
 <translation id="6684262542644248484">Prisijunkite prie svetainės</translation>
+<translation id="668475086425500258">svetainės nustatymai</translation>
 <translation id="6685259053455152195">Spartieji klavišai, kad galėtumėte greitai keisti nustatymus ir naudoti funkcijas iš adreso juostos.</translation>
 <translation id="6689342293888598653">Balta fono spalva</translation>
 <translation id="6689685206615181381">Pasiekiamas tik inkognito režimas</translation>
@@ -1867,7 +1874,6 @@ Be to, reikia įgalinti „Handoff“ nustatymų skiltyje „Bendrieji“, o įr
 <translation id="672735642903863329">Gaukite žymes, slaptažodžius ir kitus duomenis visuose įrenginiuose.</translation>
 <translation id="6729493062119577923">Bendrinamos skirtukų grupės veikla</translation>
 <translation id="6732087373923685049">fotoaparatas</translation>
-<translation id="6736243959894955139">Adresas</translation>
 <translation id="6746338529702829275">Peržiūrėkite paskyros duomenis</translation>
 <translation id="6749473226660745022">Nuotraukos</translation>
 <translation id="6750456911389438250">{count,plural, =1{Importuotas {count} istorijos elementas}one{Importuotas {count} istorijos elementas}few{Importuoti {count} istorijos elementai}many{Importuota {count} istorijos elemento}other{Importuota {count} istorijos elementų}}</translation>
@@ -1955,7 +1961,6 @@ Jei norite tęsti kompiuteryje, perjunkite į <ph name="OTHER_EMAIL" />. Gausite
 <translation id="6989636517316575338">Klauskite apie bet kurį puslapį</translation>
 <translation id="6990519590575500580">Facetime</translation>
 <translation id="6998236305642926573">Visos užduotys</translation>
-<translation id="6998251471716094661">Stebėkite produktų kainas ir gaukite įspėjimus, kai kaina sumažės bet kurioje svetainėje</translation>
 <translation id="7004032350256606903">Jūsų organizacija reikalauja, kad naršytumėte privačiai.
 <ph name="BEGIN_LINK" />Sužinokite daugiau<ph name="END_LINK" /></translation>
 <translation id="7005768247344091502">Nustatyti kaip numatytąją nustatymuose…</translation>
@@ -1979,7 +1984,6 @@ Jei norite tęsti kompiuteryje, perjunkite į <ph name="OTHER_EMAIL" />. Gausite
 <translation id="7082853213442715471">Įjungus, tam tikros žiniatinklio technologijos yra blokuojamos, todėl kai kurios svetainės gali būti įkeliamos lėčiau arba gali tinkamai neveikti.</translation>
 <translation id="7091023926159231962">{count,plural, =1{Nepavyko importuoti {count} slaptažodžio}one{Nepavyko importuoti {count} slaptažodžio}few{Nepavyko importuoti {count} slaptažodžių}many{Nepavyko importuoti {count} slaptažodžio}other{Nepavyko importuoti {count} slaptažodžių}}</translation>
 <translation id="7095110968493193530">„Google“ slaptažodžių tvarkytuvė, naudotojas <ph name="EMAIL" /></translation>
-<translation id="7097046145876891318">Adreso juostoje palieskite kainų istoriją, kad peržiūrėtumėte kainų pokyčius per laiką</translation>
 <translation id="7102005569666697658">Atsisiunčiama… <ph name="FILE_SIZE" /></translation>
 <translation id="7104701424653979232">Meniu → „Nustatymai“ → „Mokėjimo metodai“</translation>
 <translation id="7108338896283013870">Slėpti</translation>
@@ -1989,7 +1993,6 @@ Jei norite tęsti kompiuteryje, perjunkite į <ph name="OTHER_EMAIL" />. Gausite
 <translation id="7128693485119315539">Organizacijai gali reikėti peržiūrėti ir tvarkyti su valdoma paskyra susijusius naršymo duomenis, pvz., naršymo istoriją ir slaptažodžius.</translation>
 <translation id="713215255510512027"><ph name="FILENAME" /> (<ph name="FILESIZE" />)</translation>
 <translation id="7136892417564438900">Fotoaparatas nepasiekiamas</translation>
-<translation id="7138678301420049075">Kitas</translation>
 <translation id="7140355148730164340"><ph name="EMAIL" />. <ph name="AI_TIER" />.</translation>
 <translation id="7141960840225504692">Skirtukai bus uždaryti, o naršymo duomenys ištrinti</translation>
 <translation id="714291438898585119">Pažymėta žvaigždute</translation>
@@ -1999,8 +2002,10 @@ Jei norite tęsti kompiuteryje, perjunkite į <ph name="OTHER_EMAIL" />. Gausite
 <translation id="7149893636342594995">Pastarosios 24 valandos</translation>
 <translation id="7151361008641622036">{count,plural, =1{Sutvarkėte vieną skirtuką}one{Sutvarkėte # skirtuką}few{Sutvarkėte # skirtukus}many{Sutvarkėte # skirtuko}other{Sutvarkėte # skirtukų}}</translation>
 <translation id="7154417656353909837">Pašalinti adresus</translation>
+<translation id="715826717368497238">Better Together</translation>
 <translation id="7161230316646448869">Sinchronizuokite žymes, istoriją ir kt. visuose įrenginiuose</translation>
 <translation id="7165323152084385463">VIN</translation>
+<translation id="7171738306460065883"><ph name="SITE_DOMAIN" /> leidžiama naudoti fotoaparatą, kai lankotės šioje svetainėje</translation>
 <translation id="7173114856073700355">Atidaryti nustatymus</translation>
 <translation id="7173721738069475737">{count,plural, =1{Žymė išsaugota}one{{count} žymė išsaugota}few{{count} žymės išsaugotos}many{{count} žymės išsaugota}other{{count} žymių išsaugota}}</translation>
 <translation id="7176183551031110427">Tolinti</translation>
@@ -2035,6 +2040,7 @@ Jei norite tęsti kompiuteryje, perjunkite į <ph name="OTHER_EMAIL" />. Gausite
 <translation id="728025568708172005">Pradėti turą</translation>
 <translation id="7280980607183752256">Nepavyko importuoti šio failo</translation>
 <translation id="7282197670900591579">Citrinų spalvos tema</translation>
+<translation id="7283937415134849498">Kad galėtų teikti pritaikytą pagalbą, „Gemini“ bendrina kai kuriuos jūsų duomenis (pvz., pokalbių dalis, vietovės ir kitą susijusią informaciją) su kitomis „Google“ paslaugomis, pvz., Žemėlapiais ir Skrydžiais. Šios paslaugos gali naudoti šią informaciją tobulinimo tikslais, net jei vėliau ištrinsite „Gemini“ istoriją. Sužinokite daugiau <ph name="BEGIN_LINK" />„Gemini Apps“ privatumo pagalbos centre<ph name="END_LINK" />.</translation>
 <translation id="7293429513719260019">Pasirinkti kalbą</translation>
 <translation id="72961285530871072">Atlikus šį veiksmą bus visam laikui ištrintas jūsų „Level Up“ progresas ir „Level Up“ funkcijų naudojimo duomenys nebebus siunčiami į „Google“ jūsų profilį.
 
@@ -2045,7 +2051,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7313347584264171202">Čia rasite inkognito skirtukus</translation>
 <translation id="7318555235645532245">Veiksmas „Įjungti inkognito režimą“ baigtas!</translation>
 <translation id="7322186060879266048">{count,plural, =1{Virš klaviatūros pasiekiama {count} automatinio pildymo parinktis.}one{Virš klaviatūros pasiekiama {count} automatinio pildymo parinktis.}few{Virš klaviatūros pasiekiamos {count} automatinio pildymo parinktys.}many{Virš klaviatūros pasiekiama {count} automatinio pildymo parinkties.}other{Virš klaviatūros pasiekiama {count} automatinio pildymo parinkčių.}}</translation>
-<translation id="7328162502911382168">(<ph name="COUNT" />)</translation>
 <translation id="7336264872878993241">Atsisiųsta <ph name="PERCENT" /> proc.</translation>
 <translation id="7345061034321640811">Importuoti neleidžiama</translation>
 <translation id="7346922058131593019"><ph name="USER_FIRST_NAME" />, ką norite daryti?</translation>
@@ -2081,7 +2086,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7435356471928173109">Išjungė jūsų administratorius</translation>
 <translation id="7437712592381799950">Galite perbraukti aukštyn, kad matytumėte daugiau jums pritaikyto turinio.</translation>
 <translation id="7438473148803748807">Visi iškart neteks prieigos prie skirtukų grupės „<ph name="GROUP_NAME" />“, o visos kvietimų nuorodos bus išjungtos</translation>
-<translation id="7445682342344043969">Iššokantieji langai užblokuoti</translation>
 <translation id="7450486349221991286">Atnaujinkite transporto priemonę</translation>
 <translation id="7451023311965289370">{count,plural, =1{Žymė išsaugota sistemoje „{title}“}one{Žymės išsaugotos sistemoje „{title}“}few{Žymės išsaugotos „{title}“}many{Žymės išsaugotos „{title}“}other{Žymės išsaugotos „{title}“}}</translation>
 <translation id="7451404862887877229">Palieskite „Privatumas ir sauga“, tada – „Saugus naršymas“</translation>
@@ -2090,6 +2094,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7458706065921255639">Suasmeninimas ir susiejimas</translation>
 <translation id="745899714366929493">Visa diena</translation>
 <translation id="7460698861522306757">Pateikti užklausą dėl svetainės mobiliesiems</translation>
+<translation id="746106463537553249">Geriausios „Google“ funkcijos, sukurtos „iPad“</translation>
 <translation id="7464143666517313304">Bus ištrinti šiame įrenginyje išsaugoti adresai.</translation>
 <translation id="7468373585447318060">Sužinokite apie sumažintą stebimų produktų kainą.</translation>
 <translation id="746872191028309255">Pirkite tai, ką matote, naudodami fotoaparatą arba nuotraukų galeriją.</translation>
@@ -2137,6 +2142,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7596103009408415410">{COUNT,plural, =1{Uždaryti {COUNT} neaktyvų skirtuką?}one{Uždaryti {COUNT} neaktyvų skirtuką?}few{Uždaryti {COUNT} neaktyvius skirtukus?}many{Uždaryti {COUNT} neaktyvaus skirtuko?}other{Uždaryti {COUNT} neaktyvių skirtukų?}}</translation>
 <translation id="7598439272585186139">Didesnė sauga</translation>
 <translation id="7600965453749440009">Niekada neversti <ph name="LANGUAGE" /></translation>
+<translation id="760230853074995500">Pokalbiai peržiūrimi ir naudojami generatyviniams DI modeliams mokyti. Galite <ph name="BEGIN_LINK" />tvarkyti istoriją<ph name="END_LINK" />, įskaitant <ph name="BEGIN_LINK" />informaciją apie vietovę<ph name="END_LINK" />. <ph name="BEGIN_LINK" />Sužinokite daugiau apie pasirinkimus<ph name="END_LINK" />.</translation>
 <translation id="7603308509262646847">Automatiškai pildyti kortelės savininko vardą (<ph name="NAME" />)</translation>
 <translation id="7603852183842204213">Blokuoti išš. l. (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">Sinchronizavimas neveikia</translation>
@@ -2146,6 +2152,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7618220760967055820">Pasirinkite, koks mygtukas bus rodomas įrankių juostoje</translation>
 <translation id="7620522820075868385">Atšaukti</translation>
 <translation id="762078666799342162">Ankstesnius atsisiuntimus galite peržiūrėti naudodami <ph name="BEGIN_LINK" />Failų<ph name="END_LINK" /> programą</translation>
+<translation id="7636034359405891151">Tęskite ten, kur baigėte, kompiuteryje</translation>
 <translation id="7638584964844754484">Neteisinga slaptafrazė</translation>
 <translation id="7639276194483401980">{COUNT,plural, =0{Pažeisti slaptažodžiai}=1{{COUNT} pažeistas slaptažodis}one{{COUNT} pažeistas slaptažodis}few{{COUNT} pažeisti slaptažodžiai}many{{COUNT} pažeisto slaptažodžio}other{{COUNT} pažeistų slaptažodžių}}</translation>
 <translation id="7640669552036055091">Skirtukai iš „Android“</translation>
@@ -2191,6 +2198,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="7758789811447313947">Violetinė tema</translation>
 <translation id="7759809451544302770">Pasirenkama</translation>
 <translation id="7765158879357617694">Perkelti</translation>
+<translation id="7767218770008406619">Spartesnis naršymas programose</translation>
 <translation id="7768507955883790804">Svetainėms automatiškai pritaikomas šis nustatymas, kai jose apsilankote</translation>
 <translation id="7772032839648071052">Patvirtinti slaptafrazę</translation>
 <translation id="7772948288262733182">Sveiki sugrįžę</translation>
@@ -2331,7 +2339,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8157532349231307196">Paskyrų: <ph name="NUMBER_OF_ACCOUNTS" /></translation>
 <translation id="8161614462829037225">Atrakinti naudojant <ph name="BIOMETRIC_AUTHENITCATION_TYPE" /></translation>
 <translation id="8173034266693057059">Ilgis</translation>
-<translation id="8181328232274170248"><ph name="SITE_DOMAIN" /> leidžiama naudoti vaizdo kamerą, kai lankotės šioje svetainėje</translation>
 <translation id="8182037667962849780">{count,plural, =1{Skirta {website_1}}=2{Skirta {website_1}, {website_2}}=3{Skirta {website_1}, {website_2} ir dar vienai}one{Skirta {website_1}, {website_2} ir dar {more_count}}few{Skirta {website_1}, {website_2} ir dar {more_count}}many{Skirta {website_1}, {website_2} ir dar {more_count}}other{Skirta {website_1}, {website_2} ir dar {more_count}}}</translation>
 <translation id="8184895727539791845">Jei norite leisti „Gemini“ naudoti fotoaparatą, įjunkite Fotoaparatą „iOS“ nustatymuose</translation>
 <translation id="8185076488803799132">Importuoti</translation>
@@ -2381,6 +2388,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8299417921174340354">Jei norite naudoti slaptažodžius, pirmiausia turite nustatyti įrenginio slaptažodį.</translation>
 <translation id="8307481894409578819">Nepavyksta įkelti šio failo</translation>
 <translation id="8311561577623915832"><ph name="EMAIL" />. <ph name="MANAGED_STATUS" />. <ph name="AI_TIER" />.</translation>
+<translation id="8317979391645758996">Greitai atidarykite nuorodas „YouTube“, Žemėlapiuose ir kt.</translation>
 <translation id="8319076807703933069">Nauja paieška</translation>
 <translation id="8319282042900445670">Nustatytas priminimas <ph name="TIME" />, <ph name="DATE" /></translation>
 <translation id="8320212361750431956">Naujausia veikla</translation>
@@ -2478,7 +2486,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8609743333007776886">Pridėti ${url} prie žymių</translation>
 <translation id="8611922158252451755">Visi nuorodą turintys žmonės gali redaguoti visus skirtukus, todėl bendrinkite atsakingai. Nuoroda baigia galioti po 48 val.</translation>
 <translation id="8614671330774943747">Eiti į skirtukų perjungiklį</translation>
-<translation id="862367213447108001">Visada rodyti iššokančiuosius langus šioje svetainėje</translation>
 <translation id="8625706492572042370">Redaguoti pagrindinį ekraną</translation>
 <translation id="8626461470051201604">OCSP</translation>
 <translation id="8631370184731241854">Užrakinti inkognito skirtukai</translation>
@@ -2502,7 +2509,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8674716540979958118">Turite pažeistų slaptažodžių.</translation>
 <translation id="8679900250380464358">Pridėti prie skaitymo sąrašo</translation>
 <translation id="8680787084697685621">Išsami prisijungimo prie paskyros informacija pasenusi.</translation>
-<translation id="868648444055742370"><ph name="SITE_DOMAIN" /> neleidžiama pasiekti mikrofono</translation>
 <translation id="8690752723634292147">Ištrynimo patvirtinimas</translation>
 <translation id="8692107307702113268">Slaptažodį sudaro daugiau nei 1 000 simbolių</translation>
 <translation id="8692689525339542358">Gaukite apsaugą nuo pavojingų svetainių, atsisiuntimų ir plėtinių.</translation>
@@ -2514,6 +2520,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8706806585855470492">Galėsite bendrinti, prisijungti ir bendradarbiauti skirtukų grupėse</translation>
 <translation id="8709409604518538305">Skirtukai buvo uždaryti</translation>
 <translation id="8712637175834984815">Supratau</translation>
+<translation id="8717444419717043666">Lengvai išsaugokite Diske ir Nuotraukose</translation>
 <translation id="8717519179050551968">Mažiau įklijuokite, daugiau naršykite</translation>
 <translation id="8717864919010420084">Kopijuoti nuorodą</translation>
 <translation id="8722229818691036192">Šiame įrenginyje naudojamos paskyros</translation>
@@ -2525,6 +2532,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8730621377337864115">Atlikta</translation>
 <translation id="8731268612289859741">Saugos kodas</translation>
 <translation id="87371078663613140">Naršykite parinktis meniu juostoje</translation>
+<translation id="8737778096770727055">Geriausios „Google“ funkcijos, sukurtos „iPhone“</translation>
 <translation id="8739546376441802490">Prisegta svetainė jau yra</translation>
 <translation id="8741627442233023406">{count,plural, =1{Peržiūrėti skirtuką…}one{Peržiūrėti visus skirtukus…}few{Peržiūrėti visus skirtukus…}many{Peržiūrėti visus skirtukus…}other{Peržiūrėti visus skirtukus…}}</translation>
 <translation id="8741995161408053644">Adresu <ph name="BEGIN_LINK" />history.google.com<ph name="END_LINK" /> gali būti pateikta kitų formų jūsų „Google“ paskyros istorija.</translation>
@@ -2559,6 +2567,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="882557203579758546">Rasti puslapyje…</translation>
 <translation id="8829809207373502270">Šis prieigos raktas nebeveikia. Jis buvo ištrintas iš <ph name="WEBSITE" /> ir netrukus bus čia ištrintas. <ph name="BEGIN_LINK" />Apie prieigos raktus<ph name="END_LINK" /></translation>
 <translation id="8831208860914609320">Uždaryti visus neaktyvius</translation>
+<translation id="8834584302364387913"><ph name="SITE_DOMAIN" /> neleidžiama pasiekti fotoaparato</translation>
 <translation id="8837654851594567190">Rūšiuoti pagal leidėją</translation>
 <translation id="884351711508006491">Jūsų informacija išsaugota įrenginyje.</translation>
 <translation id="8844136307393039959">Sumažinta stebimo produkto kaina</translation>
@@ -2606,6 +2615,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="8976382372951310360">Pagalba</translation>
 <translation id="8976414606286374109">Kortelės išsaugomos „Google“ paskyroje.</translation>
 <translation id="8981454092730389528">„Google“ veiklos valdikliai</translation>
+<translation id="8987736167266086032">Pradėkite ten, kur baigėte</translation>
 <translation id="8988107725234939347">„<ph name="WEBSITE_TITLE" />“, prisegta svetainė</translation>
 <translation id="8989779557457435460">Pagal numatytuosius nustatymus bendrinti dabartinį skirtuką</translation>
 <translation id="8990960056509724223">Failo nepavyko išsaugoti dėl organizacijos politikos</translation>
@@ -2622,7 +2632,6 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="9039373489628511875">Pralaidumas</translation>
 <translation id="9042363670218758847">Perjunkite į išdėstymą, skirtą sparčiai paieškai</translation>
 <translation id="9042893549633094279">Privatumas ir sauga</translation>
-<translation id="9044703854323320868">„Gmail“ pranešimas <ph name="INDEX" /></translation>
 <translation id="9055291197094969722">Kurkite skirtukų grupes, kad galėtumėte tvarkyti atidarytus skirtukus ir išlikti produktyvūs</translation>
 <translation id="9055580485132823283">Ketina ištrinti tiek slaptažodžių: {password_count}, tiek prieigos raktų: {passkey_count} ir svetainių bei programų, kurių prisijungimo informacijos pasirinkote niekada nesaugoti, sąrašą. Jokia sukurta svetainių ir programų paskyra nebus ištrinta.</translation>
 <translation id="9057030985451135243">Sužinokite apie bendrinamas skirtukų grupes</translation>
@@ -2631,6 +2640,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="9066097352053395362">Slėpti parinktį „Redaguoti žymę“</translation>
 <translation id="9070824521421603770">Būsite atjungti, o skirtukai bus uždaryti</translation>
 <translation id="9072837124205571418">Skirtukų grupės iš visų įrenginių</translation>
+<translation id="9073322251019919253">„Gemini“ yra DI ir gali klysti, įskaitant su žmonėmis susijusias klaidas. Tam tikras turinys gali būti tinkamas ne visiems. Pokalbiai peržiūrimi ir naudojami generatyviniams DI modeliams mokyti. Galite <ph name="BEGIN_LINK" />tvarkyti istoriją<ph name="END_LINK" />, įskaitant <ph name="BEGIN_LINK" />informaciją apie vietovę<ph name="END_LINK" />. <ph name="BEGIN_LINK" />Sužinokite apie savo pasirinkimus<ph name="END_LINK" />. Taikomos mūsų <ph name="BEGIN_LINK" />sąlygos<ph name="END_LINK" /> ir <ph name="BEGIN_LINK" />privatumo pranešimas<ph name="END_LINK" />.</translation>
 <translation id="9081058212938299310">Atnaujinti <ph name="USERNAME" /> slaptažodį?</translation>
 <translation id="908365381820697818">Dabar galite rasti ir užpildyti informaciją iš „Gmail“ ir kt.</translation>
 <translation id="9083838294503912307">Kad turinys būtų sinchronizuojamas ir suasmeninamas visuose įrenginiuose, įjunkite sinchronizavimą</translation>
@@ -2647,6 +2657,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="91023216973987714">Mokėjimo metodai</translation>
 <translation id="9106655997975673326">Iš „<ph name="SOURCE_DEVICE" />“</translation>
 <translation id="9107664647686727385">Patikrinkite, ar nėra pažeistų slaptažodžių</translation>
+<translation id="9115035712231910133">Pridėtas vaizdas „{title}“</translation>
 <translation id="9119764377203471454">Nepavyko pridėti priedų</translation>
 <translation id="9124387962554796433">Naudodama naršymo istoriją „Google“ gali suasmeninti Paiešką ir kitas „Google“ paslaugas.</translation>
 <translation id="9124978074365039456">Pirkite, verskite ir nustatykite, ką matote, naudodami fotoaparatą ir nuotraukų galeriją</translation>
@@ -2670,6 +2681,7 @@ Galite bet kada paleisti iš naujo.</translation>
 <translation id="9186762474139509529">Pradėti registravimą</translation>
 <translation id="9191031968346938109">Pridėti prie…</translation>
 <translation id="9200875785104711666">Prieš <ph name="TIME" /> d.</translation>
+<translation id="9203093465376646297">Užduotis tęsiama</translation>
 <translation id="9203116392574189331">Handoff</translation>
 <translation id="9203951165704618409">Perjunkite adreso juostos poziciją iš viršutinės į apatinę, kad galėtumėte tinkinti naršymo funkcijas.</translation>
 <translation id="9205189991633470489">Inkognito režimo užraktas</translation>

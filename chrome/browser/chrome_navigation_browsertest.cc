@@ -1959,7 +1959,7 @@ IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
       blink::mojom::WebFeature::kOpenerNavigationDownloadCrossOrigin, 1);
 
   // Ensure that no download happened.
-  std::vector<raw_ptr<download::DownloadItem, VectorExperimental>>
+  std::vector<raw_ptr<download::DownloadItem, DanglingUntriaged>>
       download_items;
   content::DownloadManager* manager =
       browser()->GetProfile()->GetDownloadManager();
@@ -2007,7 +2007,7 @@ IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
       blink::mojom::WebFeature::kOpenerNavigationDownloadCrossOrigin, 0);
 
   // Delete any pending download.
-  std::vector<raw_ptr<download::DownloadItem, VectorExperimental>>
+  std::vector<raw_ptr<download::DownloadItem, DanglingUntriaged>>
       download_items;
   content::DownloadManager* manager =
       browser()->GetProfile()->GetDownloadManager();
@@ -2328,6 +2328,10 @@ IN_PROC_BROWSER_TEST_F(NavigationConsumingTest,
       embedded_test_server()->GetURL("/navigation_consumes_gesture.html")));
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
+
+  // Fullscreen requests from unfocused views are rejected, and browser tests
+  // that run in parallel can't rely on OS-level window activation.
+  contents->GetRenderWidgetHostView()->SetHasFocusForTesting(true);
 
   // Normally, fullscreen should work, as long as there is a user gesture.
   EXPECT_EQ(true, content::EvalJs(contents,

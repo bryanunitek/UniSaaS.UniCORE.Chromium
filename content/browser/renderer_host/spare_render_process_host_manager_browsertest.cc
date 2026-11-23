@@ -19,8 +19,11 @@
 #include "base/time/time.h"
 #include "content/browser/renderer_host/render_process_host_impl.h"
 #include "content/browser/renderer_host/spare_render_process_host_manager_impl.h"
+#include "content/browser/site_instance_impl.h"
 #include "content/public/browser/process_allocation_context.h"
 #include "content/public/browser/render_process_host.h"
+#include "content/public/browser/security_principal.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -37,6 +40,8 @@
 #include "content/test/content_browser_test_utils_internal.h"
 #include "net/dns/mock_host_resolver.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/size.h"
+#include "url/gurl.h"
 
 namespace content {
 
@@ -576,7 +581,7 @@ class SpareRendererContentBrowserClient
 };
 
 // A mock ContentBrowserClient that only considers a non-spare renderer to be a
-// suitable host, but otherwise tries to reuse processes.
+// suitable host, and uses process-per-site to reuse existing processes.
 class NonSpareRendererContentBrowserClient
     : public ContentBrowserTestContentBrowserClient {
  public:
@@ -592,8 +597,9 @@ class NonSpareRendererContentBrowserClient
     return !process_host->IsSpare();
   }
 
-  bool ShouldTryToUseExistingProcessHost(BrowserContext* context,
-                                         const GURL& url) override {
+  bool ShouldUseProcessPerSite(
+      BrowserContext* browser_context,
+      const SecurityPrincipal& security_principal) override {
     return true;
   }
 
@@ -649,6 +655,63 @@ IN_PROC_BROWSER_TEST_F(SpareRenderProcessHostManagerTest,
   ASSERT_EQ(spare_manager.GetSpares().size(), 1u);
   EXPECT_EQ(spare_manager.GetSpares()[0], spare);
   EXPECT_EQ(spare->GetBrowserContext(), browser_context());
+
+  spare_manager.CleanupSparesForTesting();
+}
+
+// A ContentBrowserClient that treats a single URL as a Top Chrome WebUI.
+class TopChromeWebUIContentBrowserClient
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  explicit TopChromeWebUIContentBrowserClient(const GURL& top_chrome_url)
+      : top_chrome_url_(top_chrome_url) {}
+
+  bool IsTopChromeWebUIURL(const GURL& url) override {
+    return url == top_chrome_url_;
+  }
+
+ private:
+  const GURL top_chrome_url_;
+};
+
+// Tests that a Top Chrome WebUI never takes a spare, so that its process is
+// created with its SiteInstance and gets the kForTopChromeWebUI flag.
+IN_PROC_BROWSER_TEST_F(SpareRenderProcessHostManagerTest,
+                       SpareNotTakenForTopChromeWebUI) {
+  const GURL top_chrome_url("chrome://initial-webui-test-scheme");
+  const GURL other_webui_url("chrome://other-webui-test-scheme");
+  TopChromeWebUIContentBrowserClient browser_client(top_chrome_url);
+  auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
+  RenderProcessHost* spare = spare_manager.WarmupSpare(browser_context());
+  ASSERT_TRUE(spare);
+  // The launcher thread keeps using the ContentBrowserClient while the
+  // process launches, so let the launch finish before `browser_client` goes
+  // away.
+  RenderProcessHostWatcher(spare,
+                           RenderProcessHostWatcher::WATCH_FOR_PROCESS_READY)
+      .Wait();
+
+  base::HistogramTester histogram_tester;
+  scoped_refptr<SiteInstanceImpl> top_chrome_site_instance =
+      SiteInstanceImpl::CreateForTesting(browser_context(), top_chrome_url);
+  EXPECT_FALSE(spare_manager.MaybeTakeSpare(
+      browser_context(), top_chrome_site_instance.get(),
+      ProcessAllocationContext{ProcessAllocationSource::kTest}));
+  histogram_tester.ExpectUniqueSample(
+      "BrowserRenderProcessHost.SpareProcessMaybeTakeAction",
+      RenderProcessHostImpl::SpareProcessMaybeTakeAction::
+          kRefusedBySiteInstance,
+      1);
+  ASSERT_EQ(spare_manager.GetSpares().size(), 1u);
+  EXPECT_EQ(spare_manager.GetSpares()[0], spare);
+
+  // Other WebUIs can still take the spare.
+  scoped_refptr<SiteInstanceImpl> other_webui_site_instance =
+      SiteInstanceImpl::CreateForTesting(browser_context(), other_webui_url);
+  EXPECT_EQ(spare_manager.MaybeTakeSpare(
+                browser_context(), other_webui_site_instance.get(),
+                ProcessAllocationContext{ProcessAllocationSource::kTest}),
+            spare);
 
   spare_manager.CleanupSparesForTesting();
 }
@@ -726,6 +789,8 @@ IN_PROC_BROWSER_TEST_F(SpareRenderProcessHostManagerTest,
   ASSERT_TRUE(embedded_test_server()->Start());
 
   NonSpareRendererContentBrowserClient browser_client;
+  GURL test_url = embedded_test_server()->GetURL("/simple_page.html");
+  EXPECT_TRUE(NavigateToURL(shell(), test_url));
 
   auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
   spare_manager.WarmupSpare(browser_context());
@@ -734,7 +799,10 @@ IN_PROC_BROWSER_TEST_F(SpareRenderProcessHostManagerTest,
   EXPECT_NE(nullptr, spare_renderer);
 
   // This should reuse the existing process.
-  Shell* new_browser = CreateBrowser();
+  Shell* new_browser = Shell::CreateNewWindow(
+      browser_context(), test_url,
+      SiteInstance::CreateForURL(browser_context(), test_url), gfx::Size());
+  EXPECT_TRUE(WaitForLoadStop(new_browser->web_contents()));
   EXPECT_EQ(shell()->web_contents()->GetPrimaryMainFrame()->GetProcess(),
             new_browser->web_contents()->GetPrimaryMainFrame()->GetProcess());
   EXPECT_NE(spare_renderer,
@@ -1636,5 +1704,70 @@ INSTANTIATE_TEST_SUITE_P(
             /*kill_spare_on_memory_pressure=*/true,
             /*memory_limit=*/base::MemoryLimit::FromPercent(50),
             /*expected_spares_after_pressure=*/0u}));
+
+class SpareRenderProcessHostManagerStatefulKillDisabledTest
+    : public ExtraSpareRenderProcessHostManagerTest {
+ public:
+  SpareRenderProcessHostManagerStatefulKillDisabledTest() {
+    scoped_feature_list_.InitWithFeatures(
+        /*enabled_features=*/{base::kStatefulMemoryPressure},
+        /*disabled_features=*/{kKillSpareRenderOnMemoryPressure,
+                               kSpareRPHKeepOneAliveOnMemoryPressure,
+                               kSpareRPHUseCriticalMemoryPressure});
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// Verifies that when kStatefulMemoryPressure is enabled and
+// kKillSpareRenderOnMemoryPressure is disabled, memory pressure still prevents
+// creating new spares.
+IN_PROC_BROWSER_TEST_F(SpareRenderProcessHostManagerStatefulKillDisabledTest,
+                       CreationGatedUnderMemoryPressure) {
+  auto& spare_manager = SpareRenderProcessHostManagerImpl::Get();
+  ASSERT_TRUE(spare_manager.GetSpares().empty());
+
+  scoped_refptr<SiteInstance> test_site_instance =
+      SiteInstance::CreateForURL(browser_context(), GURL("http://example.com"));
+  content::test::ScopedMemoryLimitOverride memory_override(
+      "SpareRenderProcessHostManagerImpl");
+
+  // At 50% (moderate) and 0% (critical), WarmupSpare() is blocked and records
+  // NoSpareRendererReason::kMemoryPressure when a spare is requested.
+  for (base::MemoryLimit limit :
+       {base::MemoryLimit::ModeratePressureThreshold(),
+        base::MemoryLimit::CriticalPressureThreshold()}) {
+    base::HistogramTester histogram_tester;
+    memory_override.SetLimit(limit);
+
+    EXPECT_EQ(spare_manager.WarmupSpare(browser_context()), nullptr);
+    EXPECT_TRUE(spare_manager.GetSpares().empty());
+
+    EXPECT_EQ(spare_manager.MaybeTakeSpare(
+                  browser_context(),
+                  static_cast<SiteInstanceImpl*>(test_site_instance.get()),
+                  ProcessAllocationContext{
+                      ProcessAllocationSource::kServiceWorkerProcessManager}),
+              nullptr);
+    histogram_tester.ExpectUniqueSample(
+        "BrowserRenderProcessHost.NoSparePresentReason2",
+        NoSpareRendererReason::kMemoryPressure, 1);
+  }
+
+  // At 75% (above moderate threshold, below no-pressure threshold), the first
+  // spare is created, but extra spares are not created.
+  memory_override.SetLimit(base::MemoryLimit::FromPercent(75));
+  EXPECT_NE(spare_manager.WarmupSpare(browser_context()), nullptr);
+  ASSERT_EQ(spare_manager.GetSpares().size(), 1u);
+  WaitForNextSpareReady();
+  EXPECT_EQ(spare_manager.GetSpares().size(), 1u);
+
+  // Restoring the limit to 100% allows the extra spare to be created.
+  memory_override.SetLimit(base::MemoryLimit::Default());
+  ASSERT_EQ(spare_manager.GetSpares().size(), 2u);
+  WaitForNextSpareReady();
+  EXPECT_EQ(spare_manager.GetSpares().size(), 2u);
+}
 
 }  // namespace content

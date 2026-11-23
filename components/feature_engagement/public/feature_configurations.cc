@@ -10,7 +10,6 @@
 #include "components/feature_engagement/public/event_constants.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/feature_engagement/public/group_constants.h"
-#include "components/segmentation_platform/public/features.h"
 
 #if BUILDFLAG(IS_IOS)
 #include "base/metrics/field_trial_params.h"
@@ -891,6 +890,30 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     return config;
   }
 
+  if (kIPHOnStartupSettingsNewLabel.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+
+    // This is a "New" label, we always want it to show and we don't want it to
+    // be blocked by or block any other IPH, or contribute to session rate.
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
+
+    // "New" label shows fewer than 6 times in its lifetime.
+    config.trigger = EventConfig(
+        "on_startup_settings_new_label_trigger", Comparator(LESS_THAN, 6),
+        /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
+
+    // "New" label never shows once the On startup page has been opened.
+    config.used =
+        EventConfig("settings_on_startup_opened", Comparator(EQUAL, 0),
+                    /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
+    return config;
+  }
+
   if (kIPH_BlueBubbleCooldownGroup.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
@@ -1525,22 +1548,36 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     return config;
   }
 
+  if (kIPHNtpFuseboxAnimationFeature.name == feature->name) {
+    // A config for the NTP Fusebox animation that animates the (+) button and
+    // cycles the search box hint text.
+    // Triggers up to 5 times lifetime without blocking, being blocked by, or
+    // impacting other IPH features. Once-per-session gating is enforced
+    // client-side in SearchBoxMediator so other IPHs do not suppress it.
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.trigger =
+        EventConfig("ntp_fusebox_animation_triggered", Comparator(LESS_THAN, 5),
+                    /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
+    config.used = EventConfig("ntp_fusebox_animation_used", kAlwaysTrue,
+                              /*window=*/0, /*storage=*/0);
+    return config;
+  }
+
   if (kIPHNewTabPageThemeCustomizationFeature.name == feature->name) {
     // Allows an IPH for the theme customization entry point.
-    // Once per kNewTabPageCustomizationV2IphDisplayIntervalDays days.
-    // kNewTabPageCustomizationV2IphMaxImpression times as maximum for lifetime.
+    // Once per 7 days, 3 times as maximum for lifetime.
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
-    // TODO(https://crbug.com/423579377): Clean up these feature params and use
-    // the default values after the feature NewTabPageCustomizationV2 is fully
-    // launched.
     config.trigger = EventConfig(
-        "ntp_theme_customization_iph_triggered",
-        Comparator(LESS_THAN,
-                   segmentation_platform::features::
-                       kNewTabPageCustomizationV2IphMaxImpression.Get()),
+        "ntp_theme_customization_iph_triggered", Comparator(LESS_THAN, 3),
         /*window=*/k10YearsInDays, /*storage=*/k10YearsInDays);
     config.used =
         EventConfig("ntp_theme_customization_iph_used", Comparator(EQUAL, 0),
@@ -1548,10 +1585,46 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     config.event_configs.insert(EventConfig(
         "ntp_theme_customization_iph_triggered", Comparator(LESS_THAN, 1),
-        /*window=*/
-        segmentation_platform::features::
-            kNewTabPageCustomizationV2IphDisplayIntervalDays.Get(),
-        /*storage=*/k10YearsInDays));
+        /*window=*/7, /*storage=*/k10YearsInDays));
+    // Enrolled in `kClankNewTabPageThemeCustomizationPromosGroup` so that
+    // showing either this 3-dot menu IPH or the NTP theme customization promo
+    // Magic Stack card enforces a shared 7-day cooldown across both surfaces.
+    config.groups.push_back(kClankNewTabPageThemeCustomizationPromosGroup.name);
+    return config;
+  }
+  if (kIPHNewTabPageThemeCustomizationMagicStackFeature.name == feature->name) {
+    // A config that allows the NTP theme customization promo Magic Stack card
+    // to be shown:
+    // * Up to 10 times over the user's lifetime (matching the Segmentation
+    //   Platform's kSingleEphemeralCardMaxImpressions limit for this card).
+    // * Without per-session IPH rate or blocking restrictions, as card ranking
+    //   and session frequency are managed by the Magic Stack and Segmentation
+    //   Platform.
+    // * Only when neither this Magic Stack card nor the 3-dot menu NTP theme
+    //   customization IPH has been triggered in the last 7 days (enforced via
+    //   `kClankNewTabPageThemeCustomizationPromosGroup`).
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
+    config.trigger =
+        EventConfig("ntp_theme_customization_magic_stack_triggered",
+                    Comparator(LESS_THAN, 10),
+                    /*window=*/k10YearsInDays,
+                    /*storage=*/k10YearsInDays);
+    // Whether the user has already customized their NTP theme
+    // (`has_customized_ntp_background`) or interacted with the promo card
+    // (`kNtpThemePromoInteractedPref`) is tracked and enforced directly by the
+    // Segmentation Platform in `NtpThemePromo::ComputeCardResult`, so the FET
+    // `used` precondition is always satisfied (`kAlwaysTrue` with window 0).
+    config.used =
+        EventConfig("ntp_theme_customization_magic_stack_used", kAlwaysTrue,
+                    /*window=*/0, /*storage=*/k10YearsInDays);
+    config.groups.push_back(kClankNewTabPageThemeCustomizationPromosGroup.name);
+
     return config;
   }
   if (kIPHPageSummaryWebMenuFeature.name == feature->name) {
@@ -3553,11 +3626,11 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
         EventConfig(events::kIOSGeminiLiveUsed, Comparator(EQUAL, 0),
                     /*window=*/kMaxWindowPeriod, /*storage=*/kMaxStoragePeriod);
 
-    // After the user has seen the Live 1st-time IPH (at least 1 time in last 14
-    // days).
+    // After the user has seen the Live 1st-time IPH (at least 1 time in last 8
+    // days, so the badge shows for 7 days starting the day after the IPH).
     config.event_configs.insert(
         EventConfig(events::kIOSGeminiLiveIPHTriggered,
-                    Comparator(GREATER_THAN_OR_EQUAL, 1), /*window=*/14,
+                    Comparator(GREATER_THAN_OR_EQUAL, 1), /*window=*/8,
                     /*storage=*/kMaxStoragePeriod));
     // Show the "new" badge the next day (0 times today).
     config.event_configs.insert(EventConfig(events::kIOSGeminiLiveIPHTriggered,
@@ -3621,6 +3694,58 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.used =
         EventConfig(events::kIOSPinMVTSiteUsed, Comparator(EQUAL, 0),
                     /*window=*/kMaxWindowPeriod, /*storage=*/kMaxStoragePeriod);
+    return config;
+  }
+
+  if (kIPHAccountSwitchingPromoFeature.name == feature->name) {
+    // Allows the Smart Account Switching startup promo with a 1-day trigger
+    // cooldown, a 7-day cooldown and permanent cap of 5 when ignored, and a
+    // 28-day cooldown after signing into / switching the primary account or
+    // explicitly dismissing the promo.
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
+
+    // On iOS, guard spacing against other fullscreen promos via
+    // `kiOSFullscreenPromosGroup`.
+    config.groups.push_back(kiOSFullscreenPromosGroup.name);
+    // If the promo is displayed once, it must not be displayed a second time
+    // the same day.
+    config.trigger = EventConfig("account_switching_promo_trigger",
+                                 Comparator(EQUAL, 0), 1, kMaxStoragePeriod);
+    // The IPH wants to highlight the switch option in the promo itself. So
+    // there is no limitation related to this action, as they would be redundant
+    // with other limitations.
+    config.used = EventConfig("account_switching_promo_used", kAlwaysTrue, 0,
+                              kMaxStoragePeriod);
+
+    // 28-day grace period after signing into or switching to the primary
+    // account.
+    config.event_configs.insert(
+        EventConfig(events::kAccountSwitchingPrimaryAccountChanged,
+                    Comparator(EQUAL, 0), 28, kMaxStoragePeriod));
+
+    // 7-day cooldown after ignoring the promo without explicit action, and a
+    // permanent global cap of 5 ignores.
+    config.event_configs.insert(
+        EventConfig(events::kAccountSwitchingPromoIgnored, Comparator(EQUAL, 0),
+                    7, kMaxStoragePeriod));
+    // The promo is shown at most five times.
+    config.event_configs.insert(EventConfig(
+        events::kAccountSwitchingPromoIgnored, Comparator(LESS_THAN, 5),
+        kMaxStoragePeriod, kMaxStoragePeriod));
+
+    // 28-day global cooldown after explicitly dismissing the promo ("Not now")
+    // across any account pair.
+    // Note: Dynamic per-(primary_gaia, target_gaia) pair rules (2 explicit
+    // dismissals per pair and permanent reverse-switch suppression) are
+    // evaluated via `signin::CanShowAccountSwitchingPromo()` before querying
+    // `Tracker::ShouldTriggerHelpUI()` (on iOS, when registering/deregistering
+    // the promo with `PromosManager`).
+    config.event_configs.insert(
+        EventConfig(events::kAccountSwitchingPromoExplicitlyDismissed,
+                    Comparator(EQUAL, 0), 28, kMaxStoragePeriod));
     return config;
   }
 

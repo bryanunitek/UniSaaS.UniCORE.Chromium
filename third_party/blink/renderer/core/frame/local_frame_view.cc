@@ -199,7 +199,6 @@
 #include "third_party/blink/renderer/platform/web_test_support.h"
 #include "third_party/blink/renderer/platform/widget/frame_widget.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/blink/renderer/platform/wtf/wtf_size_t.h"
 #include "third_party/perfetto/include/perfetto/tracing/track_event_args.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -1736,8 +1735,7 @@ void LocalFrameView::ProcessUrlFragment(const KURL& url,
       FragmentAnchor::TryCreate(url, *frame_, should_scroll);
 
   if (anchor) {
-    fragment_anchor_ = anchor;
-    fragment_anchor_->Installed();
+    SetFragmentAnchor(anchor);
     // Post-load, same-document navigations need to schedule a frame in which
     // the fragment anchor will be invoked. It will be done after layout as
     // part of the lifecycle.
@@ -2032,6 +2030,12 @@ void LocalFrameView::UpdateBaseBackgroundColorRecursively(
       });
 }
 
+void LocalFrameView::SetFragmentAnchor(FragmentAnchor* anchor) {
+  DCHECK(anchor);
+  fragment_anchor_ = anchor;
+  fragment_anchor_->Installed();
+}
+
 void LocalFrameView::InvokeFragmentAnchor() {
   if (!fragment_anchor_)
     return;
@@ -2168,11 +2172,23 @@ void LocalFrameView::UpdateDocumentDraggableRegions() const {
       !frame_->GetPage()->GetChromeClient().SupportsDraggableRegions()) {
     return;
   }
+  if (document->IsSlotAssignmentDirty()) {
+    // UpdateDocumentDraggableRegions() is called synchronously during scroll
+    // (e.g. PaintLayerScrollableArea::UpdateScrollOffset()). Recalculating slot
+    // assignments while walking the layout tree (e.g. via
+    // Element::CanvasForDrawing()) can detach layout objects and run script
+    // mid-scroll. Defer until the scheduled lifecycle update cleans slots.
+    document->SetDraggableRegionsDirty(true);
+    return;
+  }
   LayoutView* layout_view = document->GetLayoutView();
   DCHECK(layout_view);
 
   Vector<DraggableRegionValue> new_regions;
-  CollectDraggableRegions(*layout_view, new_regions);
+  {
+    SlotAssignmentRecalcForbiddenScope forbid_slot_recalc(*document);
+    CollectDraggableRegions(*layout_view, new_regions);
+  }
   if (new_regions == document->DraggableRegions()) {
     // The request has been served. Without this the bit stays set and every
     // paint recomputes the regions from now on.
@@ -2355,7 +2371,7 @@ bool LocalFrameView::UpdateAllLifecyclePhases(DocumentUpdateReason reason) {
     // kPrePaintClean.
     ForAllThrottledLocalFrameViews([](LocalFrameView& frame_view) {
       DCHECK(frame_view.intersection_observation_state_ != kRequired ||
-             frame_view.IsDisplayLocked() ||
+             frame_view.IsDisplayLockThrottled() ||
              frame_view.Lifecycle().GetState() >=
                  DocumentLifecycle::kPrePaintClean);
     });
@@ -2381,6 +2397,15 @@ bool LocalFrameView::UpdateAllLifecyclePhasesExceptPaint(
     DocumentUpdateReason reason) {
   return GetFrame().LocalFrameRoot().View()->UpdateLifecyclePhases(
       DocumentLifecycle::kPrePaintClean, reason);
+}
+
+bool LocalFrameView::UpdateLifecyclePhasesForHitTest(
+    const HitTestRequest& request) {
+  base::AutoReset<bool> throttle_child_frames(
+      &throttle_child_frames_,
+      frame_->IsLocalRoot() && !request.AllowsChildFrameContent() &&
+          RuntimeEnabledFeatures::HitTestSkipChildFrameLifecycleEnabled());
+  return UpdateAllLifecyclePhasesExceptPaint(DocumentUpdateReason::kHitTest);
 }
 
 void LocalFrameView::DryRunPaintingForPrerender() {
@@ -2515,16 +2540,20 @@ bool LocalFrameView::LocalFrameTreeAllowsThrottling() const {
 }
 
 bool LocalFrameView::LocalFrameTreeForcesThrottling() const {
-  if (LocalFrameView* root_view = GetFrame().LocalFrameRoot().View())
-    return root_view->force_throttling_;
+  if (LocalFrameView* root_view = GetFrame().LocalFrameRoot().View()) {
+    return root_view->force_throttling_ ||
+           (root_view->throttle_child_frames_ && root_view != this);
+  }
   return false;
 }
 
 void LocalFrameView::PrepareForLifecycleUpdateRecursive() {
   // We will run lifecycle phases for LocalFrameViews that are unthrottled; or
-  // are throttled but require IntersectionObserver steps to run.
+  // are throttled but require IntersectionObserver steps to run, unless the
+  // throttling is forced (see ShouldThrottleRendering()).
   if (!ShouldThrottleRendering() ||
-      intersection_observation_state_ == kRequired) {
+      (intersection_observation_state_ == kRequired &&
+       !IsDisplayLockThrottled() && !LocalFrameTreeForcesThrottling())) {
     Lifecycle().EnsureStateAtMost(DocumentLifecycle::kVisualUpdatePending);
     ForAllChildLocalFrameViews([](LocalFrameView& child) {
       child.PrepareForLifecycleUpdateRecursive();
@@ -2704,27 +2733,9 @@ void LocalFrameView::UpdateLifecyclePhasesInternal(
   // observations, container query list notifications, and view transitions).
   // Any of these steps can dirty style or layout and require repeating the
   // lifecycle phases.
-
-  // A LocalFrameView can be unthrottled at this point, but become throttled as
-  // it advances through lifecycle stages. If that happens, it will prevent
-  // subsequent passes through the loop from updating the newly-throttled views.
-  // To avoid that, we lock in the set of unthrottled views before entering the
-  // loop.
-  HeapVector<Member<LocalFrameView>> unthrottled_frame_views;
-  ForAllNonThrottledLocalFrameViews(
-      [&unthrottled_frame_views](LocalFrameView& frame_view) {
-        unthrottled_frame_views.push_back(&frame_view);
-      });
-
   while (true) {
-    for (LocalFrameView* frame_view : unthrottled_frame_views) {
-      // Steps in this loop (such as ResizeObserver and ContainerQueryList) may
-      // run arbitrary script, which can cause a frame to become detached.
-      if (frame_view->GetFrame().IsAttached()) {
-        frame_view->Lifecycle().EnsureStateAtMost(
-            DocumentLifecycle::kVisualUpdatePending);
-      }
-    }
+    PrepareForLifecycleUpdateRecursive();
+
     bool run_more_lifecycle_phases =
         RunStyleAndLayoutLifecyclePhases(target_state);
     if (!run_more_lifecycle_phases) {
@@ -4309,7 +4320,7 @@ void LocalFrameView::AttachToLayout() {
     SetParentVisible(true);
   UpdateRenderThrottlingStatus(IsHiddenForThrottling(),
                                parent_view->CanThrottleRendering(),
-                               IsDisplayLocked());
+                               IsDisplayLockThrottled());
   if (RuntimeEnabledFeatures::ResponsiveIframesAsyncResizeEnabled() &&
       HasPendingResponsiveIframeResize()) {
     if (Page* page = GetPage()) {
@@ -4350,8 +4361,8 @@ void LocalFrameView::DetachFromLayout() {
 void LocalFrameView::AddPlugin(WebPluginContainerImpl* plugin) {
   DCHECK(!plugins_.Contains(plugin));
   plugins_.insert(plugin);
-  plugin->UpdateRenderThrottlingStatus(IsHiddenForThrottling(),
-                                       IsSubtreeThrottled(), IsDisplayLocked());
+  plugin->UpdateRenderThrottlingStatus(
+      IsHiddenForThrottling(), IsSubtreeThrottled(), IsDisplayLockThrottled());
 }
 
 void LocalFrameView::RemovePlugin(WebPluginContainerImpl* plugin) {
@@ -4731,10 +4742,7 @@ void LocalFrameView::PaintOutsideOfLifecycle(GraphicsContext& context,
   // element timings to be reported (see crbug.com/40838402 and
   // crbug.com/547997751).
   IgnorePaintTimingScope ignore_paint_timing;
-  if (base::FeatureList::IsEnabled(
-          features::kPaintTimingIngnoreOutOfLifecyclePaints)) {
-    IgnorePaintTimingScope::IncrementIgnoreDepth();
-  }
+  IgnorePaintTimingScope::IncrementIgnoreDepth();
 
   ForAllNonThrottledLocalFrameViews([](LocalFrameView& frame_view) {
     frame_view.Lifecycle().AdvanceTo(DocumentLifecycle::kInPaint);
@@ -5086,20 +5094,41 @@ void LocalFrameView::CrossOriginToNearestMainFrameChanged() {
   // If any of these conditions hold, then a change in cross-origin status does
   // not affect throttling.
   if (lifecycle_updates_throttled_ || IsSubtreeThrottled() ||
-      IsDisplayLocked() || !IsHiddenForThrottling()) {
+      IsDisplayLockThrottled() || !IsHiddenForThrottling()) {
     return;
   }
   RenderThrottlingStatusChanged();
   // Immediately propagate changes to children.
   UpdateRenderThrottlingStatus(IsHiddenForThrottling(), IsSubtreeThrottled(),
-                               IsDisplayLocked(), true);
+                               IsDisplayLockThrottled(), true);
 }
 
 void LocalFrameView::CrossOriginToParentFrameChanged() {
-  if (LayoutView* layout_view = GetLayoutView()) {
-    if (PaintLayer* root_layer = layout_view->Layer())
-      root_layer->SetNeedsCompositingInputsUpdate();
-  }
+  auto invalidate_subtree = [](auto& self, LocalFrameView& view) -> void {
+    if (auto* owner = view.GetFrame().OwnerLayoutObject()) {
+      if (PaintLayer* owner_layer = owner->Layer()) {
+        owner_layer->SetNeedsRepaint();
+      }
+      if (LocalFrameView* owner_view = owner->GetFrameView()) {
+        owner_view->ScheduleVisualUpdateForPaintInvalidationIfNeeded();
+      }
+    }
+    if (LayoutView* layout_view = view.GetLayoutView()) {
+      layout_view->AddSubtreePaintPropertyUpdateReason(
+          SubtreePaintPropertyUpdateReason::kPreviouslySkipped);
+      layout_view->InvalidatePaintForViewAndDescendants();
+      if (PaintLayer* root_layer = layout_view->Layer()) {
+        root_layer->SetNeedsCompositingInputsUpdate();
+      }
+      view.ScheduleVisualUpdateForPaintInvalidationIfNeeded();
+    }
+    view.ForAllChildLocalFrameViews([&self](LocalFrameView& child_view) {
+      if (HasSameOriginLocalParentFrame(child_view.GetFrame())) {
+        self(self, child_view);
+      }
+    });
+  };
+  invalidate_subtree(invalidate_subtree, *this);
 }
 
 void LocalFrameView::SetViewportIntersection(
@@ -5304,7 +5333,8 @@ bool LocalFrameView::ShouldThrottleRendering() const {
   // geometry. So there is no point in suppressing throttling here.
   auto* local_frame_root_view = GetFrame().LocalFrameRoot().View();
   if (local_frame_root_view->IsUpdatingLifecycle() &&
-      intersection_observation_state_ == kRequired && !IsDisplayLocked()) {
+      intersection_observation_state_ == kRequired &&
+      !IsDisplayLockThrottled()) {
     return Lifecycle().GetState() >= DocumentLifecycle::kPrePaintClean;
   }
 
@@ -5318,7 +5348,7 @@ bool LocalFrameView::ShouldThrottleRenderingForTest() const {
 
 bool LocalFrameView::CanThrottleRendering() const {
   if (lifecycle_updates_throttled_ || IsSubtreeThrottled() ||
-      IsDisplayLocked() || throttled_for_view_transition_) {
+      IsDisplayLockThrottled() || throttled_for_view_transition_) {
     return true;
   }
   // We only throttle hidden cross-origin frames. This is to avoid a situation
@@ -5337,7 +5367,7 @@ void LocalFrameView::UpdateRenderThrottlingStatus(bool hidden_for_throttling,
   bool was_throttled = CanThrottleRendering();
   bool was_hidden = IsHiddenForThrottling();
   bool was_subtree_throttled = IsSubtreeThrottled();
-  bool was_display_locked = IsDisplayLocked();
+  bool was_display_locked = IsDisplayLockThrottled();
 
   FrameView::UpdateRenderThrottlingStatus(
       hidden_for_throttling, subtree_throttled, display_locked, recurse);
@@ -5347,10 +5377,11 @@ void LocalFrameView::UpdateRenderThrottlingStatus(bool hidden_for_throttling,
 
   if (was_hidden != IsHiddenForThrottling() ||
       was_subtree_throttled != IsSubtreeThrottled() ||
-      was_display_locked != IsDisplayLocked()) {
+      was_display_locked != IsDisplayLockThrottled()) {
     for (const auto& plugin : plugins_) {
-      plugin->UpdateRenderThrottlingStatus(
-          IsHiddenForThrottling(), IsSubtreeThrottled(), IsDisplayLocked());
+      plugin->UpdateRenderThrottlingStatus(IsHiddenForThrottling(),
+                                           IsSubtreeThrottled(),
+                                           IsDisplayLockThrottled());
     }
   }
 }

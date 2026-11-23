@@ -4,9 +4,8 @@
 
 import 'chrome://history/history.js';
 
-import {BrowserProxyImpl} from 'chrome://history/history.js';
+import {BrowserProxyImpl, TimePeriodOptionId} from 'chrome://history/history.js';
 import type {HistoryFilterChipsElement} from 'chrome://history/history.js';
-import {TimePeriodOptionId} from 'chrome://resources/cr_components/history/history.mojom-webui.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
@@ -631,6 +630,107 @@ suite('HistoryFilterChipsTest', function() {
       assertTrue(select.options[0]!.selected);
       assertFalse(!!element.shadowRoot.querySelector('#clearAllButton'));
     });
+
+    test('SelectionRecordsHistogram', async () => {
+      const histogram = 'HistoryPage.TimePeriodFilterSelected';
+      element.showTimePeriodFilter = true;
+      element.timePeriodOptions = options;
+      await microtasksFinished();
+
+      const select = element.shadowRoot.querySelector<HTMLSelectElement>(
+          '#timePeriodSelect');
+      assertTrue(!!select);
+      assertFalse(histogram in browserService.histogramMap);
+
+      // Selecting an option records its id.
+      select.value = String(TimePeriodOptionId.kYesterday);
+      select.dispatchEvent(new Event('change'));
+      await browserService.whenCalled('recordHistogram');
+      assertEquals(
+          1,
+          browserService
+              .histogramMap[histogram]![TimePeriodOptionId.kYesterday]);
+
+      // Switching back to "All time" is recorded as well.
+      browserService.resetResolver('recordHistogram');
+      select.value = String(TimePeriodOptionId.kAllTime);
+      select.dispatchEvent(new Event('change'));
+      await browserService.whenCalled('recordHistogram');
+      assertEquals(
+          1,
+          browserService.histogramMap[histogram]![TimePeriodOptionId.kAllTime]);
+
+      // "Clear all" resets the filter without recording a selection.
+      select.value = String(TimePeriodOptionId.kLastWeek);
+      select.dispatchEvent(new Event('change'));
+      await microtasksFinished();
+      browserService.resetResolver('recordHistogram');
+      const clearAllButton =
+          element.shadowRoot.querySelector<HTMLElement>('#clearAllButton');
+      assertTrue(!!clearAllButton);
+      clearAllButton.click();
+      await microtasksFinished();
+      assertEquals(0, browserService.getCallCount('recordHistogram'));
+      assertEquals(
+          1,
+          browserService
+              .histogramMap[histogram]![TimePeriodOptionId.kLastWeek]);
+      assertEquals(
+          1,
+          browserService.histogramMap[histogram]![TimePeriodOptionId.kAllTime]);
+    });
+  });
+
+  suite('DomainFilter', function() {
+    test('VisibilityAndSelectedState', async () => {
+      // Hidden unless the parent passes `showDomainFilter`.
+      assertFalse(!!element.shadowRoot.querySelector('#domainFilterChip'));
+
+      element.domain = 'example.com';
+      element.showDomainFilter = true;
+      await microtasksFinished();
+      const domainChip =
+          element.shadowRoot.querySelector<HTMLElement>('#domainFilterChip');
+      assertTrue(!!domainChip);
+      assertEquals('example.com', domainChip.textContent.trim());
+      const icon = domainChip.querySelector('cr-icon');
+      assertTrue(!!icon);
+      assertEquals('cr:check', icon.getAttribute('icon'));
+
+      element.showDomainFilter = false;
+      await microtasksFinished();
+      assertFalse(!!element.shadowRoot.querySelector('#domainFilterChip'));
+      // A hidden domain filter does not count as an active filter.
+      assertFalse(!!element.shadowRoot.querySelector('#clearAllButton'));
+    });
+
+    test('ClearAllResetsDomain', async () => {
+      assertFalse(!!element.shadowRoot.querySelector('#clearAllButton'));
+
+      element.domain = 'example.com';
+      element.showDomainFilter = true;
+      await microtasksFinished();
+
+      const clearAllButton =
+          element.shadowRoot.querySelector<HTMLElement>('#clearAllButton');
+      assertTrue(!!clearAllButton);
+
+      let eventDetail: {domain: string}|undefined;
+      element.addEventListener('filter-changed', ((e: CustomEvent) => {
+                                                   eventDetail = e.detail;
+                                                 }) as EventListener);
+
+      clearAllButton.click();
+      const action = await browserService.whenCalled('recordAction');
+      assertEquals('HistoryPage_ClearAllFilters', action);
+      await microtasksFinished();
+
+      assertTrue(!!eventDetail);
+      assertEquals('', eventDetail.domain);
+      assertEquals('', element.domain);
+      assertFalse(!!element.shadowRoot.querySelector('#domainFilterChip'));
+      assertFalse(!!element.shadowRoot.querySelector('#clearAllButton'));
+    });
   });
 
   test('ClearAllButton', async () => {
@@ -697,6 +797,7 @@ suite('HistoryFilterChipsTest', function() {
       actorVisits: boolean,
       clientIds: string[],
       timePeriodOptionId: TimePeriodOptionId,
+      domain: string,
     }|undefined;
     element.addEventListener('filter-changed', ((e: CustomEvent) => {
                                                  eventDetail = e.detail;
@@ -720,6 +821,7 @@ suite('HistoryFilterChipsTest', function() {
     assertTrue(eventDetail.actorVisits);
     assertDeepEquals([], eventDetail.clientIds);
     assertEquals(TimePeriodOptionId.kAllTime, eventDetail.timePeriodOptionId);
+    assertEquals('', eventDetail.domain);
   });
 
   test('ClearAllButtonFocusesFirstAvailableFilter', async () => {

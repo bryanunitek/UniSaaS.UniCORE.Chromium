@@ -8,6 +8,7 @@
 #import <optional>
 
 #import "base/memory/raw_ptr.h"
+#import "base/test/run_until.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
 #import "base/types/expected.h"
@@ -18,10 +19,12 @@
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service_factory.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_form_suggestion.h"
+#import "ios/chrome/browser/intelligence/actor/tools/model/actor_form_suggestion_favicon_data_source.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
 #import "ios/chrome/browser/intelligence/actor/util/actor_test_utils.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
+#import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/web/public/test/web_task_environment.h"
 #import "ios/web/public/web_state_id.h"
@@ -30,62 +33,42 @@
 #import "testing/platform_test.h"
 #import "ui/base/l10n/l10n_util.h"
 
-// Records the worklog published by an `ActorTaskDataSource`.
+// Records the states published by an `ActorTaskDataSource`.
 @interface FakeTaskDataSourceObserver : NSObject <ActorTaskDataSourceObserver>
-@property(nonatomic, copy) NSString* taskTitle;
-@property(nonatomic, assign) actor::ActorTaskState taskState;
-@property(nonatomic, strong) NSMutableArray<ActuationWorklogItem*>* items;
-@property(nonatomic, assign) std::optional<actor::ToolType> latestToolType;
-@property(nonatomic, assign) NSUInteger attachCount;
-@property(nonatomic, strong) ActuationInterventionData* intervention;
-@property(nonatomic, copy) NSArray<ActorFormSuggestion*>* suggestions;
-@property(nonatomic, strong) ActuationWorklogItem* suggestionsItem;
+// Latest published state.
+@property(nonatomic, strong, readonly) ActuationWorklogState* state;
+// Number of published states, including the one sent on attach.
+@property(nonatomic, assign, readonly) NSUInteger updateCount;
+// Items of the entries of `state`.
+@property(nonatomic, readonly) NSArray<ActuationWorklogItem*>* items;
+// Shortcuts to the intervention and suggestions of `state`.
+@property(nonatomic, readonly) ActuationInterventionData* intervention;
+@property(nonatomic, readonly) NSArray<ActorFormSuggestion*>* suggestions;
+@property(nonatomic, readonly) ActuationWorklogItem* suggestionsItem;
 @end
 
 @implementation FakeTaskDataSourceObserver
 
 - (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-    didAttachWithTaskTitle:(NSString*)taskTitle
-                 taskState:(actor::ActorTaskState)taskState
-                     items:(NSArray<ActuationWorklogItem*>*)items
-            latestToolType:(std::optional<actor::ToolType>)latestToolType {
-  _attachCount++;
-  _taskTitle = [taskTitle copy];
-  _taskState = taskState;
-  _items = [items mutableCopy];
-  _latestToolType = latestToolType;
+        didUpdateState:(ActuationWorklogState*)state {
+  _updateCount++;
+  _state = state;
 }
 
-- (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-    didUpdateTaskTitle:(NSString*)taskTitle
-             taskState:(actor::ActorTaskState)taskState {
-  _taskTitle = [taskTitle copy];
-  _taskState = taskState;
+- (NSArray<ActuationWorklogItem*>*)items {
+  return [_state.entries valueForKey:@"item"];
 }
 
-- (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-         didAppendItem:(ActuationWorklogItem*)item
-              toolType:(std::optional<actor::ToolType>)toolType {
-  [_items addObject:item];
-  _latestToolType = toolType;
+- (ActuationInterventionData*)intervention {
+  return _state.intervention;
 }
 
-- (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-    didReplaceLastItem:(ActuationWorklogItem*)item {
-  _items[_items.count - 1] = item;
-  _latestToolType = std::nullopt;
+- (NSArray<ActorFormSuggestion*>*)suggestions {
+  return _state.suggestions;
 }
 
-- (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-    didUpdateIntervention:(ActuationInterventionData*)intervention {
-  _intervention = intervention;
-}
-
-- (void)taskDataSource:(id<ActorTaskDataSource>)dataSource
-    didUpdateSuggestions:(NSArray<ActorFormSuggestion*>*)suggestions
-                 forItem:(ActuationWorklogItem*)item {
-  _suggestions = [suggestions copy];
-  _suggestionsItem = item;
+- (ActuationWorklogItem*)suggestionsItem {
+  return _state.suggestionsEntry.item;
 }
 
 @end
@@ -94,7 +77,6 @@
 // updates.
 @interface FakeGeminiTaskStateObserver : NSObject <ActorTaskUpdatesObserver>
 @property(nonatomic, assign) actor::ActorTaskState state;
-@property(nonatomic, assign) BOOL stopped;
 @end
 
 @implementation FakeGeminiTaskStateObserver
@@ -113,10 +95,36 @@
   _state = newState;
 }
 
-- (void)actorTaskDidStopWithID:(actor::ActorTaskId)taskID
-                    finalState:(actor::ActorTaskState)finalState {
-  _state = finalState;
-  _stopped = YES;
+@end
+
+// Fake favicon data source for `ActorFormSuggestion` in store tests.
+@interface FakeStoreFaviconDataSource
+    : NSObject <ActorFormSuggestionFaviconDataSource>
+@property(nonatomic, strong) UIImage* icon;
+@property(nonatomic, assign, getter=isSynchronous) BOOL synchronous;
+
+// Invokes the pending completion handler with `icon`.
+- (void)completeLoad;
+@end
+
+@implementation FakeStoreFaviconDataSource {
+  ActorFormSuggestionFaviconCompletion _completion;
+}
+
+- (void)completeLoad {
+  if (_completion) {
+    _completion(_icon);
+  }
+}
+
+- (BOOL)actorFormSuggestion:(ActorFormSuggestion*)suggestion
+    loadFaviconWithCompletion:(ActorFormSuggestionFaviconCompletion)completion {
+  if (self.isSynchronous) {
+    completion(_icon);
+    return YES;
+  }
+  _completion = [completion copy];
+  return YES;
 }
 
 @end
@@ -140,8 +148,8 @@ actor::TaskSourceInfo TestSource() {
 
 // Creates an ActorFormSuggestion with password credentials for testing.
 ActorFormSuggestion* CreateCredentialSuggestion(
-    const std::u16string& username,
-    const std::u16string& display_origin,
+    const std::u16string& username = u"user@example.com",
+    const std::u16string& display_origin = u"example.com",
     actor_login::CredentialType type = actor_login::CredentialType::kPassword) {
   actor_login::Credential cred;
   cred.id = actor_login::Credential::Id(1);
@@ -233,6 +241,11 @@ class GeminiActorTaskStoreTest : public PlatformTest {
     return result.Take();
   }
 
+  // Returns the header content of the latest published state for `mode`.
+  ActuationHeaderContent* HeaderContent(ActuationWorklogDisplayMode mode) {
+    return [observer_.state.headerContent contentForDisplayMode:mode];
+  }
+
   base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_environment_;
   std::unique_ptr<TestProfileIOS> profile_;
@@ -242,25 +255,30 @@ class GeminiActorTaskStoreTest : public PlatformTest {
   FakeTaskDataSourceObserver* observer_;
 };
 
-// Tests that an observer attached before the registration receives an empty
-// worklog, then the task title and the Gemini first step.
+// Tests that an observer attached before the registration receives no state,
+// then a single state with the task title and the Gemini first step.
 TEST_F(GeminiActorTaskStoreTest, RegistrationPublishesTitleAndFirstStep) {
   [store_ addObserver:observer_];
-  EXPECT_EQ(observer_.items.count, 0u);
+  EXPECT_EQ(observer_.state, nil);
+  EXPECT_EQ(observer_.updateCount, 1u);
 
   actor::FlushCurrentSequence();
 
-  EXPECT_NSEQ(observer_.taskTitle, @(kTaskTitle));
+  EXPECT_EQ(observer_.updateCount, 2u);
+  EXPECT_EQ(store_.state, observer_.state);
+  EXPECT_TRUE(observer_.state.actuationActive);
+  EXPECT_NSEQ(HeaderContent(ActuationWorklogDisplayModeCompact).title,
+              @(kTaskTitle));
   ASSERT_EQ(observer_.items.count, 1u);
   EXPECT_EQ(observer_.items[0].style, ActuationWorklogItemStyle::kLabeled);
   EXPECT_NSEQ(
       observer_.items[0].title,
       l10n_util::GetNSString(IDS_IOS_GEMINI_FIRST_ACTUATION_STEP_TITLE));
-  EXPECT_FALSE(observer_.latestToolType.has_value());
+  EXPECT_EQ(observer_.state.entries[0].chip, nil);
 }
 
 // Tests that a non-empty initial task update is appended after the Gemini first
-// step.
+// step, in the same state.
 TEST_F(GeminiActorTaskStoreTest, InitialTaskUpdateFollowsFirstStep) {
   [store_ addObserver:observer_];
 
@@ -270,12 +288,13 @@ TEST_F(GeminiActorTaskStoreTest, InitialTaskUpdateFollowsFirstStep) {
                             currentState:kActing
                                webStates:@[]];
 
+  EXPECT_EQ(observer_.updateCount, 2u);
   ASSERT_EQ(observer_.items.count, 2u);
   EXPECT_EQ(observer_.items[0].style, ActuationWorklogItemStyle::kLabeled);
   EXPECT_NSEQ(observer_.items[1].title, @"Initial update");
 }
 
-// Tests that tool executions append items with their tool.
+// Tests that tool executions append entries with the chip of their tool.
 TEST_F(GeminiActorTaskStoreTest, ToolExecutionAppendsItem) {
   AttachAndRegister();
   const NSUInteger initialCount = observer_.items.count;
@@ -286,20 +305,25 @@ TEST_F(GeminiActorTaskStoreTest, ToolExecutionAppendsItem) {
   EXPECT_NSEQ(observer_.items.lastObject.title, @"Clicking button");
   EXPECT_EQ(observer_.items.lastObject.style,
             ActuationWorklogItemStyle::kSimple);
-  EXPECT_EQ(observer_.latestToolType, kClick);
+  EXPECT_NSEQ(observer_.state.entries.lastObject.chip.text,
+              l10n_util::GetNSString(IDS_IOS_ACTOR_WORKLOG_CHIP_CLICKING));
 }
 
-// Tests that empty and consecutive duplicate task updates are ignored.
+// Tests that empty and consecutive duplicate task updates are ignored, without
+// publishing a state.
 TEST_F(GeminiActorTaskStoreTest, IgnoresEmptyAndDuplicateUpdates) {
   AttachAndRegister();
   const NSUInteger initialCount = observer_.items.count;
+  const NSUInteger initialUpdateCount = observer_.updateCount;
 
   ExecuteTool(kType, @"");
   EXPECT_EQ(observer_.items.count, initialCount);
+  EXPECT_EQ(observer_.updateCount, initialUpdateCount);
 
   ExecuteTool(kClick, @"Step A");
   ExecuteTool(kClick, @"Step A");
   EXPECT_EQ(observer_.items.count, initialCount + 1);
+  EXPECT_EQ(observer_.updateCount, initialUpdateCount + 1);
 
   ExecuteTool(kScroll, @"Step B");
   ExecuteTool(kClick, @"Step A");
@@ -309,55 +333,74 @@ TEST_F(GeminiActorTaskStoreTest, IgnoresEmptyAndDuplicateUpdates) {
 // Tests that state changes are published.
 TEST_F(GeminiActorTaskStoreTest, StateChangeIsPublished) {
   AttachAndRegister();
+  EXPECT_EQ(observer_.state.headerPrimaryAction,
+            ActuationHeaderPrimaryAction::kPause);
 
-  [store_ actorTaskWithID:task_id_
-           didChangeState:kPausedByUser
-                fromState:kActing];
+  [store_ actorTaskWithID:task_id_ didChangeState:kFinished fromState:kActing];
 
-  EXPECT_EQ(observer_.taskState, kPausedByUser);
-  EXPECT_NSEQ(observer_.taskTitle, @(kTaskTitle));
+  EXPECT_FALSE(observer_.state.actuationActive);
+  EXPECT_EQ(observer_.state.headerPrimaryAction,
+            ActuationHeaderPrimaryAction::kStop);
+  EXPECT_NSEQ(HeaderContent(ActuationWorklogDisplayModeMinimized).title,
+              l10n_util::GetNSString(IDS_IOS_ACTOR_HEADER_TASK_DONE));
 }
 
-// Tests that an observer added mid-task receives the whole worklog.
-TEST_F(GeminiActorTaskStoreTest, LateObserverReceivesWorklog) {
+// Tests that the worklog ends with a single task ended item once the task
+// reaches a terminal state.
+TEST_F(GeminiActorTaskStoreTest, TerminalStateAppendsTaskEnded) {
   AttachAndRegister();
-  const NSUInteger initialCount = observer_.items.count;
-  ExecuteTool(kClick, @"Step A");
-  ExecuteTool(kNavigate, @"Step B");
+  const NSUInteger item_count = observer_.items.count;
+
+  [store_ actorTaskWithID:task_id_ didChangeState:kFinished fromState:kActing];
   [store_ actorTaskWithID:task_id_
-           didChangeState:kPausedByUser
+           didChangeState:kCancelled
+                fromState:kFinished];
+
+  ASSERT_EQ(observer_.items.count, item_count + 1);
+  EXPECT_NSEQ(observer_.items.lastObject.title,
+              l10n_util::GetNSString(IDS_IOS_ACTOR_WORKLOG_TASK_ENDED));
+}
+
+// Tests that the minimized header shows the latest task update, and shows it
+// again once the task runs after a status was displayed.
+TEST_F(GeminiActorTaskStoreTest, HeaderTracksCurrentStep) {
+  AttachAndRegister();
+
+  ExecuteTool(kClick, @"Clicking button");
+  EXPECT_NSEQ(HeaderContent(ActuationWorklogDisplayModeMinimized).subtitle,
+              @"Clicking button");
+
+  [store_ actorTaskWithID:task_id_
+           didChangeState:kWaitingOnUser
                 fromState:kActing];
+  EXPECT_NSEQ(HeaderContent(ActuationWorklogDisplayModeMinimized).title,
+              l10n_util::GetNSString(IDS_IOS_ACTOR_HEADER_INPUT_NEEDED));
+
+  [store_ actorTaskWithID:task_id_
+           didChangeState:kActing
+                fromState:kWaitingOnUser];
+  EXPECT_NSEQ(HeaderContent(ActuationWorklogDisplayModeMinimized).subtitle,
+              @"Clicking button");
+}
+
+// Tests that an observer added mid-task receives the latest state, only once if
+// added again, and stops receiving updates once removed.
+TEST_F(GeminiActorTaskStoreTest, ObserverRegistration) {
+  AttachAndRegister();
+  ExecuteTool(kClick, @"Step A");
 
   FakeTaskDataSourceObserver* lateObserver =
       [[FakeTaskDataSourceObserver alloc] init];
   [store_ addObserver:lateObserver];
+  EXPECT_EQ(lateObserver.updateCount, 1u);
+  EXPECT_EQ(lateObserver.state, observer_.state);
 
-  EXPECT_EQ(lateObserver.attachCount, 1u);
-  EXPECT_NSEQ(lateObserver.taskTitle, @(kTaskTitle));
-  EXPECT_EQ(lateObserver.taskState, kPausedByUser);
-  ASSERT_EQ(lateObserver.items.count, initialCount + 2);
-  EXPECT_NSEQ(lateObserver.items.lastObject.title, @"Step B");
-  EXPECT_EQ(lateObserver.latestToolType, kNavigate);
-}
+  [store_ addObserver:lateObserver];
+  EXPECT_EQ(lateObserver.updateCount, 1u);
 
-// Tests that removed observers stop receiving updates.
-TEST_F(GeminiActorTaskStoreTest, RemovedObserverStopsReceivingUpdates) {
-  AttachAndRegister();
-  const NSUInteger initialCount = observer_.items.count;
-  [store_ removeObserver:observer_];
-
-  ExecuteTool(kClick, @"Step A");
-
-  EXPECT_EQ(observer_.items.count, initialCount);
-}
-
-// Tests that adding an observer twice only sends it the worklog once.
-TEST_F(GeminiActorTaskStoreTest, AddingObserverTwiceSendsWorklogOnce) {
-  AttachAndRegister();
-
-  [store_ addObserver:observer_];
-
-  EXPECT_EQ(observer_.attachCount, 1u);
+  [store_ removeObserver:lateObserver];
+  ExecuteTool(kNavigate, @"Step B");
+  EXPECT_EQ(lateObserver.updateCount, 1u);
 }
 
 // Tests the user intervention flow.
@@ -387,68 +430,59 @@ TEST_F(GeminiActorTaskStoreTest, UserInterventionFlow) {
 }
 
 // Tests that replacing or disconnecting an intervention discards the pending
-// completion without invoking it.
+// completion and suggestions without invoking the completion.
 TEST_F(GeminiActorTaskStoreTest, UserInterventionCancellation) {
   AttachAndRegister();
-  __block BOOL first_completion_called = NO;
+  __block BOOL suggestions_completion_called = NO;
   [store_ actorTask:task_id_
-      requestUserInterventionWithTitle:@"First Title"
-                              subtitle:@"First Subtitle"
-                            buttonText:@"Action 1"
-                     completionHandler:^{
-                       first_completion_called = YES;
-                     }];
+      selectFromSuggestions:@[ CreateCredentialSuggestion() ]
+          completionHandler:^(ActorFormSuggestion* s, BOOL storePermission) {
+            suggestions_completion_called = YES;
+          }];
+  ASSERT_NE(observer_.suggestions, nil);
 
-  ASSERT_NE(observer_.intervention, nil);
-  EXPECT_FALSE(first_completion_called);
-
-  // A second intervention arrives before user acts on the first.
-  __block BOOL second_completion_called = NO;
+  __block BOOL intervention_completion_called = NO;
   [store_ actorTask:task_id_
-      requestUserInterventionWithTitle:@"Second Title"
-                              subtitle:@"Second Subtitle"
-                            buttonText:@"Action 2"
+      requestUserInterventionWithTitle:@"Title"
+                              subtitle:@"Subtitle"
+                            buttonText:@"Continue"
                      completionHandler:^{
-                       second_completion_called = YES;
+                       intervention_completion_called = YES;
                      }];
+  EXPECT_FALSE(suggestions_completion_called);
+  EXPECT_EQ(observer_.suggestions, nil);
+  EXPECT_EQ(observer_.suggestionsItem, nil);
+  EXPECT_NSEQ(observer_.intervention.title, @"Title");
 
-  // First completion must be discarded without invocation.
-  EXPECT_FALSE(first_completion_called);
-  EXPECT_FALSE(second_completion_called);
-  EXPECT_NSEQ(observer_.intervention.title, @"Second Title");
-
-  // Disconnecting discards the pending completion.
   [store_ disconnect];
-  EXPECT_FALSE(second_completion_called);
+  EXPECT_FALSE(intervention_completion_called);
 }
 
-// Tests that an observer added while an intervention is pending receives it,
-// with the selectable suggestions.
-TEST_F(GeminiActorTaskStoreTest, LateObserverReceivesPendingIntervention) {
+// Tests that the intervention and its suggestions are cleared before the
+// completion runs.
+TEST_F(GeminiActorTaskStoreTest, ResolvingClearsInterventionBeforeCompletion) {
   AttachAndRegister();
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com");
+  GeminiActorTaskStore* store = store_;
+  __block BOOL cleared_in_completion = NO;
   [store_ actorTask:task_id_
-      selectFromSuggestions:@[ suggestion ]
-          completionHandler:nil];
+      selectFromSuggestions:@[ CreateCredentialSuggestion() ]
+          completionHandler:^(ActorFormSuggestion* s, BOOL storePermission) {
+            cleared_in_completion =
+                !store.state.intervention && !store.state.suggestions;
+          }];
 
-  FakeTaskDataSourceObserver* lateObserver =
-      [[FakeTaskDataSourceObserver alloc] init];
-  [store_ addObserver:lateObserver];
+  [store_ resolveInterventionWithAction:observer_.intervention.actions[1]];
 
-  ASSERT_NE(lateObserver.intervention, nil);
-  EXPECT_EQ(lateObserver.intervention, observer_.intervention);
-  EXPECT_NSEQ(lateObserver.suggestions, @[ suggestion ]);
-  EXPECT_EQ(lateObserver.suggestionsItem, lateObserver.items.lastObject);
+  EXPECT_TRUE(cleared_in_completion);
 }
 
-// Tests selecting from credentials and allowing autofill.
+// Tests selecting from credentials and allowing autofill. Showing and resolving
+// the intervention each publish a single state.
 TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsAllow) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
+  const NSUInteger initialUpdateCount = observer_.updateCount;
 
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com");
+  ActorFormSuggestion* suggestion = CreateCredentialSuggestion();
 
   __block ActorFormSuggestion* selected = nil;
   __block BOOL stored = YES;
@@ -459,8 +493,8 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsAllow) {
             stored = storePermission;
           }];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  ActuationWorklogItem* item = observer_.items[0];
+  EXPECT_EQ(observer_.updateCount, initialUpdateCount + 1);
+  ActuationWorklogItem* item = observer_.items.lastObject;
   EXPECT_NSEQ(item.title,
               l10n_util::GetNSStringF(
                   IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_CREDENTIAL_TITLE_WITH_SITE,
@@ -489,6 +523,7 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsAllow) {
       l10n_util::GetNSString(IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_ALLOW_BUTTON));
 
   [store_ resolveInterventionWithAction:observer_.intervention.actions[1]];
+  EXPECT_EQ(observer_.updateCount, initialUpdateCount + 2);
   EXPECT_EQ(selected, suggestion);
   EXPECT_FALSE(stored);
   EXPECT_EQ(observer_.intervention, nil);
@@ -499,7 +534,6 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsAllow) {
 // Tests selecting from credentials with the manual sign-in action.
 TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsManualSignIn) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
 
   ActorFormSuggestion* suggestion =
       CreateCredentialSuggestion(u"user@example.com", u"");
@@ -515,8 +549,7 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsManualSignIn) {
             stored = storePermission;
           }];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  EXPECT_NSEQ(observer_.items[0].title,
+  EXPECT_NSEQ(observer_.items.lastObject.title,
               l10n_util::GetNSString(
                   IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_CREDENTIAL_TITLE));
   ASSERT_NE(observer_.intervention, nil);
@@ -529,28 +562,19 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromCredentialsManualSignIn) {
   EXPECT_EQ(observer_.intervention, nil);
 }
 
-// Tests selecting from addresses and allowing autofill.
-TEST_F(GeminiActorTaskStoreTest, SelectFromAddressesAllow) {
+// Tests the card and intervention appended to select from addresses.
+TEST_F(GeminiActorTaskStoreTest, SelectFromAddresses) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
 
   ActorFormSuggestion* suggestion = CreateAutofillSuggestion(
       "123 Main St", "Springfield, IL",
       autofill::ActorFormFillingRequestedData::kAddress);
 
-  __block ActorFormSuggestion* selected = nil;
-  __block BOOL stored = YES;
-  __block BOOL completion_called = NO;
   [store_ actorTask:task_id_
       selectFromSuggestions:@[ suggestion ]
-          completionHandler:^(ActorFormSuggestion* s, BOOL storePermission) {
-            completion_called = YES;
-            selected = s;
-            stored = storePermission;
-          }];
+          completionHandler:nil];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  ActuationWorklogItem* item = observer_.items[0];
+  ActuationWorklogItem* item = observer_.items.lastObject;
   EXPECT_NSEQ(item.title, l10n_util::GetNSString(
                               IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_ADDRESS_TITLE));
   EXPECT_EQ(item.subtitle, nil);
@@ -560,27 +584,15 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromAddressesAllow) {
   EXPECT_NSEQ(item.accessoryItem.detailText, @"Springfield, IL");
 
   ASSERT_NE(observer_.intervention, nil);
-  EXPECT_EQ(observer_.intervention.type, ActuationInterventionType::kRow);
   ASSERT_EQ(observer_.intervention.actions.count, 2u);
   EXPECT_NSEQ(observer_.intervention.actions[0].title,
               l10n_util::GetNSString(
                   IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_MANUAL_FILL_BUTTON));
-  EXPECT_NSEQ(
-      observer_.intervention.actions[1].title,
-      l10n_util::GetNSString(IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_ALLOW_BUTTON));
-  EXPECT_FALSE(completion_called);
-
-  [store_ resolveInterventionWithAction:observer_.intervention.actions[1]];
-  EXPECT_TRUE(completion_called);
-  EXPECT_EQ(selected, suggestion);
-  EXPECT_FALSE(stored);
-  EXPECT_EQ(observer_.intervention, nil);
 }
 
 // Tests the card appended to select from contacts.
 TEST_F(GeminiActorTaskStoreTest, SelectFromContacts) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
 
   ActorFormSuggestion* suggestion = CreateAutofillSuggestion(
       "Jane Doe", "jane@example.com",
@@ -590,8 +602,7 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromContacts) {
       selectFromSuggestions:@[ suggestion ]
           completionHandler:nil];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  ActuationWorklogItem* item = observer_.items[0];
+  ActuationWorklogItem* item = observer_.items.lastObject;
   EXPECT_NSEQ(item.title, l10n_util::GetNSString(
                               IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_CONTACT_TITLE));
   EXPECT_EQ(item.subtitle, nil);
@@ -604,7 +615,6 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromContacts) {
 // Tests the card appended to select from payments.
 TEST_F(GeminiActorTaskStoreTest, SelectFromPayments) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
 
   ActorFormSuggestion* suggestion = CreateAutofillSuggestion(
       "Visa", "•••• 1234",
@@ -614,8 +624,7 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromPayments) {
       selectFromSuggestions:@[ suggestion ]
           completionHandler:nil];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  ActuationWorklogItem* item = observer_.items[0];
+  ActuationWorklogItem* item = observer_.items.lastObject;
   EXPECT_NSEQ(item.title, l10n_util::GetNSString(
                               IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_PAYMENT_TITLE));
   EXPECT_NSEQ(item.subtitle,
@@ -627,83 +636,65 @@ TEST_F(GeminiActorTaskStoreTest, SelectFromPayments) {
   EXPECT_NSEQ(item.accessoryItem.detailText, @"•••• 1234");
 }
 
-// Tests that federated credentials are displayed as credential cards.
-TEST_F(GeminiActorTaskStoreTest, SelectFromFederatedCredentials) {
-  AttachAndRegister();
-  [observer_.items removeAllObjects];
-
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com",
-                                 actor_login::CredentialType::kFederated);
-  ASSERT_EQ(suggestion.type, autofill::SuggestionType::kIdentityCredential);
-
-  [store_ actorTask:task_id_
-      selectFromSuggestions:@[ suggestion ]
-          completionHandler:nil];
-
-  ASSERT_EQ(observer_.items.count, 1u);
-  EXPECT_NSEQ(observer_.items[0].accessoryItem.title, @"user@example.com");
-  ASSERT_NE(observer_.intervention, nil);
-  ASSERT_EQ(observer_.intervention.actions.count, 2u);
-  EXPECT_NSEQ(
-      observer_.intervention.actions[0].title,
-      l10n_util::GetNSString(
-          IDS_IOS_ACTOR_WORKLOG_SUGGESTIONS_CREDENTIAL_MANUAL_FILL_BUTTON));
-}
-
-// Tests that selecting another suggestion replaces the suggestions card, and
-// that allowing autofill resolves the intervention with it.
+// Tests that selecting another suggestion replaces only the suggestions card in
+// a single state, and that allowing autofill resolves the intervention with it.
 TEST_F(GeminiActorTaskStoreTest, SelectSuggestionReplacesCard) {
   AttachAndRegister();
-  [observer_.items removeAllObjects];
 
   ActorFormSuggestion* suggestion1 =
-      CreateCredentialSuggestion(u"user1@example.com", u"example.com");
+      CreateCredentialSuggestion(u"user1@example.com");
   ActorFormSuggestion* suggestion2 =
-      CreateCredentialSuggestion(u"user2@example.com", u"example.com");
+      CreateCredentialSuggestion(u"user2@example.com");
   __block ActorFormSuggestion* selected = nil;
   [store_ actorTask:task_id_
       selectFromSuggestions:@[ suggestion1, suggestion2 ]
           completionHandler:^(ActorFormSuggestion* s, BOOL storePermission) {
             selected = s;
           }];
-  ASSERT_EQ(observer_.items.count, 1u);
-  EXPECT_NSEQ(observer_.items[0].accessoryItem.title, @"user1@example.com");
+  ActuationWorklogEntry* first_entry = observer_.state.entries.firstObject;
+  const NSUInteger item_count = observer_.items.count;
+  const NSUInteger update_count = observer_.updateCount;
+  NSArray<ActorFormSuggestion*>* suggestions = observer_.suggestions;
+  EXPECT_NSEQ(observer_.items.lastObject.accessoryItem.title,
+              @"user1@example.com");
 
   [store_ selectSuggestion:suggestion2];
 
-  ASSERT_EQ(observer_.items.count, 1u);
-  EXPECT_NSEQ(observer_.items[0].accessoryItem.title, @"user2@example.com");
-
-  // A late observer receives the replaced card as the suggestions card.
-  FakeTaskDataSourceObserver* lateObserver =
-      [[FakeTaskDataSourceObserver alloc] init];
-  [store_ addObserver:lateObserver];
-  EXPECT_EQ(lateObserver.items.lastObject, observer_.items[0]);
-  EXPECT_EQ(lateObserver.suggestionsItem, observer_.items[0]);
+  EXPECT_EQ(observer_.updateCount, update_count + 1);
+  ASSERT_EQ(observer_.items.count, item_count);
+  EXPECT_EQ(observer_.state.entries.firstObject, first_entry);
+  EXPECT_NSEQ(observer_.items.lastObject.accessoryItem.title,
+              @"user2@example.com");
+  // The replaced card has no chip, and the suggestions now target it.
+  EXPECT_EQ(observer_.state.entries.lastObject.chip, nil);
+  EXPECT_EQ(observer_.suggestionsItem, observer_.items.lastObject);
+  EXPECT_EQ(observer_.suggestions, suggestions);
 
   [store_ resolveInterventionWithAction:observer_.intervention.actions[1]];
   EXPECT_EQ(selected, suggestion2);
   EXPECT_EQ(observer_.suggestions, nil);
 }
 
-// Tests that selecting a suggestion while none are selectable is a no-op.
+// Tests that selecting a suggestion while none are selectable is a no-op,
+// without publishing a state.
 TEST_F(GeminiActorTaskStoreTest, SelectSuggestionWithoutSuggestionsIsNoOp) {
   AttachAndRegister();
-  NSArray<ActuationWorklogItem*>* items = [observer_.items copy];
+  NSArray<ActuationWorklogItem*>* items = observer_.items;
+  const NSUInteger update_count = observer_.updateCount;
 
-  [store_ selectSuggestion:CreateCredentialSuggestion(u"user@example.com",
-                                                      u"example.com")];
+  [store_ selectSuggestion:CreateCredentialSuggestion()];
 
   EXPECT_NSEQ(observer_.items, items);
+  EXPECT_EQ(observer_.updateCount, update_count);
 }
 
-// Tests that cancelling a pending suggestion selection dismisses it without
-// invoking its completion, so that a new selection can be prompted.
+// Tests that cancelling a pending suggestion selection dismisses it and its
+// card without invoking its completion, so that a new selection can be
+// prompted without duplicating the card.
 TEST_F(GeminiActorTaskStoreTest, CancelSuggestionSelection) {
   AttachAndRegister();
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com");
+  const NSUInteger item_count = observer_.items.count;
+  ActorFormSuggestion* suggestion = CreateCredentialSuggestion();
   __block BOOL completion_called = NO;
   [store_ actorTask:task_id_
       selectFromSuggestions:@[ suggestion ]
@@ -712,6 +703,7 @@ TEST_F(GeminiActorTaskStoreTest, CancelSuggestionSelection) {
             completion_called = YES;
           }];
   ASSERT_NE(observer_.intervention, nil);
+  ASSERT_EQ(observer_.items.count, item_count + 1);
 
   [store_ actorTaskDidCancelSuggestionSelection:task_id_];
 
@@ -719,6 +711,7 @@ TEST_F(GeminiActorTaskStoreTest, CancelSuggestionSelection) {
   EXPECT_EQ(observer_.intervention, nil);
   EXPECT_EQ(observer_.suggestions, nil);
   EXPECT_EQ(observer_.suggestionsItem, nil);
+  EXPECT_EQ(observer_.items.count, item_count);
 
   [store_ actorTask:task_id_
       selectFromSuggestions:@[ suggestion ]
@@ -726,6 +719,7 @@ TEST_F(GeminiActorTaskStoreTest, CancelSuggestionSelection) {
   EXPECT_NE(observer_.intervention, nil);
   ASSERT_EQ(observer_.suggestions.count, 1u);
   EXPECT_EQ(observer_.suggestions.firstObject, suggestion);
+  EXPECT_EQ(observer_.items.count, item_count + 1);
 }
 
 // Tests that cancelling a suggestion selection leaves a pending user
@@ -752,51 +746,116 @@ TEST_F(GeminiActorTaskStoreTest,
   EXPECT_TRUE(completion_called);
 }
 
-// Tests that a user intervention replacing a pending suggestion selection
-// drops the suggestions without invoking the selection completion.
-TEST_F(GeminiActorTaskStoreTest, UserInterventionDropsPendingSuggestions) {
+// Tests that a synchronously loaded credential favicon is displayed on the
+// initial card without replacing it afterward.
+TEST_F(GeminiActorTaskStoreTest,
+       SelectFromCredentialsUsesSynchronouslyLoadedFavicon) {
   AttachAndRegister();
+  const NSUInteger initial_item_count = observer_.items.count;
+  const NSUInteger initial_update_count = observer_.updateCount;
+
+  FakeStoreFaviconDataSource* favicon_source =
+      [[FakeStoreFaviconDataSource alloc] init];
+  UIImage* favicon = [[UIImage alloc] init];
+  favicon_source.icon = favicon;
+  favicon_source.synchronous = YES;
+
   ActorFormSuggestion* suggestion =
       CreateCredentialSuggestion(u"user@example.com", u"example.com");
-  __block BOOL completion_called = NO;
-  [store_ actorTask:task_id_
-      selectFromSuggestions:@[ suggestion ]
-          completionHandler:^(ActorFormSuggestion* selectedSuggestion,
-                              BOOL storePermission) {
-            completion_called = YES;
-          }];
-  ASSERT_EQ(observer_.suggestions.count, 1u);
+  suggestion.faviconDataSource = favicon_source;
 
-  [store_ actorTask:task_id_
-      requestUserInterventionWithTitle:@"Title"
-                              subtitle:@"Subtitle"
-                            buttonText:@"Continue"
-                     completionHandler:nil];
-
-  EXPECT_FALSE(completion_called);
-  EXPECT_EQ(observer_.suggestions, nil);
-  EXPECT_EQ(observer_.suggestionsItem, nil);
-  EXPECT_NSEQ(observer_.intervention.title, @"Title");
-}
-
-// Tests that disconnecting drops a pending suggestion selection, so that it is
-// not replayed to a later observer.
-TEST_F(GeminiActorTaskStoreTest, DisconnectDropsPendingSuggestions) {
-  AttachAndRegister();
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com");
   [store_ actorTask:task_id_
       selectFromSuggestions:@[ suggestion ]
           completionHandler:nil];
-  ASSERT_EQ(observer_.suggestions.count, 1u);
 
-  [store_ disconnect];
+  EXPECT_EQ(observer_.updateCount, initial_update_count + 1);
+  ASSERT_EQ(observer_.items.count, initial_item_count + 1);
+  EXPECT_EQ(observer_.items.lastObject.accessoryItem.icon, favicon);
+}
 
-  FakeTaskDataSourceObserver* lateObserver =
+// Tests that an asynchronously loaded credential favicon replaces the initial
+// globe fallback icon on the active card and updates `suggestionsItem`.
+TEST_F(GeminiActorTaskStoreTest,
+       SelectFromCredentialsUpdatesFaviconAsynchronously) {
+  AttachAndRegister();
+
+  FakeStoreFaviconDataSource* favicon_source =
+      [[FakeStoreFaviconDataSource alloc] init];
+  UIImage* loaded_favicon = [[UIImage alloc] init];
+  favicon_source.icon = loaded_favicon;
+
+  ActorFormSuggestion* suggestion =
+      CreateCredentialSuggestion(u"user@example.com", u"example.com");
+  suggestion.faviconDataSource = favicon_source;
+
+  [store_ actorTask:task_id_
+      selectFromSuggestions:@[ suggestion ]
+          completionHandler:nil];
+
+  const NSUInteger item_count = observer_.items.count;
+  const NSUInteger update_count = observer_.updateCount;
+  ActuationWorklogItem* initial_item = observer_.items.lastObject;
+  EXPECT_NSEQ(
+      initial_item.accessoryItem.icon,
+      SymbolWithConfiguration(SymbolGlobeAmericas,
+                              initial_item.accessoryItem.icon.configuration));
+
+  [favicon_source completeLoad];
+
+  EXPECT_EQ(observer_.updateCount, update_count + 1);
+  ASSERT_EQ(observer_.items.count, item_count);
+  EXPECT_NE(observer_.items.lastObject, initial_item);
+  EXPECT_EQ(observer_.items.lastObject.accessoryItem.icon, loaded_favicon);
+  EXPECT_EQ(observer_.suggestionsItem, observer_.items.lastObject);
+
+  FakeTaskDataSourceObserver* late_observer =
       [[FakeTaskDataSourceObserver alloc] init];
-  [store_ addObserver:lateObserver];
-  EXPECT_EQ(lateObserver.intervention, nil);
-  EXPECT_EQ(lateObserver.suggestions, nil);
+  [store_ addObserver:late_observer];
+  EXPECT_EQ(late_observer.items.lastObject.accessoryItem.icon, loaded_favicon);
+  EXPECT_EQ(late_observer.suggestionsItem, late_observer.items.lastObject);
+}
+
+// Tests that stale asynchronous favicon completions arriving after reselecting
+// another suggestion or resolving the intervention are ignored.
+TEST_F(GeminiActorTaskStoreTest,
+       SelectFromCredentialsIgnoresStaleAsyncFaviconUpdates) {
+  AttachAndRegister();
+
+  FakeStoreFaviconDataSource* favicon_source1 =
+      [[FakeStoreFaviconDataSource alloc] init];
+  favicon_source1.icon = [[UIImage alloc] init];
+  FakeStoreFaviconDataSource* favicon_source2 =
+      [[FakeStoreFaviconDataSource alloc] init];
+  favicon_source2.icon = [[UIImage alloc] init];
+  ActorFormSuggestion* suggestion1 =
+      CreateCredentialSuggestion(u"user1@example.com", u"example.com");
+  suggestion1.faviconDataSource = favicon_source1;
+  ActorFormSuggestion* suggestion2 =
+      CreateCredentialSuggestion(u"user2@example.com", u"example.com");
+  suggestion2.faviconDataSource = favicon_source2;
+
+  [store_ actorTask:task_id_
+      selectFromSuggestions:@[ suggestion1, suggestion2 ]
+          completionHandler:^(ActorFormSuggestion*, BOOL){
+          }];
+
+  [store_ selectSuggestion:suggestion2];
+  const NSUInteger update_count_after_select = observer_.updateCount;
+  ActuationWorklogItem* second_item = observer_.items.lastObject;
+  EXPECT_NSEQ(second_item.accessoryItem.title, @"user2@example.com");
+
+  // Stale completion for `suggestion1` does not overwrite `suggestion2`'s card.
+  [favicon_source1 completeLoad];
+  EXPECT_EQ(observer_.updateCount, update_count_after_select);
+  EXPECT_EQ(observer_.items.lastObject, second_item);
+
+  // Resolving the intervention ignores a subsequent completion for
+  // `suggestion2`.
+  [store_ resolveInterventionWithAction:observer_.intervention.actions[1]];
+  const NSUInteger update_count_after_resolve = observer_.updateCount;
+  [favicon_source2 completeLoad];
+  EXPECT_EQ(observer_.updateCount, update_count_after_resolve);
+  EXPECT_EQ(observer_.items.lastObject, second_item);
 }
 
 // Tests that a confirmation interrupt is surfaced as an intervention card and
@@ -819,6 +878,102 @@ TEST_F(GeminiActorTaskStoreTest, ConfirmationInterruptShowsInterventionCard) {
   EXPECT_EQ(actor_service_->GetActiveTaskState(), kReflecting);
 }
 
+// Tests that pausing the task shows a card resuming the task, without adding a
+// worklog entry, and that tapping its button resumes the task.
+TEST_F(GeminiActorTaskStoreTest, PauseShowsResumeCard) {
+  AttachAndRegister();
+  const NSUInteger item_count = observer_.items.count;
+  actor_service_->PauseTask(task_id_);
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention != nil; }));
+  EXPECT_EQ(actor_service_->GetActiveTaskState(), kPausedByUser);
+
+  // Drain remaining notifications before checking that no entry is added.
+  actor::FlushCurrentSequence();
+  EXPECT_EQ(observer_.items.count, item_count);
+  EXPECT_EQ(observer_.state.headerPrimaryAction,
+            ActuationHeaderPrimaryAction::kStop);
+  EXPECT_EQ(observer_.intervention.type, ActuationInterventionType::kCard);
+  EXPECT_NSEQ(observer_.intervention.title, @"Task paused");
+  EXPECT_NSEQ(observer_.intervention.subtitle, @(kTaskTitle));
+  ASSERT_EQ(observer_.intervention.actions.count, 1u);
+  EXPECT_NSEQ(observer_.intervention.actions[0].title, @"Resume task");
+
+  [store_ resolveInterventionWithAction:observer_.intervention.actions[0]];
+  EXPECT_EQ(observer_.intervention, nil);
+  // The resume is enqueued as a command.
+  actor::FlushCurrentSequence();
+  EXPECT_EQ(actor_service_->GetActiveTaskState(), kReflecting);
+}
+
+// Tests that the resume card is discarded when the task is resumed from outside
+// the worklog.
+TEST_F(GeminiActorTaskStoreTest, ResumeFromServiceDiscardsResumeCard) {
+  AttachAndRegister();
+  actor_service_->PauseTask(task_id_);
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention != nil; }));
+
+  actor_service_->ResumeTask(task_id_);
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention == nil; }));
+  EXPECT_EQ(actor_service_->GetActiveTaskState(), kReflecting);
+}
+
+// Tests that the resume card is discarded when the paused task stops.
+TEST_F(GeminiActorTaskStoreTest, StopDiscardsResumeCard) {
+  AttachAndRegister();
+  actor_service_->PauseTask(task_id_);
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention != nil; }));
+
+  [store_ stopTask];
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention == nil; }));
+  EXPECT_FALSE(observer_.state.actuationActive);
+}
+
+// Tests that stopping the task drops a pending suggestion selection and its
+// unanswered card without invoking its completion.
+TEST_F(GeminiActorTaskStoreTest, StopDiscardsPendingSuggestionCard) {
+  AttachAndRegister();
+  const NSUInteger item_count = observer_.items.count;
+  __block BOOL completion_called = NO;
+  [store_ actorTask:task_id_
+      selectFromSuggestions:@[ CreateCredentialSuggestion() ]
+          completionHandler:^(ActorFormSuggestion* selectedSuggestion,
+                              BOOL storePermission) {
+            completion_called = YES;
+          }];
+  ASSERT_NE(observer_.intervention, nil);
+  ASSERT_EQ(observer_.items.count, item_count + 1);
+
+  [store_ stopTask];
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer_.intervention == nil; }));
+  EXPECT_EQ(observer_.suggestions, nil);
+  // The card is replaced by the task ended item.
+  ASSERT_EQ(observer_.items.count, item_count + 1);
+  EXPECT_NSEQ(observer_.items.lastObject.title,
+              l10n_util::GetNSString(IDS_IOS_ACTOR_WORKLOG_TASK_ENDED));
+  EXPECT_FALSE(completion_called);
+}
+
+// Tests that a store registering on a task already paused shows the resume
+// card.
+TEST_F(GeminiActorTaskStoreTest, RegisterOnPausedTaskShowsResumeCard) {
+  [store_ disconnect];
+  actor_service_->PauseTask(task_id_);
+  actor::FlushCurrentSequence();
+  ASSERT_EQ(actor_service_->GetActiveTaskState(), kPausedByUser);
+
+  store_ = [[GeminiActorTaskStore alloc] initWithTaskID:task_id_
+                                           actorService:actor_service_];
+  AttachAndRegister();
+  ASSERT_NE(observer_.intervention, nil);
+  EXPECT_NSEQ(observer_.intervention.title, @"Task paused");
+}
+
 // Tests that disconnecting with a pending intervention leaves the task waiting
 // on the user instead of stopping it.
 TEST_F(GeminiActorTaskStoreTest, DisconnectKeepsTaskWaitingOnUser) {
@@ -830,43 +985,67 @@ TEST_F(GeminiActorTaskStoreTest, DisconnectKeepsTaskWaitingOnUser) {
   [store_ disconnect];
   actor::FlushCurrentSequence();
 
-  EXPECT_FALSE(observer.stopped);
   EXPECT_EQ(observer.state, kWaitingOnUser);
 }
 
-// Tests that disconnecting releases the intervention delegate, so a later
-// confirmation interrupt is rejected instead of targeting a detached UI.
+// Tests that disconnecting clears the state and releases the intervention
+// delegate, so a later confirmation interrupt is rejected.
 TEST_F(GeminiActorTaskStoreTest, DisconnectClearsInterventionDelegate) {
   AttachAndRegister();
 
   [store_ disconnect];
+  EXPECT_EQ(store_.state, nil);
   EXPECT_EQ(RequestConfirmation(task_id_),
             base::unexpected(actor::ActorTaskError::kRejected));
-  EXPECT_EQ(observer_.intervention, nil);
 }
 
-// Tests that stopping the task cancels it.
+// Tests that stopping the task cancels it, and is a no-op once disconnected.
 TEST_F(GeminiActorTaskStoreTest, StopTaskCancelsTask) {
-  AttachAndRegister();
-  FakeGeminiTaskStateObserver* observer = ObserveTaskState(task_id_);
-
-  [store_ stopTask];
-  actor::FlushCurrentSequence();
-
-  EXPECT_TRUE(observer.stopped);
-  EXPECT_EQ(observer.state, kCancelled);
-}
-
-// Tests that stopping the task after disconnecting is a no-op.
-TEST_F(GeminiActorTaskStoreTest, StopTaskAfterDisconnectIsNoOp) {
   AttachAndRegister();
   FakeGeminiTaskStateObserver* observer = ObserveTaskState(task_id_);
 
   [store_ disconnect];
   [store_ stopTask];
   actor::FlushCurrentSequence();
+  EXPECT_EQ(observer.state, kInit);
 
-  EXPECT_FALSE(observer.stopped);
+  store_ = [[GeminiActorTaskStore alloc] initWithTaskID:task_id_
+                                           actorService:actor_service_];
+  [store_ stopTask];
+  actor::FlushCurrentSequence();
+  EXPECT_EQ(observer.state, kCancelled);
+}
+
+// Tests that pausing the task while a confirmation is pending replaces its card
+// with the paused card.
+TEST_F(GeminiActorTaskStoreTest, PauseTaskWhileConfirmingShowsResumeCard) {
+  AttachAndRegister();
+  ASSERT_EQ(RequestConfirmation(task_id_), std::nullopt);
+  ASSERT_NSEQ(observer_.intervention.title, @(kConfirmationTitle));
+  ASSERT_EQ(observer_.state.headerPrimaryAction,
+            ActuationHeaderPrimaryAction::kPause);
+
+  [store_ pauseTask];
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return observer_.state.headerPrimaryAction ==
+           ActuationHeaderPrimaryAction::kStop;
+  }));
+
+  EXPECT_EQ(actor_service_->GetActiveTaskState(), kPausedByUser);
+  EXPECT_NSEQ(observer_.intervention.title, @"Task paused");
+}
+
+// Tests that pausing the task after disconnecting is a no-op.
+TEST_F(GeminiActorTaskStoreTest, PauseTaskAfterDisconnectIsNoOp) {
+  AttachAndRegister();
+  FakeGeminiTaskStateObserver* observer = ObserveTaskState(task_id_);
+
+  [store_ disconnect];
+  [store_ pauseTask];
+  actor::FlushCurrentSequence();
+
+  EXPECT_NE(observer.state, kPausedByUser);
+  EXPECT_NE(actor_service_->GetActiveTaskState(), kPausedByUser);
 }
 
 }  // namespace

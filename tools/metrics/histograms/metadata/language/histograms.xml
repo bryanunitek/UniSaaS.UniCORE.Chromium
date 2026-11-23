@@ -77,20 +77,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="LanguageDetection.TFLiteModel.ClassifyText.Size.PreTruncation"
-    units="characters" expires_after="2025-01-20">
-  <owner>fergal@google.com</owner>
-  <owner>chrome-language@google.com</owner>
-  <summary>
-    The size of the input to LanguageDetectionModel::Predict before truncation
-    for passing to the TFLite detection model.
-
-    This histogram is recorded once for each invocation of the model. The model
-    may be invoked multiple times after pageload, running against samples of
-    text from the page.
-  </summary>
-</histogram>
-
 <histogram name="LanguageDetection.TFLiteModel.Create.Duration" units="ms"
     expires_after="2026-02-01">
   <owner>fergal@google.com</owner>
@@ -111,17 +97,6 @@ chromium-metrics-reviews@google.com.
   <summary>
     The total time taken to prepare the input and run the TFLite detection model
     possibly multiple times on samples of text from the page.
-
-    This histogram is recorded once for each pageload.
-  </summary>
-</histogram>
-
-<histogram name="LanguageDetection.TFLiteModel.DetectPageLanguage.Size"
-    units="characters" expires_after="2025-01-20">
-  <owner>fergal@google.com</owner>
-  <owner>chrome-language@google.com</owner>
-  <summary>
-    The total size in chracters of the page under consideration.
 
     This histogram is recorded once for each pageload.
   </summary>
@@ -154,7 +129,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="LanguageDetection.TFLiteModel.WasModelAvailableForDetection"
-    enum="BooleanAvailable" expires_after="2027-03-07">
+    enum="BooleanAvailable" expires_after="2027-05-09">
   <owner>mcrouse@chromium.org</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -279,7 +254,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="LanguageSettings.AppLanguagePrompt.TopULPMatchStatus"
-    enum="ULPTopLanguageMatch" expires_after="2027-03-07">
+    enum="ULPTopLanguageMatch" expires_after="2027-05-09">
   <owner>perrier@chromium.org</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -353,28 +328,6 @@ chromium-metrics-reviews@google.com.
   <summary>
     The first accept language with country codes removed. Recorded once per
     profile initialization. Incognito profiles are ignored.
-  </summary>
-</histogram>
-
-<histogram name="LanguageUsage.AcceptLanguageAndContentLanguageUsage"
-    enum="AcceptLanguageAndContentLanguageUsage" expires_after="2026-05-03">
-  <owner>victortan@chromium.org</owner>
-  <owner>katabolism-finch@google.com</owner>
-  <summary>
-    Metrics that record matches between the Content-Language response header and
-    Accept-Language request header values. This is recorded every time
-    DocumentLoader commit navigation.
-  </summary>
-</histogram>
-
-<histogram name="LanguageUsage.AcceptLanguageAndXmlHtmlLangUsage"
-    enum="AcceptLanguageAndXmlHtmlLangUsage" expires_after="2026-05-03">
-  <owner>victortan@chromium.org</owner>
-  <owner>katabolism-finch@google.com</owner>
-  <summary>
-    Metrics that record matches between the xml:lang, html lang and
-    Accept-Language request header values. This is recorded every time the
-    translate agent captures the page.
   </summary>
 </histogram>
 

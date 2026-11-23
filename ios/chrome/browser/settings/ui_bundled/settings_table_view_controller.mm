@@ -36,6 +36,7 @@
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/signin/public/identity_manager/objc/identity_manager_observer_bridge.h"
 #import "components/strings/grit/components_strings.h"
+#import "components/subscription_eligibility/ai_subscription_tier_names.h"
 #import "components/subscription_eligibility/objc/subscription_eligibility_observer_bridge.h"
 #import "components/subscription_eligibility/subscription_eligibility_service.h"
 #import "components/sync/service/sync_service.h"
@@ -52,6 +53,7 @@
 #import "ios/chrome/browser/bubble/ui_bundled/bubble_constants.h"
 #import "ios/chrome/browser/bubble/ui_bundled/bubble_view_controller_presenter.h"
 #import "ios/chrome/browser/catalogs/ui/button_catalog_view_controller.h"
+#import "ios/chrome/browser/catalogs/ui/lottie_catalog_view_controller.h"
 #import "ios/chrome/browser/catalogs/ui/table_cell_catalog_view_controller.h"
 #import "ios/chrome/browser/catalogs/ui/view_catalog_view_controller.h"
 #import "ios/chrome/browser/catalogs/ui/view_controller_catalog_view_controller.h"
@@ -59,7 +61,6 @@
 #import "ios/chrome/browser/content_notification/model/content_notification_util.h"
 #import "ios/chrome/browser/default_browser/model/features.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
-#import "ios/chrome/browser/default_browser/promo/public/features.h"
 #import "ios/chrome/browser/default_browser/promo/ui/default_browser_passive_promo_card_item.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_browser_agent.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_observer.h"
@@ -724,6 +725,8 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
         toSectionWithIdentifier:SettingsSectionIdentifierDebug];
     [model addItem:[self viewCatalogDetailItem]
         toSectionWithIdentifier:SettingsSectionIdentifierDebug];
+    [model addItem:[self lottieCatalogDetailItem]
+        toSectionWithIdentifier:SettingsSectionIdentifierDebug];
   }
 
   if (experimental_flags::ShouldShowBackendPromoDebugTools()) {
@@ -1336,6 +1339,15 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
           accessibilityIdentifier:nil];
 }
 
+- (TableViewDetailIconItem*)lottieCatalogDetailItem {
+  return [self detailItemWithType:SettingsItemTypeLottieCatalog
+                             text:@"Lottie Catalog"
+                       detailText:nil
+                           symbol:SettingsRootSymbol(SymbolCart)
+            symbolBackgroundColor:[UIColor colorNamed:kGrey400Color]
+          accessibilityIdentifier:nil];
+}
+
 #pragma mark Item Constructors
 
 - (TableViewDetailIconItem*)detailItemWithType:(NSInteger)type
@@ -1594,6 +1606,11 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
                                  initWithBrowser:_browser]
                     animated:YES];
       break;
+    case SettingsItemTypeLottieCatalog:
+      [self.navigationController
+          pushViewController:[[LottieCatalogViewController alloc] init]
+                    animated:YES];
+      break;
     case SettingsItemTypeBWGSettings:
       base::RecordAction(base::UserMetricsAction("Settings.BWGSettings"));
       [self showGeminiSettings];
@@ -1685,16 +1702,11 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
   id<PictureInPictureCommands> pipHandler = HandlerForProtocol(
       _browser->GetCommandDispatcher(), PictureInPictureCommands);
 
-  if (IsDefaultBrowserPictureInPictureEnabled()) {
+  if (IsDefaultAppsDestinationAvailable()) {
     [self.sceneHandler closePresentedViews];
   }
 
-  BOOL useDefaultAppsDestination =
-      IsDefaultBrowserPictureInPictureEnabled()
-          ? IsDefaultAppsPictureInPictureVariant()
-          : (IsDefaultAppsDestinationAvailable() &&
-             IsUseDefaultAppsDestinationForPromosEnabled());
-  OpenIOSDefaultBrowserSettingsPage(useDefaultAppsDestination,
+  OpenIOSDefaultBrowserSettingsPage(/*force_default_apps_if_available=*/true,
                                     /*ui_application_to_use=*/nil, pipHandler);
 }
 
@@ -2069,8 +2081,10 @@ enum class IOSDefaultBrowserSettingsPassivePromoAction {
   if (GetAccountErrorUIInfo(syncService) != nil) {
     identityAccountItem.detailImage = TableViewAccountDetailImage::kError;
   } else if (_subscriptionEligibilityService &&
-             _subscriptionEligibilityService->GetAiSubscriptionTier() > 0 &&
-             IsAiSubscriptionAvatarRingFollowupIOSEnabled()) {
+             IsAiSubscriptionAvatarRingFollowupIOSEnabled() &&
+             subscription_eligibility::GetAiSubscriptionTierDisplayInfo(
+                 _subscriptionEligibilityService->GetAiSubscriptionTier())
+                 .show_decoration) {
     identityAccountItem.detailImage = TableViewAccountDetailImage::kAITierRing;
   } else {
     identityAccountItem.detailImage = TableViewAccountDetailImage::kNone;

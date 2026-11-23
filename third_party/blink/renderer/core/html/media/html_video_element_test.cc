@@ -42,6 +42,7 @@
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/testing_platform_support.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+#include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 
 using testing::_;
@@ -205,7 +206,9 @@ class AcceleratedCompositingTestPlatform : public TestingPlatformSupport {
   bool IsGpuCompositingDisabled() const override { return false; }
 };
 
-class ScopedFakeGpuContext {
+class [[nodiscard]] ScopedFakeGpuContext {
+  STACK_ALLOCATED();
+
  public:
   ScopedFakeGpuContext() {
     SharedGpuContext::Reset();
@@ -411,6 +414,38 @@ TEST_P(HTMLVideoElementTest, PictureInPictureInterstitial_Reattach) {
   GetDocument().body()->removeChild(video());
 }
 
+TEST_P(HTMLVideoElementTest, PictureInPictureInterstitialOnPosterImageChanged) {
+  scoped_refptr<cc::Layer> layer = cc::Layer::Create();
+  SetFakeCcLayer(layer.get());
+
+  video()->SetBooleanAttribute(html_names::kControlsAttr, true);
+  video()->SetSrc(AtomicString("http://example.com/foo.mp4"));
+  test::RunPendingTasks();
+
+  EXPECT_CALL(*MockWebMediaPlayer(),
+              OnDisplayTypeChanged(WebMediaPlayer::DisplayType::kInline));
+  video()->OnEnteredPictureInPicture();
+
+  // Setting the poster attribute updates the PictureInPictureInterstitial's
+  // background image src without crashing or reading from dangling references.
+  video()->setAttribute(html_names::kPosterAttr,
+                        AtomicString("http://example.com/poster.png"));
+
+  // Verify the interstitial background image received the src attribute.
+  ShadowRoot* shadow_root = video()->UserAgentShadowRoot();
+  ASSERT_NE(shadow_root, nullptr);
+  auto* interstitial = To<Element>(shadow_root->firstChild());
+  ASSERT_NE(interstitial, nullptr);
+  auto* background_image = To<Element>(interstitial->firstChild());
+  ASSERT_NE(background_image, nullptr);
+  EXPECT_EQ(AtomicString("http://example.com/poster.png"),
+            background_image->getAttribute(html_names::kSrcAttr));
+
+  EXPECT_CALL(*MockWebMediaPlayer(),
+              OnDisplayTypeChanged(WebMediaPlayer::DisplayType::kInline));
+  SetFakeCcLayer(nullptr);
+}
+
 TEST_P(HTMLVideoElementTest, EffectivelyFullscreen_DisplayType) {
   video()->SetSrc(AtomicString("http://example.com/foo.mp4"));
   test::RunPendingTasks();
@@ -516,12 +551,46 @@ TEST_P(HTMLVideoElementTest, DefaultPosterImage) {
   // the same poster image URL as what we just set.
   EXPECT_TRUE(video->IsDefaultPosterImageURL());
   EXPECT_EQ(kDefaultPosterImage, video->PosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImage), video->DefaultPosterImageURL());
 
   // Set the poster image of the video to something
   video->setAttribute(html_names::kPosterAttr,
                       AtomicString("http://www.example.com/bar.jpg"));
   EXPECT_FALSE(video->IsDefaultPosterImageURL());
   EXPECT_NE(kDefaultPosterImage, video->PosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImage), video->DefaultPosterImageURL());
+}
+
+TEST_P(HTMLVideoElementTest, DefaultPosterImageUpdatedOnMoveToNewDocument) {
+  const String kDefaultPosterImageA = "http://www.example.com/foo.jpg";
+  const String kDefaultPosterImageB = "http://www.example.com/bar.jpg";
+
+  GetDocument().GetSettings()->SetDefaultVideoPosterURL(kDefaultPosterImageA);
+
+  auto* video = MakeGarbageCollected<HTMLVideoElement>(GetDocument());
+  GetDocument().body()->appendChild(video);
+  EXPECT_TRUE(video->IsDefaultPosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImageA), video->PosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImageA), video->DefaultPosterImageURL());
+
+  // Move the video element to a second Page with a different default poster.
+  auto other_page = std::make_unique<DummyPageHolder>(gfx::Size(800, 600));
+  other_page->GetDocument().GetSettings()->SetDefaultVideoPosterURL(
+      kDefaultPosterImageB);
+  other_page->GetDocument().body()->appendChild(video);
+
+  EXPECT_TRUE(video->IsDefaultPosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImageB), video->PosterImageURL());
+  EXPECT_EQ(KURL(kDefaultPosterImageB), video->DefaultPosterImageURL());
+
+  // Move the video element to a third Page with no default poster configured.
+  auto empty_poster_page =
+      std::make_unique<DummyPageHolder>(gfx::Size(800, 600));
+  empty_poster_page->GetDocument().body()->appendChild(video);
+
+  EXPECT_TRUE(video->IsDefaultPosterImageURL());
+  EXPECT_TRUE(video->PosterImageURL().IsEmpty());
+  EXPECT_TRUE(video->DefaultPosterImageURL().IsEmpty());
 }
 
 TEST_P(HTMLVideoElementTest,

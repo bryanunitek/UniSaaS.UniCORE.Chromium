@@ -41,8 +41,10 @@
 #include <memory>
 
 #include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
 #include "base/numerics/checked_math.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
@@ -833,8 +835,9 @@ String JPEGImageDecoder::FilenameExtension() const {
 }
 
 const AtomicString& JPEGImageDecoder::MimeType() const {
-  DEFINE_STATIC_LOCAL(const AtomicString, jpeg_mime_type, ("image/jpeg"));
-  return jpeg_mime_type;
+  static const base::NoDestructor<AtomicString> jpeg_mime_type(
+      AtomicString::FromLiteral<"image/jpeg">());
+  return *jpeg_mime_type;
 }
 
 bool JPEGImageDecoder::SetSize(unsigned width, unsigned height) {
@@ -1060,13 +1063,10 @@ C2PAManifestStatus JPEGImageDecoder::GetC2PAManifestStatus() const {
   if (jumbf_data->size() < kC2PAOffset + sizeof(kC2PASig)) {
     return C2PAManifestStatus::kNotDetected;
   }
-  const uint8_t* jumbf_bytes = jumbf_data->bytes();
-  if (UNSAFE_TODO(memcmp(jumbf_bytes + kSBOffset, kSBSig, sizeof(kSBSig))) !=
-          0 ||
-      UNSAFE_TODO(memcmp(jumbf_bytes + kDBOffset, kDBSig, sizeof(kDBSig))) !=
-          0 ||
-      UNSAFE_TODO(
-          memcmp(jumbf_bytes + kC2PAOffset, kC2PASig, sizeof(kC2PASig))) != 0) {
+  const auto jumbf_bytes = skia::as_byte_span(*jumbf_data);
+  if (jumbf_bytes.subspan<kSBOffset, sizeof(kSBSig)>() != kSBSig ||
+      jumbf_bytes.subspan<kDBOffset, sizeof(kDBSig)>() != kDBSig ||
+      jumbf_bytes.subspan<kC2PAOffset, sizeof(kC2PASig)>() != kC2PASig) {
     return C2PAManifestStatus::kNotDetected;
   }
 

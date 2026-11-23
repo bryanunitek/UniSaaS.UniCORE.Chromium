@@ -6,10 +6,10 @@ import 'chrome://settings/settings.js';
 
 import {webUIListenerCallback} from 'chrome://resources/js/cr.js';
 import {AiPageActions} from 'chrome://settings/lazy_load.js';
-import type {CrCollapseElement} from 'chrome://settings/lazy_load.js';
+import type {CrCollapseElement, CrShortcutInputElement} from 'chrome://settings/lazy_load.js';
 import {AiSettingsSection, GlicAssistantSelection, GlicBrowserProxyImpl, LifetimeBrowserProxyImpl, loadTimeData, MetricsBrowserProxyImpl, OpenWindowProxyImpl, PrefService, resetRouterForTesting, Router, routes, SettingsGlicPageFeaturePrefName as PrefName} from 'chrome://settings/settings.js';
 import type {CrButtonElement, SettingsGlicSubpageElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
-import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestOpenWindowProxy} from 'chrome://webui-test/test_open_window_proxy.js';
 import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
@@ -195,6 +195,21 @@ suite('GlicSubpage', function() {
         assertTrue(isVisible($(selectionShortcutSettingId)));
       });
     }
+
+    // Each shortcut row hides its visible label from screen readers, so the
+    // input's aria-label must name the shortcut of that same row.
+    test('ShortcutInputAriaLabels', () => {
+      const expectedLabels: Array<[string, string]> = [
+        ['mainShortcutSetting', 'glicKeyboardShortcut'],
+        ['selectionShortcutSetting', 'glicSelectionShortcut'],
+        ['focusToggleShortcutSetting', 'glicNavigationShortcut'],
+      ];
+      for (const [rowId, stringId] of expectedLabels) {
+        const input = $<CrShortcutInputElement>(`${rowId} .shortcut-input`);
+        assertTrue(!!input, rowId);
+        assertEquals(loadTimeData.getString(stringId), input.inputAriaLabel);
+      }
+    });
 
     test('GeolocationToggleEnabled', async () => {
       prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, true);
@@ -1453,11 +1468,9 @@ suite('GlicSubpage', function() {
   suite('DevicePolicyToggle', () => {
     let lifetimeBrowserProxy: TestLifetimeBrowserProxy;
 
-    setup(async function() {
+    setup(function() {
       lifetimeBrowserProxy = new TestLifetimeBrowserProxy();
       LifetimeBrowserProxyImpl.setInstance(lifetimeBrowserProxy);
-      await prefService.setPrefValue(
-          'glic.assistant_selection', GlicAssistantSelection.CONSUMER);
     });
 
     teardown(function() {
@@ -1471,7 +1484,7 @@ suite('GlicSubpage', function() {
       assertFalse(!!$<CrButtonElement>('devicePolicyButton'));
     });
 
-    test('DevicePolicyButtonEnablesGeicAndRelaunches', async () => {
+    test('DevicePolicyButtonEnablesGeicAndRestarts', async () => {
       loadTimeData.overrideValues({
         showGeicDevicePolicyToggle: true,
       });
@@ -1484,9 +1497,17 @@ suite('GlicSubpage', function() {
       assertTrue(isVisible(row));
       assertTrue(isVisible(button));
       assertFalse(button.disabled);
-      assertEquals(
-          GlicAssistantSelection.CONSUMER,
-          prefService.getPref<number>('glic.assistant_selection').value);
+
+      // The selection is switched before the restart.
+      const calls: string[] = [];
+      const switched =
+          glicBrowserProxy.whenCalled('switchAssistantSelection')
+              .then(selection => {
+                calls.push('switchAssistantSelection');
+                return selection;
+              });
+      const restarted = lifetimeBrowserProxy.whenCalled('restart').then(
+          () => calls.push('restart'));
 
       button.click();
       await microtasksFinished();
@@ -1494,14 +1515,37 @@ suite('GlicSubpage', function() {
       // <if expr="not is_chromeos">
       await lifetimeBrowserProxy.whenCalled('shouldShowRelaunchDialog');
       // </if>
-      await lifetimeBrowserProxy.whenCalled('relaunch');
-      assertEquals(
-          GlicAssistantSelection.ENTERPRISE,
-          prefService.getPref<number>('glic.assistant_selection').value);
+      const [selection] = await Promise.all([switched, restarted]);
+      assertDeepEquals(['switchAssistantSelection', 'restart'], calls);
+      assertEquals(0, lifetimeBrowserProxy.getCallCount('relaunch'));
+      assertEquals(GlicAssistantSelection.ENTERPRISE, selection);
 
       page.onRelaunchDialogClose(new Event('close'));
       await microtasksFinished();
       assertFalse(button.disabled);
     });
+
+    // <if expr="not is_chromeos">
+    test('DevicePolicyButtonConfirmDialogRestarts', async () => {
+      loadTimeData.overrideValues({
+        showGeicDevicePolicyToggle: true,
+      });
+      lifetimeBrowserProxy.setShouldShowRelaunchConfirmationDialog(true);
+      await createGlicPage(/*initialShortcut=*/ '⌃A');
+
+      const button = $<CrButtonElement>('devicePolicyButton');
+      assertTrue(!!button);
+      button.click();
+      await lifetimeBrowserProxy.whenCalled('shouldShowRelaunchDialog');
+      await microtasksFinished();
+
+      const dialog =
+          page.shadowRoot.querySelector('relaunch-confirmation-dialog');
+      assertTrue(!!dialog);
+      dialog.$.confirm.click();
+      await lifetimeBrowserProxy.whenCalled('restart');
+      assertEquals(0, lifetimeBrowserProxy.getCallCount('relaunch'));
+    });
+    // </if>
   });
 });

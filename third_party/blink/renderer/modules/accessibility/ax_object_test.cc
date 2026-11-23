@@ -6,6 +6,9 @@
 
 #include <memory>
 #include <ranges>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
@@ -365,7 +368,38 @@ TEST_F(AccessibilityTest, DetachedIsIgnored) {
   EXPECT_FALSE(button->IsIgnoredButIncludedInTree());
 }
 
-TEST_F(AccessibilityTest, UnignoredChildren) {
+// Runs with the linear walk in UnignoredChildrenSlow() enabled and disabled, so
+// that both walks are checked against the same expected children.
+class AccessibilityUnignoredChildrenTest
+    : public AccessibilityTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  AccessibilityUnignoredChildrenTest() : linear_walk_(GetParam()) {}
+
+  // Returns the ids of the elements of `object`'s unignored children.
+  static std::vector<std::string> UnignoredChildIds(const AXObject& object) {
+    std::vector<std::string> ids;
+    for (const auto& child : object.UnignoredChildrenSlow()) {
+      const Element* element = child->GetElement();
+      ids.push_back(element ? element->GetIdAttribute().GetString().Utf8()
+                            : child->ToString().Utf8());
+    }
+    return ids;
+  }
+
+ private:
+  ScopedAccessibilityLinearUnignoredChildrenForTest linear_walk_;
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         AccessibilityUnignoredChildrenTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return std::string(info.param ? "LinearWalk"
+                                                         : "SiblingWalk");
+                         });
+
+TEST_P(AccessibilityUnignoredChildrenTest, UnignoredChildren) {
   SetBodyInnerHTML(R"HTML(This is a test with
                    <p role="presentation">
                      ignored objects
@@ -400,6 +434,43 @@ TEST_F(AccessibilityTest, UnignoredChildren) {
             ax_body->UnignoredChildAtSlow(4)->RoleValue());
   EXPECT_EQ("in the accessibility tree.",
             ax_body->UnignoredChildAtSlow(4)->ComputedName());
+}
+
+TEST_P(AccessibilityUnignoredChildrenTest, NestedIgnoredObjects) {
+  SetBodyInnerHTML(R"HTML(
+    <div id="first" role="none" lang="en"><button id="a">a</button></div>
+    <button id="b">b</button>
+    <div id="outer" role="none" lang="en">
+      <div id="middle" role="none" lang="en">
+        <div id="inner" role="none" lang="en"><button id="c">c</button></div>
+        <button id="d">d</button>
+      </div>
+      <div id="empty" role="none" lang="en"></div>
+      <button id="e">e</button>
+    </div>
+    <div id="hidden" aria-hidden="true" lang="fr"><button>hidden</button></div>
+    <div id="last" role="none" lang="en"><button id="f">f</button></div>
+  )HTML");
+
+  for (const char* id :
+       {"first", "outer", "middle", "inner", "empty", "hidden", "last"}) {
+    const AXObject* object = GetAXObjectByElementId(id);
+    ASSERT_NE(nullptr, object) << id;
+    ASSERT_TRUE(object->IsIgnoredButIncludedInTree()) << id;
+  }
+
+  // Each ignored object is replaced by its unignored descendants, in order, at
+  // any depth. An empty or hidden ignored subtree contributes nothing.
+  EXPECT_THAT(UnignoredChildIds(*GetAXBodyObject()),
+              testing::ElementsAre("a", "b", "c", "d", "e", "f"));
+  EXPECT_THAT(UnignoredChildIds(*GetAXObjectByElementId("outer")),
+              testing::ElementsAre("c", "d", "e"));
+  EXPECT_THAT(UnignoredChildIds(*GetAXObjectByElementId("middle")),
+              testing::ElementsAre("c", "d"));
+  EXPECT_THAT(UnignoredChildIds(*GetAXObjectByElementId("empty")),
+              testing::ElementsAre());
+  EXPECT_THAT(UnignoredChildIds(*GetAXObjectByElementId("hidden")),
+              testing::ElementsAre());
 }
 
 TEST_F(AccessibilityTest, SimpleTreeNavigation) {
@@ -4035,6 +4106,125 @@ TEST_F(AccessibilityTest, SerializeCachedNativeRoleAndAttributes) {
   EXPECT_EQ(ax::mojom::blink::ListStyle::kDisc, li_data.GetListStyle());
   EXPECT_EQ(ax::mojom::blink::WritingDirection::kRtl,
             li_data.GetTextDirection());
+}
+
+// Text nodes inside display:none content have no LayoutObject and no computed
+// style of their own, so they must inherit the hidden state from their parent
+// (crbug.com/40815634).
+TEST_F(AccessibilityTest, LayoutlessTextInDisplayNoneIsHiddenViaStyle) {
+  // aria-labelledby keeps the display:none subtree in the accessibility tree.
+  SetBodyInnerHTML(R"HTML(
+      <button aria-labelledby="label"></button>
+      <div id="label" style="display: none">Hidden label</div>
+      )HTML");
+
+  Node* text_node = GetElementById("label")->firstChild();
+  ASSERT_NE(nullptr, text_node);
+  ASSERT_TRUE(text_node->IsTextNode());
+  ASSERT_EQ(nullptr, text_node->GetLayoutObject());
+
+  AXObject* label = GetAXObjectByElementId("label");
+  ASSERT_NE(nullptr, label);
+  EXPECT_TRUE(label->IsHiddenViaStyle());
+
+  AXObject* text = GetAXObject(*text_node);
+  ASSERT_NE(nullptr, text);
+  ASSERT_EQ(ax::mojom::blink::Role::kStaticText, text->RoleValue());
+  EXPECT_TRUE(text->IsHiddenViaStyle());
+  EXPECT_FALSE(text->IsVisible());
+}
+
+// <rp> is display:none by default, so its text has no LayoutObject.
+TEST_F(AccessibilityTest, LayoutlessTextInRubyParenthesisIsHiddenViaStyle) {
+  SetBodyInnerHTML(R"HTML(
+      <ruby>漢<rp id="rp">(</rp><rt>kan</rt></ruby>
+      )HTML");
+
+  Node* text_node = GetElementById("rp")->firstChild();
+  ASSERT_NE(nullptr, text_node);
+  ASSERT_EQ(nullptr, text_node->GetLayoutObject());
+
+  AXObject* text = GetAXObject(*text_node);
+  ASSERT_NE(nullptr, text);
+  ASSERT_EQ(ax::mojom::blink::Role::kStaticText, text->RoleValue());
+  EXPECT_TRUE(text->IsHiddenViaStyle());
+  EXPECT_FALSE(text->IsVisible());
+}
+
+// Canvas fallback content has no LayoutObjects. Its text is hidden only when
+// an ancestor inside the fallback is hidden via style, never by default.
+TEST_F(AccessibilityTest, LayoutlessTextInCanvasFallbackHiddenViaStyle) {
+  // Without script, <canvas> renders its fallback content with LayoutObjects.
+  GetDocument().GetSettings()->SetScriptEnabled(true);
+  SetBodyInnerHTML(R"HTML(
+      <canvas width="100" height="100">
+        <p id="visible">Visible fallback</p>
+        <h1 id="display-none" style="display: none">Display none</h1>
+        <h2 id="visibility-hidden" style="visibility: hidden">Hidden</h2>
+      </canvas>
+      )HTML");
+
+  for (const char* id : {"visible", "display-none", "visibility-hidden"}) {
+    SCOPED_TRACE(id);
+    Node* text_node = GetElementById(id)->firstChild();
+    ASSERT_NE(nullptr, text_node);
+    ASSERT_TRUE(text_node->IsTextNode());
+    ASSERT_EQ(nullptr, text_node->GetLayoutObject());
+    AXObject* text = GetAXObject(*text_node);
+    ASSERT_NE(nullptr, text);
+    ASSERT_EQ(ax::mojom::blink::Role::kStaticText, text->RoleValue());
+    bool expect_hidden = std::string_view(id) != "visible";
+    EXPECT_EQ(expect_hidden, text->IsHiddenViaStyle());
+    EXPECT_EQ(!expect_hidden, text->IsVisible());
+  }
+}
+
+// Text with a LayoutObject gets visibility from its own (inherited) style.
+TEST_F(AccessibilityTest, TextInVisibilityHiddenIsHiddenViaStyle) {
+  SetBodyInnerHTML(R"HTML(
+      <div id="hidden" style="visibility: hidden">Hidden</div>
+      <div id="shown">Shown</div>
+      )HTML");
+
+  Node* hidden_node = GetElementById("hidden")->firstChild();
+  ASSERT_NE(nullptr, hidden_node->GetLayoutObject());
+  AXObject* hidden_text = GetAXObject(*hidden_node);
+  ASSERT_NE(nullptr, hidden_text);
+  EXPECT_TRUE(hidden_text->IsHiddenViaStyle());
+
+  AXObject* shown_text = GetAXObject(*GetElementById("shown")->firstChild());
+  ASSERT_NE(nullptr, shown_text);
+  EXPECT_FALSE(shown_text->IsHiddenViaStyle());
+  EXPECT_TRUE(shown_text->IsVisible());
+}
+
+// Toggling display:none on the parent must update the text's cached state.
+TEST_F(AccessibilityTest, LayoutlessTextHiddenViaStyleUpdatesDynamically) {
+  SetBodyInnerHTML(R"HTML(
+      <button aria-labelledby="label"></button>
+      <div id="label">Label</div>
+      )HTML");
+
+  Element* label = GetElementById("label");
+  Node* text_node = label->firstChild();
+  AXObject* text = GetAXObject(*text_node);
+  ASSERT_NE(nullptr, text);
+  EXPECT_FALSE(text->IsHiddenViaStyle());
+
+  label->setAttribute(html_names::kStyleAttr, AtomicString("display: none"));
+  GetAXObjectCache().UpdateAXForAllDocuments();
+  ASSERT_EQ(nullptr, text_node->GetLayoutObject());
+  text = GetAXObject(*text_node);
+  ASSERT_NE(nullptr, text);
+  EXPECT_TRUE(text->IsHiddenViaStyle());
+  EXPECT_FALSE(text->IsVisible());
+
+  label->removeAttribute(html_names::kStyleAttr);
+  GetAXObjectCache().UpdateAXForAllDocuments();
+  text = GetAXObject(*text_node);
+  ASSERT_NE(nullptr, text);
+  EXPECT_FALSE(text->IsHiddenViaStyle());
+  EXPECT_TRUE(text->IsVisible());
 }
 
 }  // namespace test

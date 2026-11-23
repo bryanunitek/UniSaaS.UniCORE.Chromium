@@ -31,7 +31,9 @@ import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableMonotonicObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
+import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.omnibox.OmniboxMetrics.FocusResultedInNavigationTypes;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridge;
 import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteController;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -42,6 +44,7 @@ import org.chromium.components.omnibox.AutocompleteRequestType;
 import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
 import org.chromium.url.GURL;
+import org.chromium.url.JUnitTestGURLs;
 
 /** Unit tests for {@link FuseboxSessionState}. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -376,6 +379,68 @@ public class FuseboxSessionStateUnitTest {
 
         GURL previewMatchUrl = session.getAutocompleteInput().getPreviewMatchUrl();
         assertNull(previewMatchUrl);
+    }
+
+    @Test
+    public void testSetRequestType_Ptm_SetsActiveToolGeminiPro() {
+        FuseboxSessionState session = FuseboxSessionState.from(mLocationBarDataProvider);
+        activate(session);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        session.getAutocompleteInput().setRequestType(AutocompleteRequestType.PTM);
+
+        verify(mComposeboxQueryControllerBridge).setActiveTool(ToolMode.TOOL_MODE_GEMINI_PRO);
+    }
+
+    @Test
+    public void testRecordOmniboxFocusResultedInNavigation_Ptm() {
+        HistogramWatcher histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(
+                                "Omnibox.FocusResultedInNavigation",
+                                FocusResultedInNavigationTypes.NAV_NO_ATTACHMENT)
+                        .expectIntRecord(
+                                "Omnibox.FocusResultedInNavigation.PTM",
+                                FocusResultedInNavigationTypes.NAV_NO_ATTACHMENT)
+                        .build();
+
+        OmniboxMetrics.recordOmniboxFocusResultedInNavigation(
+                AutocompleteRequestType.PTM,
+                /* focusResultedInNavigation= */ true,
+                /* withAttachments= */ false);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testIsInitialInputForOtherPage_uneditedInitialText() {
+        activateDesktopSession(PageClassification.OTHER);
+        FuseboxSessionState session = FuseboxSessionState.from(mLocationBarDataProvider);
+
+        assertFalse(session.isInitialInputForOtherPage(SAMPLE_PAGE_URL));
+        assertTrue(session.isInitialInputForOtherPage(JUnitTestGURLs.URL_1));
+
+        session.deactivate();
+        assertFalse(session.isInitialInputForOtherPage(JUnitTestGURLs.URL_1));
+    }
+
+    @Test
+    public void testIsInitialInputForOtherPage_editedText() {
+        AutocompleteInput input = activateDesktopSession(PageClassification.OTHER);
+        input.setUserText("edited");
+
+        FuseboxSessionState session = FuseboxSessionState.from(mLocationBarDataProvider);
+        assertFalse(session.isInitialInputForOtherPage(JUnitTestGURLs.URL_1));
+    }
+
+    @Test
+    public void testIsInitialInputForOtherPage_initialTextNotDerivedFromPage() {
+        OmniboxCapabilities.setHasDesktopExperienceForTesting(false);
+        doReturn(SAMPLE_PAGE_URL).when(mLocationBarDataProvider).getCurrentGurl();
+        FuseboxSessionState session = FuseboxSessionState.from(mLocationBarDataProvider);
+        activate(session);
+
+        assertFalse(session.isInitialInputForOtherPage(JUnitTestGURLs.URL_1));
     }
 
     private void activate(FuseboxSessionState session) {

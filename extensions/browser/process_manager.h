@@ -60,7 +60,7 @@ class ProcessManager : public KeyedService,
                        public ExtensionHostObserver {
  public:
   using ExtensionHostSet =
-      std::set<raw_ptr<extensions::ExtensionHost, SetExperimental>>;
+      std::set<raw_ptr<extensions::ExtensionHost, DanglingUntriaged>>;
 
   // A struct representing an active service worker keepalive.
   struct ServiceWorkerKeepaliveData {
@@ -258,6 +258,16 @@ class ProcessManager : public KeyedService,
   // `worker_id`.
   bool HasServiceWorker(const WorkerId& worker_id) const;
 
+  // Returns true if this ProcessManager has any active Service Worker for
+  // `extension_id`.
+  bool HasServiceWorkerForExtension(const ExtensionId& extension_id) const;
+
+  // Returns true if this ProcessManager has an active Service Worker for
+  // `extension_id` matching `worker_version_id` and `worker_thread_id`.
+  bool HasServiceWorkerForExtension(const ExtensionId& extension_id,
+                                    int64_t worker_version_id,
+                                    int worker_thread_id) const;
+
   // Returns all the Service Worker infos that is active for the extension with
   // `extension_id`.
   std::vector<WorkerId> GetServiceWorkersForExtension(
@@ -424,7 +434,7 @@ class ProcessManager : public KeyedService,
   // extension URLRequest is constructed and then destroyed without ever
   // starting, we can receive a completion notification without a corresponding
   // start notification. In that case we want to avoid decrementing keepalive.
-  std::map<int, raw_ptr<ExtensionHost, CtnExperimental>>
+  std::map<int, raw_ptr<ExtensionHost, DanglingUntriaged>>
       pending_network_requests_;
 
   base::ScopedObservation<ExtensionRegistry, ExtensionRegistryObserver>

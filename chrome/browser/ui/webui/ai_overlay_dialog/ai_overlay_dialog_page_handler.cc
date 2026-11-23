@@ -42,6 +42,7 @@
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
 #include "components/optimization_guide/content/browser/page_content_proto_util.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/ttc/app/public/tab_context_info.h"
 #include "components/vector_icons/vector_icons.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/render_frame_host.h"
@@ -270,7 +271,9 @@ void AiOverlayDialogPageHandler::DidChangePage(
         untrusted_ui_ ? untrusted_ui_->page_context_monitor() : nullptr;
     if (pcm && pcm->last_page_content().has_value()) {
       ttc_mes_client_->SendContextUpdate(
-          url, title.has_value() ? base::UTF16ToUTF8(title.value()) : "",
+          TabContextInfo(
+              url, title.has_value() ? base::UTF16ToUTF8(title.value()) : "",
+              /*mime_type=*/std::string()),
           *pcm->last_page_content());
     }
   }
@@ -708,11 +711,7 @@ void AiOverlayDialogPageHandler::SendTextInput(const std::string& text) {
 }
 
 void AiOverlayDialogPageHandler::ReportPlaybackStatus(
-    int64_t last_played_sequence_number) {
-  if (ttc_mes_client_ && ttc_mes_client_->is_transport_connected()) {
-    ttc_mes_client_->ReportPlaybackStatus(last_played_sequence_number);
-  }
-}
+    int64_t last_played_sequence_number) {}
 
 void AiOverlayDialogPageHandler::StopStreamingSession() {
   if (ttc_mes_client_) {
@@ -1125,6 +1124,13 @@ void AiOverlayDialogPageHandler::OnToolCall(
   }
 
   send_error(base::StrCat({"Unknown tool: ", name}));
+}
+
+void AiOverlayDialogPageHandler::OnToolCallBatch(
+    std::vector<PendingToolCall> tool_calls) {
+  for (PendingToolCall& tool_call : tool_calls) {
+    OnToolCall(tool_call.request, std::move(tool_call.callback));
+  }
 }
 
 void AiOverlayDialogPageHandler::OnJournalEvent(

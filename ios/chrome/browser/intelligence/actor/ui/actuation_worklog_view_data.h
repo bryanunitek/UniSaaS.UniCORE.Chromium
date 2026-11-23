@@ -7,6 +7,8 @@
 
 #import <UIKit/UIKit.h>
 
+@class ActorFormSuggestion;
+
 // Supported layout styles for the actuation worklog item.
 enum class ActuationWorklogItemStyle {
   // Simple style with a dot indicator on the left and a title.
@@ -63,9 +65,6 @@ enum class ActuationWorklogItemStyle {
 // Optional icon image.
 @property(nonatomic, strong, readonly) UIImage* icon;
 
-// True if this node is currently active.
-@property(nonatomic, assign, readonly, getter=isActive) BOOL active;
-
 // The layout style of this node.
 @property(nonatomic, assign, readonly) ActuationWorklogItemStyle style;
 
@@ -79,50 +78,40 @@ enum class ActuationWorklogItemStyle {
                      subtitle:(NSString*)subtitle
                          icon:(UIImage*)icon
                         style:(ActuationWorklogItemStyle)style
-                       active:(BOOL)active
                 accessoryItem:(ActuationWorklogAccessoryItem*)accessoryItem
     NS_DESIGNATED_INITIALIZER;
 
 - (instancetype)initWithTitle:(NSString*)title
                      subtitle:(NSString*)subtitle
                          icon:(UIImage*)icon
-                        style:(ActuationWorklogItemStyle)style
-                       active:(BOOL)active;
+                        style:(ActuationWorklogItemStyle)style;
 
 - (instancetype)init NS_UNAVAILABLE;
 
 #pragma mark - Factory Constructors
 
 // Creates a simple timeline step with a dot indicator.
-+ (instancetype)simpleItemWithTitle:(NSString*)title active:(BOOL)active;
++ (instancetype)simpleItemWithTitle:(NSString*)title;
 
 // Creates a labeled timeline step.
 + (instancetype)labeledItemWithTitle:(NSString*)title
                             subtitle:(NSString*)subtitle
-                                icon:(UIImage*)icon
-                              active:(BOOL)active;
+                                icon:(UIImage*)icon;
 
 // Creates a card layout step without an accessory item.
 + (instancetype)cardItemWithTitle:(NSString*)title
                          subtitle:(NSString*)subtitle
-                             icon:(UIImage*)icon
-                           active:(BOOL)active;
+                             icon:(UIImage*)icon;
 
 // Creates a card layout step with a nested accessory item.
 + (instancetype)cardItemWithTitle:(NSString*)title
                          subtitle:(NSString*)subtitle
                              icon:(UIImage*)icon
-                           active:(BOOL)active
                     accessoryItem:(ActuationWorklogAccessoryItem*)accessoryItem;
 
 // Creates a freeform text-only item without timeline decoration. `text` is
 // exposed through `title`.
 + (instancetype)freeformItemWithText:(NSString*)text;
-
-#pragma mark - Helpers
-
-// Returns a copy of the item with the active state updated.
-- (instancetype)withActive:(BOOL)active;
 
 @end
 
@@ -182,7 +171,7 @@ enum class InterventionActionIdentifier : NSInteger {
 // Title of the button triggering the action.
 @property(nonatomic, copy, readonly) NSString* title;
 
-// TODO(crbug.com/573145076): Add an optional `icon` for `columnItem`.
+// TODO(crbug.com/573964938): Add an optional `icon` for `columnItem`.
 
 // Designated initializer.
 - (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
@@ -228,6 +217,14 @@ enum class InterventionActionIdentifier : NSInteger {
 
 @end
 
+// Action of the header's primary button.
+enum class ActuationHeaderPrimaryAction {
+  // Pauses the running task.
+  kPause,
+  // Stops the task.
+  kStop,
+};
+
 // View data object describing the text displayed in the actuation header.
 @interface ActuationHeaderContent : NSObject
 
@@ -263,59 +260,70 @@ enum class InterventionActionIdentifier : NSInteger {
 
 @end
 
-// Visual style of an `ActuationHeaderItem`.
-typedef NS_ENUM(NSInteger, ActuationHeaderItemStyle) {
-  // Icon-only button. `title` is used as the accessibility label.
-  ActuationHeaderItemStyleIcon,
-  // Prominent text-only capsule button displaying `title`.
-  ActuationHeaderItemStyleCallToAction,
-};
+// View data object describing an entry of the actuation worklog. The same
+// instance is kept across states, so views can find what changed by pointer.
+@interface ActuationWorklogEntry : NSObject
 
-// View data object describing a button in the actuation header. The button will
-// trigger `action` or presents `menu` on tap; exactly one of them is non-nil.
-@interface ActuationHeaderItem : NSObject
+// Item displayed for the entry.
+@property(nonatomic, strong, readonly) ActuationWorklogItem* item;
 
-// Visual style of the button, determined by the factory used.
-@property(nonatomic, assign, readonly) ActuationHeaderItemStyle style;
+// Chip of the tool executed for the entry, if any.
+@property(nonatomic, strong, readonly) ActuationWorklogChip* chip;
 
-// Icon displayed in the button. Nil for
-// `ActuationHeaderItemStyleCallToAction` items.
-@property(nonatomic, strong, readonly) UIImage* icon;
-
-// Title of the item. Displayed as the button text for
-// `ActuationHeaderItemStyleCallToAction` items, otherwise used as the
-// accessibility label of the icon-only button.
-@property(nonatomic, copy, readonly) NSString* title;
-
-// Optional accessibility identifier of the button.
-@property(nonatomic, copy, readonly) NSString* accessibilityIdentifier;
-
-// Action triggered on tap. Nil when `menu` is set.
-@property(nonatomic, strong, readonly) UIAction* action;
-
-// Menu presented on tap. Nil when `action` is set.
-@property(nonatomic, strong, readonly) UIMenu* menu;
-
-// Creates an `ActuationHeaderItemStyleIcon` item triggering `action` on tap.
-+ (instancetype)itemWithIcon:(UIImage*)icon
-                       title:(NSString*)title
-     accessibilityIdentifier:(NSString*)accessibilityIdentifier
-                      action:(UIAction*)action;
-
-// Creates an `ActuationHeaderItemStyleIcon` item presenting `menu` on tap.
-+ (instancetype)itemWithIcon:(UIImage*)icon
-                       title:(NSString*)title
-     accessibilityIdentifier:(NSString*)accessibilityIdentifier
-                        menu:(UIMenu*)menu;
-
-// Creates an `ActuationHeaderItemStyleCallToAction` item displaying `title`
-// and triggering `action` on tap.
-+ (instancetype)callToActionWithTitle:(NSString*)title
-              accessibilityIdentifier:(NSString*)accessibilityIdentifier
-                               action:(UIAction*)action;
+// Designated initializer.
+- (instancetype)initWithItem:(ActuationWorklogItem*)item
+                        chip:(ActuationWorklogChip*)chip
+    NS_DESIGNATED_INITIALIZER;
 
 - (instancetype)init NS_UNAVAILABLE;
-+ (instancetype)new NS_UNAVAILABLE;
+
+@end
+
+// Immutable snapshot of the actuation worklog of a task, built once and
+// rendered by every UI observing the task.
+@interface ActuationWorklogState : NSObject
+
+// Whether actuation is actively executing. While it is, the last entry is the
+// step in progress.
+@property(nonatomic, assign, readonly, getter=isActuationActive)
+    BOOL actuationActive;
+
+// Action of the header's primary button.
+@property(nonatomic, assign, readonly)
+    ActuationHeaderPrimaryAction headerPrimaryAction;
+
+// Header content to display in each display mode.
+@property(nonatomic, strong, readonly)
+    ActuationHeaderContentVariants* headerContent;
+
+// Entries of the worklog, in display order.
+@property(nonatomic, copy, readonly) NSArray<ActuationWorklogEntry*>* entries;
+
+// Pending intervention, if any.
+@property(nonatomic, strong, readonly) ActuationInterventionData* intervention;
+
+// Suggestions selectable for `suggestionsEntry`, if any.
+// TODO(crbug.com/584701116): Replace `ActorFormSuggestion` with a UI-layer
+// view data type so this header doesn't depend on `actor/tools/model/`.
+@property(nonatomic, copy, readonly) NSArray<ActorFormSuggestion*>* suggestions;
+
+// Entry for which `suggestions` are selectable. `nil` if `suggestions` is.
+@property(nonatomic, strong, readonly) ActuationWorklogEntry* suggestionsEntry;
+
+// Designated initializer. `headerContent` and `entries` must be set.
+// `suggestions` and `suggestionsEntry` must both be `nil` or both be set, and
+// `suggestions` must not be empty.
+- (instancetype)
+    initWithActuationActive:(BOOL)actuationActive
+        headerPrimaryAction:(ActuationHeaderPrimaryAction)headerPrimaryAction
+              headerContent:(ActuationHeaderContentVariants*)headerContent
+                    entries:(NSArray<ActuationWorklogEntry*>*)entries
+               intervention:(ActuationInterventionData*)intervention
+                suggestions:(NSArray<ActorFormSuggestion*>*)suggestions
+           suggestionsEntry:(ActuationWorklogEntry*)suggestionsEntry
+    NS_DESIGNATED_INITIALIZER;
+
+- (instancetype)init NS_UNAVAILABLE;
 
 @end
 

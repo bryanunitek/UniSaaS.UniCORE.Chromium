@@ -306,8 +306,7 @@ bool IsResourceTargetAffectedByDisplayLock(
     return false;
   }
   Document& document = target.GetDocument();
-  if (!element.isConnected() || document.IsFlatTreeTraversalForbidden() ||
-      document.IsSlotAssignmentDirty()) {
+  if (!element.isConnected() || document.IsSlotAssignmentDirty()) {
     return true;
   }
   if (IsElementAffectedByDisplayLock(target, element,

@@ -16,6 +16,7 @@
 @synthesize actuationHandler = _actuationHandler;
 @synthesize cameraHandler = _cameraHandler;
 @synthesize consentProviderHandler = _consentProviderHandler;
+@synthesize customUIHandler = _customUIHandler;
 @synthesize pageStateChangeHandler = _pageStateChangeHandler;
 @synthesize sessionHandler = _sessionHandler;
 @synthesize suggestionHandler = _suggestionHandler;
@@ -28,6 +29,7 @@ void ConfigureWithStartupConfiguration(
     GeminiStartupConfiguration* startup_configuration) {}
 
 static GeminiConfiguration* g_last_start_gemini_overlay_configuration = nil;
+static GeminiConfiguration* g_last_floaty_view_controller_configuration = nil;
 
 void StartGeminiOverlay(GeminiConfiguration* gemini_configuration) {
   g_last_start_gemini_overlay_configuration = gemini_configuration;
@@ -37,18 +39,8 @@ GeminiConfiguration* GetLastStartGeminiOverlayConfiguration() {
   return g_last_start_gemini_overlay_configuration;
 }
 
-const std::u16string GetPageContextShouldDetachScript() {
-  return uR"JS(
-      if (window.__gCrWeb && window.__gCrWeb.pageContext) {
-        if (typeof window.__gCrWeb.pageContext.shouldDetach === 'boolean') {
-          return window.__gCrWeb.pageContext.shouldDetach;
-        }
-        if (window.__gCrWeb.pageContext.shouldTimeout) {
-          while(true);
-        }
-      }
-      return false;
-  )JS";
+GeminiConfiguration* GetLastFloatyViewControllerConfiguration() {
+  return g_last_floaty_view_controller_configuration;
 }
 
 id<BWGGatewayProtocol> CreateGeminiGateway() {
@@ -97,25 +89,12 @@ void ResetGemini() {
   g_last_show_page_loading_snackbar_on_opening_invocation.reset();
   g_show_account_snackbar_called = false;
   g_last_start_gemini_overlay_configuration = nil;
+  g_last_floaty_view_controller_configuration = nil;
 }
 
 void UpdatePageAttachmentState(
     GeminiPageContextAttachmentState gemini_attachment_state) {
   g_current_attachment_state = gemini_attachment_state;
-}
-
-// Mock value used by unit tests to override the return value of IsProtectedUrl.
-static bool g_mock_protected_url = false;
-
-// Sets whether all URLs should be simulated as protected in tests.
-void SetMockProtectedUrl(bool is_protected) {
-  g_mock_protected_url = is_protected;
-}
-
-// Stub implementation for tests. Returns the mock value set by
-// SetMockProtectedUrl.
-bool IsProtectedUrl(std::string url) {
-  return g_mock_protected_url;
 }
 
 void UpdateActivePageContext(GeminiPageContext* gemini_page_context,
@@ -267,6 +246,7 @@ bool WasShowAccountSnackbarCalled() {
 
 UIViewController* GetFloatyViewControllerWithConfiguration(
     GeminiConfiguration* gemini_configuration) {
+  g_last_floaty_view_controller_configuration = gemini_configuration;
   UIViewController* viewController = [[UIViewController alloc] init];
   UITextField* textField = [[UITextField alloc] init];
   textField.accessibilityIdentifier = @"GeminiTestTextField";

@@ -48,7 +48,6 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.share.ShareDelegate;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
-import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.AutocompleteMatch;
 import org.chromium.components.omnibox.AutocompleteStopReason;
 import org.chromium.components.omnibox.OmniboxFeatures;
@@ -401,15 +400,6 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
     }
 
     /**
-     * Serve Java-cached ZPS before session can be started with Autocomplete support.
-     *
-     * @param input The input to serve ZPS for.
-     */
-    public void serveCachedZeroSuggest(AutocompleteInput input) {
-        mMediator.serveCachedZeroSuggest(input);
-    }
-
-    /**
      * Setup the animation for showing the suggestions list. If the animation exists and can be
      * synchronized, it is returned in an unstarted state; otherwise null is returned.
      */
@@ -725,6 +715,14 @@ public class AutocompleteCoordinator implements OmniboxSuggestionsVisualState {
      */
     public ModelList getSuggestionModelListForTest() {
         return mMediator.getSuggestionModelListForTest();
+    }
+
+    /**
+     * @return The URL bar text (including inline autocompletion) at the time the currently shown
+     *     suggestions were received, or null if no suggestions have been received this session.
+     */
+    public @Nullable String getUrlTextAfterSuggestionsReceivedForTesting() {
+        return mMediator.getUrlTextAfterSuggestionsReceivedForTesting();
     }
 
     public @Nullable ModalDialogManager getModalDialogManagerForTest() {

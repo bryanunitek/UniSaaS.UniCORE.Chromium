@@ -10,11 +10,15 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
+#include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_functions.h"
@@ -22,6 +26,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -49,10 +54,55 @@ namespace {
 const int kLogCountLimit = 20;
 const uint32_t kIntermediateCompressionBufferBytes = 256 * 1024;  // 256 KB
 const int kLogListLimitLines = 50;
+constexpr size_t kMaxReportIdLength = 256;
+// Maximum upload response body size: a report ID of up to kMaxReportIdLength
+// characters, plus room for a trailing "\r\n", which is trimmed before
+// validation. IsValidReportId() enforces kMaxReportIdLength itself.
+constexpr size_t kMaxUploadResponseBodyBytes = kMaxReportIdLength + 2;
 
 const char kWebrtcLogUploadContentType[] = "multipart/form-data";
 const char kWebrtcLogMultipartBoundary[] =
     "----**--yradnuoBgoLtrapitluMklaTelgooG--**----";
+
+bool IsValidReportId(std::string_view report_id) {
+  if (report_id.empty() || report_id.size() > kMaxReportIdLength) {
+    return false;
+  }
+  for (char c : report_id) {
+    if (!base::IsAsciiPrintable(c) || c == ' ' || c == ',') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Reads |upload_list_path| into |contents| without following symlinks.
+// FLAG_NO_FOLLOW only has an effect on POSIX; on Windows (where symlink
+// creation is normally privileged) the IsLink() pre-check is a best-effort,
+// racy guard. Returns false on a read error of an existing non-symlink file,
+// and true if the file was read or did not exist / was a symlink (leaving
+// |contents| empty so that the caller replaces it atomically).
+bool ReadUploadListFileNoFollow(const base::FilePath& upload_list_path,
+                                std::string* contents) {
+  if (base::IsLink(upload_list_path)) {
+    return true;
+  }
+  base::File file(upload_list_path, base::File::FLAG_OPEN |
+                                        base::File::FLAG_READ |
+                                        base::File::FLAG_NO_FOLLOW);
+  if (!file.IsValid()) {
+    return file.error_details() == base::File::FILE_ERROR_NOT_FOUND ||
+           base::IsLink(upload_list_path);
+  }
+  base::ScopedFILE stream(base::FileToFILE(std::move(file), "rb"));
+  if (!stream ||
+      !base::ReadStreamToStringWithMaxSize(
+          stream.get(), webrtc_logging::kMaxLogListFileSizeBytes, contents)) {
+    contents->clear();
+    return false;
+  }
+  return true;
+}
 
 // Adds the header section for a gzip file to the multipart |post_data|.
 void AddMultipartFileContentHeader(std::string* post_data,
@@ -141,6 +191,16 @@ WebRtcLogUploader* WebRtcLogUploader::GetInstance() {
   return g_browser_process->webrtc_log_uploader();
 }
 
+// static
+void WebRtcLogUploader::DeleteRtpDumpFiles(const WebRtcLogPaths& log_paths) {
+  for (const base::FilePath* dump_path :
+       {&log_paths.incoming_rtp_dump, &log_paths.outgoing_rtp_dump}) {
+    if (!dump_path->empty() && !base::IsLink(dump_path->DirName())) {
+      base::DeleteFile(*dump_path);
+    }
+  }
+}
+
 WebRtcLogUploader::WebRtcLogUploader()
     : main_task_runner_(base::SequencedTaskRunner::GetCurrentDefault()),
       background_task_runner_(base::ThreadPool::CreateSequencedTaskRunner(
@@ -180,13 +240,17 @@ void WebRtcLogUploader::OnLoggingStopped(
         base::NotFatalUntil::M161);
   CHECK(log_buffer.get(), base::NotFatalUntil::M161);
   CHECK(meta_data.get(), base::NotFatalUntil::M161);
-  CHECK(!upload_done_data.paths.directory.empty(), base::NotFatalUntil::M161);
 
   std::string compressed_log = CompressLog(log_buffer.get());
 
   std::string local_log_id;
 
-  if (base::PathExists(upload_done_data.paths.directory)) {
+  // |upload_done_data.paths.directory| may be empty if
+  // GetLogDirectoryAndEnsureExists() failed; in that case, skip local storage
+  // and still proceed with uploading the in-memory log.
+  if (!upload_done_data.paths.directory.empty() &&
+      base::PathExists(upload_done_data.paths.directory) &&
+      !base::IsLink(upload_done_data.paths.directory)) {
     webrtc_logging::DeleteOldWebRtcLogFiles({upload_done_data.paths.directory});
 
     local_log_id =
@@ -238,7 +302,8 @@ void WebRtcLogUploader::PrepareMultipartPostData(
   if (post_data_) {
     *post_data_ = *post_data;
     NotifyUploadDoneAndLogStats(net::HTTP_OK, net::OK, "",
-                                std::move(upload_done_data));
+                                std::move(upload_done_data),
+                                /*is_invalid_report_id=*/false);
     return;
   }
 
@@ -260,6 +325,19 @@ void WebRtcLogUploader::LoggingStoppedDoStore(
   CHECK(!log_id.empty(), base::NotFatalUntil::M161);
   CHECK(log_buffer.get(), base::NotFatalUntil::M161);
   CHECK(!log_paths.directory.empty(), base::NotFatalUntil::M161);
+
+  if (base::IsLink(log_paths.directory)) {
+    DeleteRtpDumpFiles(log_paths);
+    // base::Unretained(this) is safe because WebRtcLogUploader is owned by
+    // BrowserProcessImpl and outlives tasks on |main_task_runner_|.
+    main_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(&WebRtcLogUploader::DecreaseLogCount,
+                                  base::Unretained(this)));
+    main_task_runner_->PostTask(
+        FROM_HERE, base::BindOnce(std::move(done_callback), false,
+                                  "Invalid WebRTC log directory."));
+    return;
+  }
 
   webrtc_logging::DeleteOldWebRtcLogFiles({log_paths.directory});
 
@@ -300,15 +378,20 @@ void WebRtcLogUploader::LoggingStoppedDoStore(
     base::FilePath meta_path =
         log_paths.directory.AppendASCII(log_id).AddExtension(
             FILE_PATH_LITERAL(".meta"));
-    base::WriteFile(meta_path, pickle);
+    if (!base::ImportantFileWriter::WriteFileAtomically(
+            meta_path, pickle.AsStringView())) {
+      DVLOG(1) << "Could not write WebRTC log metadata file.";
+    }
   }
 
-  main_task_runner_->PostTask(
-      FROM_HERE, base::BindOnce(std::move(done_callback), true, ""));
-
+  // base::Unretained(this) is safe because WebRtcLogUploader is owned by
+  // BrowserProcessImpl and outlives tasks on |main_task_runner_|.
   main_task_runner_->PostTask(
       FROM_HERE, base::BindOnce(&WebRtcLogUploader::DecreaseLogCount,
                                 base::Unretained(this)));
+
+  main_task_runner_->PostTask(
+      FROM_HERE, base::BindOnce(std::move(done_callback), true, ""));
 }
 
 void WebRtcLogUploader::Shutdown() {
@@ -333,8 +416,34 @@ void WebRtcLogUploader::OnSimpleLoaderComplete(
   }
   const int network_error_code = loader->NetError();
   pending_uploads_.erase(it);
-  std::string report_id = std::move(response_body).value_or("");
-  if (!upload_done_data.paths.directory.empty() && !report_id.empty()) {
+
+  // An HTTP 200 response whose body is not a valid report ID is treated as a
+  // failed upload (kInvalidReportId). An empty 200 body keeps its pre-existing
+  // behavior: success without a report ID.
+  std::string report_id;
+  bool is_invalid_report_id = false;
+  if (response_code == net::HTTP_OK) {
+    if (!response_body) {
+      // DownloadToString() stops with ERR_INSUFFICIENT_RESOURCES when the body
+      // is larger than kMaxUploadResponseBodyBytes.
+      is_invalid_report_id =
+          network_error_code == net::ERR_INSUFFICIENT_RESOURCES;
+    } else {
+      // Tolerate a trailing line break in the server response; everything
+      // else must pass IsValidReportId().
+      const std::string_view body =
+          base::TrimString(*response_body, "\r\n", base::TRIM_TRAILING);
+      if (body.empty() || IsValidReportId(body)) {
+        report_id = std::string(body);  // Empty: success without an ID.
+      } else {
+        // A non-empty body that IsValidReportId() rejects, e.g. one containing
+        // whitespace, ',' or non-printable characters.
+        is_invalid_report_id = true;
+      }
+    }
+  }
+  if (!upload_done_data.paths.directory.empty() &&
+      !upload_done_data.local_log_id.empty() && !report_id.empty()) {
     base::FilePath log_list_path =
         webrtc_logging::TextLogList::GetWebRtcLogListFileForDirectory(
             upload_done_data.paths.directory);
@@ -345,7 +454,8 @@ void WebRtcLogUploader::OnSimpleLoaderComplete(
                        report_id));
   }
   NotifyUploadDoneAndLogStats(response_code, network_error_code, report_id,
-                              std::move(upload_done_data));
+                              std::move(upload_done_data),
+                              is_invalid_report_id);
 }
 
 void WebRtcLogUploader::SetupMultipart(
@@ -506,11 +616,12 @@ void WebRtcLogUploader::UploadCompressedLog(
   auto it = pending_uploads_.insert(pending_uploads_.begin(),
                                     std::move(simple_url_loader));
   network::SimpleURLLoader* raw_loader = it->get();
-  raw_loader->DownloadToStringOfUnboundedSizeUntilCrashAndDie(
+  raw_loader->DownloadToString(
       g_browser_process->shared_url_loader_factory().get(),
       base::BindOnce(&WebRtcLogUploader::OnSimpleLoaderComplete,
                      base::Unretained(this), std::move(it),
-                     std::move(upload_done_data)));
+                     std::move(upload_done_data)),
+      kMaxUploadResponseBodyBytes);
 }
 
 void WebRtcLogUploader::DecreaseLogCount() {
@@ -524,7 +635,10 @@ void WebRtcLogUploader::WriteCompressedLogToFile(
   CHECK(background_task_runner_->RunsTasksInCurrentSequence(),
         base::NotFatalUntil::M161);
   CHECK(!compressed_log.empty(), base::NotFatalUntil::M161);
-  base::WriteFile(log_file_path, compressed_log);
+  if (!base::ImportantFileWriter::WriteFileAtomically(log_file_path,
+                                                      compressed_log)) {
+    DVLOG(1) << "Could not write compressed WebRTC log file.";
+  }
 }
 
 void WebRtcLogUploader::AddLocallyStoredLogInfoToUploadListFile(
@@ -536,13 +650,14 @@ void WebRtcLogUploader::AddLocallyStoredLogInfoToUploadListFile(
   CHECK(!local_log_id.empty(), base::NotFatalUntil::M161);
 
   std::string contents;
+  // No IsLink(upload_list_path.DirName()) re-check here: callers invoke this
+  // synchronously right after checking the directory in the same task.
+  if (!ReadUploadListFileNoFollow(upload_list_path, &contents)) {
+    DVLOG(1) << "Could not read WebRTC log list file.";
+    return;
+  }
 
-  if (base::PathExists(upload_list_path)) {
-    if (!base::ReadFileToString(upload_list_path, &contents)) {
-      DPLOG(WARNING) << "Could not read WebRTC log list file.";
-      return;
-    }
-
+  if (!contents.empty()) {
     // Limit the number of log entries to |kLogListLimitLines| - 1, to make room
     // for the new entry. Each line including the last ends with a '\n', so hit
     // n will be before line n-1 (from the back).
@@ -565,8 +680,9 @@ void WebRtcLogUploader::AddLocallyStoredLogInfoToUploadListFile(
       ",," + local_log_id + "," +
       base::NumberToString(base::Time::Now().InSecondsFSinceUnixEpoch()) + '\n';
 
-  if (!base::WriteFile(upload_list_path, contents)) {
-    DPLOG(WARNING) << "Could not write data to WebRTC log list file.";
+  if (!base::ImportantFileWriter::WriteFileAtomically(upload_list_path,
+                                                      contents)) {
+    DVLOG(1) << "Could not write data to WebRTC log list file.";
   }
 }
 
@@ -576,16 +692,26 @@ void WebRtcLogUploader::AddUploadedLogInfoToUploadListFile(
     const std::string& local_log_id,
     const std::string& report_id) {
   CHECK(!upload_list_path.empty(), base::NotFatalUntil::M161);
-  CHECK(!local_log_id.empty(), base::NotFatalUntil::M161);
-  CHECK(!report_id.empty(), base::NotFatalUntil::M161);
+  // TODO(crbug.com/581840776): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!local_log_id.empty());
+  if (!IsValidReportId(report_id)) {
+    DVLOG(1) << "Invalid WebRTC log upload report ID.";
+    return;
+  }
 
   std::string contents;
-
-  if (base::PathExists(upload_list_path)) {
-    if (!base::ReadFileToString(upload_list_path, &contents)) {
-      DPLOG(WARNING) << "Could not read WebRTC log list file.";
-      return;
-    }
+  // This runs after the upload completes, which can be long after the
+  // directory was checked in OnLoggingStopped(). Re-check right before reading
+  // and writing so that a directory swapped for a symlink in the meantime is
+  // not followed.
+  if (base::IsLink(upload_list_path.DirName())) {
+    DVLOG(1) << "WebRTC log directory is a symbolic link.";
+    return;
+  }
+  if (!ReadUploadListFileNoFollow(upload_list_path, &contents)) {
+    DVLOG(1) << "Could not read WebRTC log list file.";
+    return;
   }
 
   // Write the Unix time and report ID to the log list file. We should be able
@@ -602,8 +728,9 @@ void WebRtcLogUploader::AddUploadedLogInfoToUploadListFile(
     contents += time_now_str + "," + report_id + ",," + time_now_str + "\n";
   }
 
-  if (!base::WriteFile(upload_list_path, contents)) {
-    DPLOG(WARNING) << "Could not write data to WebRTC log list file.";
+  if (!base::ImportantFileWriter::WriteFileAtomically(upload_list_path,
+                                                      contents)) {
+    DVLOG(1) << "Could not write data to WebRTC log list file.";
   }
 }
 
@@ -611,11 +738,12 @@ void WebRtcLogUploader::NotifyUploadDoneAndLogStats(
     std::optional<int> response_code,
     int network_error_code,
     const std::string& report_id,
-    WebRtcLogUploader::UploadDoneData upload_done_data) {
+    WebRtcLogUploader::UploadDoneData upload_done_data,
+    bool is_invalid_report_id) {
   if (upload_done_data.callback.is_null())
     return;
 
-  const bool success = response_code == net::HTTP_OK;
+  const bool success = response_code == net::HTTP_OK && !is_invalid_report_id;
   std::string error_message;
   if (success) {
     base::UmaHistogramSparse("WebRtcTextLogging.UploadSuccessful",
@@ -623,20 +751,24 @@ void WebRtcLogUploader::NotifyUploadDoneAndLogStats(
   } else {
     base::UmaHistogramSparse("WebRtcTextLogging.UploadFailed",
                              upload_done_data.web_app_id);
-    if (response_code.has_value()) {
+    if (is_invalid_report_id) {
+      base::UmaHistogramSparse("WebRtcTextLogging.UploadFailureReason",
+                               WebRtcLogUploadFailureReason::kInvalidReportId);
+      error_message = "Uploading failed, invalid report ID";
+    } else if (response_code.has_value()) {
       base::UmaHistogramSparse("WebRtcTextLogging.UploadFailureReason",
                                response_code.value());
+      error_message =
+          base::StrCat({"Uploading failed, response code: ",
+                        base::NumberToString(response_code.value())});
     } else {
       CHECK_NE(network_error_code, net::OK, base::NotFatalUntil::M161);
       base::UmaHistogramSparse("WebRtcTextLogging.UploadFailureReason",
                                WebRtcLogUploadFailureReason::kNetworkError);
       base::UmaHistogramSparse("WebRtcTextLogging.UploadFailureNetErrorCode",
                                std::abs(network_error_code));
+      error_message = "Uploading failed, response code: <no value>";
     }
-    error_message = base::StrCat(
-        {"Uploading failed, response code: ",
-         response_code.has_value() ? base::NumberToString(response_code.value())
-                                   : "<no value>"});
   }
   main_task_runner_->PostTask(
       FROM_HERE, base::BindOnce(std::move(upload_done_data).callback, success,

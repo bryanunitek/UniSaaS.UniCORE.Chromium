@@ -2,12 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {Color, organizerPanelBrowserProxyFactory, OrganizerPanelPageHandlerRemote, TabGroupDotSize, tabGroupsBrowserProxyFactory, TabGroupsDelegate, TabGroupsOrganizerPageHandlerRemote} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
+import {Color, OrganizerListSectionItemIconType, SectionId, TabGroupDotSize, tabGroupsBrowserProxyFactory, TabGroupsDelegate, TabGroupsOrganizerPageHandlerRemote} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import type {OrganizerListSectionClient, OrganizerListSectionItem, OrganizerListSectionItemElement, TabGroup, TabGroupsOrganizerPageRemote} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import type {CrIconElement} from 'chrome://resources/cr_elements/cr_icon/cr_icon.js';
+import {assert} from 'chrome://resources/js/assert.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {render} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
+import {fakeMetricsPrivate} from 'chrome://webui-test/metrics_test_support.js';
 import {TestMock} from 'chrome://webui-test/test_mock.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 
@@ -21,10 +24,9 @@ class TestClient implements OrganizerListSectionClient {
 
 suite('TabGroupsDelegateTest', () => {
   let delegate: TabGroupsDelegate;
+  let metrics: MetricsTracker;
   let mockHandler: TestMock<TabGroupsOrganizerPageHandlerRemote>&
       TabGroupsOrganizerPageHandlerRemote;
-  let mockOrganizerPanelHandler: TestMock<OrganizerPanelPageHandlerRemote>&
-      OrganizerPanelPageHandlerRemote;
   let remotePage: TabGroupsOrganizerPageRemote;
 
   const sampleGroups: TabGroup[] = [
@@ -53,10 +55,14 @@ suite('TabGroupsDelegateTest', () => {
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
+    metrics = fakeMetricsPrivate();
     loadTimeData.resetForTesting({
       createTabGroup: 'Create tab group',
+      openTabGroup: 'Open tab group',
       options: 'Options',
+      savedTabGroup: 'Saved tab group',
       tabGroupMoreOptions: 'More options',
+      tabGroupMoreOptionsWithTitle: 'More options for $1',
       tabGroups: 'Tab groups',
     });
     mockHandler = TestMock.fromClass(TabGroupsOrganizerPageHandlerRemote);
@@ -68,20 +74,12 @@ suite('TabGroupsDelegateTest', () => {
     tabGroupsBrowserProxyFactory.setInstance(instance);
     remotePage = remote;
 
-    mockOrganizerPanelHandler =
-        TestMock.fromClass(OrganizerPanelPageHandlerRemote);
-    const {instance: organizerPanelInstance} =
-        organizerPanelBrowserProxyFactory.createForTest(
-            mockOrganizerPanelHandler);
-    organizerPanelBrowserProxyFactory.setInstance(organizerPanelInstance);
-
     delegate = new TabGroupsDelegate();
   });
 
   test('returns id and header', () => {
-    assertEquals('tab-groups', delegate.getId());
+    assertEquals(SectionId.kTabGroups, delegate.getId());
     assertEquals('Tab groups', delegate.getHeader());
-    assertEquals('TabGroups', delegate.getHistogramSectionName());
     assertEquals('OpenTabGroup', delegate.getItemClickAction());
   });
 
@@ -89,31 +87,43 @@ suite('TabGroupsDelegateTest', () => {
     const items = await delegate.getItems();
     assertEquals(3, items.length);
     assertEquals('Sample Group 1', items[0]!.title[0]);
+    assertEquals(undefined, items[0]!.ariaLabel);
     assertDeepEquals(
         [{text: '10m ago', matchable: false}], items[0]!.description);
+    assertDeepEquals(['Open tab group', '10m ago'], items[0]!.ariaDescription);
     assertEquals('Sample Group 2', items[1]!.title[0]);
+    assertEquals(undefined, items[1]!.ariaLabel);
     assertDeepEquals(
         [{text: '1h ago', matchable: false}], items[1]!.description);
+    assertDeepEquals(['Saved tab group', '1h ago'], items[1]!.ariaDescription);
     assertEquals('Sample Group 3', items[2]!.title[0]);
+    assertEquals(undefined, items[2]!.ariaLabel);
     assertEquals(undefined, items[2]!.description);
+    assertDeepEquals(['Open tab group'], items[2]!.ariaDescription);
     assertEquals(undefined, items[0]!.size);
     assertEquals(1, mockHandler.getCallCount('getTabGroups'));
 
     assertTrue(!!items[0]!.hoveredActionButton);
     assertEquals('cr:more-vert', items[0]!.hoveredActionButton.icon);
-    assertEquals('More options', items[0]!.hoveredActionButton.ariaLabel);
+    assertEquals(
+        'More options for Sample Group 1',
+        items[0]!.hoveredActionButton.ariaLabel);
     assertEquals('Options', items[0]!.hoveredActionButton.tooltip);
 
     const container = document.createElement('div');
     document.body.appendChild(container);
-    render(items[0]!.prefixIcon!.element!, container);
+    const icon0 = items[0]!.prefixIcon;
+    assert(icon0?.type === OrganizerListSectionItemIconType.ELEMENT);
+    render(icon0.element, container);
     let dot = container.querySelector('tab-group-dot');
     assertTrue(!!dot);
     assertEquals(Color.kBlue, dot.color);
     assertTrue(dot.filled);
     assertEquals(TabGroupDotSize.LARGE, dot.size);
 
-    render(items[1]!.prefixIcon!.element!, container);
+    const icon1 = items[1]!.prefixIcon;
+    assert(icon1?.type === OrganizerListSectionItemIconType.ELEMENT);
+    render(icon1.element, container);
     dot = container.querySelector('tab-group-dot');
     assertTrue(!!dot);
     assertEquals(Color.kRed, dot.color);
@@ -197,7 +207,9 @@ suite('TabGroupsDelegateTest', () => {
 
     const container = document.createElement('div');
     document.body.appendChild(container);
-    render(client.items[1]!.prefixIcon!.element!, container);
+    const icon = client.items[1]!.prefixIcon;
+    assert(icon?.type === OrganizerListSectionItemIconType.ELEMENT);
+    render(icon.element, container);
     const dot = container.querySelector('tab-group-dot');
     assertTrue(!!dot);
     assertEquals(Color.kCyan, dot.color);
@@ -224,6 +236,7 @@ suite('TabGroupsDelegateTest', () => {
     const args = await mockHandler.whenCalled('showContextMenu');
     assertDeepEquals(sampleGroups[0]!.id, args[0]);
     assertDeepEquals({x: 10, y: 20, width: 30, height: 40}, args[1]);
+    assertEquals(1, metrics.count('OrganizerPanel.OpenTabGroupMenu'));
   });
 
   test('calls showContextMenu on context menu click', async () => {
@@ -234,36 +247,92 @@ suite('TabGroupsDelegateTest', () => {
     const args = await mockHandler.whenCalled('showContextMenu');
     assertDeepEquals(sampleGroups[0]!.id, args[0]);
     assertDeepEquals({x: 15, y: 25, width: 0, height: 0}, args[1]);
+    assertEquals(1, metrics.count('OrganizerPanel.OpenTabGroupMenu'));
+  });
+
+  test('returns zero state and creates new tab group on click', () => {
+    assertTrue(delegate.shouldAlwaysShowZeroState());
+    const zeroState = delegate.getZeroState();
+    assertTrue(!!zeroState);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    render(zeroState, container);
+
+    const item = container.querySelector<OrganizerListSectionItemElement>(
+        'organizer-list-section-item');
+    assertTrue(!!item);
+    assertDeepEquals(['Create tab group'], item.item.title);
+
+    const icon = item.item.prefixIcon;
+    assert(icon?.type === OrganizerListSectionItemIconType.ELEMENT);
+
+    const iconContainer = document.createElement('div');
+    document.body.appendChild(iconContainer);
+    render(icon.element, iconContainer);
+    const crIcon = iconContainer.querySelector<CrIconElement>('cr-icon');
+    assertTrue(!!crIcon);
+    assertEquals('organizer-panel:library-add', crIcon.icon);
+
+    item.click();
+    assertEquals(1, mockHandler.getCallCount('createNewTabGroup'));
   });
 
   test(
-      'returns zero state and triggers createNewTabGroup and closePanel on click',
-      () => {
-        assertTrue(delegate.shouldAlwaysShowZeroState());
-        const zeroState = delegate.getZeroState();
-        assertTrue(!!zeroState);
+      'uses fallback accessibility labels for untitled tab groups',
+      async () => {
+        mockHandler.setResultFor('getTabGroups', Promise.resolve({
+          tabGroups: [
+            {
+              id: 'open-untitled',
+              color: Color.kBlue,
+              title: '',
+              isOpen: true,
+              lastActiveElapsedText: '5m ago',
+            },
+            {
+              id: 'saved-untitled',
+              color: Color.kRed,
+              title: '   ',
+              isOpen: false,
+              lastActiveElapsedText: '',
+            },
+          ],
+        }));
 
-        const container = document.createElement('div');
-        document.body.appendChild(container);
-        render(zeroState, container);
+        const items = await delegate.getItems();
+        assertEquals(2, items.length);
 
-        const item = container.querySelector<OrganizerListSectionItemElement>(
-            'organizer-list-section-item');
-        assertTrue(!!item);
-        assertDeepEquals(['Create tab group'], item.item.title);
+        assertDeepEquals(['Open tab group'], items[0]!.ariaLabel);
+        assertEquals(undefined, items[0]!.ariaDescription);
+        assertEquals('More options', items[0]!.hoveredActionButton?.ariaLabel);
 
-        const icon = item.item.prefixIcon?.element;
-        assertTrue(!!icon);
-
-        const iconContainer = document.createElement('div');
-        document.body.appendChild(iconContainer);
-        render(icon, iconContainer);
-        const crIcon = iconContainer.querySelector<CrIconElement>('cr-icon');
-        assertTrue(!!crIcon);
-        assertEquals('organizer-panel:library-add', crIcon.icon);
-
-        item.click();
-        assertEquals(1, mockHandler.getCallCount('createNewTabGroup'));
-        assertEquals(1, mockOrganizerPanelHandler.getCallCount('closePanel'));
+        assertDeepEquals(['Saved tab group'], items[1]!.ariaLabel);
+        assertEquals(undefined, items[1]!.ariaDescription);
+        assertEquals('More options', items[1]!.hoveredActionButton?.ariaLabel);
       });
+
+  test('destroy removes listeners and supports re-init', async () => {
+    const client = new TestClient();
+    delegate.init(client);
+
+    remotePage.tabGroupAdded(sampleGroups[0]!);
+    await microtasksFinished();
+    assertEquals(1, client.items.length);
+
+    delegate.destroy();
+    remotePage.tabGroupAdded(sampleGroups[1]!);
+    remotePage.tabGroupUpdated({...sampleGroups[0]!, title: 'Updated'});
+    remotePage.tabGroupRemoved(sampleGroups[0]!.id);
+    await microtasksFinished();
+    assertEquals(1, client.items.length);
+    assertEquals('Sample Group 1', client.items[0]!.title[0]);
+
+    const newClient = new TestClient();
+    delegate.init(newClient);
+    remotePage.tabGroupAdded(sampleGroups[1]!);
+    await microtasksFinished();
+    assertEquals(2, newClient.items.length);
+    assertEquals(1, client.items.length);
+  });
 });

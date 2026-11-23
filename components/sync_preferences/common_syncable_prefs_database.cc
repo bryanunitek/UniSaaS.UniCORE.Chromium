@@ -17,7 +17,6 @@
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/contextual_search/pref_names.h"
 #include "components/desktop_to_mobile_promos/pref_names.h"
-#include "components/dom_distiller/core/pref_names.h"
 #include "components/language/core/browser/pref_names.h"
 #include "components/metrics/demographics/user_demographics.h"
 #include "components/metrics/metrics_pref_names.h"
@@ -36,6 +35,7 @@
 #include "components/translate/core/browser/translate_pref_names.h"
 #include "components/translate/core/browser/translate_prefs.h"
 #include "components/variations/service/google_groups_manager_prefs.h"
+#include "components/web_distiller/core/pref_names.h"
 
 namespace sync_preferences {
 
@@ -186,6 +186,7 @@ enum {
   kSafeBrowsingNoProtectionReminderDismissed = 134,
   kSafeBrowsingNoProtectionReminderLastShown = 135,
   kSafeBrowsingNoProtectionReminderCount = 136,
+  kAutofillOffersAndLoyaltyCardsEnabled = 137,
   // New entries should be added above this line.
   kSubscriptionEligibilityAiSubscriptionTier =
       100338,  // (different ID as it's a move from //chrome)
@@ -205,6 +206,10 @@ constexpr auto kCommonSyncablePrefsAllowlist =
         {autofill::prefs::kAutofillCreditCardEnabled,
          {syncable_prefs_ids::kAutofillCreditCardEnabled, syncer::PREFERENCES,
           PrefSensitivity::kNone, MergeBehavior::kNone,
+          WriteBehavior::kWriteToBoth}},
+        {autofill::prefs::kAutofillOffersAndLoyaltyCardsEnabled,
+         {syncable_prefs_ids::kAutofillOffersAndLoyaltyCardsEnabled,
+          syncer::PREFERENCES, PrefSensitivity::kNone, MergeBehavior::kNone,
           WriteBehavior::kWriteToBoth}},
         {autofill::prefs::kAutofillHasSeenIban,
          {syncable_prefs_ids::kAutofillHasSeenIban, syncer::PREFERENCES,
@@ -622,7 +627,7 @@ constexpr auto kCommonSyncablePrefsAllowlist =
           syncer::PRIORITY_PREFERENCES,
           PrefSensitivity::kExemptFromUserControlWhileSignedIn,
           MergeBehavior::kNone, WriteBehavior::kWriteToBoth}},
-        {dom_distiller::prefs::kReaderForAccessibility,
+        {web_distiller::prefs::kReaderForAccessibility,
          {syncable_prefs_ids::kReaderForAccessibility, syncer::PREFERENCES,
           PrefSensitivity::kNone, MergeBehavior::kNone,
           WriteBehavior::kWriteToBoth}},

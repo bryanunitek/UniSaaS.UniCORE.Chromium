@@ -26,6 +26,7 @@
 #include "base/scoped_environment_variable_override.h"
 #include "base/strings/cstring_view.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_feature_list.h"
@@ -90,6 +91,18 @@ class MockEnvironment : public base::Environment {
  private:
   std::map<std::string, std::string> variables_;
 };
+
+// Expects that "MimeType=" appears in `contents` only as the key at the start
+// of a line.
+void ExpectMimeTypeOnlyAsKey(const std::string& contents) {
+  constexpr std::string_view kKey = "MimeType=";
+  for (std::string_view line : base::SplitStringPiece(
+           contents, "\n", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL)) {
+    size_t offset = line.starts_with(kKey) ? kKey.size() : 0;
+    EXPECT_EQ(line.find(kKey, offset), std::string_view::npos)
+        << "Line: " << line;
+  }
+}
 
 }  // namespace
 
@@ -846,6 +859,45 @@ TEST(ShellIntegrationTest,
     }
     {
       apps::FileHandler::AcceptEntry accept_entry;
+      // FreeDesktop pseudo-MIME types ("x-content/*", "x-directory/*",
+      // "x-special/*") and other "x-*" or non-IANA top-level MIME types must
+      // also be ignored.
+      accept_entry.mime_type = "x-content/image-dcf";
+      accept_entry.file_extensions.insert(".dcf");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
+      accept_entry.mime_type = "x-directory/normal";
+      accept_entry.file_extensions.insert(".dir");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
+      accept_entry.mime_type = "X-Directory/normal";
+      accept_entry.file_extensions.insert(".dir2");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
+      accept_entry.mime_type = "x-special/socket";
+      accept_entry.file_extensions.insert(".sock");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
+      accept_entry.mime_type = "x-custom/foo";
+      accept_entry.file_extensions.insert(".custom");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
+      accept_entry.mime_type = "inode/directory";
+      accept_entry.file_extensions.insert(".inode");
+      file_handler.accept.push_back(accept_entry);
+    }
+    {
+      apps::FileHandler::AcceptEntry accept_entry;
       accept_entry.mime_type = "text/plain";
       accept_entry.file_extensions.insert(".txt");
       file_handler.accept.push_back(accept_entry);
@@ -893,6 +945,17 @@ TEST(ShellIntegrationTest, WmClass) {
             internal::GetProgramClassName(command_line, "foo.desktop"));
   CheckProgramClassClass(
       internal::GetProgramClassClass(command_line, "foo.desktop"));
+}
+
+TEST(ShellIntegrationTest, WmClassForDesktopId) {
+  base::CommandLine command_line((base::FilePath()));
+  EXPECT_EQ("chrome-abc-Default", internal::GetProgramClassClassForDesktopId(
+                                      command_line, "chrome-abc-Default"));
+
+  // An explicit --class takes precedence for all windows.
+  command_line.AppendSwitchASCII("class", "baR");
+  EXPECT_EQ("baR", internal::GetProgramClassClassForDesktopId(
+                       command_line, "chrome-abc-Default"));
 }
 
 TEST(ShellIntegrationTest, GetDesktopEntryStringValueFromFromDesktopFile) {
@@ -1136,6 +1199,54 @@ TEST(ShellIntegrationLinuxTest, GetDesktopFileContentsEscapesPercent) {
   EXPECT_TRUE(contents.find("Exec=") != std::string::npos);
   EXPECT_TRUE(contents.find("https://evil.example/?q=%%c") != std::string::npos)
       << "Contents: " << contents;
+}
+
+TEST(ShellIntegrationLinuxTest, GetDesktopFileContentsNeutralizesMimeType) {
+  base::ScopedEnvironmentVariableOverride scoped_override(
+      "CHROME_WEB_APP_DESKTOP_ID_PREFIX");
+  const base::FilePath kChromeExePath("/opt/google/chrome/google-chrome");
+  std::set<web_app::DesktopActionInfo> action_info = {
+      web_app::DesktopActionInfo("action1", "Name MimeType=text/html;",
+                                 GURL("https://example.com/a")),
+      web_app::DesktopActionInfo(
+          "action2", "Action 2",
+          GURL("https://example.com/MimeType=a/b?MimeType=x-scheme-handler/"
+               "https;inode/directory")),
+  };
+
+  std::string contents = GetDesktopFileContents(
+      kChromeExePath, web_app::GenerateApplicationNameFromAppId("TestAppId"),
+      GURL("https://example.com"), "TestAppId", u"App MimeType=text/plain;",
+      "IconName", base::FilePath("Default"), "", "image/png", false, "",
+      action_info);
+
+  ExpectMimeTypeOnlyAsKey(contents);
+  EXPECT_THAT(contents, testing::HasSubstr("\nMimeType=image/png;"));
+  EXPECT_THAT(contents,
+              testing::HasSubstr("\nName=App MimeType\u200B=text/plain;\n"));
+  EXPECT_THAT(contents,
+              testing::HasSubstr("\nName=Name MimeType\u200B=text/html;\n"));
+  // The launch URL is percent-encoded, which keeps it equivalent.
+  EXPECT_THAT(contents,
+              testing::HasSubstr("--app-launch-url-for-shortcuts-menu-item="
+                                 "https://example.com/%%4DimeType=a/"
+                                 "b?%%4DimeType=x-scheme-handler/"
+                                 "https;inode/directory\"\n"));
+}
+
+TEST(ShellIntegrationLinuxTest,
+     GetDesktopFileContentsForUrlShortcutNeutralizesMimeType) {
+  std::string contents = GetDesktopFileContentsForUrlShortcut(
+      "Title MimeType=text/html;",
+      GURL("https://evil.example/?MimeType=x-scheme-handler/https;"),
+      base::FilePath("/tmp/icon.png"), base::FilePath("/tmp/profile"));
+
+  ExpectMimeTypeOnlyAsKey(contents);
+  EXPECT_THAT(contents,
+              testing::HasSubstr("\nName=Title MimeType\u200B=text/html;\n"));
+  EXPECT_THAT(contents,
+              testing::HasSubstr(
+                  "https://evil.example/?%%4DimeType=x-scheme-handler/https;"));
 }
 
 }  // namespace shell_integration_linux

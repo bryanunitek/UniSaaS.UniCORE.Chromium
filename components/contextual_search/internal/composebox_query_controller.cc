@@ -40,6 +40,7 @@
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/access_token_info.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+#include "components/signin/public/identity_manager/primary_account_access_token_fetcher.h"
 #include "components/variations/variations_client.h"
 #include "components/version_info/channel.h"
 #include "google_apis/common/api_error_codes.h"
@@ -733,6 +734,8 @@ void ComposeboxQueryController::CreateSearchUrl(
 
   bool is_aim_search =
       search_url_request_info->search_url_type == SearchUrlType::kAim;
+  bool is_srp_search =
+      search_url_request_info->search_url_type == SearchUrlType::kSrp;
   bool should_create_multimodal_url =
       !active_files_.empty() && !search_url_request_info->file_tokens.empty();
   bool should_wait_for_uploads =
@@ -765,9 +768,9 @@ void ComposeboxQueryController::CreateSearchUrl(
         {kVoiceSearchQueryParameterKey, "1"});
   }
 
-  if (is_aim_search) {
-    // For AIM queries, add the added inputs param to the request url params,
-    // regardless of if any of the context was a Lens upload.
+  if (is_aim_search || is_srp_search) {
+    // For AIM and SRP queries, add the added inputs param to the request url
+    // params, regardless of if any of the context was a Lens upload.
     bool include_files_without_lens_usage_intent =
         !search_url_request_info->image_crop.has_value();
     lens::AddedInputs added_inputs =
@@ -777,12 +780,10 @@ void ComposeboxQueryController::CreateSearchUrl(
         added_inputs.turn_title_thumbnail_size() > 0) {
       std::string serialized_proto;
       CHECK(added_inputs.SerializeToString(&serialized_proto));
-      std::string encoded_proto;
-      base::Base64UrlEncode(serialized_proto,
-                            base::Base64UrlEncodePolicy::OMIT_PADDING,
-                            &encoded_proto);
       search_url_request_info->additional_params.insert(
-          {kAddedInputsQueryParameterKey, encoded_proto});
+          {kAddedInputsQueryParameterKey,
+           base::Base64UrlEncode(serialized_proto,
+                                 base::Base64UrlEncodePolicy::OMIT_PADDING)});
     }
 
     // Add the amc param to indicate that the query was generated from a client
@@ -801,8 +802,9 @@ void ComposeboxQueryController::CreateSearchUrl(
   size_t num_validated_files = 0;
   if (should_create_multimodal_url && cluster_info_.has_value()) {
     std::unique_ptr<lens::LensOverlayContextualInputs> contextual_inputs =
-        CreateContextualInputs(search_url_request_info->file_tokens,
-                               /*send_upload_type=*/is_aim_search);
+        CreateContextualInputs(
+            search_url_request_info->file_tokens,
+            /*send_upload_type=*/is_aim_search || is_srp_search);
     const FileInfo* last_active_lens_file = nullptr;
     bool has_image_upload = false;
     bool has_drive_id = false;
@@ -924,6 +926,19 @@ void ComposeboxQueryController::CreateSearchUrl(
           (!suppress_lns_surface_param_if_no_image_ || has_image_upload);
       std::string lns_surface =
           should_send_lns_surface ? kLnsSurfaceParameterValue : std::string();
+      if (is_srp_search) {
+        // For SRP, send the context as `cinpts`, even for a single file,
+        // skipping the URL building below.
+        std::move(callback).Run(GetUrlForContextualSrp(
+            template_url_service_, search_url_request_info->aim_entry_point,
+            search_url_request_info->query_start_time,
+            base::UTF8ToUTF16(search_url_request_info->query_text),
+            search_url_request_info->invocation_source,
+            std::move(search_url_request_info->additional_params),
+            cluster_info_->search_session_id(), contextual_inputs.get(),
+            lns_surface));
+        return;
+      }
       if (contextual_inputs->inputs_size() == 1 && !is_aim_search &&
           !has_drive_id) {
         bool is_raw_file = last_active_lens_file->request_id->media_type() ==
@@ -989,6 +1004,16 @@ void ComposeboxQueryController::CreateSearchUrl(
   // Lens contextual inputs, use the non-Lens AIM url creation flow.
   // TODO(crbug.com/432125987): Handle file reupload after cluster info
   // expiration.
+  if (is_srp_search) {
+    // SRP falls back to an SRP URL without context, never AIM.
+    std::move(callback).Run(GetUrlForContextualSrp(
+        template_url_service_, search_url_request_info->aim_entry_point,
+        search_url_request_info->query_start_time,
+        base::UTF8ToUTF16(search_url_request_info->query_text),
+        search_url_request_info->invocation_source,
+        std::move(search_url_request_info->additional_params)));
+    return;
+  }
   std::move(callback).Run(GetUrlForAim(
       template_url_service_, search_url_request_info->aim_entry_point,
       search_url_request_info->query_start_time,
@@ -1469,9 +1494,15 @@ void ComposeboxQueryController::StartFileUploadFlow(
     }
   }
 
+  // Note: Do not use `current_file_info` below this point; observers notified
+  // via `UpdateContextUploadStatus()` may synchronously erase the file from
+  // `active_files_`.
   UpdateContextUploadStatus(file_token,
                             contextual_search::ContextUploadStatus::kProcessing,
                             std::nullopt);
+  if (!GetMutableFileInfo(file_token)) {
+    return;
+  }
 
   if (!IsGoogleChromeApiKeyUsed()) {
     UpdateContextUploadStatus(
@@ -1512,6 +1543,9 @@ void ComposeboxQueryController::StartFileUploadFlow(
         file_token,
         contextual_search::ContextUploadStatus::kProcessingSuggestSignalsReady,
         std::nullopt);
+    if (!GetMutableFileInfo(file_token)) {
+      return;
+    }
   }
 
   // If the is_page_context_eligible is set to false, then fail early.
@@ -1533,12 +1567,18 @@ void ComposeboxQueryController::StartFileUploadFlow(
   // requests. This flow only occurs once per session and occurs in
   // InitializeIfNeeded().
   // Async Flow 2: Retrieve the OAuth headers.
-  current_file_info.context_upload_access_token_fetcher_ =
-      CreateAuthHeadersAndContinue(
+  std::unique_ptr<signin::PrimaryAccountAccessTokenFetcher>
+      access_token_fetcher = CreateAuthHeadersAndContinue(
           auth_user_index_,
           base::BindOnce(
               &ComposeboxQueryController::OnUploadRequestHeadersReady,
               weak_ptr_factory_.GetWeakPtr(), file_token));
+  FileInfo* file_info_ptr = GetMutableFileInfo(file_token);
+  if (!file_info_ptr) {
+    return;
+  }
+  file_info_ptr->context_upload_access_token_fetcher_ =
+      std::move(access_token_fetcher);
 
   // Async Flow 3: Creating the file and viewport upload request.
   CreateUploadRequestBodiesAndContinue(
@@ -1777,11 +1817,9 @@ ComposeboxQueryController::CreateSuggestInputs(
     if (contextual_inputs->inputs_size() > 0) {
       std::string serialized_contextual_inputs;
       if (contextual_inputs->SerializeToString(&serialized_contextual_inputs)) {
-        std::string encoded_contextual_inputs;
-        base::Base64UrlEncode(serialized_contextual_inputs,
-                              base::Base64UrlEncodePolicy::OMIT_PADDING,
-                              &encoded_contextual_inputs);
-        suggest_inputs->set_encoded_contextual_inputs(encoded_contextual_inputs);
+        suggest_inputs->set_encoded_contextual_inputs(
+            base::Base64UrlEncode(serialized_contextual_inputs,
+                                  base::Base64UrlEncodePolicy::OMIT_PADDING));
       }
     }
   } else if (file_info && file_info->request_id.has_value()) {
@@ -2280,10 +2318,21 @@ void ComposeboxQueryController::UpdateContextUploadStatus(
     return;
   }
 
+  // Observers may synchronously delete the file (erasing it from
+  // `active_files_`), so copy `mime_type` beforehand and avoid holding a
+  // dangling `FileInfo*` across the notification loop.
+  const lens::MimeType mime_type = file_info->mime_type;
+  file_info = nullptr;
   for (auto& observer : observers_) {
-    observer.OnContextUploadStatusChanged(file_token, file_info->mime_type,
-                                          status, error_type);
+    observer.OnContextUploadStatusChanged(file_token, mime_type, status,
+                                          error_type);
   }
+
+  file_info = GetMutableFileInfo(file_token);
+  if (!file_info) {
+    return;
+  }
+
   if (!IsValidContextUploadStatusForMultimodalRequest(status) &&
       status != contextual_search::ContextUploadStatus::kUploadExpired) {
     active_files_.erase(file_token);
@@ -2543,7 +2592,7 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
         }
         if (file_info->mime_type != lens::MimeType::kUnknown) {
           UpdateContextUploadStatus(
-              file_info->file_token,
+              file_token,
               contextual_search::ContextUploadStatus::kValidationFailed,
               contextual_search::ContextUploadErrorType::
                   kBrowserProcessingError);
@@ -2615,8 +2664,7 @@ void ComposeboxQueryController::CreateUploadRequestBodiesAndContinue(
       break;
     default:
       UpdateContextUploadStatus(
-          file_info->file_token,
-          contextual_search::ContextUploadStatus::kValidationFailed,
+          file_token, contextual_search::ContextUploadStatus::kValidationFailed,
           contextual_search::ContextUploadErrorType::kBrowserProcessingError);
       break;
   }
@@ -2661,8 +2709,8 @@ void ComposeboxQueryController::OnUploadRequestBodyReady(
 
   if (error_type.has_value()) {
     UpdateContextUploadStatus(
-        file_info->file_token,
-        contextual_search::ContextUploadStatus::kValidationFailed, error_type);
+        file_token, contextual_search::ContextUploadStatus::kValidationFailed,
+        error_type);
     return;
   }
 
@@ -2696,10 +2744,12 @@ void ComposeboxQueryController::OnUploadRequestHeadersReady(
   file_info->context_upload_access_token_fetcher_.reset();
   file_info->request_headers_ =
       std::make_unique<std::vector<std::string>>(headers);
-  for (size_t i = 0; i < file_info->upload_requests_.size(); ++i) {
+  const size_t num_upload_requests = file_info->upload_requests_.size();
+  for (size_t i = 0; i < num_upload_requests; ++i) {
     MaybeSendUploadNetworkRequest(file_token, i);
   }
-  if (file_info->is_chunked_upload) {
+  file_info = GetMutableFileInfo(file_token);
+  if (file_info && file_info->is_chunked_upload) {
     MaybeStartUploadChunker(file_token);
   }
 }
@@ -2837,8 +2887,8 @@ void ComposeboxQueryController::OnUploadEndpointFetcherCreated(
       file_info->upload_status == contextual_search::ContextUploadStatus::
                                       kProcessingSuggestSignalsReady) {
     UpdateContextUploadStatus(
-        file_info->file_token,
-        contextual_search::ContextUploadStatus::kUploadStarted, std::nullopt);
+        file_token, contextual_search::ContextUploadStatus::kUploadStarted,
+        std::nullopt);
   }
 }
 
@@ -2862,9 +2912,18 @@ void ComposeboxQueryController::HandleUploadResponse(
     }
   }
 
-  if (file_info->upload_chunker &&
+  const bool handled_by_chunker =
+      file_info->upload_chunker &&
       request_index == file_info->chunked_upload_request_index &&
-      file_info->upload_chunker->HandlePageContentResponse(response_string)) {
+      file_info->upload_chunker->HandlePageContentResponse(response_string);
+  // `HandlePageContentResponse()` may synchronously invoke
+  // `OnChunkUploadError()` and erase `file_info` from `active_files_`, so
+  // re-lookup before continuing.
+  file_info = GetMutableFileInfo(file_token);
+  if (!file_info) {
+    return;
+  }
+  if (handled_by_chunker) {
     // The chunker is handling missing chunk errors. Exit early. This handler
     // will be called again after the retry has finished.
     if (request_index < file_info->upload_requests_.size() &&
@@ -3066,6 +3125,17 @@ const contextual_search::FileInfo* ComposeboxQueryController::GetFileInfo(
   return GetMutableFileInfo(file_token);
 }
 
+const contextual_search::FileInfo*
+ComposeboxQueryController::MarkFileSuperceded(
+    const base::UnguessableToken& file_token) {
+  auto* file_info = GetMutableFileInfo(file_token);
+  if (!file_info) {
+    return nullptr;
+  }
+  file_info->is_superceded = true;
+  return file_info;
+}
+
 std::vector<raw_ptr<const contextual_search::FileInfo>>
 ComposeboxQueryController::GetFileInfoList() {
   std::vector<raw_ptr<const contextual_search::FileInfo>> file_infos;
@@ -3140,13 +3210,10 @@ void ComposeboxQueryController::AddEncodedVisualSearchInteractionLogDataParam(
 
   std::string serialized_proto;
   CHECK(interaction_data->SerializeToString(&serialized_proto));
-  std::string encoded_proto;
-  base::Base64UrlEncode(serialized_proto,
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &encoded_proto);
-
   url_params_map.insert(
-      {kVisualSearchInteractionQueryParameterKey, encoded_proto});
+      {kVisualSearchInteractionQueryParameterKey,
+       base::Base64UrlEncode(serialized_proto,
+                             base::Base64UrlEncodePolicy::OMIT_PADDING)});
 }
 
 std::optional<lens::LensOverlayVisualSearchInteractionData>

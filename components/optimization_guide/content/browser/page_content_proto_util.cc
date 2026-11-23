@@ -652,6 +652,10 @@ optimization_guide::proto::FormControlType ConvertFormControlType(
       return optimization_guide::proto::FORM_CONTROL_TYPE_BUTTON_POPOVER;
     case blink::mojom::FormControlType::kFieldset:
       return optimization_guide::proto::FORM_CONTROL_TYPE_FIELDSET;
+    case blink::mojom::FormControlType::kRangeGroup:
+      // The dedicated proto value will be added with rangegroup APC
+      // integration.
+      return optimization_guide::proto::FORM_CONTROL_TYPE_UNSPECIFIED;
     case blink::mojom::FormControlType::kInputButton:
       return optimization_guide::proto::FORM_CONTROL_TYPE_INPUT_BUTTON;
     case blink::mojom::FormControlType::kInputCheckbox:
@@ -772,6 +776,7 @@ void ConvertFormControlData(
       proto_select_option->set_text(*select_option->text);
     }
     proto_select_option->set_is_selected(select_option->is_selected);
+    proto_select_option->set_is_disabled(select_option->disabled);
   }
 
   // Incorporate any information received from Autofill.
@@ -1794,8 +1799,7 @@ base::expected<void, AIPageContentError> ConvertAIPageContentToProto(
     mode = optimization_guide::proto::
         ANNOTATED_PAGE_CONTENT_MODE_ACTIONABLE_ELEMENTS;
   }
-  page_content_result.proto.set_version(
-      optimization_guide::proto::ANNOTATED_PAGE_CONTENT_VERSION_1_0);
+  page_content_result.proto.set_version(kAnnotatedPageContentVersion);
   page_content_result.proto.set_mode(mode);
 
   return base::ok();

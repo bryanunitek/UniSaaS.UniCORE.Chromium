@@ -52,7 +52,6 @@
 #include "third_party/blink/renderer/platform/geometry/path.h"
 #include "third_party/blink/renderer/platform/graphics/canvas_hibernation_handler.h"
 #include "third_party/blink/renderer/platform/graphics/color.h"
-#include "third_party/blink/renderer/platform/graphics/flush_for_image_listener.h"
 #include "third_party/blink/renderer/platform/graphics/image_orientation.h"
 #include "third_party/blink/renderer/platform/graphics/paint/paint_filter.h"
 #include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
@@ -86,7 +85,6 @@ class ImageDataSettings;
 class MemoryManagedPaintCanvas;
 class Path2D;
 class SVGResource;
-class Canvas2DResourceProvider;
 enum class FlushReason;
 enum class PredefinedColorSpace;
 
@@ -157,9 +155,13 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   bool ShouldDisableAccelerationBecauseOfReadback() const override;
 
   // CanvasHibernationHandler::Delegate implementation
-  bool HasBacking() const override;
+  bool HasBacking() const override {
+    return BaseRenderingContext2D::HasBacking();
+  }
   bool IsBackingValid() const override;
-  bool IsBackingAccelerated() const override;
+  bool IsBackingAccelerated() const override {
+    return BaseRenderingContext2D::IsBackingAccelerated();
+  }
   bool IsContextLost() const override { return isContextLost(); }
   bool IsPageVisible() const override {
     return canvas() && canvas()->IsPageVisible();
@@ -175,15 +177,14 @@ class MODULES_EXPORT CanvasRenderingContext2D final
       canvas()->ClearCanvas2DLayerTexture();
     }
   }
-  scoped_refptr<StaticBitmapImage> Snapshot() override;
+  scoped_refptr<StaticBitmapImage> Snapshot() override {
+    return BaseRenderingContext2D::Snapshot();
+  }
 
   // CanvasRenderingContext implementation
   bool IsComposited() const override;
   bool Is2DCanvasAccelerated() const override;
   const std::optional<cc::PaintRecord>& GetLastRecording() override;
-
-  int Width() const final;
-  int Height() const final;
 
   bool CanCreateBacking() final;
 
@@ -201,9 +202,6 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   sk_sp<PaintFilter> StateGetFilter() final;
 
   void FinalizeFrame(FlushReason) override;
-
-  CanvasRenderingContextHost* GetCanvasRenderingContextHost() const override;
-  ExecutionContext* GetTopExecutionContext() const override;
 
   bool IsPaintable() const final;
   bool IsHibernating() const final;
@@ -232,16 +230,11 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   bool InitializeBacking() override;
   void CreateSoftwareSurfaceForTesting();
 
-  // TODO(crbug.com/352263194): Migrate canvas_rendering_context_2d_test.cc
-  // callsites and make this method private.
-  CanvasHibernationHandler* GetHibernationHandler() const;
-
   void EnableAccelerationIfPossible() override;
   base::ByteSize AllocatedBufferSize() const override;
 
  protected:
   HTMLCanvasElement* HostAsHTMLCanvasElement() const final;
-  UniqueFontSelector* GetFontSelector() const final;
 
   bool WritePixels(const SkImageInfo& orig_info,
                    const void* pixels,
@@ -257,6 +250,8 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   friend class CanvasRenderingContext2DTestBase;
   FRIEND_TEST_ALL_PREFIXES(CanvasRenderingContext2DTestAccelerated,
                            PrepareMailboxWhenContextIsLostWithFailedRestore);
+
+  CanvasHibernationHandler* GetHibernationHandler() const;
 
   void ResetInternal() override;
   void Reshape(gfx::Size old_size, gfx::Size new_size) override;
@@ -274,10 +269,6 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   void DrawFocusRing(const Path&, Element*);
   void UpdateElementAccessibility(const Path&, Element*);
 
-  bool HasAlpha() const override { return CreationAttributes().alpha; }
-  bool IsDesynchronized() const override {
-    return CreationAttributes().desynchronized;
-  }
   void PageVisibilityChanged() override;
   void Stop() final;
 

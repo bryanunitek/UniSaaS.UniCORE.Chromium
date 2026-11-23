@@ -292,8 +292,13 @@ declare namespace chrome {
     function onIsAudioCurrentlyPlayingChanged(isAudioCurrentlyPlaying: boolean):
         void;
 
-    // Called when AI playback is toggled via the webui toolbar.
+    // Called when AI playback is toggled via the toolbar.
     function onAiPlaybackStateChanged(enabled: boolean): void;
+
+    // Called when the user submits AI playback feedback from the AI Playback
+    // header buttons or the negative feedback dialog.
+    function sendAiPlaybackFeedback(
+        isPositive: boolean, reasons: string[], otherText: string): void;
 
     // Called when the Read Anything panel is scrolled.
     function onScroll(onSelection: boolean): void;
@@ -403,9 +408,6 @@ declare namespace chrome {
     // Called when the side panel has finished loading and it's safe to call
     // SidePanelWebUIView::ShowUI
     function shouldShowUi(): boolean;
-
-    // Called by the Read Anything app to request the presentation state.
-    function sendGetPresentationStateRequest(): void;
 
     // Called by the Read Anything app to close the Read Anything UI.
     function close(): void;

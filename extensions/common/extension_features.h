@@ -136,11 +136,19 @@ BASE_DECLARE_FEATURE(kApiDesktopAndroidNativeMessaging);
 // messaging extension IDs.
 BASE_DECLARE_FEATURE(kApiDesktopAndroidNativeMessagingBypassExtensionAllowlist);
 
+// Controls the availability of the `sidebar` manifest key and the
+// `chrome.sidebar` API.
+BASE_DECLARE_FEATURE(kApiSidebar);
+
 ///////////////////////////////////////////////////////////////////////////////
 // Other Features
 ///////////////////////////////////////////////////////////////////////////////
 
 // For historical reasons, this includes some APIs. Please don't add more APIs.
+
+// When enabled, `ExtensionFunction::GetMutableArgs()` avoids cloning `args_`
+// into `original_args_`.
+BASE_DECLARE_FEATURE(kAvoidCloneMutableExtensionFunctionArgs);
 
 // Controls whether opted-in component extension frames are permitted to
 // enter BackForwardCache instead of being unconditionally disabled.
@@ -232,6 +240,12 @@ BASE_DECLARE_FEATURE(kExtensionIconVariants);
 // lets the user choose site permissions.
 BASE_DECLARE_FEATURE(kExtensionInstallSiteAccessOptions);
 
+// If enabled (the default), `OpenTabHelper::MaybeSetInitiatorOrigin()`
+// populates `NavigateParams::initiator_origin` for extension-initiated
+// `chrome.tabs.create()` and `chrome.windows.create()` navigations without an
+// opener. If disabled (kill switch), `initiator_origin` is left unset.
+BASE_DECLARE_FEATURE(kExtensionOpenTabSetInitiatorOrigin);
+
 // If enabled, allows an extension to specify protocol_handlers keys in the
 // Manifest, registering a group of custom handlers so that the browser can
 // handle navigation requests to URLs with unknown schemes. This feature
@@ -264,6 +278,11 @@ BASE_DECLARE_FEATURE(kExtensionsServiceWorkerStartRetry);
 
 // Forces requests to go through WebRequestProxyingURLLoaderFactory.
 BASE_DECLARE_FEATURE(kForceWebRequestProxyForTest);
+
+// If enabled, the initial WebUI will not interact with extensions. This feature
+// intends to optimize performance by reducing extension related tasks.
+// See crbug.com/450192387.
+BASE_DECLARE_FEATURE(kInitialWebUIWithoutExtensions);
 
 // Launches Native Host executables directly on Windows rather than using a
 // cmd.exe process as a proxy.
@@ -355,6 +374,15 @@ BASE_DECLARE_FEATURE(kExtensionBrowserNamespaceOnWebPages);
 // memory leaks from stale cache entries and false-positive corruption reports.
 BASE_DECLARE_FEATURE(kExtensionContentVerificationUsesExtensionRoot);
 
+// If enabled, content verification reports a dedicated failure reason
+// (ContentVerifyJob::MISSING_EXTENSION_MANIFEST) when an extension with
+// unsigned hashes has neither computed_hashes.json nor manifest.json on disk
+// (e.g. after a browser rollback restored a user data snapshot without the
+// Extensions directory), instead of the generic MISSING_ALL_HASHES. This lets
+// the embedder repair such extensions without touching the handling of
+// extensions that merely lack computed_hashes.json.
+BASE_DECLARE_FEATURE(kExtensionContentVerificationReportsMissingManifest);
+
 // Enables the shouldShowPromotion API to determine which promotion to show for
 // Chrome Enterprise on CWS.
 BASE_DECLARE_FEATURE(kEnableShouldShowPromotion);
@@ -365,11 +393,6 @@ BASE_DECLARE_FEATURE(kEnableShouldShowPromotion);
 // returning to the previous provider.
 BASE_DECLARE_FEATURE(kSearchEngineExplicitChoiceDialog);
 BASE_DECLARE_FEATURE_PARAM(bool, kSearchEngineExplicitChoiceDialogEscapable);
-
-// If true, the dialog is re-shown until a choice is made. If false, the
-// dialog is limited to once per session, as the original dialog works.
-BASE_DECLARE_FEATURE_PARAM(bool,
-                           kSearchEngineExplicitChoiceDialogUnlimitedShows);
 
 // When enabled, all search extensions will unconditionally get the search
 // engine override dialog.

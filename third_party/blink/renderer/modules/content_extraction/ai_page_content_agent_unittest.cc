@@ -945,15 +945,61 @@ TEST_F(AIPageContentAgentTest,
 
   ASSERT_TRUE(saw_geometry);
 
-  // On HighDPI, the device-pixel viewport should be (layout viewport in CSS
-  // pixels) * DSF.
+  // On HighDPI, the extents should be those of the layout viewport in device
+  // pixels, which is LocalFrameView's layout size.
   //
   // Note: When browser controls are involved, the layout viewport height can be
   // reduced by an implementation-defined amount (it is *not* guaranteed to be
-  // exactly kVisualViewportOffsetDip). Use LocalFrameView's post-adjustment
-  // viewport size to compute the expected BlinkSpace/device-pixel extents.
-  EXPECT_EQ(max_right, view->ViewportWidth() * kDeviceScaleFactor);
-  EXPECT_EQ(max_bottom, view->ViewportHeight() * kDeviceScaleFactor);
+  // exactly kVisualViewportOffsetDip), so the expected extents come from
+  // LocalFrameView's post-adjustment size rather than the window's.
+  EXPECT_EQ(max_right, view->GetLayoutSize().width());
+  EXPECT_EQ(max_bottom, view->GetLayoutSize().height());
+  // So that the check does not only compare the code with itself: that size is
+  // the window's in device pixels, less the browser controls, and not in DIPs.
+  EXPECT_EQ(max_right, kDipViewportSize.width() * kDeviceScaleFactor);
+  EXPECT_GT(max_bottom, kDipViewportSize.height());
+}
+
+// The clamp of visible bounding boxes to the viewport must be in the space the
+// boxes are in: device pixels, which include the page zoom. If the viewport
+// is taken in CSS pixels instead, zooming the page in shrinks it, and nodes at
+// its right and bottom lose their geometry.
+TEST_F(AIPageContentAgentTest, VisibleBoundingBoxClampAccountsForPageZoom) {
+  ScopedAIPageContentVisualViewportClampForTest enable_viewport_clamp(true);
+
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body style='margin: 0'>"
+      "  <button id='corner' style='position: fixed; right: 0; bottom: 0;"
+      "      width: 40px; height: 20px; margin: 0; border: 0; padding: 0'>"
+      "  </button>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+  LocalFrame* frame = helper_.LocalMainFrame()->GetFrame();
+  frame->SetLayoutZoomFactor(2.0f);
+  frame->View()->UpdateAllLifecyclePhasesForTest();
+
+  GetAIPageContentWithActionableElements();
+
+  // The viewport is still the whole window, of which the page now lays out
+  // half in each dimension.
+  const auto& root = *Content()->root_node;
+  ASSERT_TRUE(root.content_attributes->geometry);
+  EXPECT_EQ(root.content_attributes->geometry->visible_bounding_box,
+            gfx::Rect(kWindowSize));
+
+  // The button is twice its CSS size, at the window's bottom right.
+  const auto* corner = FindNodeBySelector("#corner");
+  ASSERT_TRUE(corner);
+  ASSERT_TRUE(corner->content_attributes->geometry);
+  EXPECT_EQ(
+      corner->content_attributes->geometry->visible_bounding_box,
+      gfx::Rect(kWindowSize.width() - 80, kWindowSize.height() - 40, 80, 40));
+  // It is hit-testable too: whether a node is hit-testable is found by
+  // hit-testing the clamped viewport.
+  ASSERT_TRUE(corner->content_attributes->node_interaction_info);
+  EXPECT_TRUE(corner->content_attributes->node_interaction_info
+                  ->document_scoped_z_order.has_value());
 }
 
 TEST_F(AIPageContentAgentTest, Image) {
@@ -1725,6 +1771,34 @@ TEST_F(AIPageContentAgentTest, TextEmphasis) {
   const auto& strong_text = *paragraph.children_nodes[7];
   CheckTextNode(strong_text, "Strong text");
   CheckTextEmphasis(strong_text, true);
+}
+
+TEST_F(AIPageContentAgentTest, TextEmphasisOnlyAppliedOnHover) {
+  ScopedCompositeHoverStyleForTest composite_hover_style(true);
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+        <body>
+          <style>span:hover { text-decoration: underline; }</style>
+          <p><span>Text</span></p>
+        </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 1u);
+
+  const auto& paragraph = *root.children_nodes[0];
+  CheckParagraphNode(paragraph);
+  ASSERT_EQ(paragraph.children_nodes.size(), 1u);
+
+  // The underline that the <span> only applies once it is hovered isn't
+  // emphasis until then.
+  const auto& text = *paragraph.children_nodes[0];
+  CheckTextNode(text, "Text");
+  CheckTextEmphasis(text, false);
 }
 
 TEST_F(AIPageContentAgentTest, TextColor) {
@@ -2973,7 +3047,7 @@ TEST_F(AIPageContentAgentTest, MathML_OmitWhenExceedingSizeLimit) {
   mathml_builder.Append("</math></body>");
 
   frame_test_helpers::LoadHTMLString(
-      helper_.LocalMainFrame(), mathml_builder.ToString().Utf8(),
+      helper_.LocalMainFrame(), mathml_builder.Utf8(),
       url_test_helpers::ToKURL("http://foobar.com"));
 
   GetAIPageContent();
@@ -3232,7 +3306,7 @@ TEST_F(AIPageContentAgentTest, MathML_RecursionDepthCapped) {
   html.Append("</math></body>");
 
   frame_test_helpers::LoadHTMLString(
-      helper_.LocalMainFrame(), html.ToString().Utf8(),
+      helper_.LocalMainFrame(), html.Utf8(),
       url_test_helpers::ToKURL("http://foobar.com"));
 
   GetAIPageContent();
@@ -3279,14 +3353,14 @@ TEST_F(AIPageContentAgentTest, MathML_RecursionDepthAtCapSucceeds) {
   expected.Append("</math>");
 
   frame_test_helpers::LoadHTMLString(
-      helper_.LocalMainFrame(), html.ToString().Utf8(),
+      helper_.LocalMainFrame(), html.Utf8(),
       url_test_helpers::ToKURL("http://foobar.com"));
 
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
   ASSERT_EQ(root.children_nodes.size(), 1u);
-  CheckMathNode(*root.children_nodes[0], expected.ToString(),
+  CheckMathNode(*root.children_nodes[0], expected.ReleaseString(),
                 /*expected_is_block=*/false);
   histogram_tester.ExpectTotalCount(
       "OptimizationGuide.AIPageContent.MathSerializedSize", 1);
@@ -3617,20 +3691,124 @@ TEST_F(AIPageContentAgentTest, ContentVisibilityAuto) {
       "      content-visibility: auto"
       "    }"
       "  </style>"
-      "  <div id=foo><div>far text</div></div>"
+      "  <p id=foo>far text</p>"
       "</body>",
       url_test_helpers::ToKURL("http://foobar.com"));
 
   GetAIPageContent();
 
   const auto& root = ContentRootNode();
-  EXPECT_EQ(root.children_nodes.size(), 1u);
+  ASSERT_EQ(root.children_nodes.size(), 1u);
 
-  const auto& text_node = *root.children_nodes[0];
+  const auto& foo_node = *root.children_nodes[0];
+  CheckParagraphNode(foo_node);
+  EXPECT_TRUE(foo_node.children_nodes.empty());
+}
+
+TEST_F(AIPageContentAgentTest, ContentVisibilityAutoInsideIframe) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <iframe srcdoc='"
+      "    <style>"
+      "      #foo {"
+      "        position: relative;"
+      "        top: 8000px;"
+      "        content-visibility: auto;"
+      "      }"
+      "    </style>"
+      "    <p id=foo>far text</p>"
+      "  '></iframe>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 1u);
+
+  const auto& iframe_node = *root.children_nodes[0];
+  EXPECT_EQ(iframe_node.content_attributes->attribute_type,
+            mojom::blink::AIPageContentAttributeType::kIframe);
+  ASSERT_EQ(iframe_node.children_nodes.size(), 1u);
+  const auto& iframe_root = *iframe_node.children_nodes[0];
+
+  ASSERT_EQ(iframe_root.children_nodes.size(), 1u);
+  const auto& foo_node = *iframe_root.children_nodes[0];
+  CheckParagraphNode(foo_node);
+  EXPECT_TRUE(foo_node.children_nodes.empty());
+}
+
+TEST_F(AIPageContentAgentTest, ContentVisibilityAutoFlagDisabled) {
+  ScopedAIPageContentSkipContentVisibilityAutoForTest scoped_feature(false);
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <style>"
+      "    #foo {"
+      "      position: relative;"
+      "      top: 8000px;"
+      "      content-visibility: auto"
+      "    }"
+      "  </style>"
+      "  <p id=foo>far text</p>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  ASSERT_EQ(root.children_nodes.size(), 1u);
+
+  const auto& foo_node = *root.children_nodes[0];
+  CheckParagraphNode(foo_node);
+  ASSERT_EQ(foo_node.children_nodes.size(), 1u);
+
+  const auto& text_node = *foo_node.children_nodes[0];
   CheckTextNode(text_node, "far text");
+}
 
-  const auto& attributes = *text_node.content_attributes;
-  EXPECT_TRUE(attributes.dom_node_id.has_value());
+TEST_F(AIPageContentAgentTest, ContentVisibilityAutoWithHiddenUntilFound) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <style>"
+      "    #foo {"
+      "      position: relative;"
+      "      top: 8000px;"
+      "      content-visibility: auto;"
+      "    }"
+      "  </style>"
+      "  <div hidden=until-found>outside hidden text</div>"
+      "  <div id=foo>"
+      "    <div hidden=until-found>inside auto hidden text</div>"
+      "  </div>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  EXPECT_TRUE(TreeContainsTextSubstring(root, "outside hidden text"));
+  EXPECT_FALSE(TreeContainsTextSubstring(root, "inside auto hidden text"));
+}
+
+TEST_F(AIPageContentAgentTest, ClosedDetails) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      "<body>"
+      "  <details>"
+      "    <summary>summary text</summary>"
+      "    details hidden text"
+      "  </details>"
+      "</body>",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  GetAIPageContent();
+
+  const auto& root = ContentRootNode();
+  EXPECT_TRUE(TreeContainsTextSubstring(root, "summary text"));
+  EXPECT_TRUE(TreeContainsTextSubstring(root, "details hidden text"));
 }
 
 TEST_F(AIPageContentAgentTest, HiddenUntilFound) {
@@ -3849,11 +4027,19 @@ TEST_F(AIPageContentAgentTest, HiddenUntilFoundAcrossMultipleFrames) {
   Document* main_doc = helper_.LocalMainFrame()->GetFrame()->GetDocument();
   ASSERT_TRUE(main_doc);
   EXPECT_FALSE(
-      main_doc->GetDisplayLockDocumentState().ActivatableDisplayLocksForced());
+      main_doc->GetDisplayLockDocumentState().ActivatableDisplayLocksForced(
+          /*is_auto=*/true));
+  EXPECT_FALSE(
+      main_doc->GetDisplayLockDocumentState().ActivatableDisplayLocksForced(
+          /*is_auto=*/false));
   main_doc->View()->ForAllChildLocalFrameViews([](LocalFrameView& frame_view) {
     if (Document* child_doc = frame_view.GetFrame().GetDocument()) {
       EXPECT_FALSE(child_doc->GetDisplayLockDocumentState()
-                       .ActivatableDisplayLocksForced());
+                       .ActivatableDisplayLocksForced(
+                           /*is_auto=*/true));
+      EXPECT_FALSE(child_doc->GetDisplayLockDocumentState()
+                       .ActivatableDisplayLocksForced(
+                           /*is_auto=*/false));
     }
   });
 }
@@ -12663,6 +12849,214 @@ TEST_F(AIPageContentAgentTest, ScriptToolsWithDebuggingAnnotationFiltered) {
     names.push_back(tool->name);
   }
   EXPECT_THAT(names, testing::ElementsAre("regular_tool"));
+}
+
+TEST_F(AIPageContentAgentTest, ActionableModeEmitsElementsWithInterestingAria) {
+  frame_test_helpers::LoadHTMLString(
+      helper_.LocalMainFrame(),
+      R"HTML(
+      <body>
+        <span id="ext-label" hidden>Specifications</span>
+        <span id="ext-label-2" hidden>Details</span>
+        <span id="blank-label" hidden>   </span>
+        <div style="height: 5000px"></div>
+        <div id="heading" role="heading" aria-level="3">Heading</div>
+        <div id="list" role="list">
+          <div id="listitem" role="listitem">Item</div>
+        </div>
+        <div id="table" role="table">
+          <div id="rowgroup" role="rowgroup">
+            <div id="row" role="row">
+              <div id="cell" role="cell">Value</div>
+              <div id="gridcell" role="gridcell">Grid Value</div>
+            </div>
+          </div>
+        </div>
+        <div id="tablist" role="tablist"><p>Tabs</p></div>
+        <div id="listbox" role="listbox"><p>Options</p></div>
+        <div id="inert-listbox" role="listbox" inert><p>Inert Options</p></div>
+        <div id="grid" role="grid"><p>Grid</p></div>
+        <div id="toolbar" role="toolbar"><p>Toolbar</p></div>
+        <div id="combobox" role="combobox"><p>Combo</p></div>
+        <div id="group" role="group"><p>Group</p></div>
+        <div id="aria-img" role="img"><p>Graphic</p></div>
+        <div id="aria-label-div" aria-label="Filters"><p>Price range</p></div>
+        <div id="aria-labelledby-div" aria-labelledby="ext-label">
+          <p>Details</p>
+        </div>
+        <div id="aria-labeledby-div" aria-labeledby="ext-label">
+          <p>Legacy spelling</p>
+        </div>
+        <div id="idl-labelledby-div"><p>IDL</p></div>
+        <custom-internals-label id="internals-label-el" style="display: block">
+          <p>Internals label</p>
+        </custom-internals-label>
+        <custom-internals-labelledby id="internals-labelledby-el"
+                                     style="display: block">
+          <p>Internals labelledby</p>
+        </custom-internals-labelledby>
+        <div id="combined-aria-label" aria-label="Primary"
+             aria-labelledby="blank-label ext-label ext-label-2">
+          <p>Combined</p>
+        </div>
+        <div id="whitespace-label-with-labelledby" aria-label="   "
+             aria-labelledby="blank-label ext-label">
+          <p>Fallthrough</p>
+        </div>
+        <div id="labeled-presentation" role="presentation"
+             aria-label="Labeled Wrapper"><p>Wrapped</p></div>
+        <p id="kept-labeled-p" aria-labelledby="ext-label">Kept</p>
+        <p id="kept-idl-p">Kept IDL</p>
+        <div id="plain-div"><p>Plain</p></div>
+        <div id="role-none" role="none"><p>None</p></div>
+        <div id="role-presentation" role="presentation"><p>Presentation</p></div>
+        <div id="role-generic" role="generic"><p>Generic</p></div>
+        <div id="role-invalid" role="not-a-role"><p>Invalid</p></div>
+        <div id="whitespace-label" aria-label="   "><p>Blank</p></div>
+        <div id="empty-labelledby" aria-labelledby="blank-label"><p>Empty</p></div>
+        <div id="missing-labelledby" aria-labelledby="does-not-exist">
+          <p>Missing</p>
+        </div>
+        <div id="title-only" title="Tooltip"><p>Title</p></div>
+      </body>
+      )HTML",
+      url_test_helpers::ToKURL("http://foobar.com"));
+
+  helper_.LocalMainFrame()->ExecuteScript(WebScriptSource(R"JS(
+    const extLabel = document.getElementById('ext-label');
+    document.getElementById('idl-labelledby-div').ariaLabelledByElements =
+        [extLabel];
+    document.getElementById('kept-idl-p').ariaLabelledByElements =
+        [extLabel];
+
+    customElements.define('custom-internals-label', class extends HTMLElement {
+      constructor() {
+        super();
+        const internals = this.attachInternals();
+        internals.ariaLabel = 'Custom Label';
+      }
+    });
+    customElements.define('custom-internals-labelledby',
+                          class extends HTMLElement {
+      constructor() {
+        super();
+        const internals = this.attachInternals();
+        internals.ariaLabelledByElements = [extLabel];
+      }
+    });
+  )JS"));
+
+  using Role = ax::mojom::blink::Role;
+  static constexpr struct {
+    const char* selector;
+    Role expected_role;
+    bool kept_by_clickability = false;
+  } kRoleContainers[] = {
+      {"#heading", Role::kHeading},
+      {"#list", Role::kList},
+      {"#listitem", Role::kListItem},
+      {"#table", Role::kTable},
+      {"#rowgroup", Role::kRowGroup},
+      {"#row", Role::kRow},
+      {"#cell", Role::kCell},
+      {"#gridcell", Role::kGridCell},
+      {"#tablist", Role::kTabList},
+      {"#listbox", Role::kListBox, /*kept_by_clickability=*/true},
+      {"#inert-listbox", Role::kListBox},
+      {"#grid", Role::kGrid},
+      {"#toolbar", Role::kToolbar},
+      {"#combobox", Role::kComboBoxGrouping},
+      {"#group", Role::kGroup},
+      {"#aria-img", Role::kImage},
+  };
+
+  static constexpr struct {
+    const char* selector;
+    const char* expected_label;
+  } kLabeledContainers[] = {
+      {"#aria-label-div", "Filters"},
+      {"#aria-labelledby-div", "Specifications"},
+      {"#aria-labeledby-div", "Specifications"},
+      {"#idl-labelledby-div", "Specifications"},
+      {"#internals-label-el", "Custom Label"},
+      {"#internals-labelledby-el", "Specifications"},
+      {"#combined-aria-label", "Primary Specifications Details"},
+      {"#whitespace-label-with-labelledby", "Specifications"},
+      {"#labeled-presentation", "Labeled Wrapper"},
+  };
+
+  // Actionable mode emits off-viewport elements with semantic ARIA roles or
+  // explicit ARIA labels while skipping presentational/generic wrappers.
+  GetAIPageContentWithActionableElements();
+
+  for (const auto& test_case : kRoleContainers) {
+    SCOPED_TRACE(test_case.selector);
+    const auto* node = FindNodeBySelector(test_case.selector);
+    ASSERT_TRUE(node);
+    CheckContainerNode(*node);
+    EXPECT_EQ(node->content_attributes->aria_role, test_case.expected_role);
+    ASSERT_TRUE(node->content_attributes->geometry);
+    EXPECT_TRUE(
+        node->content_attributes->geometry->visible_bounding_box.IsEmpty());
+  }
+
+  for (const auto& test_case : kLabeledContainers) {
+    SCOPED_TRACE(test_case.selector);
+    const auto* node = FindNodeBySelector(test_case.selector);
+    ASSERT_TRUE(node);
+    CheckContainerNode(*node);
+    EXPECT_EQ(node->content_attributes->label, test_case.expected_label);
+    ASSERT_TRUE(node->content_attributes->geometry);
+    EXPECT_TRUE(
+        node->content_attributes->geometry->visible_bounding_box.IsEmpty());
+  }
+
+  for (const char* skipped_selector :
+       {"#plain-div", "#role-none", "#role-presentation", "#role-generic",
+        "#role-invalid", "#whitespace-label", "#empty-labelledby",
+        "#missing-labelledby", "#title-only"}) {
+    SCOPED_TRACE(skipped_selector);
+    ExpectSelectorNotInApcOutput(skipped_selector);
+  }
+
+  // Default mode does not emit aria_role or label, so it should not add extra
+  // kContainer nodes for these off-viewport wrappers.
+  GetAIPageContent();
+  for (const auto& test_case : kRoleContainers) {
+    SCOPED_TRACE(test_case.selector);
+    ExpectSelectorNotInApcOutput(test_case.selector);
+  }
+  for (const auto& test_case : kLabeledContainers) {
+    SCOPED_TRACE(test_case.selector);
+    ExpectSelectorNotInApcOutput(test_case.selector);
+  }
+
+  // With the killswitch disabled, off-viewport ARIA-only containers are skipped
+  // again (except clickable non-inert roles like #listbox, which still have
+  // node_interaction_info), while already-kept elements still compute explicit
+  // ARIA labels.
+  {
+    ScopedAIPageContentEmitInterestingAriaForTest disable_feature(false);
+    GetAIPageContentWithActionableElements();
+    for (const auto& test_case : kRoleContainers) {
+      SCOPED_TRACE(test_case.selector);
+      if (test_case.kept_by_clickability) {
+        EXPECT_NE(FindNodeBySelector(test_case.selector), nullptr);
+      } else {
+        ExpectSelectorNotInApcOutput(test_case.selector);
+      }
+    }
+    for (const auto& test_case : kLabeledContainers) {
+      SCOPED_TRACE(test_case.selector);
+      ExpectSelectorNotInApcOutput(test_case.selector);
+    }
+    const auto* kept_labeled_p = FindNodeBySelector("#kept-labeled-p");
+    ASSERT_TRUE(kept_labeled_p);
+    EXPECT_EQ(kept_labeled_p->content_attributes->label, "Specifications");
+    const auto* kept_idl_p = FindNodeBySelector("#kept-idl-p");
+    ASSERT_TRUE(kept_idl_p);
+    EXPECT_EQ(kept_idl_p->content_attributes->label, "Specifications");
+  }
 }
 
 }  // namespace

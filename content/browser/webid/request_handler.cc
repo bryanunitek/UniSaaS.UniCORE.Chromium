@@ -17,6 +17,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/rand_util.h"
 #include "base/strings/escape.h"
@@ -600,11 +601,6 @@ void RequestHandler::OnAccountsResultsReceived(
   }
 
   for (auto& result : results) {
-    if (result.idp_info) {
-      SetIdpLoginInfo(result.idp_info->metadata.idp_login_url,
-                      result.idp_info->provider->login_hint,
-                      result.idp_info->provider->domain_hint);
-    }
     if (result.accounts_fetched_time != base::TimeTicks()) {
       SetAccountsFetchedTime(result.accounts_fetched_time);
     }
@@ -706,12 +702,6 @@ void RequestHandler::OnFetchDataForIdpSucceeded(
 
   fetch_data_.pending_idps.erase(idp_config_url);
   MaybeShowAccountsDialog();
-}
-
-void RequestHandler::SetIdpLoginInfo(const GURL& idp_login_url,
-                                     const std::string& login_hint,
-                                     const std::string& domain_hint) {
-  idp_login_infos_[idp_login_url] = {login_hint, domain_hint};
 }
 
 void RequestHandler::SetWellKnownAndConfigFetchedTime(base::TimeTicks time) {
@@ -1003,7 +993,9 @@ void RequestHandler::MaybeShowAccountsDialog() {
   fetch_data_ = FetchData();
 
   // RenderFrameHost should be in the primary page (ex not in the BFCache).
-  CHECK(render_frame_host().GetPage().IsPrimary(), base::NotFatalUntil::M163);
+  // TODO(crbug.com/585206226): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(render_frame_host().GetPage().IsPrimary());
 
   bool intercept = false;
   // In tests (content_shell or when --use-fake-ui-for-fedcm is used), the
@@ -1703,7 +1695,12 @@ void RequestHandler::RedirectTo(const GURL& idp_config_url,
         "Content-Type: application/x-www-form-urlencoded\r\n";
   }
   in_redirect_to_ = true;
+  // The navigation can synchronously destroy `this`.
+  base::WeakPtr<RequestHandler> weak_this = weak_ptr_factory_.GetWeakPtr();
   web_contents->GetController().LoadURLWithParams(params);
+  if (!weak_this) {
+    return;
+  }
 
   CompleteRequest(FederatedRequestResult::kSuccess,
                   TokenStatus::kSuccessUsingRedirectTo,
@@ -2579,13 +2576,15 @@ void RequestHandler::SetRequiresUserMediation(bool requires_user_mediation,
 void RequestHandler::LoginToIdP(bool can_append_hints,
                                 const GURL& idp_config_url,
                                 GURL login_url) {
-  const auto& it = idp_login_infos_.find(login_url);
-  CHECK(it != idp_login_infos_.end());
+  const auto it = token_request_get_infos_.find(idp_config_url);
+  CHECK(it != token_request_get_infos_.end());
   login_url_ = login_url;
   if (can_append_hints) {
     // Before invoking UI, append the query parameters to the `idp_login_url` if
     // needed.
-    MaybeAppendQueryParameters(it->second, &login_url);
+    MaybeAppendQueryParameters(
+        {it->second.provider->login_hint, it->second.provider->domain_hint},
+        &login_url);
   }
 
   if (dialog_type_ == DialogType::kLoginToIdpPopup) {
@@ -2721,7 +2720,21 @@ bool RequestHandler::IsMultiIdpActiveMode() const {
 }
 
 bool RequestHandler::IsUsingAmbient() const {
-  if (req_->rp_mode() != RpMode::kPassive || req_->idp_order().size() != 1u) {
+  if (req_->rp_mode() != RpMode::kPassive) {
+    return false;
+  }
+
+  // The UI reports whether it used the ambient bubble, which supports any
+  // number of identity providers and accounts.
+  if (IdentityRequestDialogController* dialog_controller =
+          request_service_->GetDialogController();
+      dialog_controller && dialog_controller->IsAmbientBubbleUsed()) {
+    return true;
+  }
+
+  // Otherwise, predict whether the UI uses the omnibox chip, which only
+  // supports a single account from a single identity provider.
+  if (req_->idp_order().size() != 1u) {
     return false;
   }
 
@@ -2733,14 +2746,7 @@ bool RequestHandler::IsUsingAmbient() const {
     return false;
   }
 
-  size_t accounts_count = accounts_.size();
-
-  // Currently, the Ambient UI only supports single accounts, for returning
-  // users and new users. As we develop it, we'll allow more cases to be
-  // handled by the Ambient UI, such as multiple accounts, multiple IdPs and
-  // mismatch cases.
-
-  return accounts_count == 1u;
+  return accounts_.size() == 1u;
 }
 
 RelyingPartyData RequestHandler::CreateRpData(

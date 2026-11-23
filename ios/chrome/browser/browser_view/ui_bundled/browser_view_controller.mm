@@ -111,6 +111,7 @@
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/fullscreen/fullscreen_api.h"
 #import "ios/public/provider/chrome/browser/voice_search/voice_search_controller.h"
+#import "ios/web/common/features.h"
 #import "ios/web/public/ui/crw_web_view_proxy.h"
 #import "ios/web/public/ui/crw_web_view_scroll_view_proxy.h"
 #import "ios/web/public/web_state_observer_bridge.h"
@@ -528,12 +529,14 @@ bool IsFullscreenNextIAEnabled() {
     if (!IsRefactorToolbarsSize()) {
       StartBroadcastingToolbarsSize(_toolbarsSize, broadcaster);
     }
-    _mainContentUIUpdater = [[MainContentUIStateUpdater alloc]
-        initWithState:[[MainContentUIState alloc] init]];
-    _webMainContentUIForwarder = [[WebScrollViewMainContentUIForwarder alloc]
-        initWithUpdater:_mainContentUIUpdater
-           webStateList:self.webStateList];
-    StartBroadcastingMainContentUI(self, broadcaster);
+    if (web::features::ShouldUseBroadcasterForSmoothScrolling()) {
+      _mainContentUIUpdater = [[MainContentUIStateUpdater alloc]
+          initWithState:[[MainContentUIState alloc] init]];
+      _webMainContentUIForwarder = [[WebScrollViewMainContentUIForwarder alloc]
+          initWithUpdater:_mainContentUIUpdater
+             webStateList:self.webStateList];
+      StartBroadcastingMainContentUI(self, broadcaster);
+    }
 
     if (!IsFullscreenRefactoringEnabled()) {
       _fullscreenUIUpdater = std::make_unique<FullscreenUIUpdater>(
@@ -545,11 +548,13 @@ bool IsFullscreenNextIAEnabled() {
     if (!IsRefactorToolbarsSize()) {
       StopBroadcastingToolbarsSize(broadcaster);
     }
-    StopBroadcastingMainContentUI(broadcaster);
-    _mainContentUIUpdater = nil;
     _toolbarsSize = nil;
-    [_webMainContentUIForwarder disconnect];
-    _webMainContentUIForwarder = nil;
+    if (web::features::ShouldUseBroadcasterForSmoothScrolling()) {
+      StopBroadcastingMainContentUI(broadcaster);
+      _mainContentUIUpdater = nil;
+      [_webMainContentUIForwarder disconnect];
+      _webMainContentUIForwarder = nil;
+    }
 
     _fullscreenUIUpdater = nullptr;
   }
@@ -1627,10 +1632,6 @@ bool IsFullscreenNextIAEnabled() {
     NewTabPageCoordinator* NTPCoordinator = self.ntpCoordinator;
     if (NTPCoordinator.isNTPActiveForCurrentWebState) {
       UIViewController* viewController = NTPCoordinator.viewController;
-      if (!IsFullscreenRefactoringEnabled()) {
-        viewController.view.frame = [self ntpFrameForCurrentWebState];
-        [viewController.view layoutIfNeeded];
-      }
       // TODO(crbug.com/41407753): For a newly created WebState, the session
       // will not be restored until LoadIfNecessary call. Remove when fixed.
       self.currentWebState->GetNavigationManager()->LoadIfNecessary();
@@ -1639,6 +1640,14 @@ bool IsFullscreenNextIAEnabled() {
       if (IsFullscreenRefactoringEnabled()) {
         viewController.view.translatesAutoresizingMaskIntoConstraints = NO;
         [self updateNTPConstraints];
+      } else {
+        // Update the NTP frame and safe area insets after attaching
+        // `viewController` to `browserContentViewController` so
+        // `viewController.view` is in the window hierarchy and inherits its
+        // parent's `safeAreaInsets`.
+        viewController.view.frame = [self ntpFrameForCurrentWebState];
+        [self updateNTPSafeAreaInsets];
+        [viewController.view layoutIfNeeded];
       }
     } else {
       self.browserContentViewController.contentView = view;
@@ -1944,7 +1953,13 @@ bool IsFullscreenNextIAEnabled() {
 // otherwise returns 0.
 - (CGFloat)topInsetWithCornerAdaptation {
   if (@available(iOS 26, *)) {
-    if (self.layoutState.windowedMode) {
+    // `layoutState.windowedMode` is only populated when `SceneViewController`
+    // (`IsUseSceneViewControllerEnabled()`) is active; fall back to
+    // `IsWindowedMode()` otherwise.
+    const BOOL isWindowedMode = IsUseSceneViewControllerEnabled()
+                                    ? self.layoutState.windowedMode
+                                    : IsWindowedMode(self.viewIfLoaded.window);
+    if (isWindowedMode) {
       UIViewLayoutRegion* safeAreaRegion =
           [UIViewLayoutRegion safeAreaLayoutRegionWithCornerAdaptation:
                                   UIViewLayoutRegionAdaptivityAxisVertical];
@@ -2537,15 +2552,6 @@ bool IsFullscreenNextIAEnabled() {
 
   [self.toolbarCoordinator transitionToLocationBarFocusedState:NO
                                                     completion:completion];
-}
-
-#pragma mark - BrowserCommands
-
-- (void)dismissSoftKeyboard {
-  DCHECK(self.visibilityState !=
-             BrowserViewVisibilityState::kNotInViewHierarchy ||
-         self.dismissingModal);
-  [self.viewForCurrentWebState endEditing:NO];
 }
 
 #pragma mark - TabConsumer (Public)
@@ -3159,13 +3165,9 @@ bool IsFullscreenNextIAEnabled() {
                                           curve:(UIViewAnimationCurve)curve {
   CHECK(ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_TABLET);
   _isSecondaryToolbarAboveKeyboard = (keyboardHeight > 0);
-  CGFloat keyboardAttachedOffset =
-      keyboardHeight +
-      self.toolbarCoordinator.keyboardAttachedBottomOmniboxHeight;
   CGFloat baseHeight = [self secondaryToolbarHeightWithInset];
-  CGFloat offsetRequired = isCollapsed
-                               ? keyboardAttachedOffset
-                               : MAX(keyboardAttachedOffset, baseHeight);
+  CGFloat offsetRequired =
+      isCollapsed ? keyboardHeight : MAX(keyboardHeight, baseHeight);
 
   // No need to start an animation when the offset is already set.
   BOOL alreadyInPosition =
@@ -3272,8 +3274,9 @@ bool IsFullscreenNextIAEnabled() {
 
 - (NSDirectionalEdgeInsets)presentationInsetsForLensOverlay {
   if (IsRegularXRegularSizeClass(self)) {
-    return NSDirectionalEdgeInsetsMake([self expandedTopToolbarHeight], 0, 0,
-                                       0);
+    // Subtract one unit to have the overlay cover the divider of the toolbar.
+    return NSDirectionalEdgeInsetsMake([self expandedTopToolbarHeight] - 1, 0,
+                                       0, 0);
   }
   return NSDirectionalEdgeInsetsZero;
 }

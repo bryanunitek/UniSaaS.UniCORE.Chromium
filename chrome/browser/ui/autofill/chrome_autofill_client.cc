@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "base/check.h"
-#include "base/check_is_test.h"
 #include "base/command_line.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/to_vector.h"
@@ -20,7 +19,6 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
-#include "base/no_destructor.h"
 #include "base/notimplemented.h"
 #include "base/notreached.h"
 #include "base/rand_util.h"
@@ -31,7 +29,9 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/account_settings/account_setting_service_factory.h"
+#include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
+#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/address_normalizer_factory.h"
@@ -133,9 +133,11 @@
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/browser/foundations/browser_autofill_manager.h"
+#include "components/autofill/core/browser/integrators/custom_form_controls/custom_form_control_script_index.h"
 #include "components/autofill/core/browser/integrators/identity_credential/identity_credential_delegate.h"
 #include "components/autofill/core/browser/integrators/one_time_tokens/gmail_otp_opt_in_coordinator.h"
 #include "components/autofill/core/browser/integrators/one_time_tokens/gmail_otp_opt_in_result.h"
+#include "components/autofill/core/browser/integrators/one_time_tokens/otp_coordinator.h"
 #include "components/autofill/core/browser/integrators/one_time_tokens/otp_field_detector.h"
 #include "components/autofill/core/browser/integrators/one_time_tokens/otp_metrics_tracker.h"
 #include "components/autofill/core/browser/integrators/optimization_guide/autofill_optimization_guide_decider.h"
@@ -195,6 +197,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/page_type.h"
@@ -251,7 +254,6 @@
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/views/autofill/autofill_ai/entity_suppression_dialog_view.h"
 #include "chrome/browser/ui/views/autofill/popup/popup_view_views.h"
-#include "components/autofill/content/browser/integrators/custom_form_controls/custom_form_control_script_index.h"
 #include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"
 #include "components/autofill/core/browser/integrators/autofill_ai/autofill_ai_manager.h"  // nogncheck
 
@@ -265,14 +267,6 @@
 namespace autofill {
 
 namespace {
-
-ChromeAutofillClient::DeviceAuthAvailabilityCheckerFactoryForTesting&
-GetDeviceAuthAvailabilityCheckerFactoryForTesting() {
-  static base::NoDestructor<
-      ChromeAutofillClient::DeviceAuthAvailabilityCheckerFactoryForTesting>
-      factory;
-  return *factory;
-}
 
 AutoselectFirstSuggestion ShouldAutofillPopupAutoselectFirstSuggestion(
     AutofillSuggestionTriggerSource source) {
@@ -355,14 +349,9 @@ void ChromeAutofillClient::AtMemoryCopyPasteObserver::OnPaste() {
   }
   const SessionID current_tab_id =
       sessions::SessionTabHelper::IdForTab(client_->web_contents());
-  if (tracker->OnPaste(current_tab_id, client_->web_contents()
-                                           ->GetPrimaryMainFrame()
-                                           ->GetPageUkmSourceId())) {
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
-    client_->ShowAutofillAtMemoryPromo();
-#endif
-  }
+  tracker->OnPaste(
+      current_tab_id,
+      client_->web_contents()->GetPrimaryMainFrame()->GetPageUkmSourceId());
 }
 
 // Observes direct user interaction events to detect hotkey paste (e.g., Ctrl+V,
@@ -410,36 +399,14 @@ void ChromeAutofillClient::AtMemoryCopyPasteObserver::DidGetUserInteraction(
   OnPaste();
 }
 
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
-    BUILDFLAG(IS_CHROMEOS)
-void ChromeAutofillClient::ShowAutofillAtMemoryPromo() {
-  // TODO(crbug.com/519061643) Double check if we also need to check a field
-  // url here.
-  if (!MayPerformAtMemoryAction(AtMemoryAction::kShowIph, *this,
-                                GetLastCommittedPrimaryMainFrameURL())) {
-    return;
-  }
-  auto* user_education_interface =
-      BrowserUserEducationInterface::MaybeGetForWebContentsInTab(
-          web_contents());
-  if (user_education_interface) {
-    user_education_interface->MaybeShowFeaturePromo(
-        feature_engagement::kIPHAutofillAtMemoryFeature);
-  }
-}
-#endif
-
-ChromeAutofillClient::AtMemoryCopyPasteObserver&
-ChromeAutofillClient::at_memory_copy_paste_observer() {
-  return at_memory_copy_paste_observer_;
-}
-
 base::WeakPtr<AutofillClient> ChromeAutofillClient::GetWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
 }
 
-const std::string& ChromeAutofillClient::GetAppLocale() const {
-  return g_browser_process->GetFeatures()->application_locale_storage()->Get();
+const base::i18n::LanguageTag& ChromeAutofillClient::GetAppLocale() const {
+  return g_browser_process->GetFeatures()
+      ->application_locale_storage()
+      ->GetTag();
 }
 
 version_info::Channel ChromeAutofillClient::GetChannel() const {
@@ -849,6 +816,15 @@ void ChromeAutofillClient::ShowAutofillSettings(
         chrome::ShowSettingsSubPage(browser, chrome::kPaymentsSubPage);
         return;
       case SuggestionType::kManageLoyaltyCard:
+        if (base::FeatureList::IsEnabled(
+                features::kAutofillEnableOffersAndLoyaltyCardsSettings)) {
+          base::UmaHistogramEnumeration(
+              "Autofill.YourSavedInfoSettingsPage.VisitReferrer",
+              autofill_metrics::AutofillSettingsReferrer::kFillingFlowDropdown);
+          chrome::ShowSettingsSubPage(browser,
+                                      chrome::kOffersAndLoyaltyCardsSubPage);
+          return;
+        }
         static constexpr std::string_view kValuableManagementUrl =
             "https://wallet.google.com/"
             "wallet?p=loyalty&utm_source=chrome&utm_medium=redirect&utm_"
@@ -1217,13 +1193,6 @@ ChromeAutofillClient::GetAutofillSnackbarController() {
   return autofill_snackbar_controller_impl_.get();
 }
 
-void ChromeAutofillClient::SetAutofillSnackbarControllerImplForTesting(
-    std::unique_ptr<AutofillSnackbarControllerImpl>
-        autofill_snackbar_controller_impl) {
-  autofill_snackbar_controller_impl_ =
-      std::move(autofill_snackbar_controller_impl);
-}
-
 void ChromeAutofillClient::ShowAutofillAiLoadingDialog() {
   GetAutofillDialogController()->ShowLoadingDialog(
       l10n_util::GetStringUTF16(IDS_AUTOFILL_AI_LOADING_DIALOG_LABEL),
@@ -1265,13 +1234,6 @@ ChromeAutofillClient::GetAutofillMessageController() {
   return autofill_message_controller_.get();
 }
 
-void ChromeAutofillClient::SetTouchToFillAutofillControllerForTesting(
-    std::unique_ptr<TouchToFillAutofillController>
-        touch_to_fill_autofill_controller) {
-  touch_to_fill_autofill_controller_ =
-      std::move(touch_to_fill_autofill_controller);
-}
-
 bool ChromeAutofillClient::ShowAmbientAutofillNotice(
     base::WeakPtr<TouchToFillAutofillDelegate> delegate) {
   if (!touch_to_fill_autofill_controller_) {
@@ -1300,14 +1262,9 @@ void ChromeAutofillClient::HideTouchToFillAutofillNotice() {
 #endif
 
 // static
-base::AutoReset<
-    ChromeAutofillClient::DeviceAuthAvailabilityCheckerFactoryForTesting>
-ChromeAutofillClient::SetDeviceAuthAvailabilityCheckerFactoryForTesting(
-    DeviceAuthAvailabilityCheckerFactoryForTesting factory) {
-  CHECK_IS_TEST();
-  return base::AutoReset<DeviceAuthAvailabilityCheckerFactoryForTesting>(
-      &GetDeviceAuthAvailabilityCheckerFactoryForTesting(), std::move(factory));
-}
+constinit const ChromeAutofillClient::
+    DeviceAuthAvailabilityCheckerFactoryForTesting* ChromeAutofillClient::
+        device_auth_availability_checker_factory_for_testing_ = nullptr;
 
 std::unique_ptr<device_reauth::DeviceAuthenticator>
 ChromeAutofillClient::GetDeviceAuthenticator(std::string histogram) const {
@@ -1326,9 +1283,8 @@ ChromeAutofillClient::GetDeviceAuthenticator(std::string histogram) const {
 
 std::unique_ptr<device_reauth::DeviceAuthAvailabilityChecker>
 ChromeAutofillClient::GetDeviceAuthAvailabilityChecker() const {
-  if (const DeviceAuthAvailabilityCheckerFactoryForTesting& factory =
-          GetDeviceAuthAvailabilityCheckerFactoryForTesting()) {
-    return factory.Run();
+  if (device_auth_availability_checker_factory_for_testing_) {
+    return device_auth_availability_checker_factory_for_testing_->Run();
   }
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || \
     BUILDFLAG(IS_CHROMEOS)
@@ -1410,16 +1366,15 @@ ChromeAutofillClient::ChromeAutofillClient(content::WebContents* web_contents)
         this, HistoryServiceFactory::GetForProfile(
                   GetProfile(), ServiceAccessType::EXPLICIT_ACCESS));
   }
-#if !BUILDFLAG(IS_ANDROID)
-  // The index only exists if `features::kAutofillCustomFormControlScripts` is
-  // enabled and a script directory is set.
+  // When AutofillCustomFormControlExtraction is enabled,
+  // `AutofillManager::OnFormsSeen()` loads the script instead.
   if (const CustomFormControlScriptIndex* index =
-          g_browser_process->GetFeatures()
-              ->custom_form_control_script_index()) {
+          GetCustomFormControlScriptIndex();
+      index && !base::FeatureList::IsEnabled(
+                   features::kAutofillCustomFormControlExtraction)) {
     custom_form_control_script_runner_ =
         std::make_unique<CustomFormControlScriptRunner>(*this, index);
   }
-#endif  // !BUILDFLAG(IS_ANDROID)
 #if BUILDFLAG(IS_ANDROID)
   if (base::FeatureList::IsEnabled(features::kAutofillAiWithDataSchema)) {
     autofill_ai_save_update_entity_flow_manager_ =
@@ -1506,37 +1461,32 @@ tabs::TabInterface* ChromeAutofillClient::GetTabInterface() {
   return tabs::TabInterface::MaybeGetFromContents(web_contents());
 }
 
-EmailVerificationController*
-ChromeAutofillClient::GetEmailVerificationController() {
-  return email_verification_controller_.get();
-}
-
 void ChromeAutofillClient::ShowEmailVerifiedToast(const GURL& issuer) {
-  GetEmailVerificationController()->HidePopup(
+  email_verification_controller_->HidePopup(
       EmailVerificationController::CompletionStatus::kVerified, issuer);
 }
 
 void ChromeAutofillClient::ShowEmailVerificationPopup(
     const gfx::RectF& element_bounds,
     const url::Origin& issuer_origin,
+    const gfx::Image& issuer_logo,
     const std::u16string& email,
     base::OnceCallback<void(EmailVerificationPermissionUiStatus)> callback) {
-  GetEmailVerificationController()->ShowPopup(element_bounds, issuer_origin,
-                                              email, std::move(callback));
+  email_verification_controller_->ShowPopup(
+      element_bounds, issuer_origin, issuer_logo, email, std::move(callback));
 }
 
 void ChromeAutofillClient::HideEmailVerificationPopup() {
-  GetEmailVerificationController()->HidePopup();
+  email_verification_controller_->HidePopup();
 }
 
 void ChromeAutofillClient::ShowEmailVerificationLoadingToast(
     base::OnceClosure cancel_callback) {
-  GetEmailVerificationController()->ShowLoadingToast(
-      std::move(cancel_callback));
+  email_verification_controller_->ShowLoadingToast(std::move(cancel_callback));
 }
 
 void ChromeAutofillClient::ShowEmailVerificationErrorToast() {
-  GetEmailVerificationController()->HidePopup(
+  email_verification_controller_->HidePopup(
       EmailVerificationController::CompletionStatus::kError);
 }
 
@@ -1616,6 +1566,47 @@ ChromeAutofillClient::GetContentCredentialManager() {
 
 OtpFieldDetector* ChromeAutofillClient::GetOtpFieldDetector() {
   return otp_field_detector_.get();
+}
+
+ChromeAutofillClient::OtpTabActivityObserver::OtpTabActivityObserver(
+    ChromeAutofillClient* client)
+    : content::WebContentsObserver(client->web_contents()), client_(*client) {}
+
+void ChromeAutofillClient::OtpTabActivityObserver::OnVisibilityChanged(
+    content::Visibility visibility) {
+  if (client_->otp_coordinator_) {
+    client_->otp_coordinator_->OnTabVisibilityChanged(
+        visibility == content::Visibility::VISIBLE);
+  }
+}
+
+void ChromeAutofillClient::OtpTabActivityObserver::OnWebContentsFocused(
+    content::RenderWidgetHost* render_widget_host) {
+  if (client_->otp_coordinator_) {
+    client_->otp_coordinator_->OnWindowFocusChanged(true);
+  }
+}
+
+void ChromeAutofillClient::OtpTabActivityObserver::OnWebContentsLostFocus(
+    content::RenderWidgetHost* render_widget_host) {
+  if (client_->otp_coordinator_) {
+    client_->otp_coordinator_->OnWindowFocusChanged(false);
+  }
+}
+
+OtpCoordinator* ChromeAutofillClient::GetOtpCoordinator() {
+  if (!otp_coordinator_ &&
+      base::FeatureList::IsEnabled(features::kAutofillOtpCoordinator)) {
+    otp_coordinator_ = std::make_unique<OtpCoordinator>(this);
+    if (web_contents()) {
+      otp_coordinator_->OnTabVisibilityChanged(
+          web_contents()->GetVisibility() == content::Visibility::VISIBLE);
+      content::RenderWidgetHostView* rwhv =
+          web_contents()->GetRenderWidgetHostView();
+      otp_coordinator_->OnWindowFocusChanged(rwhv && rwhv->HasFocus());
+    }
+  }
+  return otp_coordinator_.get();
 }
 
 OtpMetricsTracker* ChromeAutofillClient::GetOtpMetricsTracker() {
@@ -1887,34 +1878,38 @@ void ChromeAutofillClient::OnActorTaskStateChange(actor::ActorTask& task) {
                               : std::nullopt;
 
   if (active_task && active_task->task_id != task_id) {
-    // The update is for an actor that isn't working on the current tab.
+    // The update is for an actor that isn't working on the current page.
     return;
   }
 
-  // The actor task on this tab has finished.
+  // The actor task on this page has finished.
   // TODO(crbug.com/472336281): The state changes leading to the task
   // completion should be issued before the `ActorTask` gets removed.
   if (actor::ActorTask::IsCompletedState(state)) {
     if (actor_autofill_manager_) {
-      actor_autofill_manager_->set_active_actor_task(std::nullopt);
+      actor_autofill_manager_->OnActorTaskStateChanged(std::nullopt);
     }
     return;
   }
 
-  const tabs::TabInterface* tab_interface = GetTabInterface();
-  if (tab_interface && !task.HasActorSurface(actor::ActorSurfaceHandle::From(
-                           tab_interface->GetHandle()))) {
-    // The status update is for an actor that isn't interacting with this tab.
+  // If the task isn't related to the web_contents, skip it.
+  if (!task.HasActorSurface(actor::ActorSurfaceHandle::From(web_contents()))) {
+    // The status update is for an actor that isn't interacting with this page.
     // The value of `is_actor_mode_` shouldn't be updated.
     return;
   }
 
   // TODO(crbug.com/469428128): Evaluate whether
   // `actor::ActorTask::State::kCreated` state should enable the actor mode.
-  GetActorAutofillManager()->set_active_actor_task(
+  GetActorAutofillManager()->OnActorTaskStateChanged(
       ActorAutofillManager::ActorTaskInfo{
           .conversation_id = task.source_info().id.value_or(""),
           .task_id = task_id,
+          .is_under_user_control = task.IsUnderUserControl(),
+          .critical_action_logger_supports_task_source =
+              actor::ActorCriticalActionLogger::IsTaskSourceSupported(
+                  task.source_info().type),
+          .skip_history_recording = task.skip_history_recording(),
       });
 
   // If the task was just created, known forms should be reparsed to ensure that
@@ -1969,6 +1964,15 @@ bool ChromeAutofillClient::IsGlicConsented() const {
   return glic::GlicEnabling::HasConsentedForProfile(GetProfile()) &&
          glic::GetGlicProviderSpec(GetProfile())
              .SupportsFeature(glic::GlicFeature::kAutofill);
+}
+
+const CustomFormControlScriptIndex*
+ChromeAutofillClient::GetCustomFormControlScriptIndex() const {
+#if !BUILDFLAG(IS_ANDROID)
+  return g_browser_process->GetFeatures()->custom_form_control_script_index();
+#else
+  return nullptr;
+#endif  // !BUILDFLAG(IS_ANDROID)
 }
 
 }  // namespace autofill

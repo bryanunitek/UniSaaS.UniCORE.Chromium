@@ -30,7 +30,6 @@ import static org.junit.Assert.assertTrue;
 
 import static org.chromium.base.test.transit.ViewFinder.waitForView;
 import static org.chromium.chrome.test.util.ChromeTabUtils.getTabCountOnUiThread;
-import static org.chromium.ui.test.util.ViewUtils.onViewWaiting;
 
 import android.view.KeyEvent;
 import android.view.View;
@@ -71,6 +70,7 @@ import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.components.browser_ui.modaldialog.ModalDialogView;
 import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tab_groups.TabGroupsFeatureMap;
 import org.chromium.ui.KeyboardVisibilityDelegate;
 import org.chromium.ui.base.DeviceFormFactor;
@@ -133,7 +133,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ false);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Verify and click "New tab in group".
@@ -143,7 +146,10 @@ public class TabStripGroupContextMenuTest {
 
         // Verify the grouped tab count is incremented.
         int finalTabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 3 tabs in group", tabCount + 1, finalTabCount);
     }
 
@@ -159,7 +165,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ false);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Verify and click "Ungroup".
@@ -171,7 +180,10 @@ public class TabStripGroupContextMenuTest {
         verifyModalDialog(/* shouldShow= */ true);
         onView(withText(R.string.ungroup_tab_group_action)).inRoot(isDialog()).perform(click());
         int finalTabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("Tab group should be ungrouped", 0, finalTabCount);
 
         // Verify no tab group exists.
@@ -199,7 +211,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ true);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Verify and click "Ungroup".
@@ -210,7 +225,10 @@ public class TabStripGroupContextMenuTest {
         // ungrouped.
         verifyModalDialog(/* shouldShow= */ false);
         int finalTabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("Tab group should be ungrouped", 0, finalTabCount);
 
         // Verify no tab group exists.
@@ -235,7 +253,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ false);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Assert last tab is an ungrouped tab.
@@ -252,7 +273,10 @@ public class TabStripGroupContextMenuTest {
         // Assert tab group is closed and undo option showed.
         assertFalse(
                 "Tab group should be closed",
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.containsTabGroup(mTabGroupId)));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.containsTabGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId))));
         assertEquals("Expected only one tab to be present", 1, getTabCountOnUiThread(tabModel));
         Tab firstTab = ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabAt(0));
         assertEquals(
@@ -277,7 +301,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ true);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Assert last tab is an ungrouped tab.
@@ -294,7 +321,10 @@ public class TabStripGroupContextMenuTest {
         // Assert tab group is closed and undo option not showed.
         assertFalse(
                 "Tab group should be closed",
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.containsTabGroup(mTabGroupId)));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.containsTabGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId))));
         assertEquals("Expected only one tab to be present", 1, getTabCountOnUiThread(tabModel));
         Tab firstTab = ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabAt(0));
         assertEquals(
@@ -316,7 +346,10 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ false);
         int tabCount =
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabCountForGroup(mTabGroupId));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.getTabCountForGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId)));
         assertEquals("There should be 2 tabs in group", 2, tabCount);
 
         // Assert last tab is an ungrouped tab.
@@ -336,7 +369,10 @@ public class TabStripGroupContextMenuTest {
         onView(withText(R.string.delete_tab_group_action)).inRoot(isDialog()).perform(click());
         assertFalse(
                 "Tab group should be deleted",
-                ThreadUtils.runOnUiThreadBlocking(() -> tabModel.containsTabGroup(mTabGroupId)));
+                ThreadUtils.runOnUiThreadBlocking(
+                        () ->
+                                tabModel.containsTabGroup(
+                                        TabGroupId.fromOptionalToken(mTabGroupId))));
         assertEquals("Expected only one tab to be present", 1, getTabCountOnUiThread(tabModel));
         Tab firstTab = ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabAt(0));
         assertEquals(
@@ -382,7 +418,7 @@ public class TabStripGroupContextMenuTest {
 
         // Focus title edit box and replace text with rapid typing to verify debouncing.
         onView(withId(R.id.tab_group_title)).perform(click());
-        onViewWaiting(allOf(withId(R.id.tab_group_title), isFocused()));
+        waitForView(withId(R.id.tab_group_title), isFocused());
         onView(withId(R.id.tab_group_title)).perform(replaceText("live"));
         onView(withId(R.id.tab_group_title)).perform(replaceText("liveTitle"));
 
@@ -392,7 +428,11 @@ public class TabStripGroupContextMenuTest {
                 TabStripTestUtils.getTabModel(
                         mActivityTestRule.getActivity(), /* isIncognito= */ false);
         CriteriaHelper.pollUiThread(
-                () -> "liveTitle".equals(tabModel.getTabGroupTitle(mTabGroupId)),
+                () ->
+                        "liveTitle"
+                                .equals(
+                                        tabModel.getTabGroupTitle(
+                                                TabGroupId.fromRawToken(mTabGroupId))),
                 "Tab group title should be updated live while menu is open");
 
         // Verify the menu is still open and displaying the new title.
@@ -405,7 +445,8 @@ public class TabStripGroupContextMenuTest {
         // While still showing, verify that deleting the text clears the title in TabModel.
         CriteriaHelper.pollUiThread(
                 () -> {
-                    String currentTitle = tabModel.getTabGroupTitle(mTabGroupId);
+                    String currentTitle =
+                            tabModel.getTabGroupTitle(TabGroupId.fromRawToken(mTabGroupId));
                     return currentTitle == null || currentTitle.isEmpty();
                 },
                 "Tab group title in TabModel should be cleared while edit text is empty");
@@ -426,7 +467,9 @@ public class TabStripGroupContextMenuTest {
 
         // Verify the default grey color is selected.
         @TabGroupColorId
-        int color = ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabGroupColor(mTabGroupId));
+        int color =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> tabModel.getTabGroupColor(TabGroupId.fromRawToken(mTabGroupId)));
         assertEquals("The default grey color should be selected", TabGroupColorId.GREY, color);
 
         // Select the blue color.
@@ -434,7 +477,9 @@ public class TabStripGroupContextMenuTest {
         onView(withContentDescription(blueColor)).perform(click());
 
         // Verify the blue color is selected.
-        color = ThreadUtils.runOnUiThreadBlocking(() -> tabModel.getTabGroupColor(mTabGroupId));
+        color =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> tabModel.getTabGroupColor(TabGroupId.fromRawToken(mTabGroupId)));
         assertEquals("The blue color should be selected", TabGroupColorId.BLUE, color);
     }
 
@@ -459,7 +504,7 @@ public class TabStripGroupContextMenuTest {
 
         // Start with the edit text box. Click to focus, then hit down arrow.
         onView(withId(R.id.tab_group_title)).perform(click());
-        onViewWaiting(allOf(withId(R.id.tab_group_title), isFocused()));
+        waitForView(withId(R.id.tab_group_title), isFocused());
         onView(withId(R.id.tab_group_title)).perform(pressKey(KeyEvent.KEYCODE_DPAD_DOWN));
 
         // One of the color picker circles should be focused in the first row.
@@ -715,7 +760,7 @@ public class TabStripGroupContextMenuTest {
                     mTabGroupId = stripLayoutGroupTitle.getTabGroupId();
                     manager.simulateLongPress(x, y);
                 });
-        onViewWaiting(allOf(withId(R.id.tab_group_action_menu_list), isDisplayed()));
+        waitForView(withId(R.id.tab_group_action_menu_list));
     }
 
     private void updateGroupTitle(String title) {
@@ -724,7 +769,7 @@ public class TabStripGroupContextMenuTest {
 
         // Click group title text box to focus it for editing.
         onView(withId(R.id.tab_group_title)).perform(click());
-        onViewWaiting(allOf(withId(R.id.tab_group_title), isFocused()));
+        waitForView(withId(R.id.tab_group_title), isFocused());
 
         // Enter new title in text box and press "enter" to dismiss menu and update group title.
         onView(withId(R.id.tab_group_title))

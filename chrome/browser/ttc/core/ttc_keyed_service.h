@@ -30,11 +30,13 @@ class BrowserContext;
 namespace ttc {
 
 class Conversation;
+class PointerTracker;
 class SessionController;
 class SessionControllerImpl;
 class SessionView;
 class SessionViewDelegate;
 class TtcActorUiStateManager;
+class TtcEvalHarness;
 
 // SupportsUserData lets platform-specific bridges (e.g. the Android JNI
 // bridge) attach themselves to the service so they share its lifetime.
@@ -93,14 +95,20 @@ class TtcKeyedService : public KeyedService, public base::SupportsUserData {
   // The active session's controller, or null if there's none.
   SessionController* session_controller();
 
-  // Mutes or unmutes the active session's microphone (see
-  // SessionControllerImpl::SetMicMuted()). Returns whether the state changed:
-  // false if there's no live session, or the microphone already was in that
-  // state.
+  // The active session's pointer tracker, for the eval harness to simulate a
+  // pointer. Null if there's no session or it does not track the pointer.
+  PointerTracker* GetPointerTracker(base::PassKey<TtcEvalHarness>);
+
+  // Mutes or unmutes the active session's microphone. Returns whether the state
+  // changed: false if there's no live session, or the microphone already was in
+  // that state.
   bool SetMicMuted(bool muted);
-  // Whether the active session's microphone is muted. False if there's no live
+  // Whether the user muted the active session's microphone. False if there's no
   // session.
   bool IsMicMuted() const;
+  // The party currently speaking in the active session. kIdle if there's no
+  // session.
+  Speaker GetSpeaker() const;
 
   // The ActorUiStateManagerInterface implementation used by actor tasks created
   // for TTC sessions.

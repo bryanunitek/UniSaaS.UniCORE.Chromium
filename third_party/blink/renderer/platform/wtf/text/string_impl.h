@@ -176,7 +176,16 @@ class WTF_EXPORT StringImpl {
   StringImpl(size_type length, uint32_t hash, StaticStringTag)
       : length_(length),
         hash_and_flags_(hash << kHashShift | LengthToAsciiFlags(length) |
-                        kIs8Bit | kIsStatic) {}
+                        kIs8Bit | kIsStatic | kIsAtomic) {}
+
+  struct StaticStringInRodataTag {};
+  consteval StringImpl(size_type length,
+                       uint32_t hash_and_flags,
+                       StaticStringInRodataTag)
+      : length_(length), hash_and_flags_(hash_and_flags) {}
+
+  template <size_t N>
+  friend struct StaticAsciiStringImpl;
 
  public:
   REQUIRE_ADOPTION_FOR_REFCOUNTED_TYPE();
@@ -192,6 +201,19 @@ class WTF_EXPORT StringImpl {
   static void InitStatics();
 
   static StringImpl* CreateStatic(base::span<const char> string);
+  static StringImpl* CreateStatic(const StringImpl* static_impl);
+  static const StringImpl* NextStaticStringImpl(const StringImpl* current) {
+    DCHECK_GT(current->length(), 0u);
+    const size_t raw_size =
+        sizeof(StringImpl) + (current->length() ? current->length() : 1);
+    const size_t align = alignof(StringImpl);
+    const size_t step = (raw_size + align - 1) & ~(align - 1);
+    // SAFETY: Callers only invoke `NextStaticStringImpl` to advance across
+    // contiguous `StaticAsciiStringImpl` fields in a static table up to one
+    // past the end of the table.
+    return UNSAFE_BUFFERS(reinterpret_cast<const StringImpl*>(
+        reinterpret_cast<const uint8_t*>(current) + step));
+  }
   static void ReserveStaticStringsCapacityForSize(wtf_size_t size);
   static void FreezeStaticStrings();
   static const StaticStringsTable& AllStaticStrings();
@@ -240,12 +262,26 @@ class WTF_EXPORT StringImpl {
     DCHECK(!Is8Bit());
     return CharacterBuffer<uint16_t>();
   }
+  // Returns the address of the inline character buffer without reading
+  // `Is8Bit()`. Prefer `Span8()`, `Span16()`, or `RawByteSpan()` when
+  // accessing the buffer contents.
+  ALWAYS_INLINE constexpr const void* Bytes() const {
+    // SAFETY: `StringImpl` allocates character data inline immediately after
+    // `*this` (or `this + 1` is one past `*this` for empty strings), and the
+    // returned `const void*` is not dereferenced here.
+    return UNSAFE_BUFFERS(this + 1);
+  }
+  // Exposes the underlying byte representation of the character buffer (either
+  // Latin-1 or UTF-16 code units). Use `Span8()` or `Span16()` when
+  // interpreting the string as code units. If only the buffer address is needed
+  // (i.e., `RawByteSpan().data()`), use `Bytes()` instead to avoid an
+  // unnecessary atomic load in `Is8Bit()`.
   ALWAYS_INLINE base::span<const uint8_t> RawByteSpan() const {
     // SAFETY: The AllocationSize<CharType>() helper function computes a size
     // that includes `length_` UChar/LChar characters in addition to the size
     // required for the StringImpl.
     return UNSAFE_BUFFERS(base::span(base::unchecked,
-                                     reinterpret_cast<const uint8_t*>(this + 1),
+                                     static_cast<const uint8_t*>(Bytes()),
                                      CharactersSizeInBytes()));
   }
   // Create a new std::u16string based on this.
@@ -266,6 +302,9 @@ class WTF_EXPORT StringImpl {
   }
 
   void SetIsAtomic() {
+    if (IsAtomic()) {
+      return;
+    }
     HashAndFlagsAtomic().fetch_or(kIsAtomic, std::memory_order_release);
   }
 
@@ -273,7 +312,13 @@ class WTF_EXPORT StringImpl {
     HashAndFlagsAtomic().fetch_and(~kIsAtomic, std::memory_order_release);
   }
 
-  bool IsStatic() const {
+  constexpr bool IsStatic() const {
+    if consteval {
+      if (this == &g_global_empty || this == &g_global_empty16_bit) {
+        return true;
+      }
+      return hash_and_flags_ & kIsStatic;
+    }
     return HashAndFlagsAtomic().load(std::memory_order_relaxed) & kIsStatic;
   }
 
@@ -314,8 +359,8 @@ class WTF_EXPORT StringImpl {
   ALWAYS_INLINE constexpr void AddRef() const {
     if consteval {
       // Compile-time StringImpl instances are always static (kIsStatic) and
-      // never reference-counted. (`IsStatic()` cannot be called here because
-      // it uses atomic loads.)
+      // never reference-counted.
+      CHECK(IsStatic());
       return;
     }
     if (!IsStatic()) {
@@ -352,8 +397,8 @@ class WTF_EXPORT StringImpl {
   ALWAYS_INLINE constexpr void Release() {
     if consteval {
       // Compile-time StringImpl instances are always static (kIsStatic) and
-      // never reference-counted or destroyed. (`IsStatic()` cannot be called
-      // here because it uses atomic loads.)
+      // never reference-counted or destroyed.
+      CHECK(IsStatic());
       return;
     }
     if (!IsStatic()) {
@@ -431,10 +476,6 @@ class WTF_EXPORT StringImpl {
       }
     });
   }
-
-  // It is no longer required to create isolated copies for thread-safety
-  // purposes.
-  scoped_refptr<StringImpl> IsolatedCopy() const;
 
   scoped_refptr<StringImpl> Substring(size_type pos,
                                       size_type len = npos) const;
@@ -559,6 +600,8 @@ class WTF_EXPORT StringImpl {
 
  private:
   friend class AtomicStringTable;
+  template <size_t N>
+  friend struct StaticAsciiStringImpl;
   enum Flags {
     // These two fields are never modified for the lifetime of the StringImpl.
     // It is therefore safe to read them with a relaxed operation.
@@ -676,10 +719,6 @@ class WTF_EXPORT StringImpl {
   // a bitfield with those 2 values.
   uint32_t ComputeAsciiFlags() const;
 
-#if DCHECK_IS_ON()
-  std::string AsciiForDebugging() const;
-#endif
-
   static size_type highest_static_string_length_;
 
 #if DCHECK_IS_ON()
@@ -714,6 +753,162 @@ class WTF_EXPORT StringImpl {
   uint32_t ref_count_{1};
   const size_type length_;
   uint32_t hash_and_flags_;
+};
+
+// Compile-time layout-compatible StringImpl for 8-bit static strings in
+// read-only .rodata memory. Because StringImpl stores characters inline at
+// `this + 1` with no internal pointers, StaticAsciiStringImpl contains zero
+// pointers, requires zero dynamic relocations, and avoids heap allocation.
+template <size_t N>
+struct alignas(StringImpl) StaticAsciiStringImpl {
+  enum class Mode {
+    // Registered in StaticStrings() and AtomicStringTable via
+    // StringImpl::CreateStatic(); has kIsAtomic pre-set.
+    kStaticAtomic,
+    // Standalone compile-time StringImpl (e.g. for String::FromLiteral); not
+    // pre-registered in AtomicStringTable.
+    kStaticString,
+  };
+
+  StringImpl impl_;
+  std::array<LChar, N ? N : 1> data_{};
+
+  static consteval uint32_t ComputeHashAndFlags(
+      base::span<const char, N + 1> str,
+      Mode mode) {
+    CHECK_EQ(str[N], '\0');
+    if constexpr (N == 0) {
+      return (HashString24(base::span<const uint8_t>())
+              << StringImpl::kHashShift) |
+             StringImpl::kAsciiPropertyCheckDone |
+             StringImpl::kContainsOnlyAscii | StringImpl::kIsLowerAscii |
+             StringImpl::kIs8Bit | StringImpl::kIsStatic;
+    } else {
+      std::array<LChar, N> chars{};
+      bool contains_upper_case = false;
+      for (size_t i = 0; i < N; ++i) {
+        const LChar ch = static_cast<LChar>(str[i]);
+        CHECK_NE(ch, '\0');
+        CHECK_EQ(ch & 0x80, 0);
+        chars[i] = ch;
+        contains_upper_case |= (ch >= 'A' && ch <= 'Z');
+      }
+      const uint32_t hash = HashString24(base::span<const LChar>(chars));
+      return (hash << StringImpl::kHashShift) |
+             StringImpl::kAsciiPropertyCheckDone |
+             StringImpl::kContainsOnlyAscii |
+             (contains_upper_case ? 0 : StringImpl::kIsLowerAscii) |
+             StringImpl::kIs8Bit | StringImpl::kIsStatic |
+             (mode == Mode::kStaticAtomic ? StringImpl::kIsAtomic : 0);
+    }
+  }
+
+  static consteval uint32_t ComputeNewlineThenWhitespaceHashAndFlags() {
+    static_assert(N > 0);
+    std::array<LChar, N> chars{};
+    chars[0] = '\n';
+    for (size_t i = 1; i < N; ++i) {
+      chars[i] = ' ';
+    }
+    const uint32_t hash = HashString24(base::span<const LChar>(chars));
+    return (hash << StringImpl::kHashShift) |
+           StringImpl::kAsciiPropertyCheckDone |
+           StringImpl::kContainsOnlyAscii | StringImpl::kIsLowerAscii |
+           StringImpl::kIs8Bit | StringImpl::kIsStatic | StringImpl::kIsAtomic;
+  }
+
+  consteval explicit StaticAsciiStringImpl(base::span<const char, N + 1> str,
+                                           Mode mode = Mode::kStaticString)
+      : impl_(static_cast<wtf_size_t>(N),
+              ComputeHashAndFlags(str, mode),
+              StringImpl::StaticStringInRodataTag{}) {
+    static_assert(offsetof(StaticAsciiStringImpl, impl_) == 0);
+    static_assert(offsetof(StaticAsciiStringImpl, data_) == sizeof(StringImpl));
+    static_assert(
+        sizeof(StaticAsciiStringImpl) ==
+        ((sizeof(StringImpl) + (N ? N : 1) + alignof(StringImpl) - 1) &
+         ~(alignof(StringImpl) - 1)));
+    for (size_t i = 0; i < N; ++i) {
+      data_[i] = static_cast<LChar>(str[i]);
+    }
+  }
+
+  consteval explicit StaticAsciiStringImpl(const char (&str)[N + 1],
+                                           Mode mode = Mode::kStaticString)
+      : StaticAsciiStringImpl(base::span(str), mode) {}
+
+  struct NewlineThenWhitespaceTag {};
+  consteval explicit StaticAsciiStringImpl(NewlineThenWhitespaceTag)
+      : impl_(static_cast<wtf_size_t>(N),
+              ComputeNewlineThenWhitespaceHashAndFlags(),
+              StringImpl::StaticStringInRodataTag{}) {
+    static_assert(N > 0);
+    data_[0] = '\n';
+    for (size_t i = 1; i < N; ++i) {
+      data_[i] = ' ';
+    }
+  }
+
+  constexpr const StringImpl* AsStringImpl() const { return &impl_; }
+};
+
+template <size_t M>
+consteval auto MakeStaticAtomicStringImpl(const char (&str)[M]) {
+  static_assert(M > 1, "Use g_empty_atom for empty strings.");
+  return StaticAsciiStringImpl<M - 1>(
+      str, StaticAsciiStringImpl<M - 1>::Mode::kStaticAtomic);
+}
+
+template <size_t M>
+consteval auto MakeStaticStringImpl(const char (&str)[M]) {
+  static_assert(M > 1, "Use g_empty_string for empty strings.");
+  return StaticAsciiStringImpl<M - 1>(
+      str, StaticAsciiStringImpl<M - 1>::Mode::kStaticString);
+}
+
+template <size_t N>
+struct StaticStringLiteral {
+  std::array<char, N + 1> chars{};
+  consteval StaticStringLiteral(const char (&str)[N + 1]) {  // NOLINT
+    base::span<const char, N + 1> span(str);
+    for (size_t i = 0; i < N; ++i) {
+      const auto ch = static_cast<LChar>(span[i]);
+      CHECK_NE(ch, '\0');
+      CHECK_EQ(ch & 0x80, 0);
+      chars[i] = span[i];
+    }
+    CHECK_EQ(span[N], '\0');
+  }
+};
+
+template <size_t M>
+StaticStringLiteral(const char (&)[M]) -> StaticStringLiteral<M - 1>;
+
+template <StaticStringLiteral Str>
+struct StaticAsciiLiteral {
+  static constexpr size_t kLength = Str.chars.size() - 1;
+
+  static constexpr const StringImpl* Impl() {
+    if constexpr (kLength == 0) {
+      return &StringImpl::g_global_empty;
+    } else {
+      return kImpl.AsStringImpl();
+    }
+  }
+
+ private:
+  friend class AtomicString;
+  static constexpr const StringImpl* AtomicImpl() {
+    static_assert(kLength > 0);
+    return kAtomicImpl.AsStringImpl();
+  }
+
+  static constexpr StaticAsciiStringImpl<kLength> kImpl{
+      base::span(Str.chars),
+      StaticAsciiStringImpl<kLength>::Mode::kStaticString};
+  static constexpr StaticAsciiStringImpl<kLength> kAtomicImpl{
+      base::span(Str.chars),
+      StaticAsciiStringImpl<kLength>::Mode::kStaticAtomic};
 };
 
 // The maximum length of a 16-bit string such that its StringImpl allocation
@@ -983,12 +1178,6 @@ static inline int CodeUnitCompare(const StringImpl* string1,
     return -CodeUnitCompare(string2->Span8(), string1->Span16());
   }
   return CodeUnitCompare(string1->Span16(), string2->Span16());
-}
-
-inline scoped_refptr<StringImpl> StringImpl::IsolatedCopy() const {
-  if (Is8Bit())
-    return Create(Span8());
-  return Create(Span16());
 }
 
 template <typename BufferType>

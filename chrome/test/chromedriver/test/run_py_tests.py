@@ -5147,7 +5147,7 @@ class ChromeDriverPdfTest(ChromeDriverBaseTestWithWebServer):
   """Regression test for crbug.com/396611138"""
 
   def testPdfWindows(self):
-    driver = self.CreateDriver(chrome_switches=['disable-features=PdfOopif'])
+    driver = self.CreateDriver()
     # Open an additional tab for PDF.
     new_tab = driver.NewWindow(window_type='tab')
     driver.SwitchToWindow(new_tab['handle'])
@@ -9914,7 +9914,6 @@ class BidiTest(ChromeDriverBaseTestWithWebServer):
     conn = self.createWebSocketConnection()
     old_handles = self._driver.GetWindowHandles()
     self.assertEqual(1, len(old_handles))
-    self.assertNotEqual("BiDi Mapper", self._driver.GetTitle())
     conn.SendCommand(
       {'method': 'browsingContext.create', 'params': {'type': 'tab'}}
     )

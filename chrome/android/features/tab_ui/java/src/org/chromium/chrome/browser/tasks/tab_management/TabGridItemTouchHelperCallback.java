@@ -37,6 +37,7 @@ import org.chromium.chrome.browser.tasks.tab_management.TabSwitcherMessageManage
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.feature_engagement.EventConstants;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.SimpleRecyclerViewAdapter;
 import org.chromium.ui.recyclerview.widget.ItemTouchHelper2;
@@ -143,6 +144,8 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
      *     considered as a remove operation.
      * @param mergeThreshold Defines the percentage threshold as a decimal of how much area of the
      *     two items need to be overlapped in order to be considered as a merge operation.
+     * @param ungroupThreshold Defines the threshold for a drag to be considered as an ungroup
+     *     operation.
      */
     void setupCallback(
             float swipeToDismissThreshold, float mergeThreshold, float ungroupThreshold) {
@@ -242,7 +245,8 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
             Token destGroupId = destinationTab != null ? destinationTab.getTabGroupId() : null;
             int newIndex;
             if (destGroupId != null) {
-                List<Tab> destinationTabs = tabModel.getTabsInGroup(destGroupId);
+                List<Tab> destinationTabs =
+                        tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(destGroupId));
                 newIndex =
                         distance >= 0
                                 ? TabGroupUtils.getLastTabModelIndexForList(
@@ -256,7 +260,7 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
             Tab currentTab = tabModel.getTabById(currentTabId);
             Token tabGroupId = currentTab != null ? currentTab.getTabGroupId() : null;
             if (tabGroupId != null) {
-                tabModel.moveGroupToIndex(tabGroupId, newIndex);
+                tabModel.moveGroupToIndex(TabGroupId.fromRawToken(tabGroupId), newIndex);
             } else {
                 tabModel.moveTab(currentTabId, newIndex);
             }
@@ -302,7 +306,13 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
                     !(hoveredViewHolder instanceof SimpleRecyclerViewAdapter.ViewHolder)
                             || hasTabPropertiesModel(hoveredViewHolder);
 
-            boolean wasMergedToGroup = false;
+            // Reset hover and selection before merging, while the card indexes still match the
+            // drag. With a data provider, the dragged card can survive a group-onto-tab merge.
+            if (mHoveredTabIndex != TabModel.INVALID_TAB_INDEX && shouldUpdate) {
+                mModel.updateHoveredCardForHover(mHoveredTabIndex, false);
+                mActionAttempted = true;
+            }
+
             if (wasHoveredOnArchivedMessageCard()
                     && mSelectedTabIndex != TabModel.INVALID_TAB_INDEX) {
                 onDropOnArchivalMessageCard();
@@ -310,26 +320,18 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
                     && mLayoutType == TabListLayoutType.GROUPED
                     && !hasCollaboration(viewHolder)
                     && !isPinnedRegularTab(viewHolder)) {
+                deselectSelectedCard();
                 if (selectedViewHolder != null
                         && !recyclerView.isComputingLayout()
                         && shouldUpdate) {
                     View selectedItemView = selectedViewHolder.itemView;
-                    wasMergedToGroup = onTabMergeToGroup(mSelectedTabIndex, mHoveredTabIndex);
-                    if (wasMergedToGroup) {
+                    if (onTabMergeToGroup(mSelectedTabIndex, mHoveredTabIndex)) {
                         maybeRemoveRecyclerViewChild(recyclerView, selectedItemView);
                     }
                 }
                 mActionAttempted = true;
             } else {
                 deselectSelectedCard();
-            }
-            if (mHoveredTabIndex != TabModel.INVALID_TAB_INDEX && shouldUpdate) {
-                mModel.updateHoveredCardForHover(
-                        mSelectedTabIndex > mHoveredTabIndex || !wasMergedToGroup
-                                ? mHoveredTabIndex
-                                : mModel.getTabIndexBefore(mHoveredTabIndex),
-                        false);
-                mActionAttempted = true;
             }
             if (mUnGroupTabIndex != TabModel.INVALID_TAB_INDEX) {
                 TabModel tabModel = mCurrentTabModelSupplier.get();
@@ -667,7 +669,7 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
         if (!mModel.isValidIndex(cardIndex)) return List.of();
         Token tabGroupId = mModel.getTabGroupIdForIndex(cardIndex);
         if (tabGroupId != null) {
-            return tabModel.getTabsInGroup(tabGroupId);
+            return tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
         }
         PropertyModel model = mModel.get(cardIndex).model;
         @TabId int tabId = TabProperties.getTabId(model);
@@ -683,7 +685,7 @@ public class TabGridItemTouchHelperCallback extends TabListItemTouchHelperCallba
         // expand it to the whole group.
         Token fallbackGroupId = tab.getTabGroupId();
         if (fallbackGroupId != null) {
-            return tabModel.getTabsInGroup(fallbackGroupId);
+            return tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(fallbackGroupId));
         }
         return List.of(tab);
     }

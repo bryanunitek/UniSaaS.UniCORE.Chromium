@@ -31,11 +31,6 @@ BASE_FEATURE(kDebugTopChromeWebUI, base::FEATURE_DISABLED_BY_DEFAULT);
 // IME sends composition texts.
 BASE_FEATURE(kAndroidCaptureKeyEvents, base::FEATURE_ENABLED_BY_DEFAULT);
 
-#if BUILDFLAG(IS_MAC)
-// Enables Aperitif helper executables.
-BASE_FEATURE(kAperitifHelpers, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif
-
 // DevTools frontend for Android.
 BASE_FEATURE(kAndroidDevToolsFrontend, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -822,6 +817,19 @@ BASE_FEATURE(kPopulateUnattachedAuraScreenInfo,
 BASE_FEATURE(kPreconnectManagerDirectFastPath,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// If enabled, PreconnectManager::StartPreconnectUrl bypasses UI-thread host
+// preresolve and may be called from non-UI threads using
+// CrossThreadNetworkContext.
+BASE_FEATURE(kPreconnectOffTheMainThread, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// If enabled, avoids prewarm/prerender contention when
+// `kPreferWarmRendererProcess` is enabled by requiring prerender processes to
+// be ready and have completed loading before being considered warm for
+// process reuse, and (in //chrome's PrerenderManager) freezing DSE prewarm
+// pages after DidStopLoading.
+BASE_FEATURE(kPreferWarmRendererProcessAvoidPrewarmContention,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // If enabled, activation beacon is sent when a prefetched page is activated.
 // The activation beacon is a beacon that echoes back a server specified token
 // to the server when a prefetched page is activated.
@@ -884,9 +892,9 @@ const base::FeatureParam<bool>
         &kPrefetchOffTheMainThread, "check_will_create_url_loader_factory",
         false};
 
-// Use code paths for prefetch/prerender integration.
-// See also `kPrerender2FallbackPrefetchSpecRules`.
-BASE_FEATURE(kPrefetchPrerenderIntegration, base::FEATURE_ENABLED_BY_DEFAULT);
+// Kill switch for attaching browser-initiated privacy request headers
+// (`Sec-GPC` and `DNT`) to prefetch requests.
+BASE_FEATURE(kPrefetchPrivacyHeaders, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If explicitly disabled, prefetch proxy is not used.
 BASE_FEATURE(kPrefetchProxy, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -955,6 +963,16 @@ BASE_FEATURE(kOriginKeyedProcessesByDefault, base::FEATURE_DISABLED_BY_DEFAULT);
 // Ads can still opt into origin-keyed processes by using the
 // Origin-Agent-Cluster: ?1 header.
 BASE_FEATURE(kExcludeAdsFromOriginIsolation, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When full site isolation is not enabled (e.g., on Android phones that use
+// partial site isolation), enables a mode that puts every site except ads in a
+// dedicated process. See
+// SiteIsolationPolicy::UseDedicatedProcessesForAllSitesExceptAds(). Subframes
+// tagged as ads by the ad host filter are placed in the BrowsingInstance's
+// default SiteInstanceGroup. Exclusion is per site and per BrowsingInstance, so
+// all documents of an excluded site in that BrowsingInstance share a process.
+// This is a no-op when full site isolation is enabled.
+BASE_FEATURE(kExcludeAdsFromSiteIsolation, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Fires the `pushsubscriptionchange` event defined here:
 // https://w3c.github.io/push-api/#the-pushsubscriptionchange-event

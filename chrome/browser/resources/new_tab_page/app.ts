@@ -15,6 +15,7 @@ import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/h
 import type {SearchAnimatedGlowElement} from 'chrome://resources/cr_components/search/animated_glow.js';
 import {SearchboxBrowserProxy} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
 import type {CrToastElement} from 'chrome://resources/cr_elements/cr_toast/cr_toast.js';
+import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
 import {assert, assertNotReached} from 'chrome://resources/js/assert.js';
 import type {ClickInfo} from 'chrome://resources/js/browser_command.mojom-webui.js';
 import {browserProxyFactory as browserCommandProxyFactory, Command} from 'chrome://resources/js/browser_command.mojom-webui.js';
@@ -45,7 +46,7 @@ import {ParentTrustedDocumentProxy} from './modules/microsoft_auth_frame_connect
 import type {PageCallbackRouter, PageHandlerInterface, Theme} from './new_tab_page.mojom-webui.js';
 import {browserProxyFactory as newTabPageProxyFactory, NtpBackgroundImageSource} from './new_tab_page.mojom-webui.js';
 import type {NtpComposeboxElement} from './ntp_composebox.js';
-import {ShowNtpPromosResult} from './ntp_promo.mojom-webui.js';
+import {BrowserPromoType, browserProxyFactory as ntpPromoProxyFactory, ShowNtpPromosResult} from './ntp_promo.mojom-webui.js';
 import type {NtpSearchboxElement} from './ntp_searchbox.js';
 import {$$, ActionChipsRetrievalState} from './utils.js';
 import {WindowProxy} from './window_proxy.js';
@@ -156,7 +157,7 @@ function recordShowBrowserPromosResult(result: ShowNtpPromosResult) {
 
 const PERMISSION_PROMPT_CSS_CLASS = 'permission-prompt-showing';
 
-const AppElementBase = HelpBubbleMixinLit(CrLitElement);
+const AppElementBase = HelpBubbleMixinLit(I18nMixinLit(CrLitElement));
 
 export interface AppElement {
   $: {
@@ -216,12 +217,6 @@ export class AppElement extends AppElementBase {
         type: Boolean,
         reflect: true,
       },
-      voiceSearchCoherenceAnySearchboxExperimentEnabled_: {type: Boolean},
-      voiceSearchCoherenceSearchboxWithLiveTranscriptionEnabled_:
-          {type: Boolean},
-      voiceSearchCoherenceRealboxAutoEndpointEnabled_: {type: Boolean},
-      voiceSearchCoherenceRealboxHelperTextEnabled_: {type: Boolean},
-      androidSpeechRecognition_: {type: Boolean},
 
       voiceSearchTranscript_: {type: String},
       voiceSearchReceivedSpeech_: {type: Boolean},
@@ -259,30 +254,15 @@ export class AppElement extends AppElementBase {
         reflect: true,
       },
 
-      logoEnabled_: {type: Boolean},
-      oneGoogleBarEnabled_: {type: Boolean},
-      shortcutsEnabled_: {type: Boolean},
-      shortcutsReorderEnabled_: {type: Boolean},
-      modulesEnabled_: {type: Boolean},
-
-      browserPromoType_: {type: String},
-      browserPromoLimit_: {type: Number},
-      browserPromoCompletedLimit_: {type: Number},
+      browserPromoType_: {type: Number},
       showBrowserPromo_: {type: Boolean},
-      caretAnimationsEnabled_: {type: Boolean},
-      usePecApi_: {type: Boolean},
-      smartTabSharingVisible_: {type: Boolean},
-      contextManagementInComposeboxEnabled_: {type: Boolean},
 
       modulesShownToUser: {
         type: Boolean,
         reflect: true,
       },
 
-      microsoftModuleEnabled_: {type: Boolean},
       microsoftAuthIframePath_: {type: String},
-
-      multiLineEnabled_: {type: Boolean},
 
       /**
        * Modules are hidden until loaded.
@@ -308,11 +288,6 @@ export class AppElement extends AppElementBase {
         reflect: true,
       },
 
-      searchboxCyclingPlaceholders_: {
-        type: Boolean,
-      },
-
-      ntpNextFeaturesEnabled_: {type: Boolean},
       maxTilesInCollapsedState_: {type: Number},
       maxShortcutsInExpandedState_: {type: Number},
       maxMostVisitedTilesInExpandedState_: {type: Number},
@@ -323,7 +298,6 @@ export class AppElement extends AppElementBase {
         type: Boolean,
         reflect: true,
       },
-      composeboxOutsideClickEnabled_: {type: Boolean},
 
       /**
        * Whether the scrim is shown in Realbox Next.
@@ -360,7 +334,6 @@ export class AppElement extends AppElementBase {
       energyEffectEnabled_: {type: Boolean, reflect: true},
       energyEffectAnimationEnabled_: {type: Boolean, reflect: true},
       energyEffectVariant_: {type: String, reflect: true},
-      showCustomizeButton_: {type: Boolean},
     };
   }
 
@@ -379,21 +352,21 @@ export class AppElement extends AppElementBase {
   protected accessor showWallpaperSearch_: boolean = false;
   protected accessor showVoiceSearchOverlay_: boolean = false;
   protected accessor showVoiceSearchScrim_: boolean = false;
-  protected accessor voiceSearchCoherenceAnySearchboxExperimentEnabled_:
+  protected readonly voiceSearchCoherenceAnySearchboxExperimentEnabled_:
       boolean = loadTimeData.getBoolean(
                     'voiceSearchCoherenceAnySearchboxExperimentEnabled') ||
       loadTimeData.getBoolean(
           'voiceSearchCoherenceSearchboxWithLiveTranscriptionEnabled');
-  protected accessor voiceSearchCoherenceSearchboxWithLiveTranscriptionEnabled_:
+  protected readonly voiceSearchCoherenceSearchboxWithLiveTranscriptionEnabled_:
       boolean = loadTimeData.getBoolean(
           'voiceSearchCoherenceSearchboxWithLiveTranscriptionEnabled');
-  protected accessor voiceSearchCoherenceRealboxAutoEndpointEnabled_: boolean =
+  protected readonly voiceSearchCoherenceRealboxAutoEndpointEnabled_: boolean =
       loadTimeData.getBoolean('voiceSearchCoherenceRealboxAutoEndpointEnabled');
-  protected accessor voiceSearchCoherenceRealboxHelperTextEnabled_: boolean =
+  protected readonly voiceSearchCoherenceRealboxHelperTextEnabled_: boolean =
       loadTimeData.getBoolean('voiceSearchCoherenceRealboxHelperTextEnabled');
   // `true` only on Android, where voice search uses Android's speech recognizer
   // (see new_tab_page_ui.cc).
-  protected accessor androidSpeechRecognition_: boolean =
+  protected readonly androidSpeechRecognition_: boolean =
       loadTimeData.getBoolean('androidSpeechRecognition');
 
   protected accessor voiceSearchTranscript_: string = '';
@@ -409,49 +382,45 @@ export class AppElement extends AppElementBase {
   protected accessor backgroundImageAttribution2_: string = '';
   protected accessor backgroundImageAttributionUrl_: string = '';
   protected accessor colorSourceIsBaseline: boolean = false;
-  protected accessor logoColor_: SkColor|null = null;
+  private accessor logoColor_: SkColor|null = null;
   protected accessor singleColoredLogo_: boolean = false;
   protected accessor realboxShown_: boolean = false;
-  protected accessor wasComposeboxOpened_: boolean = false;
+  private accessor wasComposeboxOpened_: boolean = false;
   protected accessor showLensUploadDialog_: boolean = false;
   protected accessor showComposebox_: boolean = false;
-  protected accessor caretAnimationsEnabled_: boolean =
+  protected readonly caretAnimationsEnabled_: boolean =
       loadTimeData.getBoolean('caretAnimationEnabled');
-  protected accessor usePecApi_: boolean =
+  protected readonly usePecApi_: boolean =
       loadTimeData.getBoolean('contextualMenuUsePecApi');
-  protected accessor smartTabSharingVisible_: boolean =
+  protected readonly smartTabSharingVisible_: boolean =
       loadTimeData.getBoolean('composeboxSmartTabSharingVisible');
-  protected accessor contextManagementInComposeboxEnabled_: boolean =
+  protected readonly contextManagementInComposeboxEnabled_: boolean =
       loadTimeData.getBoolean('contextManagementInComposeboxEnabled');
-  protected accessor logoEnabled_: boolean =
+  protected readonly logoEnabled_: boolean =
       loadTimeData.getBoolean('logoEnabled');
-  protected accessor oneGoogleBarEnabled_: boolean =
+  protected readonly oneGoogleBarEnabled_: boolean =
       loadTimeData.getBoolean('oneGoogleBarEnabled');
-  protected accessor shortcutsEnabled_: boolean =
+  protected readonly shortcutsEnabled_: boolean =
       loadTimeData.getBoolean('shortcutsEnabled');
-  protected accessor shortcutsReorderEnabled_: boolean =
+  protected readonly shortcutsReorderEnabled_: boolean =
       loadTimeData.getBoolean('ntpShortcutsReorderEnabled');
-  protected accessor modulesEnabled_: boolean =
+  protected readonly modulesEnabled_: boolean =
       loadTimeData.getBoolean('modulesEnabled');
-  protected accessor browserPromoType_: string =
-      loadTimeData.getString('browserPromoType');
-  protected accessor browserPromoLimit_: number =
-      loadTimeData.getInteger('browserPromoLimit');
-  protected accessor browserPromoCompletedLimit_: number =
-      loadTimeData.getInteger('browserPromoCompletedLimit');
-  protected accessor showBrowserPromo_: boolean = false;
+  private accessor browserPromoType_: BrowserPromoType =
+      BrowserPromoType.kDisabled;
+  private accessor showBrowserPromo_: boolean = false;
   protected accessor modulesShownToUser: boolean = false;
-  protected accessor microsoftModuleEnabled_: boolean =
+  protected readonly microsoftModuleEnabled_: boolean =
       loadTimeData.getBoolean('microsoftModuleEnabled');
   protected accessor microsoftAuthIframePath_: string = MSAL_IFRAME_ORIGIN;
-  protected accessor multiLineEnabled_: boolean =
+  protected readonly multiLineEnabled_: boolean =
       loadTimeData.getBoolean('multiLineEnabled');
   protected accessor modulesLoaded_: boolean = false;
   protected accessor lazyRender_: boolean = false;
   protected accessor scrolledToTop_: boolean = true;
   protected accessor wallpaperSearchButtonAnimationEnabled_: boolean =
       loadTimeData.getBoolean('wallpaperSearchButtonAnimationEnabled');
-  protected accessor wallpaperSearchButtonEnabled_: boolean =
+  private accessor wallpaperSearchButtonEnabled_: boolean =
       loadTimeData.getBoolean('wallpaperSearchButtonEnabled');
   protected accessor showWallpaperSearchButton_: boolean = false;
   protected accessor isActionChipsVisible_: boolean =
@@ -459,9 +428,9 @@ export class AppElement extends AppElementBase {
   protected accessor isFooterVisible_: boolean = false;
   protected accessor ntpRealboxNextEnabled_: boolean =
       loadTimeData.getBoolean('ntpRealboxNextEnabled');
-  protected accessor searchboxCyclingPlaceholders_: boolean =
+  protected readonly searchboxCyclingPlaceholders_: boolean =
       loadTimeData.getBoolean('searchboxCyclingPlaceholders');
-  protected accessor ntpNextFeaturesEnabled_: boolean =
+  protected readonly ntpNextFeaturesEnabled_: boolean =
       loadTimeData.getBoolean('ntpNextFeaturesEnabled');
   protected accessor maxTilesInCollapsedState_: number =
       loadTimeData.getInteger('maxTilesInCollapsedState');
@@ -471,16 +440,16 @@ export class AppElement extends AppElementBase {
       loadTimeData.getInteger('maxMostVisitedTilesInExpandedState');
   protected accessor maxEnterpriseShortcuts_: number =
       loadTimeData.getInteger('maxEnterpriseShortcuts');
-  protected accessor containerFocused_: boolean = false;
+  private accessor containerFocused_: boolean = false;
   protected accessor composeboxFocused_: boolean = false;
   protected accessor pageContentHidden_: boolean = false;
-  protected accessor composeboxOutsideClickEnabled_: boolean =
+  protected readonly composeboxOutsideClickEnabled_: boolean =
       loadTimeData.getBoolean('composeboxRealboxOutsideClick');
   protected accessor showScrim_: boolean = false;
-  protected realboxContextMenuAnimationAllowed_: boolean = false;
+  private realboxContextMenuAnimationAllowed_: boolean = false;
   protected accessor contextMenuGlifAnimationState_: GlifAnimationState =
       GlifAnimationState.INELIGIBLE;
-  protected accessor undoToastCallback_: (() => void)|null = null;
+  private accessor undoToastCallback_: (() => void)|null = null;
   protected accessor undoToastMessage_: string|null = null;
   protected accessor enableThreadsRail_: boolean =
       loadTimeData.getBoolean('enableThreadsRail');
@@ -490,9 +459,9 @@ export class AppElement extends AppElementBase {
       loadTimeData.getBoolean('energyEffectAnimationEnabled');
   protected accessor energyEffectVariant_: string =
       loadTimeData.getString('energyEffectVariant');
-  protected accessor showCustomizeButton_: boolean =
+  protected readonly showCustomizeButton_: boolean =
       loadTimeData.getBoolean('showCustomizeButton');
-  protected contextMenuAnimationLimitingEnabled_: boolean =
+  private contextMenuAnimationLimitingEnabled_: boolean =
       loadTimeData.getBoolean('contextMenuAnimationLimitingEnabled');
   protected accessor searchboxCallbackRouter_: SearchboxPageCallbackRouter;
   protected accessor rhsWidth_: number|null = null;
@@ -520,6 +489,7 @@ export class AppElement extends AppElementBase {
   private showWebstoreToastListenerId_: number|null = null;
   private pendingUndoToasts_: Array<{message: string, undo: () => void}> = [];
   private rhsWrapperResizeObserver_: ResizeObserver|null = null;
+  private browserPromoTypePromise_: Promise<void>;
 
   constructor() {
     performance.mark('app-creation-start');
@@ -533,6 +503,7 @@ export class AppElement extends AppElementBase {
     this.customizeButtonsHandler_ =
         customizeButtonsProxyFactory.getInstance().handler;
     this.backgroundManager_ = BackgroundManager.getInstance();
+    this.browserPromoTypePromise_ = this.initializeBrowserPromoType_();
     this.shouldPrintPerformance_ =
         new URLSearchParams(location.search).has('print_perf');
 
@@ -1060,7 +1031,7 @@ export class AppElement extends AppElementBase {
     this.pageHandler_.onContextualSearchIPHEngaged();
   }
 
-  protected async openComposebox_(state: ComposeboxState|null = null) {
+  private async openComposebox_(state: ComposeboxState|null = null) {
     const nextState: ComposeboxState = state ?? {
       text: '',
       files: [],
@@ -1102,7 +1073,7 @@ export class AppElement extends AppElementBase {
     await this.updateComplete;
   }
 
-  protected closeComposebox_() {
+  private closeComposebox_() {
     this.showComposebox_ = false;
   }
 
@@ -1123,20 +1094,14 @@ export class AppElement extends AppElementBase {
     this.containerFocused_ = false;
   }
 
-  protected onComposeboxOutsideClick_() {
+  private onComposeboxOutsideClick_() {
     if (this.composeboxOutsideClickEnabled_) {
       this.composeboxFocused_ = false;
     } else {
       const composebox =
           this.shadowRoot.querySelector<NtpComposeboxElement>('#composebox');
       assert(composebox);
-      const closeComposebox = new CustomEvent('closeComposebox', {
-        detail: {composeboxText: composebox.input},
-        bubbles: true,
-        cancelable: true,
-      });
-
-      this.onCloseComposebox_(closeComposebox);
+      composebox.closeComposebox();
     }
   }
 
@@ -1165,7 +1130,6 @@ export class AppElement extends AppElementBase {
         this.shadowRoot.querySelector<NtpComposeboxElement>('#composebox');
     assert(composebox);
     composebox.input = '';
-    composebox.resetModes();
     if (this.ntpRealboxNextEnabled_) {
       composebox.closeDropdown();
     }
@@ -1231,7 +1195,7 @@ export class AppElement extends AppElementBase {
     }
   }
 
-  protected computeShowWallpaperSearchButton_() {
+  private computeShowWallpaperSearchButton_() {
     if (!this.wallpaperSearchButtonEnabled_) {
       return false;
     }
@@ -1606,27 +1570,42 @@ export class AppElement extends AppElementBase {
         ModuleLoadStatus.MODULE_LOAD_NOT_ATTEMPTED;
   }
 
-  protected computeShowBrowserPromo_(): boolean {
+  private computeShowBrowserPromo_(): boolean {
     return !this.modulesEnabled_ ||
         (this.modulesLoadedStatus_ !==
              ModuleLoadStatus.MODULE_LOAD_IN_PROGRESS &&
          !this.modulesShownToUser);
   }
 
-  protected recordBrowserPromoMetrics_() {
+  protected showIndividualPromos_(): boolean {
+    return this.showBrowserPromo_ &&
+        this.browserPromoType_ === BrowserPromoType.kSimple;
+  }
+
+  private async initializeBrowserPromoType_() {
+    if (!loadTimeData.getBoolean('browserPromosEnabled')) {
+      return;
+    }
+    const {type} =
+        await ntpPromoProxyFactory.getInstance().handler.getBrowserPromoType();
+    this.browserPromoType_ = type;
+  }
+
+  private async recordBrowserPromoMetrics_() {
     if (!this.showBrowserPromo_) {
       recordShowBrowserPromosResult(ShowNtpPromosResult.kNotShownDueToPolicy);
       return;
     }
 
+    await this.browserPromoTypePromise_;
     switch (this.browserPromoType_) {
-      case 'disabled':
+      case BrowserPromoType.kDisabled:
         recordShowBrowserPromosResult(ShowNtpPromosResult.kNotShownDueToPolicy);
         break;
-      case 'empty':
+      case BrowserPromoType.kEmpty:
         recordShowBrowserPromosResult(ShowNtpPromosResult.kNotShownNoPromos);
         break;
-      case 'simple':
+      case BrowserPromoType.kSimple:
         recordShowBrowserPromosResult(ShowNtpPromosResult.kShown);
         break;
       default:
@@ -1894,7 +1873,7 @@ export class AppElement extends AppElementBase {
     this.showUndoToast_(undoToastContext);
   }
 
-  protected showUndoToast_(
+  private showUndoToast_(
       undoToastContext: CustomEvent<{message: string, undo: () => void}>) {
     this.pendingUndoToasts_.push(undoToastContext.detail);
     this.processPendingUndoToasts_();

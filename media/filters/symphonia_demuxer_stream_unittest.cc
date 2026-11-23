@@ -16,6 +16,7 @@
 #include "base/time/time.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/demuxer_stream.h"
+#include "media/base/media_track.h"
 #include "media/base/test_helpers.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -25,6 +26,8 @@ namespace media {
 namespace {
 
 constexpr uint32_t kTrackId = 7;
+// Differs from `kTrackId`, since the demuxer numbers `MediaTrack`s itself.
+constexpr char kMediaTrackId[] = "1";
 constexpr base::TimeDelta kDuration = base::Seconds(10);
 
 scoped_refptr<DecoderBuffer> CreateBuffer(base::TimeDelta timestamp) {
@@ -40,6 +43,7 @@ class SymphoniaDemuxerStreamTest : public testing::Test {
  public:
   SymphoniaDemuxerStreamTest()
       : stream_(kTrackId,
+                MediaTrack::Id(kMediaTrackId),
                 TestAudioConfig::Normal(),
                 kDuration,
                 request_data_cb_.Get()) {}
@@ -57,6 +61,7 @@ TEST_F(SymphoniaDemuxerStreamTest, Properties) {
   EXPECT_EQ(stream_.type(), DemuxerStream::AUDIO);
   EXPECT_EQ(stream_.liveness(), StreamLiveness::kRecorded);
   EXPECT_EQ(stream_.track_id(), kTrackId);
+  EXPECT_EQ(stream_.media_track_id(), MediaTrack::Id(kMediaTrackId));
   EXPECT_EQ(stream_.duration(), kDuration);
   EXPECT_TRUE(
       stream_.audio_decoder_config().Matches(TestAudioConfig::Normal()));

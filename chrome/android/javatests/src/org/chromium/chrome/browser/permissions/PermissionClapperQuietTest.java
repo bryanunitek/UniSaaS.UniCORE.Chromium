@@ -12,7 +12,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
-import static org.chromium.ui.test.util.ViewUtils.onViewWaiting;
+import static org.chromium.base.test.transit.ViewFinder.waitForView;
 
 import androidx.test.filters.MediumTest;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -46,6 +46,7 @@ import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.ChromeTriggers;
+import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.components.content_settings.ContentSetting;
 import org.chromium.components.content_settings.ContentSettingsType;
@@ -70,6 +71,8 @@ public class PermissionClapperQuietTest {
     public RuleChain mRuleChain = RuleChain.outerRule(mActivityTestRule).around(mPermissionRule);
 
     private static final String PAGE_URL = "/content/test/data/android/permission_navigation.html";
+
+    private WebPageStation mPage;
 
     private HistogramWatcher expectActionTimes(
             @PermissionTestRule.PromptAction int action, int times) {
@@ -98,7 +101,7 @@ public class PermissionClapperQuietTest {
 
     @Before
     public void setUp() throws Exception {
-        mActivityTestRule.startOnBlankPage();
+        mPage = mActivityTestRule.startOnBlankPage();
         mPermissionRule.resetNotificationsSettingsForTest(/* enableQuietUi= */ true);
     }
 
@@ -340,8 +343,8 @@ public class PermissionClapperQuietTest {
         mPermissionRule.checkPermissionSettingForOrigin(
                 ContentSettingsType.NOTIFICATIONS, ContentSetting.ASK, PAGE_URL);
         // Wait for and click the "Subscribe" button.
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_SUBSCRIBE_BUTTON_TEXT_ID))
-                .perform(click());
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_SUBSCRIBE_BUTTON_TEXT_ID))
+                .click();
 
         // Verify permission is granted.
         mPermissionRule.waitForPermissionSettingForOrigin(
@@ -365,12 +368,11 @@ public class PermissionClapperQuietTest {
         clickClapperQuietIcon();
 
         // Wait for and click the "Reset permissions" button.
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_BUTTON_TEXT_ID))
-                .perform(click());
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_BUTTON_TEXT_ID)).click();
 
         // Confirm the reset in the dialog.
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_DIALOG_BUTTON_TEXT))
-                .perform(click());
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_DIALOG_BUTTON_TEXT))
+                .click();
 
         // Because of the embargo logic for quiet permission prompts the permission gets blocked
         // after the first dismissal for this origin.
@@ -596,17 +598,12 @@ public class PermissionClapperQuietTest {
     public void testQuietClapperTabDestroyed() throws Exception {
         HistogramWatcher histogramWatcher = expectAction(PermissionTestRule.PromptAction.IGNORED);
 
-        ChromeTabUtils.fullyLoadUrlInNewTab(
-                InstrumentationRegistry.getInstrumentation(),
-                mActivityTestRule.getActivity(),
-                mPermissionRule.getURL(PAGE_URL),
-                /* incognito= */ false);
+        WebPageStation page = mPage.openWebPageInNewTab(mPermissionRule.getURL(PAGE_URL));
 
         triggerQuietClapper();
         waitForQuietIcon();
 
-        ChromeTabUtils.closeCurrentTab(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = page.closeCurrentTabFast(WebPageStation.newBuilder());
 
         waitForQuietIconGone();
 
@@ -658,8 +655,8 @@ public class PermissionClapperQuietTest {
         mPermissionRule.waitForDialogShownState(true);
 
         // Page Info should still be open. Attempt to Subscribe.
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_SUBSCRIBE_BUTTON_TEXT_ID))
-                .perform(click());
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_SUBSCRIBE_BUTTON_TEXT_ID))
+                .click();
 
         // Verify that the permission was granted.
         mPermissionRule.checkPermissionSettingForOrigin(
@@ -697,10 +694,9 @@ public class PermissionClapperQuietTest {
         mPermissionRule.waitForDialogShownState(true);
 
         // Attempt to Reset.
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_BUTTON_TEXT_ID))
-                .perform(click());
-        onViewWaiting(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_DIALOG_BUTTON_TEXT))
-                .perform(click());
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_BUTTON_TEXT_ID)).click();
+        waitForView(withText(PermissionTestRule.CLAPPER_PAGE_INFO_RESET_DIALOG_BUTTON_TEXT))
+                .click();
 
         // Verify that the permission was NOT blocked (default for reset) or changed.
         mPermissionRule.checkPermissionSettingForOrigin(

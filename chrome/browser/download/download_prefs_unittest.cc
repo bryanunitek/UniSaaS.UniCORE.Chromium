@@ -7,7 +7,6 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/json/values_util.h"
-#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/download/download_prompt_status.h"
@@ -34,6 +33,7 @@
 #include "chrome/browser/ash/login/users/fake_chrome_user_manager.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/test/base/testing_browser_process.h"
+#include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
 #include "chromeos/ash/components/dbus/cros_disks/cros_disks_client.h"
 #include "chromeos/ash/components/disks/disk_mount_manager.h"
 #include "chromeos/ash/components/disks/fake_disk_mount_manager.h"
@@ -65,7 +65,6 @@ TEST(DownloadPrefsTest, Prerequisites) {
 // Verifies prefs are registered correctly.
 TEST(DownloadPrefsTest, RegisterPrefs) {
   content::BrowserTaskEnvironment task_environment_;
-  base::HistogramTester histogram_tester;
 
   // Download prefs are registered when creating the profile.
   TestingProfile profile;
@@ -73,8 +72,6 @@ TEST(DownloadPrefsTest, RegisterPrefs) {
 
 #if BUILDFLAG(IS_ANDROID)
   // Download prompt prefs should be registered correctly.
-  histogram_tester.ExpectBucketCount("MobileDownload.DownloadPromptStatus",
-                                     DownloadPromptStatus::SHOW_INITIAL, 1);
   int prompt_status = profile.GetTestingPrefService()->GetInteger(
       prefs::kPromptForDownloadAndroid);
   EXPECT_EQ(prompt_status,
@@ -664,6 +661,38 @@ TEST(DownloadPrefsTest, DefaultDownloadPathPrefMigrationFromOldFormat) {
       profile.GetTestingPrefService()->GetFilePath(
           prefs::kDownloadDefaultDirectory),
       base::FilePath("/home/chronos/u-0123456789abcdef/MyFiles/Downloads"));
+}
+
+// Ash internal Profiles, such as the sign-in Profile, are not associated with
+// any user. DownloadPrefs always uses the legacy default download directory
+// under the Profile directory for them, for backward compatibility.
+TEST(DownloadPrefsTest, AshInternalProfile) {
+  content::BrowserTaskEnvironment task_environment;
+  const base::FilePath profile_path =
+      base::FilePath("/home/chronos")
+          .Append(ash::kSigninBrowserContextBaseName);
+  TestingProfile profile(profile_path);
+  ASSERT_FALSE(ash::IsUserBrowserContext(&profile));
+  base::test::ScopedRunningOnChromeOS running_on_chromeos;
+
+  DownloadPrefs prefs(&profile);
+  const base::FilePath default_dir =
+      profile_path.Append("MyFiles").Append("Downloads");
+  EXPECT_EQ(default_dir, prefs.GetDefaultDownloadDirectoryForProfile());
+  EXPECT_EQ(default_dir, prefs.DownloadPath());
+  EXPECT_EQ(default_dir, prefs.SaveFilePath());
+
+  // Any other paths fall back to the default directory.
+  for (const base::FilePath& path :
+       {default_dir.Append("testdir"), base::FilePath("testdir"),
+        base::FilePath("/home/chronos"),
+        ash::CrosDisksClient::GetRemovableDiskMountPoint().Append(
+            "MY_USB_KEY")}) {
+    SCOPED_TRACE(path);
+    prefs.SetDownloadPath(path);
+    EXPECT_EQ(default_dir, prefs.DownloadPath());
+    EXPECT_EQ(default_dir, prefs.SaveFilePath());
+  }
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 

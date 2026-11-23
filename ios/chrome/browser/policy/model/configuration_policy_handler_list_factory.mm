@@ -12,6 +12,7 @@
 #import "components/autofill/core/common/autofill_prefs.h"
 #import "components/bookmarks/common/bookmark_pref_names.h"
 #import "components/bookmarks/managed/managed_bookmarks_policy_handler.h"
+#import "components/browsing_data/core/pref_names.h"
 #import "components/collaboration/public/pref_names.h"
 #import "components/commerce/core/pref_names.h"
 #import "components/component_updater/pref_names.h"
@@ -84,6 +85,9 @@ constexpr auto kSimplePolicyMap = std::to_array<PolicyToPreferenceMapEntry>({
   { policy::key::kAllowChromeDataInBackups,
     prefs::kAllowChromeDataInBackups,
     base::Value::Type::BOOLEAN },
+  { policy::key::kAllowDeletingBrowserHistory,
+    prefs::kAllowDeletingBrowserHistory,
+    base::Value::Type::BOOLEAN },
   { policy::key::kAppStoreRatingEnabled,
     prefs::kAppStoreRatingPolicyEnabled,
     base::Value::Type::BOOLEAN },
@@ -93,11 +97,17 @@ constexpr auto kSimplePolicyMap = std::to_array<PolicyToPreferenceMapEntry>({
   { policy::key::kChromeVariations,
     variations::prefs::kVariationsRestrictionsByPolicy,
     base::Value::Type::INTEGER },
+  { policy::key::kVariationsRestrictParameter,
+    variations::prefs::kVariationsRestrictParameter,
+    base::Value::Type::STRING },
   { policy::key::kCredentialProviderPromoEnabled,
     prefs::kIosCredentialProviderPromoPolicyEnabled,
     base::Value::Type::BOOLEAN },
   { policy::key::kDisableSafeBrowsingProceedAnyway,
     prefs::kSafeBrowsingProceedAnywayDisabled,
+    base::Value::Type::BOOLEAN },
+  { policy::key::kDisableScreenshots,
+    policy::policy_prefs::kDisableScreenshots,
     base::Value::Type::BOOLEAN },
   { policy::key::kEditBookmarksEnabled,
     bookmarks::prefs::kEditBookmarksEnabled,
@@ -213,6 +223,9 @@ constexpr auto kSimplePolicyMap = std::to_array<PolicyToPreferenceMapEntry>({
   { policy::key::kEnableProxyOverrideRulesForAllUsers,
     proxy_config::prefs::kEnableProxyOverrideRulesForAllUsers,
     base::Value::Type::INTEGER },
+  { policy::key::kSafeSitesFilterBehavior,
+    policy::policy_prefs::kSafeSitesFilterBehavior,
+    base::Value::Type::INTEGER },
 });
 // clang-format on
 
@@ -236,6 +249,9 @@ std::unique_ptr<policy::ConfigurationPolicyHandlerList> BuildPolicyHandlerList(
         entry.policy_name, entry.preference_path, entry.value_type));
   }
 
+  handlers->AddHandler(std::make_unique<policy::BooleanDisablingPolicyHandler>(
+      policy::key::kAllowDeletingBrowserHistory,
+      browsing_data::prefs::kDeleteBrowsingHistory));
   handlers->AddHandler(std::make_unique<policy::BooleanDisablingPolicyHandler>(
       policy::key::kAutofillAddressEnabled,
       autofill::prefs::kAutofillProfileEnabled));

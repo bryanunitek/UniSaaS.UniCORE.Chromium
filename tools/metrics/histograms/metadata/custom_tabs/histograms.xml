@@ -259,17 +259,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="CustomTabs.GoogleBottomBar.Button.Shown"
-    enum="GoogleBottomBarButtonEvent" expires_after="2025-07-27">
-  <owner>tivi@google.com</owner>
-  <owner>chrome-connective-tissue@google.com</owner>
-  <summary>
-    Recorded only on Android. Records GoogleBottomBar buttons that are shown.
-    Logged when a button is displayed in the GoogleBottomBar (when the
-    GoogleBottomBar feature is enabled and visible at the bottom of the CCT).
-  </summary>
-</histogram>
-
 <histogram name="CustomTabs.GoogleBottomBar.Button.Updated"
     enum="GoogleBottomBarButtonEvent" expires_after="2025-05-16">
   <owner>tivi@google.com</owner>
@@ -302,18 +291,6 @@ chromium-metrics-reviews@google.com.
     and if not, the reason why. Recorded when user clicks on Lens button in
     Google Bottom bar, that is visible only if the GoogleBottomBarVariantLayouts
     feature is enabled.
-  </summary>
-</histogram>
-
-<histogram name="CustomTabs.GoogleBottomBar.Variant.Created"
-    enum="GoogleBottomBarVariantCreatedEvent" expires_after="2025-07-27">
-  <owner>tivi@google.com</owner>
-  <owner>chrome-connective-tissue@google.com</owner>
-  <summary>
-    Recorded only on Android. Records type of the variant layout type used to
-    create the GoogleBottomBar. Logged when the GoogleBottomBar is displayed
-    (when the GoogleBottomBarVariant feature is enabled and visible at the
-    bottom of the CCT).
   </summary>
 </histogram>
 
@@ -520,19 +497,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="CustomTabs.ParallelRequestStatusOnStart"
-    enum="CustomTabsParallelRequestStatusOnStart" expires_after="2026-11-01">
-  <owner>lizeb@chromium.org</owner>
-  <owner>cct-team@google.com</owner>
-  <owner>mthiesse@chromium.org</owner>
-  <summary>
-    Recorded only on Android. Whether a parallel request was requested by the
-    calling application, and if so its initial status. Recorded once per handled
-    intent, when the request is initiated. Filter the platform for just CCT/TWA
-    data. Expired in M120 and brought back in M144.
-  </summary>
-</histogram>
-
 <histogram name="CustomTabs.PartialCustomTabType"
     enum="CustomTabsPartialCustomTabType" expires_after="2026-08-09">
   <owner>kgrosu@google.com</owner>
@@ -707,7 +671,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Startup.TimeToFirstContentfulPaint.{suffix}"
-    units="ms" expires_after="2027-03-07">
+    units="ms" expires_after="2027-05-09">
   <owner>mthiesse@chromium.org</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -841,22 +805,6 @@ chromium-metrics-reviews@google.com.
     Records the usage of reload button when running a web app. This is recorded
     only for minimal ui display mode in Trusted Web Activities and WebAPKs.
   </summary>
-</histogram>
-
-<histogram name="TrustedWebActivity.ExtraCommandSuccess.{command}"
-    enum="BooleanSuccess" expires_after="2025-10-01">
-  <owner>peconn@chromium.org</owner>
-  <owner>
-    src/chrome/android/java/src/org/chromium/chrome/browser/browserservices/OWNERS
-  </owner>
-  <summary>
-    Records whether the extra command {command} called from
-    TrustedWebActivityClient resulted in success or failure.
-  </summary>
-  <token key="command">
-    <variant name="checkNotificationPermission"/>
-    <variant name="getNotificationPermissionRequestPendingIntent"/>
-  </token>
 </histogram>
 
 <histogram name="TrustedWebActivity.LaunchHandler.ClientMode"

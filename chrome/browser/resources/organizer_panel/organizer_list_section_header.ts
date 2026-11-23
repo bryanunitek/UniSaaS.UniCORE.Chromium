@@ -15,6 +15,7 @@ import type {CrIconElement} from '//resources/cr_elements/cr_icon/cr_icon.js';
 import type {CrIconButtonElement} from '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import {MouseHoverableMixinLit} from '//resources/cr_elements/mouse_hoverable_mixin_lit.js';
 import {FocusOutlineManager} from '//resources/js/focus_outline_manager.js';
+import {loadTimeData} from '//resources/js/load_time_data.js';
 import {isRTL} from '//resources/js/util.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
@@ -81,7 +82,6 @@ export class OrganizerListSectionHeaderElement extends
       },
       showAll: {
         type: Boolean,
-        notify: true,
         reflect: true,
       },
       title: {
@@ -109,8 +109,19 @@ export class OrganizerListSectionHeaderElement extends
     if (changedProperties.has('disabled')) {
       if (this.disabled) {
         this.setAttribute('tabindex', '0');
+        this.setAttribute(
+            'aria-description',
+            loadTimeData.getString('sectionNavigationHint'));
       } else {
         this.removeAttribute('tabindex');
+        this.removeAttribute('aria-description');
+      }
+    }
+    if (changedProperties.has('disabled') || changedProperties.has('title')) {
+      if (this.disabled && this.title) {
+        this.setAttribute('aria-label', this.title);
+      } else {
+        this.removeAttribute('aria-label');
       }
     }
   }
@@ -129,6 +140,17 @@ export class OrganizerListSectionHeaderElement extends
 
   isMenuButtonVisible(): boolean {
     return this.expanded && !this.disabled;
+  }
+
+  protected getExpandButtonAriaDescription_(): string|null {
+    return this.expanded && !this.disabled ?
+        loadTimeData.getString('sectionNavigationHint') :
+        null;
+  }
+
+  protected getMenuAriaLabel_(): string {
+    return this.title ? loadTimeData.getStringF('sectionOptions', this.title) :
+                        loadTimeData.getString('options');
   }
 
   protected onExpandButtonKeydown_(e: KeyboardEvent) {
@@ -190,7 +212,7 @@ export class OrganizerListSectionHeaderElement extends
 
   private setExpandedFromUser_(expanded: boolean) {
     this.expanded = expanded;
-    chrome.histograms.recordUserAction(
+    chrome.metricsPrivate.recordUserAction(
         expanded ? 'OrganizerPanel.ExpandSection' :
                    'OrganizerPanel.CollapseSection');
     this.fire('toggle-action', {expanded});
@@ -198,6 +220,7 @@ export class OrganizerListSectionHeaderElement extends
 
   protected onMenuButtonClick_(e: Event) {
     e.stopPropagation();
+    chrome.metricsPrivate.recordUserAction('OrganizerPanel.OpenSectionMenu');
     this.$.menu.showAt(this.$.menuButton, {
       anchorAlignmentY: AnchorAlignment.AFTER_END,
       noOffset: true,
@@ -210,13 +233,11 @@ export class OrganizerListSectionHeaderElement extends
 
   protected onShowSomeClick_() {
     this.$.menu.close();
-    this.showAll = false;
     this.fire('menu-action', {option: OrganizerSectionMenuOption.SHOW_SOME});
   }
 
   protected onShowAllClick_() {
     this.$.menu.close();
-    this.showAll = true;
     this.fire('menu-action', {option: OrganizerSectionMenuOption.SHOW_ALL});
   }
 }

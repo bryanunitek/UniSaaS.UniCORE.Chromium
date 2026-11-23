@@ -109,6 +109,7 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/color_provider_browser_helper.h"
+#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
 #include "chrome/browser/web_applications/web_app_helpers.h"
 #include "chrome/common/channel_info.h"
@@ -583,6 +584,10 @@ Profile* GetLastProfileMac() {
 // called without any initialized Profile.
 - (BOOL)isProfileReady;
 
+// Replays `-applicationDidFinishLaunching:` if AppKit delivered it while the
+// Enterprise startup dialog was showing.
+- (void)enterpriseStartupDialogClosed;
+
 // Reset `_keepAlive` if Chrome is running in hidden mode, recreating it when
 // Chrome is no longer hidden.
 - (void)resetKeepAliveWhileHidden;
@@ -717,6 +722,10 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
   // |_startupTabs| so that they can go in the first browser window/tab.
   StartupTabs _startupTabs;
   BOOL _startupComplete;
+
+  // Deferred `NSApplicationDidFinishLaunchingNotification` received while the
+  // Enterprise startup dialog was showing.
+  NSNotification* __strong _deferredFinishLaunchingNotification;
 
   // Outlets for testing close tab/window menu items.
   NSMenuItem* __strong _cmdWMenuItemForTesting;
@@ -930,8 +939,6 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 // (NSApplicationDelegate protocol) This is the Apple-approved place to override
 // the default handlers.
 - (void)applicationWillFinishLaunching:(NSNotification*)notification {
-  NSWindow.allowsAutomaticWindowTabbing = NO;
-
   [self initShareMenu];
 }
 
@@ -1293,13 +1300,20 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 // This is called after profiles have been loaded and preferences registered.
 // It is safe to access the default profile here.
 - (void)applicationDidFinishLaunching:(NSNotification*)notify {
+  if (_isShuttingDown) {
+    return;
+  }
+
   if (g_browser_process->browser_policy_connector()
           ->chrome_browser_cloud_management_controller()
           ->IsEnterpriseStartupDialogShowing()) {
-    // As Chrome is not ready when the Enterprise startup dialog is being shown.
-    // Store the notification as it will be reposted when the dialog is closed.
+    // As Chrome is not ready when the Enterprise startup dialog is being shown,
+    // store the notification so it can be replayed when the dialog closes.
+    _deferredFinishLaunchingNotification = notify;
     return;
   }
+
+  CHECK(!_startupComplete);
 
   [self setUpdateCheckInterval];
 
@@ -1497,8 +1511,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
         ProfileBrowserCollection::GetForProfile(profile.get())
             ->GetLastActiveBrowser();
     if (!browser) {
-      browser = CreateBrowserWindow(
-          BrowserWindowCreateParams(profile.get(), /*user_gesture=*/true));
+      browser = waap::CreateBrowserWindowAndRecordCreationSource(
+          BrowserWindowCreateParams(profile.get(), /*user_gesture=*/true),
+          waap::NewWindowCreationSource::kNewEmptyWindow);
       browser->GetWindow()->Show();
     }
 
@@ -2547,6 +2562,15 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
               ->IsEnterpriseStartupDialogShowing();
 }
 
+- (void)enterpriseStartupDialogClosed {
+  if (!_deferredFinishLaunchingNotification) {
+    return;
+  }
+  NSNotification* notify = _deferredFinishLaunchingNotification;
+  _deferredFinishLaunchingNotification = nil;
+  [self applicationDidFinishLaunching:notify];
+}
+
 #pragma mark - HandoffObserverDelegate
 
 - (void)handoffContentsChanged:(content::WebContents*)webContents {
@@ -2667,7 +2691,9 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
     startupContent = browser->GetTabStripModel()->GetActiveWebContents();
   } else if (!browser) {
     // if no browser window exists then create one with no tabs to be filled in.
-    browser = CreateBrowserWindow(BrowserWindowCreateParams(profile, true));
+    browser = waap::CreateBrowserWindowAndRecordCreationSource(
+        BrowserWindowCreateParams(profile, true),
+        waap::NewWindowCreationSource::kLaunch);
     browser->GetWindow()->Show();
   }
 
@@ -2747,10 +2773,7 @@ void EnterpriseStartupDialogClosed() {
              ->chrome_browser_cloud_management_controller()
              ->IsEnterpriseStartupDialogShowing(),
         base::NotFatalUntil::M155);
-  NSNotification* notify = [NSNotification
-      notificationWithName:NSApplicationDidFinishLaunchingNotification
-                    object:NSApp];
-  [AppController.sharedController applicationDidFinishLaunching:notify];
+  [AppController.sharedController enterpriseStartupDialogClosed];
 }
 
 void RunInLastProfileSafely(

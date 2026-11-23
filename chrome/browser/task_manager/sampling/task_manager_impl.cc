@@ -47,6 +47,7 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/task_manager/providers/arc/arc_process_task_provider.h"
 #include "chrome/browser/task_manager/providers/vm/vm_process_task_provider.h"
+#include "chrome/browser/task_manager/sampling/arc_shared_sampler.h"
 #include "chromeos/ash/experiences/arc/arc_util.h"
 #include "chromeos/ash/experiences/arc/process/arc_process_service.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
@@ -420,7 +421,7 @@ const TaskIdList& TaskManagerImpl::GetTaskIdsList() const {
     for (const auto& groups_pair : task_groups_by_proc_id_) {
       // The first task in the group (per |comparator|) is the one used for
       // sorting the group relative to other groups.
-      const std::vector<raw_ptr<Task, VectorExperimental>>& tasks =
+      const std::vector<raw_ptr<Task, DanglingUntriaged>>& tasks =
           groups_pair.second->tasks();
       Task* group_task =
           *std::min_element(tasks.begin(), tasks.end(), comparator);
@@ -436,7 +437,7 @@ const TaskIdList& TaskManagerImpl::GetTaskIdsList() const {
     }
 
     for (const auto& groups_pair : arc_vm_task_groups_by_proc_id_) {
-      const std::vector<raw_ptr<Task, VectorExperimental>>& tasks =
+      const std::vector<raw_ptr<Task, DanglingUntriaged>>& tasks =
           groups_pair.second->tasks();
       Task* group_task =
           *std::min_element(tasks.begin(), tasks.end(), comparator);
@@ -455,7 +456,7 @@ const TaskIdList& TaskManagerImpl::GetTaskIdsList() const {
     sorted_task_ids_.reserve(num_tasks);
     std::unordered_set<TaskGroup*> visited_groups;
     visited_groups.reserve(num_groups);
-    std::vector<raw_ptr<Task, VectorExperimental>>
+    std::vector<raw_ptr<Task, DanglingUntriaged>>
         current_group_tasks;  // Outside loop for fewer mallocs.
     while (visited_groups.size() < num_groups) {
       CHECK(!tasks_to_visit.empty(), base::NotFatalUntil::M162);
@@ -491,7 +492,9 @@ const TaskIdList& TaskManagerImpl::GetTaskIdsList() const {
       }
     }
 
-    CHECK_EQ(num_tasks, sorted_task_ids_.size(), base::NotFatalUntil::M162);
+    // TODO(crbug.com/581956254): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK_EQ(num_tasks, sorted_task_ids_.size());
   }
 
   return sorted_task_ids_;

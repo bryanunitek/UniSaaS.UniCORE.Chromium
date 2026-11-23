@@ -155,6 +155,9 @@ class CORE_EXPORT ContentSecurityPolicyDelegate : public GarbageCollectedMixin {
   // See https://w3c.github.io/webappsec-csp/#create-violation-for-global.
   // These functions are used to create the violation object.
   virtual SourceLocation* GetSourceLocation() = 0;
+  virtual const ExecutionContext* GetExecutionContext() const {
+    return nullptr;
+  }
   virtual std::optional<uint16_t> GetStatusCode() = 0;
   // If the Delegate is not bound to a document, a null string should be
   // returned as the referrer.
@@ -276,7 +279,7 @@ class CORE_EXPORT ContentSecurityPolicy final
                                ExceptionStatus,
                                const String& script_content);
 
-  HashSet<HashAlgorithm> HashesToReport() const;
+  HashAlgorithmSet HashesToReport() const;
   void AddHashReportIfNeeded(
       LocalFrame* frame,
       const String& url,
@@ -523,6 +526,10 @@ class CORE_EXPORT ContentSecurityPolicy final
 
   void Count(WebFeature feature) const;
 
+  const ExecutionContext* GetExecutionContext() const {
+    return delegate_ ? delegate_->GetExecutionContext() : nullptr;
+  }
+
   // Start the mode to disallow any script executions for synthetic response.
   void DisallowScriptForSyntheticResponse() {
     disallow_script_for_synthetic_response_ = true;
@@ -596,7 +603,7 @@ class CORE_EXPORT ContentSecurityPolicy final
   // We put the hash functions used on the policy object so that we only need
   // to calculate digests using those hashing algorithms which show up in the
   // policy.
-  HashSet<IntegrityAlgorithm> hash_algorithms_used_;
+  IntegrityAlgorithmSet hash_algorithms_used_;
 
   // State flags used to configure the environment after parsing a policy.
   network::mojom::blink::WebSandboxFlags sandbox_mask_;

@@ -781,7 +781,6 @@ public class HistoryContentManager implements SignInStateObserver, PrefObserver 
     @SuppressWarnings(
             "unchecked") // ViewHolder param from override; always SelectableItemViewHolder.
     public void bindViewHolderForHistoryItem(ViewHolder holder, HistoryItem item) {
-        item.setHistoryManager(this);
         SelectableItemViewHolder<HistoryItem> selectableHolder =
                 (SelectableItemViewHolder<HistoryItem>) holder;
         selectableHolder.displayItem(item);
@@ -1085,6 +1084,8 @@ public class HistoryContentManager implements SignInStateObserver, PrefObserver 
     }
 
     private void onTimePeriodFilterUpdated(@Nullable TimePeriodOption timePeriod) {
+        mUmaRecorder.recordTimePeriodFilterSelected(
+                timePeriod == null ? TimePeriodOptionId.ALL_TIME : timePeriod.id);
         updateResetFiltersButtonVisibility();
         mHistoryAdapter.updateTimePeriodFilter(timePeriod);
     }

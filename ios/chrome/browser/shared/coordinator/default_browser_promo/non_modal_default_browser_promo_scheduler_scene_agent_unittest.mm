@@ -21,7 +21,6 @@
 #import "ios/chrome/browser/default_browser/model/utils_test_support.h"
 #import "ios/chrome/browser/default_browser/promo/non_modal/public/default_browser_promo_non_modal_commands.h"
 #import "ios/chrome/browser/default_browser/promo/non_modal/public/default_browser_promo_non_modal_metrics_util.h"
-#import "ios/chrome/browser/default_browser/promo/public/features.h"
 #import "ios/chrome/browser/feature_engagement/model/event_exporter.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
 #import "ios/chrome/browser/infobars/model/infobar_ios.h"
@@ -55,11 +54,6 @@
 
 namespace {
 
-std::unique_ptr<KeyedService> BuildFeatureEngagementMockTracker(
-    ProfileIOS* profile) {
-  return std::make_unique<feature_engagement::test::MockTracker>();
-}
-
 class NonModalDefaultBrowserPromoSchedulerSceneAgentTest : public PlatformTest {
  protected:
   NonModalDefaultBrowserPromoSchedulerSceneAgentTest() {}
@@ -68,7 +62,8 @@ class NonModalDefaultBrowserPromoSchedulerSceneAgentTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         feature_engagement::TrackerFactory::GetInstance(),
-        base::BindRepeating(&BuildFeatureEngagementMockTracker));
+        base::BindOnce(
+            &std::make_unique<feature_engagement::test::MockTracker>));
     profile_ = std::move(builder).Build();
 
     mock_tracker_ = static_cast<feature_engagement::test::MockTracker*>(
@@ -334,23 +329,16 @@ TEST_F(NonModalDefaultBrowserPromoSchedulerSceneAgentTest,
 
   [promo_commands_handler_ verify];
 
-  if (IsDefaultBrowserPictureInPictureEnabled()) {
+  if (IsDefaultAppsDestinationAvailable()) {
     [[pip_commands_handler_ expect]
         showPictureInPictureWithConfig:[OCMArg any]];
   } else {
     NSURL* url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
-    if (@available(iOS 18.3, *)) {
-      if (IsDefaultAppsDestinationAvailable() &&
-          IsUseDefaultAppsDestinationForPromosEnabled()) {
-        url = [NSURL URLWithString:
-                         UIApplicationOpenDefaultApplicationsSettingsURLString];
-      }
-    }
     [[application_ expect] openURL:url options:{} completionHandler:nil];
   }
   [scheduler_ logUserPerformedPromoAction];
 
-  if (IsDefaultBrowserPictureInPictureEnabled()) {
+  if (IsDefaultAppsDestinationAvailable()) {
     [pip_commands_handler_ verify];
   } else {
     [application_ verify];
@@ -411,7 +399,7 @@ TEST_F(NonModalDefaultBrowserPromoSchedulerSceneAgentTest,
 
   [promo_commands_handler_ verify];
 
-  if (IsDefaultBrowserPictureInPictureEnabled()) {
+  if (IsDefaultAppsDestinationAvailable()) {
     OCMStub(
         [pip_commands_handler_ showPictureInPictureWithConfig:[OCMArg any]]);
   }

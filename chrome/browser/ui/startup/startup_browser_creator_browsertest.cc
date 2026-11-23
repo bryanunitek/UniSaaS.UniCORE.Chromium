@@ -160,7 +160,9 @@
 #include "chrome/browser/ui/views/web_apps/protocol_handler_launch_dialog_view.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/web_applications/os_integration/os_integration_manager.h"
+#include "chrome/browser/web_applications/proto/web_app_install_state.pb.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
+#include "chrome/browser/web_applications/web_app_filter.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_app_registry_update.h"
 #include "chrome/browser/web_applications/web_app_sync_bridge.h"
@@ -178,10 +180,11 @@ using testing::Return;
 #include "base/functional/callback_helpers.h"
 #include "base/nix/xdg_util.h"
 #include "base/strings/string_view_util.h"
+#include "ui/gfx/switches.h"
+#include "ui/ozone/public/ozone_switches.h"
 #if BUILDFLAG(SUPPORTS_OZONE_X11)
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
-#include "ui/gfx/x/atom_cache.h"
 #include "ui/gfx/x/connection.h"
 #include "ui/gfx/x/xproto.h"
 #include "ui/ozone/public/ozone_platform.h"
@@ -269,10 +272,11 @@ void ExpectNewWindowActivationToken(BrowserWindowInterface* browser,
     const auto xwindow = static_cast<x11::Window>(host->GetAcceleratedWidget());
     std::vector<char> token_bytes;
     x11::Atom property_type = x11::Atom::None;
-    ASSERT_TRUE(x11::Connection::Get()->GetArrayProperty(
-        xwindow, x11::GetAtom("_NET_STARTUP_ID"), &token_bytes,
+    auto* connection = x11::Connection::Get();
+    ASSERT_TRUE(connection->GetArrayProperty(
+        xwindow, connection->GetAtom("_NET_STARTUP_ID"), &token_bytes,
         &property_type));
-    EXPECT_EQ(property_type, x11::GetAtom("UTF8_STRING"));
+    EXPECT_EQ(property_type, connection->GetAtom("UTF8_STRING"));
     EXPECT_EQ(base::as_string_view(token_bytes), expected_token);
   }
 #endif
@@ -2262,6 +2266,127 @@ INSTANTIATE_TEST_SUITE_P(
                  ? "Xdg"
                  : "DesktopStartupId";
     });
+
+// Uses the headless Ozone platform so platform window creation does not consume
+// `base::nix::TakeXdgActivationToken()` directly (matching Wayland session
+// restore, where restored toplevels leave the cold-start token untouched).
+class StartupBrowserCreatorHeadlessActivationTokenTest
+    : public StartupBrowserCreatorTest {
+ protected:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    StartupBrowserCreatorTest::SetUpCommandLine(command_line);
+    command_line->AppendSwitchNative(::switches::kOzonePlatform,
+                                     ::switches::kHeadless);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserCreatorHeadlessActivationTokenTest,
+                       SessionRestoreClearsLeftoverActivationToken) {
+  base::ScopedClosureRunner clear_token(
+      base::BindOnce(base::IgnoreResult(&base::nix::TakeXdgActivationToken)));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  DisableWhatsNewPage();
+
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  Profile& profile1 = profiles::testing::CreateProfileSync(
+      profile_manager,
+      profile_manager->user_data_dir().Append(FILE_PATH_LITERAL("Profile 1")));
+  SessionStartupPref::SetStartupPref(
+      &profile1, SessionStartupPref(SessionStartupPref::LAST));
+
+  BrowserWindowInterface* browser1 = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL, &profile1,
+                                /*from_user_gesture=*/true));
+  chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser1, embedded_test_server()->GetURL("/empty.html")));
+
+  ScopedProfileKeepAlive profile_keep_alive(
+      &profile1, ProfileKeepAliveOrigin::kBrowserWindow);
+  CloseBrowserSynchronously(browser1);
+  ASSERT_EQ(0u, ProfileBrowserCollection::GetForProfile(&profile1)->GetSize());
+
+  base::nix::SetActivationToken("cold-start-token");
+  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+  StartupBrowserCreatorImpl launch(base::FilePath(), command_line,
+                                   chrome::startup::IsFirstRun::kNo);
+  launch.Launch(&profile1, chrome::startup::IsProcessStartup::kYes,
+                /*restore_tabbed_browser=*/true);
+
+  ASSERT_EQ(1u, ProfileBrowserCollection::GetForProfile(&profile1)->GetSize());
+  BrowserWindowInterface* restored_browser =
+      ProfileBrowserCollection::GetForProfile(&profile1)
+          ->GetLastActiveBrowser();
+  ASSERT_TRUE(restored_browser);
+  EXPECT_TRUE(BrowserInitState::From(restored_browser)
+                  ->create_params()
+                  .startup_id.empty());
+  EXPECT_FALSE(base::nix::TakeXdgActivationToken().has_value());
+}
+
+// A session restore for an earlier profile must not discard the launch token
+// before the last used profile opens a new window for the launch.
+IN_PROC_BROWSER_TEST_F(StartupBrowserCreatorHeadlessActivationTokenTest,
+                       MultiProfileSessionRestoreKeepsTokenForLastUsedProfile) {
+  base::ScopedClosureRunner clear_token(
+      base::BindOnce(base::IgnoreResult(&base::nix::TakeXdgActivationToken)));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  DisableWhatsNewPage();
+
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  Profile& profile1 = profiles::testing::CreateProfileSync(
+      profile_manager,
+      profile_manager->user_data_dir().Append(FILE_PATH_LITERAL("Profile 1")));
+  Profile& profile2 = profiles::testing::CreateProfileSync(
+      profile_manager,
+      profile_manager->user_data_dir().Append(FILE_PATH_LITERAL("Profile 2")));
+  SessionStartupPref::SetStartupPref(
+      &profile1, SessionStartupPref(SessionStartupPref::LAST));
+  SessionStartupPref::SetStartupPref(
+      &profile2, SessionStartupPref(SessionStartupPref::DEFAULT));
+
+  BrowserWindowInterface* browser1 = CreateBrowserWindow(
+      BrowserWindowCreateParams(BrowserWindowInterface::TYPE_NORMAL, &profile1,
+                                /*from_user_gesture=*/true));
+  chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser1, embedded_test_server()->GetURL("/empty.html")));
+
+  ScopedProfileKeepAlive profile1_keep_alive(
+      &profile1, ProfileKeepAliveOrigin::kBrowserWindow);
+  ScopedProfileKeepAlive profile2_keep_alive(
+      &profile2, ProfileKeepAliveOrigin::kBrowserWindow);
+  CloseBrowserSynchronously(browser1);
+  ASSERT_EQ(0u, ProfileBrowserCollection::GetForProfile(&profile1)->GetSize());
+  ASSERT_EQ(0u, ProfileBrowserCollection::GetForProfile(&profile2)->GetSize());
+
+  base::nix::SetActivationToken("cold-start-token");
+  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+  StartupBrowserCreator browser_creator;
+  browser_creator.LaunchBrowserForLastProfiles(
+      command_line, base::FilePath(), chrome::startup::IsProcessStartup::kYes,
+      chrome::startup::IsFirstRun::kNo,
+      {&profile2, StartupProfileMode::kBrowserWindow}, {&profile1, &profile2},
+      /*restore_tabbed_browser=*/true);
+
+  ASSERT_EQ(1u, ProfileBrowserCollection::GetForProfile(&profile1)->GetSize());
+  BrowserWindowInterface* restored_browser =
+      ProfileBrowserCollection::GetForProfile(&profile1)
+          ->GetLastActiveBrowser();
+  ASSERT_TRUE(restored_browser);
+  EXPECT_TRUE(BrowserInitState::From(restored_browser)
+                  ->create_params()
+                  .startup_id.empty());
+
+  ASSERT_EQ(1u, ProfileBrowserCollection::GetForProfile(&profile2)->GetSize());
+  BrowserWindowInterface* new_browser =
+      ProfileBrowserCollection::GetForProfile(&profile2)
+          ->GetLastActiveBrowser();
+  ASSERT_TRUE(new_browser);
+  EXPECT_EQ("cold-start-token",
+            BrowserInitState::From(new_browser)->create_params().startup_id);
+  EXPECT_FALSE(base::nix::TakeXdgActivationToken().has_value());
+}
 #endif  // BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -2306,16 +2431,14 @@ IN_PROC_BROWSER_TEST_F(StartupBrowserWithListAppsFeature,
       InstallPWAWithName(profile1, example_url1, app_name1);
   auto example_url2 = GURL("https://www.example_two.com");
   std::string app_name2 = "A Test Web App2";
-  webapps::AppId app_id2 =
-      InstallPWAWithName(profile1, example_url2, app_name2);
+  InstallPWAWithName(profile1, example_url2, app_name2);
   auto example_url3 = GURL("https://www.example_three.com");
   std::string app_name3 = "A Test Web App3";
   webapps::AppId app_id3 =
       InstallPWAWithName(&profile2, example_url3, app_name3);
   auto example_url4 = GURL("https://www.example_four.com");
   std::string app_name4 = "A Test Web App4";
-  webapps::AppId app_id4 =
-      InstallPWAWithName(&profile2, example_url4, app_name4);
+  InstallPWAWithName(&profile2, example_url4, app_name4);
 
   // Launch web apps for the two profiles.
   BrowserWindowInterface* app_browser1 =
@@ -2427,16 +2550,14 @@ IN_PROC_BROWSER_TEST_F(StartupBrowserWithListAppsFeature,
       InstallPWAWithName(profile1, example_url1, app_name1);
   auto example_url2 = GURL("https://www.example_two.com");
   std::string app_name2 = "A Test Web App2";
-  webapps::AppId app_id2 =
-      InstallPWAWithName(profile1, example_url2, app_name2);
+  InstallPWAWithName(profile1, example_url2, app_name2);
   auto example_url3 = GURL("https://www.example_three.com");
   std::string app_name3 = "A Test Web App3";
   webapps::AppId app_id3 =
       InstallPWAWithName(&profile2, example_url3, app_name3);
   auto example_url4 = GURL("https://www.example_four.com");
   std::string app_name4 = "A Test Web App4";
-  webapps::AppId app_id4 =
-      InstallPWAWithName(&profile2, example_url4, app_name4);
+  InstallPWAWithName(&profile2, example_url4, app_name4);
 
   // Launch web apps for the two profiles.
   BrowserWindowInterface* app_browser1 =
@@ -2924,6 +3045,24 @@ INSTANTIATE_TEST_SUITE_P(,
                          StartupBrowserCreatorTestWithGuestParam,
                          testing::Bool());
 
+// Tests that a `--guest` launch notification received while Chrome is already
+// running opens a Guest window without loading the Guest profile
+// synchronously on the UI thread, where blocking is disallowed.
+IN_PROC_BROWSER_TEST_F(StartupBrowserCreatorTest,
+                       ProcessCommandLineAlreadyRunningGuest) {
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  ASSERT_FALSE(
+      profile_manager->GetProfileByPath(ProfileManager::GetGuestProfilePath()));
+
+  base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+  command_line.AppendSwitch(switches::kGuest);
+  ChromeBrowserMainParts::ProcessSingletonNotificationForTesting(command_line);
+
+  BrowserWindowInterface* guest_browser = ui_test_utils::WaitForBrowserToOpen();
+  ASSERT_TRUE(guest_browser);
+  EXPECT_TRUE(guest_browser->GetProfile()->IsGuestSession());
+}
+
 class StartupBrowserWithRealWebAppTest : public StartupBrowserCreatorTest {
  protected:
   StartupBrowserWithRealWebAppTest() = default;
@@ -3111,6 +3250,143 @@ IN_PROC_BROWSER_TEST_F(StartupBrowserWithRealWebAppTest,
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+// Tests --app=<url> when <url> may be in the scope of an installed web app.
+class StartupBrowserWebAppUrlLaunchTest : public InProcessBrowserTest {
+ protected:
+  static constexpr char kAppStartUrl[] = "https://app.example.com/scope/";
+  static constexpr char kInScopeUrl[] =
+      "https://app.example.com/scope/room.html";
+  static constexpr char kOutOfScopeUrl[] = "https://app.example.com/other.html";
+
+  Profile* profile() { return browser()->GetProfile(); }
+
+  webapps::AppId InstallApp(web_app::mojom::UserDisplayMode display_mode,
+                            bool with_os_integration = true) {
+    std::unique_ptr<web_app::WebAppInstallInfo> info =
+        web_app::WebAppInstallInfo::CreateWithStartUrlForTesting(
+            GURL(kAppStartUrl));
+    info->scope = GURL(kAppStartUrl);
+    info->title = u"Test App";
+    info->user_display_mode = display_mode;
+    if (with_os_integration) {
+      return web_app::test::InstallWebApp(profile(), std::move(info));
+    }
+    return web_app::test::InstallWebAppWithoutOsIntegration(profile(),
+                                                            std::move(info));
+  }
+
+  // Processes a command line with --app=`url` and returns the window opened.
+  BrowserWindowInterface* LaunchAppUrl(const GURL& url) {
+    ui_test_utils::BrowserCreatedObserver browser_created_observer;
+    base::CommandLine command_line(base::CommandLine::NO_PROGRAM);
+    command_line.AppendSwitchASCII(switches::kApp, url.spec());
+    EXPECT_TRUE(StartupBrowserCreator().Start(
+        command_line, g_browser_process->profile_manager()->user_data_dir(),
+        {profile(), StartupProfileMode::kBrowserWindow},
+        /*last_opened_profiles=*/{}));
+    return browser_created_observer.Wait();
+  }
+
+  static GURL GetActiveUrl(BrowserWindowInterface* browser) {
+    return browser->GetTabStripModel()->GetActiveWebContents()->GetVisibleURL();
+  }
+
+ private:
+  web_app::OsIntegrationTestOverrideBlockingRegistration faked_os_integration_;
+#if BUILDFLAG(IS_WIN)
+  base::ScopedPathOverride override_start_dir{base::DIR_START_MENU};
+#endif  // BUILDFLAG(IS_WIN)
+};
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchTest,
+                       InScopeUrlOpensNewWebAppWindow) {
+  const webapps::AppId app_id =
+      InstallApp(web_app::mojom::UserDisplayMode::kStandalone);
+
+  BrowserWindowInterface* const app_browser = LaunchAppUrl(GURL(kInScopeUrl));
+  EXPECT_TRUE(web_app::AppBrowserController::IsForWebApp(app_browser, app_id));
+  EXPECT_EQ(GURL(kInScopeUrl), GetActiveUrl(app_browser));
+
+  // Launching again opens another window rather than reusing the first.
+  BrowserWindowInterface* const app_browser2 = LaunchAppUrl(GURL(kInScopeUrl));
+  EXPECT_NE(app_browser, app_browser2);
+  EXPECT_TRUE(web_app::AppBrowserController::IsForWebApp(app_browser2, app_id));
+  EXPECT_EQ(GURL(kInScopeUrl), GetActiveUrl(app_browser2));
+  EXPECT_EQ(3u, ProfileBrowserCollection::GetForProfile(profile())->GetSize());
+}
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchTest,
+                       OutOfScopeUrlOpensShortcutWindow) {
+  InstallApp(web_app::mojom::UserDisplayMode::kStandalone);
+
+  BrowserWindowInterface* const app_browser =
+      LaunchAppUrl(GURL(kOutOfScopeUrl));
+  EXPECT_EQ(BrowserWindowInterface::TYPE_APP, app_browser->GetType());
+  EXPECT_FALSE(web_app::AppBrowserController::IsWebApp(app_browser));
+  EXPECT_EQ(GURL(kOutOfScopeUrl), GetActiveUrl(app_browser));
+}
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchTest,
+                       InScopeUrlOfBrowserTabAppOpensShortcutWindow) {
+  InstallApp(web_app::mojom::UserDisplayMode::kBrowser);
+
+  BrowserWindowInterface* const app_browser = LaunchAppUrl(GURL(kInScopeUrl));
+  EXPECT_EQ(BrowserWindowInterface::TYPE_APP, app_browser->GetType());
+  EXPECT_FALSE(web_app::AppBrowserController::IsWebApp(app_browser));
+}
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchTest,
+                       InScopeUrlOfAppWithoutOsIntegrationOpensShortcutWindow) {
+  const webapps::AppId app_id =
+      InstallApp(web_app::mojom::UserDisplayMode::kStandalone,
+                 /*with_os_integration=*/false);
+
+  BrowserWindowInterface* const app_browser = LaunchAppUrl(GURL(kInScopeUrl));
+  EXPECT_EQ(BrowserWindowInterface::TYPE_APP, app_browser->GetType());
+  EXPECT_FALSE(web_app::AppBrowserController::IsWebApp(app_browser));
+  EXPECT_EQ(
+      web_app::proto::INSTALLED_WITHOUT_OS_INTEGRATION,
+      WebAppProvider::GetForTest(profile())->registrar_unsafe().GetInstallState(
+          app_id));
+}
+
+// Tests --app=<url> on the command line that starts the browser, when the web
+// app registry is not loaded yet.
+class StartupBrowserWebAppUrlLaunchAtStartupTest
+    : public StartupBrowserWebAppUrlLaunchTest {
+ protected:
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    StartupBrowserWebAppUrlLaunchTest::SetUpCommandLine(command_line);
+    if (GetTestPreCount() == 0) {
+      command_line->AppendSwitchASCII(switches::kApp, kInScopeUrl);
+    }
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchAtStartupTest,
+                       PRE_InScopeUrlOpensWebAppWindow) {
+  InstallApp(web_app::mojom::UserDisplayMode::kStandalone);
+}
+
+IN_PROC_BROWSER_TEST_F(StartupBrowserWebAppUrlLaunchAtStartupTest,
+                       InScopeUrlOpensWebAppWindow) {
+  // The app window may open after the test starts.
+  if (!browser()) {
+    ui_test_utils::BrowserCreatedObserver browser_created_observer;
+    SetBrowser(browser_created_observer.Wait());
+  }
+  WebAppProvider* const provider = WebAppProvider::GetForTest(profile());
+  web_app::test::WaitUntilWebAppProviderAndSubsystemsReady(provider);
+  const std::optional<webapps::AppId> app_id =
+      provider->registrar_unsafe().FindBestAppWithUrlInScope(
+          GURL(kInScopeUrl), web_app::WebAppFilter::OpensInDedicatedWindow());
+  ASSERT_TRUE(app_id);
+
+  EXPECT_TRUE(web_app::AppBrowserController::IsForWebApp(browser(), *app_id));
+  EXPECT_EQ(GURL(kInScopeUrl), GetActiveUrl(browser()));
+  EXPECT_EQ(1u, ProfileBrowserCollection::GetForProfile(profile())->GetSize());
+}
 
 class StartupBrowserWebAppProtocolHandlingTest : public InProcessBrowserTest {
  protected:

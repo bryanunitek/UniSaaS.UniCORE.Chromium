@@ -67,6 +67,7 @@
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/component_updater/autofill_custom_form_control_scripts_component_installer.h"
 #include "chrome/browser/component_updater/dictation_connector_component_installer.h"
 #include "chrome/browser/component_updater/iwa_key_distribution_component_installer.h"
 #include "chrome/browser/component_updater/zxcvbn_data_component_installer.h"
@@ -125,7 +126,8 @@ void DeleteOldComponents(const base::FilePath& user_data_dir) {
            FILE_PATH_LITERAL("PlusAddressBlocklist"),  // Remove in M158+
            FILE_PATH_LITERAL("HistorySearch"),         // Remove in M160+
            FILE_PATH_LITERAL(
-               "PrivacySandboxAttestationsPreloaded"),  // Remove in M159+
+               "PrivacySandboxAttestationsPreloaded"),    // Remove in M159+
+           FILE_PATH_LITERAL("FirstPartySetsPreloaded"),  // Remove in M165+
 #if BUILDFLAG(IS_CHROMEOS)
            FILE_PATH_LITERAL("AppProvisioning"),
            // TODO(crbug.com/380780352): Remove these after the stepping stone.
@@ -187,6 +189,7 @@ void RegisterComponentsForUpdate() {
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
+  RegisterAutofillCustomFormControlScriptsComponent(cus);
   RegisterDictationConnectorComponent(cus);
   RegisterIwaKeyDistributionComponent(cus);
   RegisterZxcvbnDataComponent(cus);
@@ -209,7 +212,8 @@ void RegisterComponentsForUpdate() {
                                 /*registered_callback=*/base::OnceClosure(),
                                 /*on_ready_callback=*/base::DoNothing());
   RegisterTranslateKitLanguagePackComponentsForUpdate(
-      cus, g_browser_process->local_state());
+      cus, g_browser_process->local_state(),
+      /*resume_unfinished_downloads=*/!BUILDFLAG(IS_ANDROID));
   RegisterTranslateKitLanguagePackComponentsForAutoDownload(
       cus, g_browser_process->local_state());
 #endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)

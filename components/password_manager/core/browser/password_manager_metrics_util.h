@@ -117,12 +117,11 @@ enum class LeakDialogType {
   kCheckup = 0,
   // The user is asked to change the password for the current site.
   kChange = 1,
-  // The user is asked to visit the Password Checkup and change the password for
-  // the current site.
-  kCheckupAndChange = 2,
+  // This value has been deprecated as part of unifying leak dialogs.
+  // kCheckupAndChange = 2,
   // This value has been deprecated as part of APC removal.
   // kChangeAutomatically = 3,
-  kMaxValue = kCheckupAndChange,
+  kMaxValue = kChange,
 };
 
 // Enum recording the dismissal reason of the data breach dialog which is shown
@@ -413,7 +412,9 @@ enum class GenerationDialogChoice {
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
-// Metric: "PasswordManager.SaveWithTrustedVaultError.Outcome"
+// Metrics:
+// - "PasswordManager.SaveWithTrustedVaultError.Outcome"
+// - "PasswordManager.SaveWithCustomPassphraseError.Outcome"
 //
 // LINT.IfChange(SaveWithTrustedVaultErrorOutcome)
 enum class SaveWithTrustedVaultErrorOutcome {
@@ -715,6 +716,11 @@ void LogSaveUIDismissalReason(
 // Log the outcome of saving a password when saving is blocked by a trusted
 // vault error (logged on Android and Desktop).
 void LogSaveWithTrustedVaultErrorOutcome(
+    SaveWithTrustedVaultErrorOutcome outcome);
+
+// Log the outcome of saving a password when saving is blocked by a custom
+// passphrase error (logged on desktop).
+void LogSaveWithCustomPassphraseErrorOutcome(
     SaveWithTrustedVaultErrorOutcome outcome);
 
 // Log the |reason| a user dismissed the update password bubble.

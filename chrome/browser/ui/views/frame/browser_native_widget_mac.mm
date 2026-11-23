@@ -51,8 +51,6 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/bookmarks/common/bookmark_pref_names.h"
-#include "components/dom_distiller/content/browser/distillable_page_utils.h"
-#include "components/dom_distiller/core/url_utils.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/lens/lens_features.h"
 #include "components/omnibox/browser/omnibox_prefs.h"
@@ -64,6 +62,8 @@
 #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
 #include "components/remote_cocoa/common/native_widget_ns_window_host.mojom.h"
 #include "components/viz/common/frame_timing_details.h"
+#include "components/web_distiller/content/browser/distillable_page_utils.h"
+#include "components/web_distiller/core/url_utils.h"
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "ui/accessibility/platform/ax_platform_node.h"
 #include "ui/actions/actions.h"
@@ -77,6 +77,7 @@
 #include "ui/gfx/color_utils.h"
 #include "ui/native_theme/native_theme.h"
 #import "ui/views/cocoa/native_widget_mac_ns_window_host.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/interaction/element_tracker_views.h"
 
 namespace {
@@ -670,6 +671,13 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
   if (!WillExecuteCommand(command, window_open_disposition,
                           is_before_first_responder)) {
     return false;
+  }
+
+  // MenuController skips its own accelerator cancellation while a menu
+  // Textfield has focus so editing and system shortcuts keep the menu open.
+  if (views::MenuController* const menu_controller =
+          views::MenuController::GetForOwnerWidget(GetWidget())) {
+    menu_controller->Cancel(views::MenuController::ExitType::kAll);
   }
 
   BrowserWindowInterface* browser = browser_view_->browser();

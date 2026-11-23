@@ -390,22 +390,18 @@ PasswordSaveUpdateView::PasswordSaveUpdateView(
       (dialog->controller_.*func)();
     };
 
-    if (GetErrorResolutionUiStrings().has_value()) {
-      SetAcceptCallbackWithClose(
-          base::BindRepeating(button_clicked, base::Unretained(this),
-                              &Controller::OnErrorResolutionClicked)
-              .Then(base::BindRepeating([]() {
-                // Closing the bubble after starting the error resolution flow:
-                return true;
-              })));
-    } else {
-      SetAcceptCallbackWithClose(
-          base::BindRepeating(button_clicked, base::Unretained(this),
-                              &Controller::OnSaveClicked)
-              .Then(base::BindRepeating(
-                  &PasswordSaveUpdateView::CloseOrReplaceWithPromo,
-                  base::Unretained(this))));
-    }
+    SetAcceptCallbackWithClose(base::BindRepeating(
+        [](PasswordSaveUpdateView* dialog) {
+          dialog->UpdateUsernameAndPasswordInModel();
+          if (dialog->GetErrorResolutionUiStrings().has_value()) {
+            dialog->controller_.OnErrorResolutionClicked();
+            // Closing the bubble after starting the error resolution flow.
+            return true;
+          }
+          dialog->controller_.OnSaveClicked();
+          return dialog->CloseOrReplaceWithPromo();
+        },
+        base::Unretained(this)));
 
     if (is_update_bubble_) {
       SetCancelCallback(base::BindOnce(button_clicked, base::Unretained(this),
@@ -512,7 +508,12 @@ PasswordSaveUpdateView::GetErrorResolutionUiStrings() const {
   if (!IsErrorResolutionEnabled()) {
     return std::nullopt;
   }
-  switch (controller_.GetErrorBlockingSaving()) {
+  const std::optional<password_manager::ActionableError> error =
+      controller_.GetRecoverableErrorBlockingSaving();
+  if (!error.has_value()) {
+    return std::nullopt;
+  }
+  switch (*error) {
     case password_manager::ActionableError::kTrustedVaultKeyNeeded:
       return ErrorResolutionUiStrings{
           .subtitle_message_id =

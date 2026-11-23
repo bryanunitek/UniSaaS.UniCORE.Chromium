@@ -69,7 +69,7 @@ gfx::Size UnpinnedTabContainerViewHorizontalLayout::GetMinimumSize(
       UnpinnedTabContainerView()
           .collection_node_->GetDirectChildren()
           .empty()) {
-    return gfx::Size();
+    return gfx::Size(0, TabStyle::Get()->GetStandardHeight());
   }
 
   if (std::optional<int> override_width = GetClosingModeOverrideWidth()) {
@@ -88,7 +88,7 @@ gfx::Size UnpinnedTabContainerViewHorizontalLayout::GetMinimumSize(
     }
   }
   if (visible_children.empty()) {
-    return gfx::Size();
+    return gfx::Size(0, TabStyle::Get()->GetStandardHeight());
   }
   int overlap_total = 0;
   for (size_t i = 0; i + 1 < visible_children.size(); ++i) {
@@ -107,7 +107,9 @@ views::ProposedLayout
 UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     const views::SizeBounds& size_bounds,
     std::optional<tab_groups::TabGroupId> focused_group_id) const {
+  const int container_height = TabStyle::Get()->GetStandardHeight();
   views::ProposedLayout layouts;
+  layouts.host_size.set_height(container_height);
   if (!UnpinnedTabContainerView().collection_node_) {
     return layouts;
   }
@@ -118,7 +120,6 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     return layouts;
   }
 
-  const int container_height = TabStyle::Get()->GetStandardHeight();
 
   TabStripCollectionLayoutInfo collection = CollectVisibleChildLayoutInfo(
       children, container_height,
@@ -126,57 +127,61 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
           &UnpinnedTabContainerViewHorizontalLayout::IsChildVisibleInContainer,
           base::Unretained(this), focused_group_id));
 
-  if (collection.visible_children.empty()) {
-    return layouts;
-  }
-
-  const gfx::Range detached_range = GetDetachedDragRange();
-  if (!detached_range.is_empty()) {
-    collection.leading_padding = detached_range.start();
-    if (size_bounds.width().is_bounded()) {
-      collection.leading_padding =
-          std::min(collection.leading_padding,
-                   std::max(0, size_bounds.width().value() -
-                                   static_cast<int>(detached_range.length())));
+  // Even when no children are visible (e.g. when a focused group was removed
+  // mid-transition), populate hidden child layouts so BlendProposedLayouts()
+  // and ApplyLayout() see every child.
+  int computed_width = 0;
+  std::vector<int> allocated_widths;
+  if (!collection.visible_children.empty()) {
+    const gfx::Range detached_range = GetDetachedDragRange();
+    if (!detached_range.is_empty()) {
+      collection.leading_padding = detached_range.start();
+      if (size_bounds.width().is_bounded()) {
+        collection.leading_padding = std::min(
+            collection.leading_padding,
+            std::max(0, size_bounds.width().value() -
+                            static_cast<int>(detached_range.length())));
+      }
     }
-  }
 
-  const int horizontal_padding =
-      collection.leading_padding + collection.trailing_padding;
-  const int net_preferred_width = horizontal_padding +
-                                  collection.total_preferred_width -
-                                  collection.overlap_total;
-  int available_width =
-      detached_range.is_empty()
-          ? net_preferred_width
-          : std::min(
-                net_preferred_width,
-                horizontal_padding + static_cast<int>(detached_range.length()));
-  // If in tab closing mode, constrain the available width to the locked
-  // override so remaining tabs do not expand under the cursor.
-  if (std::optional<int> override_width = GetClosingModeOverrideWidth()) {
-    available_width = std::min(*override_width, available_width);
-  }
-  if (size_bounds.width().is_bounded()) {
-    available_width = std::min(size_bounds.width().value(), available_width);
-  }
+    const int horizontal_padding =
+        collection.leading_padding + collection.trailing_padding;
+    const int net_preferred_width = horizontal_padding +
+                                    collection.total_preferred_width -
+                                    collection.overlap_total;
+    int available_width =
+        detached_range.is_empty()
+            ? net_preferred_width
+            : std::min(net_preferred_width,
+                       horizontal_padding +
+                           static_cast<int>(detached_range.length()));
+    // If in tab closing mode, constrain the available width to the locked
+    // override so remaining tabs do not expand under the cursor.
+    if (std::optional<int> override_width = GetClosingModeOverrideWidth()) {
+      available_width = std::min(*override_width, available_width);
+    }
+    if (size_bounds.width().is_bounded()) {
+      available_width = std::min(size_bounds.width().value(), available_width);
+    }
 
-  const int min_layout_width = horizontal_padding + collection.total_min_width -
-                               collection.overlap_total;
-  int computed_width = net_preferred_width;
-  if (available_width > 0) {
-    computed_width =
-        std::clamp(available_width, min_layout_width, net_preferred_width);
-  }
+    const int min_layout_width = horizontal_padding +
+                                 collection.total_min_width -
+                                 collection.overlap_total;
+    computed_width = net_preferred_width;
+    if (available_width > 0) {
+      computed_width =
+          std::clamp(available_width, min_layout_width, net_preferred_width);
+    }
 
-  const int available_for_allocation =
-      std::max(0, computed_width - horizontal_padding) +
-      collection.overlap_total;
-  std::vector<int> allocated_widths = CalculateProportionalChildWidths(
-      available_for_allocation, collection.preferred_widths,
-      collection.crossover_widths, collection.min_widths,
-      collection.total_preferred_width, collection.total_crossover_width,
-      collection.total_min_width);
+    const int available_for_allocation =
+        std::max(0, computed_width - horizontal_padding) +
+        collection.overlap_total;
+    allocated_widths = CalculateProportionalChildWidths(
+        available_for_allocation, collection.preferred_widths,
+        collection.crossover_widths, collection.min_widths,
+        collection.total_preferred_width, collection.total_crossover_width,
+        collection.total_min_width);
+  }
 
   // If a tab is being dragged, expand the host size to accommodate the dragged
   // tab's position, clamped to the available bounded width.
@@ -226,7 +231,7 @@ UnpinnedTabContainerViewHorizontalLayout::CalculateProposedLayout(
     visible_index++;
   }
 
-  layouts.host_size = gfx::Size(host_width, container_height);
+  layouts.host_size.set_width(host_width);
   return layouts;
 }
 

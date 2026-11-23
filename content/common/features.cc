@@ -59,6 +59,19 @@ BASE_FEATURE(kAndroidDesktopStyleScrollbars, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidDownloadableFontsMatching,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_ANDROID)
+// Restarts input before showing the keyboard when a previous restartInput()
+// was skipped while the keyboard was hidden. Kill switch for b/500230096.
+BASE_FEATURE(kAndroidRestartInputAfterHiddenStateUpdate,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Captures microphone audio in-process via AudioRecord and pipes it to
+// Android's SpeechRecognizer via EXTRA_AUDIO_SOURCE so foreground Chrome
+// retains microphone priority when other processes record concurrently.
+BASE_FEATURE(kAndroidSpeechRecognitionInProcessAudio,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
+
 #if BUILDFLAG(IS_WIN)
 // Flag guard for Windows Arabic Indic digit input solution.
 // crbug.com/440381284
@@ -77,7 +90,12 @@ BASE_FEATURE_PARAM(base::TimeDelta,
 
 // Uses drag session IDs to prevent stale Aura drag callbacks and cleanup from
 // modifying a newer drag.
-BASE_FEATURE(kAuraDragDropSessionId, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAuraDragDropSessionId,
+#if BUILDFLAG(IS_ANDROID)
+             base::FEATURE_DISABLED_BY_DEFAULT);
+#else
+             base::FEATURE_ENABLED_BY_DEFAULT);
+#endif
 
 // Synchronously continuing with navigation can lead to trying to start another
 // navigation synchronously while the first navigation is still being processed
@@ -159,6 +177,10 @@ BASE_FEATURE(kCacheStorageOpaqueResponseCredentialedForCorp,
 // the LocalSurfaceId instead of waiting for ForceRedraw to complete.
 // This should avoid a possible stall due to frames not being presented.
 BASE_FEATURE(kCDPScreenshotNewSurface, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Killswitch for clamping the size of renderer-supplied popup bounds to a
+// fixed maximum. See https://crbug.com/544041106.
+BASE_FEATURE(kClampPopupBounds, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Killswitch for treating a visually non-empty CompositorFrame in an initial
 // empty document as an access to that document, which stops the omnibox from
@@ -267,8 +289,12 @@ BASE_FEATURE(kEnforceGamepadPermissionsPolicy,
 //
 // Note: This feature remains disabled if
 // blink::features::kTreatMhtmlInitialDocumentLoadsAsCrossDocument is disabled.
+//
+// TODO(crbug.com/40580002): Insecure request policy and insecure navigations
+// set mismatches currently use DumpWithoutCrashing to collect additional
+// diagnostics. Restore renderer termination after validating the fixes.
 BASE_FEATURE(kEnforceSameDocumentOriginInvariants,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Content counterpart of ExperimentalContentSecurityPolicyFeatures in
 // third_party/blink/renderer/platform/runtime_enabled_features.json5. Enables
@@ -322,7 +348,7 @@ BASE_FEATURE_ENUM_PARAM(FontDataServiceTypefaceType,
                         FontDataServiceTypefaceType::kFontations,
                         &font_data_service_typeface);
 #else
-BASE_FEATURE(kFontDataServiceChromeOS, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kFontDataServiceChromeOS, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_ENUM_PARAM(FontDataServiceTypefaceType,
                         kFontDataServiceTypefaceType,
                         &kFontDataServiceChromeOS,
@@ -383,7 +409,7 @@ BASE_FEATURE(kRemoveRendererProcessLimit, base::FEATURE_ENABLED_BY_DEFAULT);
 // https://crbug.com/329027914
 BASE_FEATURE(
     kPartitionAllocSchedulerLoopQuarantineTaskObserverForBrowserUIThread,
-    base::FEATURE_ENABLED_BY_DEFAULT);
+    base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Killswitch for prefetch devtools UA override (crbug.com/422193319).
 BASE_FEATURE(kPrefetchDevtoolsUserAgentOverride,
@@ -393,9 +419,6 @@ BASE_FEATURE(kPrefetchDevtoolsUserAgentOverride,
 // with a user gesture.
 BASE_FEATURE(kIgnoreDuplicateNavsOnlyWithUserGesture,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// A feature flag for the memory-backed code cache.
-BASE_FEATURE(kInMemoryCodeCache, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables the ability to use the updateIfOlderThanMs field in the trusted
 // bidding response to trigger a post-auction update if the group has been
@@ -415,6 +438,12 @@ BASE_FEATURE(kIsSuitableForUrlInfoEarlyReturnHoldback,
 
 // When enabled, child process will not terminate itself when IPC is reset.
 BASE_FEATURE(kKeepChildProcessAfterIPCReset, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch. When enabled, an Aura view keeps its LocalSurfaceId across its
+// first navigation while it has shown no content, so that a surface the
+// browser already embeds is the one the renderer draws into.
+BASE_FEATURE(kKeepLocalSurfaceIdOnFirstNavigation,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When navigating away from a previously committed unassigned NavigationEntry
 // (e.g., chrome-native://newtab/ on Android), only replace its SiteInstance if
@@ -506,6 +535,10 @@ BASE_FEATURE(kLocalNetworkAccessForFencedFrameNavigations,
 // blocked, but simply display a warning in DevTools.
 BASE_FEATURE(kLocalNetworkAccessForFencedFrameNavigationsWarningOnly,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Schedules worker GPU streams (kGpuStreamIdWorker) at
+// gpu::SchedulingPriority::kLow instead of kGpuStreamPriorityWorker (kNormal).
+BASE_FEATURE(kLowPriorityGpuWorkerStream, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, allows the ReusePrerenderingProcessForMainFrames feature
 // and the ProcessPerSiteUpToMainFrameThreshold feature to reuse processes
@@ -618,6 +651,12 @@ BASE_FEATURE(kPrioritizeCompositorTaskRunnerOnStartup,
 BASE_FEATURE(kPrioritizeResizeTaskRunnerOnStartup,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// Binds the navigation `WebUIURLLoaderFactory` receiver onto the navigation
+// network response task runner so WebUI navigation requests are dispatched
+// ahead of default UI thread tasks.
+BASE_FEATURE(kPrioritizeWebUINavigationURLLoader,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // A misunderstanding when fixing crbug.com/40076091 meant that non-speculative
 // RFHs were being created with a provisional RenderFrame in the renderer. This
 // is nominally harmless, but can crash prerenders if devtool's network
@@ -641,10 +680,6 @@ BASE_FEATURE(kPrivacySandboxAdsAPIsM1Override,
 // chrome window, when we start interacting with another window.
 BASE_FEATURE(kContinueGestureOnLosingFocus, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
-
-// Make sendBeacon throw for a Blob with a non simple type.
-BASE_FEATURE(kSendBeaconThrowForBlobWithNonSimpleType,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // When enabled, try to reuse an unlocked renderer process when COOP swap is
 // happening on prerender initial navigation. Please see crbug.com/41492112 for
@@ -850,6 +885,16 @@ BASE_FEATURE(kServiceWorkerSoftUpdateOnFunctionalEvent,
 BASE_FEATURE(kServiceWorkerStrictContextValidation,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, NavigationControllerImpl reads a frame's FrameNavigationEntry
+// from its own last_committed_frame_entry() instead of from
+// GetLastCommittedEntry(), when updating session history. The two differ while
+// a multi-frame history navigation is partially committed. This acts as a kill
+// switch for https://crbug.com/560754831.
+// Owner: arthursonzogni@chromium.org
+// TODO(crbug.com/560754831): Expires after the M163 branch cut. Remove it then.
+BASE_FEATURE(kSessionHistoryUseFrameCommittedEntry,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // If enabled, the browser process will derive the secure context state of a
 // SharedWorker connection from its own authoritative ground truth
 // (PolicyContainerHost) instead of trusting the renderer-supplied parameter.
@@ -926,6 +971,11 @@ BASE_FEATURE(kTrustedTypesFromLiteral, base::FEATURE_DISABLED_BY_DEFAULT);
 #if BUILDFLAG(IS_WIN)
 BASE_FEATURE(kUpdateDirectManipulationHelperOnParentChange,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Exercises event-based I/O in ordinary Win32 renderers independently of Basic
+// Process activation. Other process types retain the IOCP backend.
+BASE_FEATURE(kUseEventBasedMessagePumpForIOInRenderer,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
 
 // Validate the code signing identity of the network process before establishing
@@ -944,18 +994,17 @@ BASE_FEATURE(kWarmUpNetworkProcess, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kWebAssemblyDynamicTiering, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables in-process resource loading for WebUI renderer processes.
-BASE_FEATURE(kWebUIInProcessResourceLoading,
-#if BUILDFLAG(IS_ANDROID)
-             base::FEATURE_DISABLED_BY_DEFAULT
-#else
-             base::FEATURE_ENABLED_BY_DEFAULT
-#endif
-);
+BASE_FEATURE(kWebUIInProcessResourceLoading, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Optimizes WebUI `LocalResourceLoaderConfig` generation and avoids redundant
 // deep-clones during navigation commit.
 BASE_FEATURE(kWebUIOptimizeLocalResourceLoaderConfig,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Writes WebUI resource bytes synchronously into a payload-sized Mojo data
+// pipe when they fit in the pipe capacity, instead of streaming them through
+// `mojo::DataPipeProducer` on the `ThreadPool`.
+BASE_FEATURE(kWebUISyncDataPipeWrite, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables WebOTP calls in cross-origin iframes if allowed by Permissions
 // Policy.

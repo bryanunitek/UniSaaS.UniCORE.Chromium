@@ -20,6 +20,7 @@
 #include "base/containers/fixed_flat_map.h"
 #include "base/containers/queue.h"
 #include "base/containers/span.h"
+#include "base/containers/to_vector.h"
 #include "base/debug/crash_logging.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -371,11 +372,6 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
     return plugin_->engine_->GetSelectionRectMap();
   }
 
-  gfx::Size GetThumbnailSize(int page_index) override {
-    return plugin_->engine_->GetThumbnailSize(page_index,
-                                              plugin_->device_scale_);
-  }
-
   gfx::Vector2dF GetViewportOriginOffset() override {
     return plugin_->available_area_.OffsetFromOrigin();
   }
@@ -386,10 +382,6 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
 
   void Invalidate(const gfx::Rect& rect) override {
     return plugin_->Invalidate(rect);
-  }
-
-  bool IsPageVisible(int page_index) override {
-    return plugin_->engine_->IsPageVisible(page_index);
   }
 
   bool IsSelectableTextOrLinkArea(const gfx::PointF& point) override {
@@ -426,10 +418,6 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
   void OnTextOrLinkAreaClick(const gfx::PointF& point,
                              int click_count) override {
     plugin_->engine_->OnTextOrLinkAreaClick(point, click_count);
-  }
-
-  int PageIndexFromPoint(const gfx::PointF& point) override {
-    return PageIndexFromPointImpl(point, /*must_be_visible=*/false);
   }
 
   void PostMessage(base::DictValue message) override {
@@ -488,13 +476,8 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
   }
 
   int VisiblePageIndexFromPoint(const gfx::PointF& point) override {
-    return PageIndexFromPointImpl(point, /*must_be_visible=*/true);
-  }
-
- private:
-  int PageIndexFromPointImpl(const gfx::PointF& point, bool must_be_visible) {
     for (int i = 0; i < plugin_->engine_->GetNumberOfPages(); ++i) {
-      if (must_be_visible && !IsPageVisible(i)) {
+      if (!plugin_->engine_->IsPageVisible(i)) {
         continue;
       }
 
@@ -509,6 +492,7 @@ class PdfViewWebPlugin::PdfInkModuleClientImpl : public PdfInkModuleClient {
     return -1;
   }
 
+ private:
   const raw_ref<PdfViewWebPlugin> plugin_;
 };
 #endif  // BUILDFLAG(ENABLE_PDF_INK2)
@@ -615,8 +599,8 @@ bool PdfViewWebPlugin::InitializeCommon() {
 
   SendSetSmoothScrolling();
 
-  pdf_accessibility_data_handler_ =
-      client_->CreateAccessibilityDataHandler(this, client_->PluginContainer());
+  pdf_accessibility_data_handler_ = client_->CreateAccessibilityDataHandler(
+      this, this, client_->PluginContainer());
   CHECK(pdf_accessibility_data_handler_);
 
   // Skip the remaining initialization when in Print Preview mode. Loading will
@@ -1924,6 +1908,8 @@ void PdfViewWebPlugin::OnMessage(const base::DictValue& message) {
           {"getSuggestedFileName",
            &PdfViewWebPlugin::HandleGetSuggestedFileName},
           {"getThumbnail", &PdfViewWebPlugin::HandleGetThumbnailMessage},
+          {"highlightSearchTerms",
+           &PdfViewWebPlugin::HandleHighlightSearchTermsMessage},
           {"highlightTextFragments",
            &PdfViewWebPlugin::HandleHighlightTextFragmentsMessage},
           {"print", &PdfViewWebPlugin::HandlePrintMessage},
@@ -2052,14 +2038,24 @@ void PdfViewWebPlugin::HandleGetThumbnailMessage(
                      weak_factory_.GetWeakPtr(), std::move(reply), page_index));
 }
 
+void PdfViewWebPlugin::HandleHighlightSearchTermsMessage(
+    const base::DictValue& message) {
+  std::vector<std::string_view> search_terms = base::ToVector(
+      *message.FindList("searchTerms"), [](const base::Value& term) {
+        return std::string_view(term.GetString());
+      });
+  if (engine_->FindAndHighlightSearchTerms(search_terms)) {
+    engine_->ScrollToFirstSearchResult(base::checked_cast<uint32_t>(
+        message.FindInt("startPageIndex").value()));
+  }
+}
+
 void PdfViewWebPlugin::HandleHighlightTextFragmentsMessage(
     const base::DictValue& message) {
-  const auto* text_fragment_value_list = message.FindList("textFragments");
-  std::vector<std::string> text_fragments;
-  text_fragments.reserve(text_fragment_value_list->size());
-  for (const base::Value& fragment : *text_fragment_value_list) {
-    text_fragments.push_back(fragment.GetString());
-  }
+  std::vector<std::string_view> text_fragments = base::ToVector(
+      *message.FindList("textFragments"), [](const base::Value& fragment) {
+        return std::string_view(fragment.GetString());
+      });
   if (engine_->FindAndHighlightTextFragments(text_fragments)) {
     engine_->ScrollToFirstTextFragment(/*force_smooth_scroll=*/false);
   }
@@ -2766,6 +2762,13 @@ void PdfViewWebPlugin::LoadOrReloadAccessibility() {
   }
 }
 
+SkBitmap PdfViewWebPlugin::GetImageBitmap(uint32_t page_index,
+                                          int32_t page_object_index,
+                                          uint32_t max_image_dimension) {
+  return engine_->GetImageBitmap(page_index, page_object_index,
+                                 max_image_dimension);
+}
+
 void PdfViewWebPlugin::OnViewportChanged(
     const gfx::Rect& new_plugin_rect_in_css_pixel,
     float new_device_scale) {
@@ -3366,9 +3369,6 @@ void PdfViewWebPlugin::PrepareAndSetAccessibilityViewportInfo() {
                                                   1 / (device_scale_ * zoom_));
   viewport_info.zoom = zoom_;
   viewport_info.scale = device_scale_;
-  viewport_info.orientation =
-      static_cast<int32_t>(engine_->GetCurrentOrientation());
-  viewport_info.focus_info = {FocusObjectType::kNone, 0, 0};
 
   std::optional<Selection> selection = engine_->GetSelection();
   if (selection.has_value()) {

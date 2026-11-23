@@ -140,7 +140,10 @@ expands `$SRC` to match either form.
 
 To avoid race conditions and IO-related flakes when running Lint in parallel,
 Chromium uses a per-target cache directory located in the target's generated
-directory (e.g., `gen/.../android_lint_cache`).
+directory (e.g., `gen/.../android_lint_cache`). Lint writes its API database
+there; AARs are read from the directories that the build unpacks them into. The
+directory is cleared before each run. Library analyses remove it afterward
+(unless `LINT_DEBUG=1` is set); an apk's analysis keeps it for its report step.
 
 ## What are `lint-baseline.xml` files for?
 

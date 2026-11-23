@@ -346,13 +346,6 @@ void ContentBrowserClient::EnsureRequiredHeadersForIsolatedApp(
     network::mojom::URLResponseHead* response_head,
     const std::optional<FrameTreeNodeId>& frame_tree_node) {}
 
-bool ContentBrowserClient::ShouldTryToUseExistingProcessHost(
-    BrowserContext* browser_context,
-    const GURL& url) {
-  DCHECK(browser_context);
-  return false;
-}
-
 bool ContentBrowserClient::ShouldEmbeddedFramesTryToReuseExistingProcess(
     RenderFrameHost* outermost_main_frame) {
   return true;
@@ -385,10 +378,6 @@ ContentBrowserClient::CreateScreenEnumerator() const {
 }
 
 bool ContentBrowserClient::OverridesAudioManager() {
-  return false;
-}
-
-bool ContentBrowserClient::EnforceSystemAudioEchoCancellation() {
   return false;
 }
 
@@ -430,11 +419,9 @@ bool ContentBrowserClient::ShouldUrlUseApplicationIsolationLevel(
   return false;
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 bool ContentBrowserClient::IsInitialWebUIURL(const GURL& url) {
   return false;
 }
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 bool ContentBrowserClient::IsTopChromeWebUIURL(const GURL& url) {
   return false;
@@ -732,7 +719,7 @@ std::string ContentBrowserClient::GetWebUIHostnameForCodeCacheMetrics(
 }
 
 bool ContentBrowserClient::IsWebUIBundledCodeCachingEnabled(
-    const GURL& webui_lock_url) const {
+    const GURL& site_url) const {
   return false;
 }
 
@@ -1152,7 +1139,8 @@ void ContentBrowserClient::WillCreateURLLoaderFactory(
   DCHECK(browser_context);
 }
 
-bool ContentBrowserClient::WillInterceptWebSocket(RenderFrameHost*) {
+bool ContentBrowserClient::WillInterceptWebSocket(RenderFrameHost*,
+                                                  BrowserContext*) {
   return false;
 }
 
@@ -2076,10 +2064,6 @@ std::optional<std::vector<std::u16string>>
 ContentBrowserClient::GetClipboardTypesIfPolicyApplied(
     const ui::ClipboardSequenceNumberToken& seqno) {
   return std::nullopt;
-}
-
-bool ContentBrowserClient::UsePrefetchPrerenderIntegration() {
-  return false;
 }
 
 #if !BUILDFLAG(IS_ANDROID)

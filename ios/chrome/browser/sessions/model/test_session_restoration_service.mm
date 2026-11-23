@@ -16,7 +16,7 @@
 namespace {
 
 // Build an instance of TestSessionRestorationService.
-std::unique_ptr<KeyedService> BuildInstance(ProfileIOS* profile) {
+std::unique_ptr<KeyedService> BuildInstance(ProfileIOS& profile) {
   return std::make_unique<TestSessionRestorationService>();
 }
 
@@ -107,12 +107,6 @@ void TestSessionRestorationService::DeleteDataForDiscardedSessions(
 void TestSessionRestorationService::InvokeClosureWhenBackgroundProcessingDone(
     base::OnceClosure closure) {
   std::move(closure).Run();
-}
-
-void TestSessionRestorationService::PurgeUnassociatedData(
-    base::OnceClosure closure) {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                           std::move(closure));
 }
 
 void TestSessionRestorationService::ParseDataForBrowserAsync(

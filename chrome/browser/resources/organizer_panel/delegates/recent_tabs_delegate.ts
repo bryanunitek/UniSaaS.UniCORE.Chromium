@@ -5,18 +5,18 @@
 import '../organizer_zero_state.js';
 
 import {assert} from '//resources/js/assert.js';
+import {loadTimeData} from '//resources/js/load_time_data.js';
 import type {TemplateResult} from '//resources/lit/v3_0/lit.rollup.js';
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
-import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 
-import type {OrganizerAction, OrganizerListSectionClient, OrganizerListSectionDelegate, OrganizerSection} from '../organizer_list_section_delegate.js';
-import {OrganizerPanelCloseAction, setCloseAction} from '../organizer_list_section_delegate.js';
+import type {OrganizerAction, OrganizerListSectionClient, OrganizerListSectionDelegate} from '../organizer_list_section_delegate.js';
 import type {OrganizerListSectionItem} from '../organizer_list_section_item.js';
 import type {OrganizerListSectionItemDescriptionPart} from '../organizer_list_section_item_description.js';
+import {SectionId} from '../organizer_panel.mojom-webui.js';
 import type {BrowserProxy, ProfileData, RecentlyClosedSplitView, RecentlyClosedTab, RecentlyClosedTabGroup, TabsRemovedInfo} from '../tab_search.mojom-webui.js';
 import {browserProxyFactory} from '../tab_search.mojom-webui.js';
 
-import {compareTimeDescending, getHostnameOrUrl, getSplitViewPrefixIcon, getTabCountText, tokenToString} from './tab_delegate_utils.js';
+import {compareTimeDescending, getHostnameOrUrl, getSplitViewPrefixIcon, getTabCountText, getTabPrefixIcon, removeListeners, tokenToString} from './tab_delegate_utils.js';
 
 // Union type to represent all possible recently closed items (tabs, tab groups,
 // split views).
@@ -43,6 +43,7 @@ export class RecentTabsDelegate implements
   private items_: RecentlyClosedItem[] = [];
 
   init(sectionClient: OrganizerListSectionClient) {
+    assert(this.listenerIds_.length === 0);
     this.client_ = sectionClient;
     const callbackRouter = this.browserProxy_.callbackRouter;
     this.listenerIds_.push(
@@ -55,16 +56,17 @@ export class RecentTabsDelegate implements
             }));
   }
 
-  getId(): string {
-    return 'recently-closed';
+  destroy() {
+    removeListeners(this.browserProxy_.callbackRouter, this.listenerIds_);
+    this.client_ = undefined;
+  }
+
+  getId(): SectionId {
+    return SectionId.kRecentlyClosed;
   }
 
   getHeader(): string {
     return loadTimeData.getString('recentlyClosed');
-  }
-
-  getHistogramSectionName(): OrganizerSection {
-    return 'RecentlyClosed';
   }
 
   async getItems():
@@ -83,16 +85,15 @@ export class RecentTabsDelegate implements
     const data = item.data;
     assert(data);
     if (isTabGroup(data)) {
-      chrome.histograms?.recordUserAction?.(
+      chrome.metricsPrivate.recordUserAction(
           'OrganizerPanel.OpenRecentlyClosedTabGroup');
     } else if (isSplitView(data)) {
-      chrome.histograms?.recordUserAction?.(
+      chrome.metricsPrivate.recordUserAction(
           'OrganizerPanel.OpenRecentlyClosedSplitView');
     } else {
-      chrome.histograms?.recordUserAction?.(
+      chrome.metricsPrivate.recordUserAction(
           'OrganizerPanel.OpenRecentlyClosedTab');
     }
-    setCloseAction(OrganizerPanelCloseAction.OPEN_RECENTLY_CLOSED);
     const id =
         isTabGroup(data) || isSplitView(data) ? data.sessionId : data.tabId;
     this.browserProxy_.handler.openRecentlyClosedEntry(id);
@@ -104,6 +105,10 @@ export class RecentTabsDelegate implements
 
   private async updateItems_() {
     const {profileData} = await this.browserProxy_.handler.getProfileData();
+    this.updateFromProfileData_(profileData);
+  }
+
+  private updateFromProfileData_(profileData: ProfileData) {
     this.tabs_ = profileData.recentlyClosedTabs;
     this.tabGroups_ = profileData.recentlyClosedTabGroups;
     this.splitViews_ = profileData.recentlyClosedSplitViews;
@@ -116,10 +121,7 @@ export class RecentTabsDelegate implements
   }
 
   private onTabsChanged_(profileData: ProfileData) {
-    this.tabs_ = profileData.recentlyClosedTabs;
-    this.tabGroups_ = profileData.recentlyClosedTabGroups;
-    this.splitViews_ = profileData.recentlyClosedSplitViews;
-    this.items_ = this.extractAndSortItems_();
+    this.updateFromProfileData_(profileData);
     this.notifyClient_();
   }
 
@@ -179,9 +181,7 @@ export class RecentTabsDelegate implements
           [{text: tab.lastActiveElapsedText, matchable: false}] :
           [],
       extraSearchTerms: [getHostnameOrUrl(tab.url)],
-      prefixIcon: {
-        url: tab.url,
-      },
+      prefixIcon: getTabPrefixIcon(tab.url),
       data: tab,
     };
   }
@@ -195,12 +195,21 @@ export class RecentTabsDelegate implements
         matchable: false,
       });
     }
+    const ariaDescription = splitView.lastActiveElapsedText ?
+        [splitView.lastActiveElapsedText] :
+        [];
     description.push(
         {text: splitView.tabTitles[0]!}, {text: splitView.tabTitles[1]!});
 
     return {
       title: [loadTimeData.getString('splitView')],
+      ariaLabel: [
+        loadTimeData.getString('splitView'),
+        splitView.tabTitles[0]!,
+        splitView.tabTitles[1]!,
+      ],
       description,
+      ariaDescription,
       extraSearchTerms: splitView.tabUrls.map(url => getHostnameOrUrl(url)),
       prefixIcon: getSplitViewPrefixIcon(
           [splitView.tabUrls[0]!, splitView.tabUrls[1]!], splitView.layout),
@@ -210,12 +219,23 @@ export class RecentTabsDelegate implements
 
   private tabGroupToSectionItem_(tabGroup: RecentlyClosedTabGroup):
       OrganizerListSectionItem<RecentlyClosedItem> {
-    const title = tabGroup.title || getTabCountText(tabGroup.tabCount);
+    const tabCountText = getTabCountText(tabGroup.tabCount);
+    const hasTitle = Boolean(tabGroup.title.trim());
+    const title = hasTitle ? tabGroup.title : tabCountText;
+    const ariaDescription: string[] = [];
+    if (hasTitle) {
+      ariaDescription.push(tabCountText);
+    }
+    if (tabGroup.lastActiveElapsedText) {
+      ariaDescription.push(tabGroup.lastActiveElapsedText);
+    }
     return {
       title: [title],
+      ariaLabel: [loadTimeData.getString('tabGroup'), title],
       description: tabGroup.lastActiveElapsedText ?
           [{text: tabGroup.lastActiveElapsedText, matchable: false}] :
           [],
+      ariaDescription,
       data: tabGroup,
     };
   }

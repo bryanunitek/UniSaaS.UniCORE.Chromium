@@ -49,6 +49,7 @@
 #include "chrome/browser/glic/public/glic_provider_latch_factory.h"
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
+#include "chrome/browser/glic/public/glic_provider_switch_notice.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/metrics/chrome_feature_list_creator.h"
 #include "chrome/browser/metrics/chrome_metrics_service_accessor.h"
@@ -150,8 +151,6 @@ bool IsAnchorable(Profile* profile, bool consented) {
   return consented && GetGlicProviderSpec(profile).SupportsAnchoredEntryPoint();
 }
 
-constexpr int kExperimentalTriggeringVersion = 1;
-
 std::string_view ToString(
     syncer::DeviceInfo::GlicExperimentalTriggeringState state) {
   switch (state) {
@@ -218,43 +217,37 @@ std::string GetVariationsSessionCountryCode() {
              : std::string();
 }
 
-// Returns whether `country_list` contains the permanent country, or the
-// session country when kGlicUseSessionCountryForFiltering is enabled.
-bool IsCountryInList(base::span<const std::string> country_list,
-                     std::string_view permanent_country_code,
-                     std::string_view session_country_code) {
+// Session country is only used when kGlicUseSessionCountryForFiltering is on.
+enum class CountryMatchStrategy {
+  // Either the permanent or session country matches (feature gating).
+  kAnyMatch,
+  // Session country if known, else permanent country (localized content).
+  kSessionPrecedence,
+};
+
+// Returns whether `country_list` contains the country chosen by `strategy`.
+bool IsCountryInList(
+    base::span<const std::string> country_list,
+    std::string_view permanent_country_code,
+    std::string_view session_country_code,
+    CountryMatchStrategy strategy = CountryMatchStrategy::kAnyMatch) {
   const bool use_session_country = base::FeatureList::IsEnabled(
       features::kGlicUseSessionCountryForFiltering);
+  if (strategy == CountryMatchStrategy::kSessionPrecedence) {
+    const std::string_view country =
+        use_session_country && !session_country_code.empty()
+            ? session_country_code
+            : permanent_country_code;
+    return std::ranges::any_of(country_list, [&](const std::string& c) {
+      return base::EqualsCaseInsensitiveASCII(c, country);
+    });
+  }
   return std::ranges::any_of(country_list, [&](const std::string& c) {
     return base::EqualsCaseInsensitiveASCII(c, permanent_country_code) ||
            (use_session_country &&
             base::EqualsCaseInsensitiveASCII(c, session_country_code));
   });
 }
-
-#if BUILDFLAG(IS_ANDROID)
-// IsCountryInList() with the current variations countries.
-bool IsCurrentCountryInList(base::span<const std::string> country_list) {
-  return IsCountryInList(country_list, GetVariationsPermanentCountryCode(),
-                         GetVariationsSessionCountryCode());
-}
-
-// Native FRE is restricted to the `enabled_countries` param of
-// kGlicNativeFreAndroid; other regions use Web FRE.
-bool IsCountryEligibleForNativeFre() {
-  if (base::CommandLine::ForCurrentProcess()->HasSwitch(::switches::kGlicDev)) {
-    return true;
-  }
-  const std::vector<std::string> enabled_countries =
-      GetFieldTrialParamAsSplitString(features::kGlicNativeFreAndroid,
-                                      "enabled_countries",
-                                      kDefaultEnabledCountries);
-  if (enabled_countries.size() == 1 && enabled_countries[0] == "*") {
-    return true;
-  }
-  return IsCurrentCountryInList(enabled_countries);
-}
-#endif  // BUILDFLAG(IS_ANDROID)
 
 // Evaluates the enabled/disabled country lists configured via the params of
 // `feature`. Assumes that `feature` is enabled. The result is recorded to
@@ -972,6 +965,21 @@ bool GlicGlobalEnabling::IsCountryEnabledForMinorAccounts() {
       last_checked_countries_for_minor_accounts_);
 }
 
+bool GlicGlobalEnabling::ShouldUseWebActuationDisclosureCountryVariant() const {
+  if (!base::FeatureList::IsEnabled(
+          features::kGlicWebActuationDisclosureCountryVariant)) {
+    return false;
+  }
+  const std::vector<std::string> enabled_countries =
+      GetFieldTrialParamAsSplitString(
+          features::kGlicWebActuationDisclosureCountryVariant,
+          "enabled_countries", "gb,au,nz");
+  return IsCountryInList(enabled_countries,
+                         delegate_->GetPermanentCountryCode(),
+                         delegate_->GetSessionCountryCode(),
+                         CountryMatchStrategy::kSessionPrecedence);
+}
+
 bool GlicGlobalEnabling::IsCountryEnabledImpl(
     CountryEvaluator evaluate,
     bool& is_enabled,
@@ -1375,6 +1383,13 @@ bool GlicEnabling::ShouldShowWebActuationToggle() const {
   return false;
 }
 
+// static
+bool GlicEnabling::ShouldUseWebActuationDisclosureCountryVariant() {
+  return g_browser_process->GetFeatures()
+      ->glic_global_enabling()
+      .ShouldUseWebActuationDisclosureCountryVariant();
+}
+
 bool GlicEnabling::ShouldShowGlicButton(Profile* profile) {
   return EnablementForProfile(profile).ShouldShowGlicButton();
 }
@@ -1439,11 +1454,18 @@ bool GlicEnabling::IsPdfSummarizeEnabled(Profile* profile) {
 }
 
 // static
+bool GlicEnabling::IsTextSelectionContextMenuEnabled(Profile* profile) {
+  return IsEnabledForProfile(profile) &&
+         GetGlicProviderSpec(profile).SupportsFeature(
+             GlicFeature::kTextSelectionContextMenu);
+}
+
+// static
 bool GlicEnabling::IsContextualMenuItemEnabled(
     Profile* profile,
     const std::u16string& selection_text) {
   const bool text_selection_menu_enabled =
-      base::FeatureList::IsEnabled(features::kGlicTextSelectionContextMenu) &&
+      IsTextSelectionContextMenuEnabled(profile) &&
       !base::TrimWhitespace(std::u16string_view(selection_text), base::TRIM_ALL)
            .empty();
   const bool enabled =
@@ -1496,13 +1518,14 @@ GlicEnabling::GlicEnabling(
     Profile* profile,
     ProfileAttributesStorage* profile_attributes_storage,
     GlicActorPolicyChecker* actor_policy_checker)
-    : profile_(profile),
+    : provider_spec_(GetGlicProviderSpec(profile)),
+      profile_(profile),
       profile_attributes_storage_(profile_attributes_storage),
       actor_policy_checker_(actor_policy_checker) {
   pref_registrar_.Init(profile_->GetPrefs());
   // Only the active provider's FRE pref is observed, so that changes to the
   // other provider's FRE don't notify consent observers.
-  pref_registrar_.Add(GetFreStore(profile_).GetStatusPrefName(),
+  pref_registrar_.Add(provider_spec_->GetFreStore().GetStatusPrefName(),
                       base::BindRepeating(&GlicEnabling::UpdateConsentStatus,
                                           base::Unretained(this)));
   pref_registrar_.Add(
@@ -1520,7 +1543,7 @@ GlicEnabling::GlicEnabling(
   // GeminiSettings policy, server-side user status, and AI subscription tier)
   // don't apply to providers that skip those checks (Gemini Enterprise).
   const bool requires_gemini_account_eligibility =
-      GetGlicProviderSpec(profile_).RequiresGeminiAccountEligibility();
+      provider_spec_->RequiresGeminiAccountEligibility();
   if (requires_gemini_account_eligibility) {
     pref_registrar_.Add(
         optimization_guide::prefs::kGeminiSettings,
@@ -1567,8 +1590,7 @@ GlicEnabling::GlicEnabling(
                 "function call does not violate the 'no virtual functions in "
                 "constructors' style guide rule. Consider a 2-phase setup");
 #if BUILDFLAG(IS_ANDROID)
-  if (GetGlicProviderSpec(profile_).SupportsFeature(
-          GlicFeature::kExperimentalTriggering) &&
+  if (provider_spec_->SupportsFeature(GlicFeature::kExperimentalTriggering) &&
       base::FeatureList::IsEnabled(features::kGlicBackgroundActuation)) {
     background_actuation_capability_ =
         std::make_unique<BackgroundActuationCapability>(
@@ -1601,11 +1623,11 @@ prefs::FreStatus GlicEnabling::GetCompletedFre(Profile* profile) {
 }
 
 prefs::FreStatus GlicEnabling::GetCompletedFre() const {
-  return GetCompletedFre(profile_);
+  return provider_spec_->GetFreStore().GetStatus(profile_);
 }
 
 void GlicEnabling::SetCompletedFre(prefs::FreStatus status) {
-  GetFreStore(profile_).SetStatus(profile_, status);
+  provider_spec_->GetFreStore().SetStatus(profile_, status);
 }
 
 bool GlicEnabling::GetUserEnabledActuationOnWeb() const {
@@ -1636,8 +1658,7 @@ bool GlicEnabling::IsExperimentalTriggeringUserControlled() const {
 }
 
 bool GlicEnabling::ShouldShowExperimentalTriggeringToggle() const {
-  if (!GetGlicProviderSpec(profile_).SupportsFeature(
-          GlicFeature::kExperimentalTriggering)) {
+  if (!provider_spec_->SupportsFeature(GlicFeature::kExperimentalTriggering)) {
     return false;
   }
   if (!ShouldShowWebActuationToggle()) {
@@ -1754,10 +1775,6 @@ bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
 #if !BUILDFLAG(IS_ANDROID)
   return false;
 #else
-  if (!base::FeatureList::IsEnabled(features::kGlicNativeFreAndroid)) {
-    return false;
-  }
-
   if (!profile || !profile->IsRegularProfile() || !IsReadyForProfile(profile)) {
     return false;
   }
@@ -1785,13 +1802,19 @@ bool GlicEnabling::IsProfileEligibleForNativeFre(Profile* profile) {
     }
   }
 
-  return IsCountryEligibleForNativeFre();
+  // Query last: this activates the Finch study.
+  return base::FeatureList::IsEnabled(features::kGlicNativeFreAndroid);
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
 
 syncer::DeviceInfo::GlicExperimentalTriggeringState
 GlicEnabling::GetExperimentalTriggeringState() const {
   return ComputeExperimentalTriggeringState().first;
+}
+
+ExperimentalTriggeringNotReadyReason
+GlicEnabling::GetExperimentalTriggeringNotReadyReason() const {
+  return ComputeExperimentalTriggeringState().second;
 }
 
 std::pair<syncer::DeviceInfo::GlicExperimentalTriggeringState,
@@ -1804,8 +1827,7 @@ GlicEnabling::ComputeExperimentalTriggeringState() const {
     return {State::kUnavailable, Reason::kGlicNotEnabled};
   }
 
-  if (!GetGlicProviderSpec(profile_).SupportsFeature(
-          GlicFeature::kExperimentalTriggering)) {
+  if (!provider_spec_->SupportsFeature(GlicFeature::kExperimentalTriggering)) {
     return {State::kUnavailable, Reason::kFeatureDisabled};
   }
 
@@ -1849,7 +1871,7 @@ std::optional<int> GlicEnabling::GetExperimentalTriggeringVersion() const {
       syncer::DeviceInfo::GlicExperimentalTriggeringState::kUnavailable) {
     return std::nullopt;
   }
-  return kExperimentalTriggeringVersion;
+  return kExperimentalTriggeringProtocolVersion;
 }
 
 base::flat_set<std::string>
@@ -1975,7 +1997,7 @@ void GlicEnabling::OnPrimaryAccountChanged(
 #if BUILDFLAG(IS_ANDROID)
   if (event_details.GetEventTypeFor(signin::ConsentLevel::kSignin) ==
       signin::PrimaryAccountChangeEvent::Type::kCleared) {
-    GetFreStore(profile_).OnPrimaryAccountCleared(profile_);
+    provider_spec_->GetFreStore().OnPrimaryAccountCleared(profile_);
     profile_->GetPrefs()->ClearPref(prefs::kGlicUserEnabledActuationOnWeb);
     profile_->GetPrefs()->ClearPref(prefs::kGlicGeolocationEnabled);
   }
@@ -2035,7 +2057,7 @@ void GlicEnabling::OnErrorStateOfRefreshTokenUpdatedForAccount(
 }
 
 void GlicEnabling::UpdateEnabledStatus() {
-  if (GetGlicProviderSpec(profile_).RequiresGeminiAccountEligibility()) {
+  if (provider_spec_->RequiresGeminiAccountEligibility()) {
     if (IsAllowed()) {
       profile_->GetPrefs()->SetBoolean(prefs::kGlicPreviouslyNotAllowed, false);
     } else {
@@ -2062,6 +2084,7 @@ void GlicEnabling::UpdateEnabledStatus() {
 }
 
 void GlicEnabling::UpdateConsentStatus() {
+  OnLatchedProviderFreStatusChanged(*profile_);
   RegisterDefaultHotkeyScopeSyntheticTrial(profile_);
   consent_changed_callback_list_.Notify();
   show_settings_page_changed_callback_list_.Notify();

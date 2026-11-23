@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "base/base_paths.h"
@@ -19,25 +20,36 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "base/test/bind.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/context_hub/auto_todos/auto_todo_entry.h"
+#include "chrome/browser/context_hub/auto_todos/in_memory_auto_todos_store.h"
 #include "chrome/browser/context_hub/context_hub_service.h"
 #include "chrome/browser/context_hub/context_hub_service_factory.h"
 #include "chrome/browser/context_hub/features.h"
+#include "chrome/browser/context_hub/memory_bank/database_memory_bank.h"
 #include "chrome/browser/context_hub/memory_bank/memory_bank_chat_types.h"
 #include "chrome/browser/context_hub/prefs.h"
+#include "chrome/browser/context_hub/storage/context_hub_backend_impl.h"
+#include "chrome/browser/context_hub/tab_group_store/in_memory_tab_group_store.h"
 #include "chrome/browser/context_hub/topics/topics_feedback_exporter.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "chrome/browser/launchpad/features.h"
+#include "chrome/browser/launchpad/launchpad_service_factory.h"
+#include "chrome/browser/launchpad/launchpad_task.h"
 #include "chrome/browser/optimization_guide/mock_optimization_guide_keyed_service.h"
 #include "chrome/browser/optimization_guide/optimization_guide_keyed_service_factory.h"
+#include "chrome/browser/page_content_annotations/page_content_extraction_service_factory.h"
 #include "chrome/browser/personal_context/personal_context_service_factory.h"
+#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom.h"
@@ -55,8 +67,10 @@
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "components/keyed_service/core/service_access_type.h"
+#include "components/optimization_guide/core/model_execution/model_broker_client.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/proto/features/context_hub.pb.h"
+#include "components/passage_embeddings/core/passage_embeddings_test_util.h"
 #include "components/personal_context/core/mock_personal_context_service.h"
 #include "components/personal_context/core/personal_context_service.h"
 #include "components/personal_context/proto/features/auto_todos.pb.h"
@@ -96,18 +110,25 @@
 #include "chrome/browser/glic/test_support/glic_test_util.h"        // nogncheck
 #include "chrome/browser/glic/test_support/mock_glic_instance.h"    // nogncheck
 #include "chrome/browser/glic/test_support/mock_glic_keyed_service.h"  // nogncheck
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"  // nogncheck
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile_manager.h"
+#include "components/page_content_annotations/content/page_context_fetcher.h"  // nogncheck
 #include "components/tabs/public/mock_tab_interface.h"  // nogncheck
 #include "components/tabs/public/tab_interface.h"       // nogncheck
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/accelerators/command.h"
-#include "ui/base/clipboard/test/test_clipboard.h"      // nogncheck
+#include "ui/base/clipboard/test/test_clipboard.h"  // nogncheck
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "url/url_constants.h"
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/speech/cros_speech_recognition_service_factory.h"  // nogncheck
+#else
+#include "chrome/browser/speech/speech_recognition_service_factory.h"  // nogncheck
+#endif
 #endif
 
 namespace context_hub {
@@ -121,6 +142,7 @@ using ::testing::Field;
 using ::testing::FieldsAre;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::VariantWith;
 
 #if !BUILDFLAG(IS_ANDROID)
 class MockTabProvider : public ContextHubPageHandler::TabProvider {
@@ -232,6 +254,10 @@ class MockPage : public browser::context_hub::mojom::Page {
               OnMemoryBankEntriesDeleted,
               (const std::vector<int64_t>&),
               (override));
+  MOCK_METHOD(void,
+              OnTranscriptUpdate,
+              (const std::string&, base::TimeDelta, bool),
+              (override));
 
  private:
   mojo::Receiver<browser::context_hub::mojom::Page> receiver_{this};
@@ -255,8 +281,9 @@ class ContextHubPageHandlerTest : public testing::Test {
                                  base::Time::Now());
 
     tab_groups::TabGroupSyncServiceFactory::GetInstance()->SetTestingFactory(
-        &profile_, base::BindRepeating([](content::BrowserContext* context)
-                                           -> std::unique_ptr<KeyedService> {
+        browser_context,
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
           return std::make_unique<tab_groups::FakeTabGroupSyncService>();
         }));
     PersonalContextServiceFactory::GetInstance()->SetTestingFactoryAndUse(
@@ -275,6 +302,37 @@ class ContextHubPageHandlerTest : public testing::Test {
             }));
     HistoryServiceFactory::GetInstance()->SetTestingFactory(
         browser_context, base::BindRepeating(&BuildMockHistoryService));
+    ContextHubServiceFactory::GetInstance()->SetTestingFactory(
+        browser_context,
+        base::BindLambdaForTesting([this](content::BrowserContext* context)
+                                       -> std::unique_ptr<KeyedService> {
+          Profile* profile = Profile::FromBrowserContext(context);
+          auto backend = std::make_unique<ContextHubBackendImpl>(
+              profile->GetPath().Append(FILE_PATH_LITERAL("ContextHub.db")));
+          auto memory_bank = std::make_unique<DatabaseMemoryBank>(*backend);
+          return std::make_unique<ContextHubService>(
+              profile, IdentityManagerFactory::GetForProfile(profile),
+              PersonalContextServiceFactory::GetForProfile(profile),
+              OptimizationGuideKeyedServiceFactory::GetForProfile(profile),
+              tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile),
+              page_content_annotations::PageContentExtractionServiceFactory::
+                  GetForProfile(profile),
+              &embedder_, &embedder_metadata_provider_, std::move(memory_bank),
+              std::make_unique<InMemoryTabGroupStore>(), std::move(backend),
+              std::make_unique<InMemoryAutoTodosStore>(),
+              /*model_broker_client=*/nullptr);
+        }));
+#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_CHROMEOS)
+    CrosSpeechRecognitionServiceFactory::GetInstanceForTest()
+        ->SetTestingFactory(
+            browser_context,
+            BrowserContextKeyedServiceFactory::TestingFactory());
+#else
+    SpeechRecognitionServiceFactory::GetInstanceForTest()->SetTestingFactory(
+        browser_context, BrowserContextKeyedServiceFactory::TestingFactory());
+#endif
+#endif
   }
 
   void SetUp() override {
@@ -322,6 +380,7 @@ class ContextHubPageHandlerTest : public testing::Test {
     base::test::ScopedFeatureList feature_list;
     feature_list.InitWithFeatures(
         {features::kContextHub, features::kMemoryBanks,
+         launchpad::features::kLaunchpad,
          browser::context_hub::mojom::kAutoTabGroups,
          browser::context_hub::mojom::kAutoTodos,
          browser::context_hub::mojom::kSmartSearch,
@@ -358,8 +417,15 @@ class ContextHubPageHandlerTest : public testing::Test {
   base::CallbackListSubscription create_services_subscription_;
 
   struct EnsureFactories {
-    EnsureFactories() { ContextHubServiceFactory::GetInstance(); }
+    EnsureFactories() {
+      ContextHubServiceFactory::GetInstance();
+      LaunchpadServiceFactory::GetInstance();
+    }
   } ensure_factories_;
+  // Declared before `profile_` so they outlive any `ContextHubService` bound
+  // to `profile_`.
+  passage_embeddings::TestEmbedder embedder_;
+  passage_embeddings::TestEmbedderMetadataProvider embedder_metadata_provider_;
   TestingProfile profile_;
 #if !BUILDFLAG(IS_ANDROID)
   raw_ptr<MockTabProvider> mock_tab_provider_ = nullptr;
@@ -515,6 +581,217 @@ TEST_F(ContextHubPageHandlerTest, GenerateFirstPartyAutoTodos_Empty) {
   mock_page_.Flush();
 }
 
+TEST_F(ContextHubPageHandlerTest, GenerateTasks_Success) {
+  personal_context::proto::AutoTodosResponse response;
+  personal_context::proto::AutoTodoItem* todo = response.add_todos();
+  todo->set_id("task-id-1");
+  todo->set_title("Test Task Title");
+  todo->set_description("Test Task Description");
+  todo->set_actionable_url("https://example.com/action");
+  todo->set_importance_score(0.85f);
+
+  personal_context::proto::Any any_response;
+  response.SerializeToString(any_response.mutable_value());
+
+  EXPECT_CALL(
+      *GetMockService(),
+      FetchContext(personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
+                   _, _, _))
+      .WillOnce(RunOnceCallback<3>(personal_context::FetchContextResult(
+          base::ok(std::move(any_response)))));
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      future;
+  handler_->GenerateTasks(future.GetCallback());
+
+  const std::optional<std::vector<launchpad::LaunchpadTask>>& tasks =
+      future.Get();
+  ASSERT_TRUE(tasks.has_value());
+  ASSERT_EQ(tasks->size(), 1u);
+  EXPECT_EQ((*tasks)[0].id, "task-id-1");
+  EXPECT_EQ((*tasks)[0].title, "Test Task Title");
+  EXPECT_EQ((*tasks)[0].description, "Test Task Description");
+  EXPECT_EQ((*tasks)[0].status, launchpad::LaunchpadTask::Status::kActive);
+  EXPECT_FLOAT_EQ((*tasks)[0].importance_score, 0.85f);
+  EXPECT_EQ((*tasks)[0].actionable_url, GURL("https://example.com/action"));
+  EXPECT_TRUE((*tasks)[0].source_references.empty());
+}
+
+TEST_F(ContextHubPageHandlerTest, GenerateTasks_WithSourceReferences) {
+  personal_context::proto::AutoTodosResponse response;
+  personal_context::proto::AutoTodoItem* todo = response.add_todos();
+  todo->set_id("task-id-2");
+  todo->set_title("Test Task Title");
+  todo->set_description("Test Task Description");
+  todo->set_actionable_url("https://example.com/action2");
+
+  personal_context::proto::SourceReference* ref_gmail =
+      todo->add_source_references();
+  ref_gmail->mutable_gmail()->mutable_message_urls()->set_desktop_web_url(
+      "https://mail.google.com/mail/u/0/#inbox/123");
+  ref_gmail->mutable_gmail()->set_subject("Subject 1");
+
+  personal_context::proto::SourceReference* ref_history =
+      todo->add_source_references();
+  ref_history->mutable_chrome_history_entry()->set_url(
+      "https://example.com/history");
+  ref_history->mutable_chrome_history_entry()->set_title("History Title");
+  ref_history->mutable_chrome_history_entry()
+      ->mutable_visit_timestamp()
+      ->set_seconds(1700000000);
+
+  personal_context::proto::Any any_response;
+  response.SerializeToString(any_response.mutable_value());
+
+  EXPECT_CALL(
+      *GetMockService(),
+      FetchContext(personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
+                   _, _, _))
+      .WillOnce(RunOnceCallback<3>(personal_context::FetchContextResult(
+          base::ok(std::move(any_response)))));
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      future;
+  handler_->GenerateTasks(future.GetCallback());
+
+  const std::optional<std::vector<launchpad::LaunchpadTask>>& tasks =
+      future.Get();
+  ASSERT_TRUE(tasks.has_value());
+  ASSERT_EQ(tasks->size(), 1u);
+  EXPECT_EQ((*tasks)[0].id, "task-id-2");
+  EXPECT_EQ((*tasks)[0].actionable_url, GURL("https://example.com/action2"));
+  ASSERT_EQ((*tasks)[0].source_references.size(), 2u);
+  EXPECT_THAT(
+      (*tasks)[0].source_references[0],
+      VariantWith<launchpad::GmailReference>(FieldsAre(
+          GURL("https://mail.google.com/mail/u/0/#inbox/123"), "Subject 1")));
+  EXPECT_THAT((*tasks)[0].source_references[1],
+              VariantWith<launchpad::ChromeHistoryEntry>(FieldsAre(
+                  GURL("https://example.com/history"), "History Title",
+                  base::Time::FromSecondsSinceUnixEpoch(1700000000))));
+}
+
+TEST_F(ContextHubPageHandlerTest, GenerateTasks_Empty) {
+  personal_context::proto::AutoTodosResponse response;
+
+  personal_context::proto::Any any_response;
+  response.SerializeToString(any_response.mutable_value());
+
+  EXPECT_CALL(
+      *GetMockService(),
+      FetchContext(personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
+                   _, _, _))
+      .WillOnce(RunOnceCallback<3>(personal_context::FetchContextResult(
+          base::ok(std::move(any_response)))));
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      future;
+  handler_->GenerateTasks(future.GetCallback());
+
+  const std::optional<std::vector<launchpad::LaunchpadTask>>& tasks =
+      future.Get();
+  ASSERT_TRUE(tasks.has_value());
+  EXPECT_TRUE(tasks->empty());
+}
+
+TEST_F(ContextHubPageHandlerTest, GenerateTasks_LaunchpadDisabled) {
+  base::test::ScopedFeatureList disabled_feature_list;
+  disabled_feature_list.InitAndDisableFeature(launchpad::features::kLaunchpad);
+
+  TestingProfile disabled_profile;
+  ASSERT_EQ(LaunchpadServiceFactory::GetForProfile(&disabled_profile), nullptr);
+
+  MockPage disabled_page;
+  ContextHubPageHandler disabled_handler(
+      disabled_page.BindAndGetRemote(),
+      mojo::PendingReceiver<browser::context_hub::mojom::PageHandler>(),
+      &disabled_profile, nullptr, nullptr);
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      future;
+  disabled_handler.GenerateTasks(future.GetCallback());
+  EXPECT_FALSE(future.Get().has_value());
+}
+
+TEST_F(ContextHubPageHandlerTest, GenerateTasks_Failure) {
+  EXPECT_CALL(
+      *GetMockService(),
+      FetchContext(personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
+                   _, _, _))
+      .WillOnce(RunOnceCallback<3>(
+          personal_context::FetchContextResult(base::unexpected(
+              personal_context::ContextMemoryError::FromExecutionError(
+                  personal_context::ContextMemoryError::ExecutionError::
+                      kUnknown)))));
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      future;
+  handler_->GenerateTasks(future.GetCallback());
+  EXPECT_FALSE(future.Get().has_value());
+}
+
+TEST_F(ContextHubPageHandlerTest, GetTasks_Empty) {
+  base::test::TestFuture<const std::vector<launchpad::LaunchpadTask>&> future;
+  handler_->GetTasks(future.GetCallback());
+  EXPECT_TRUE(future.Get().empty());
+}
+
+TEST_F(ContextHubPageHandlerTest, GetTasks_ReturnsCachedTasks) {
+  personal_context::proto::AutoTodosResponse response;
+  personal_context::proto::AutoTodoItem* todo = response.add_todos();
+  todo->set_id("task-id-1");
+  todo->set_title("Cached Task Title");
+  todo->set_description("Cached Task Description");
+
+  personal_context::proto::Any any_response;
+  response.SerializeToString(any_response.mutable_value());
+
+  EXPECT_CALL(
+      *GetMockService(),
+      FetchContext(personal_context::proto::CONTEXT_MEMORY_FEATURE_AUTO_TODOS,
+                   _, _, _))
+      .WillOnce(RunOnceCallback<3>(personal_context::FetchContextResult(
+          base::ok(std::move(any_response)))));
+
+  base::test::TestFuture<
+      const std::optional<std::vector<launchpad::LaunchpadTask>>&>
+      gen_future;
+  handler_->GenerateTasks(gen_future.GetCallback());
+  ASSERT_TRUE(gen_future.Get().has_value());
+
+  base::test::TestFuture<const std::vector<launchpad::LaunchpadTask>&>
+      get_future;
+  handler_->GetTasks(get_future.GetCallback());
+  const std::vector<launchpad::LaunchpadTask>& tasks = get_future.Get();
+  ASSERT_EQ(tasks.size(), 1u);
+  EXPECT_EQ(tasks[0].id, "task-id-1");
+  EXPECT_EQ(tasks[0].title, "Cached Task Title");
+  EXPECT_EQ(tasks[0].description, "Cached Task Description");
+}
+
+TEST_F(ContextHubPageHandlerTest, GetTasks_LaunchpadDisabled) {
+  base::test::ScopedFeatureList disabled_feature_list;
+  disabled_feature_list.InitAndDisableFeature(launchpad::features::kLaunchpad);
+
+  TestingProfile disabled_profile;
+  ASSERT_EQ(LaunchpadServiceFactory::GetForProfile(&disabled_profile), nullptr);
+
+  MockPage disabled_page;
+  ContextHubPageHandler disabled_handler(
+      disabled_page.BindAndGetRemote(),
+      mojo::PendingReceiver<browser::context_hub::mojom::PageHandler>(),
+      &disabled_profile, nullptr, nullptr);
+
+  base::test::TestFuture<const std::vector<launchpad::LaunchpadTask>&> future;
+  disabled_handler.GetTasks(future.GetCallback());
+  EXPECT_TRUE(future.Get().empty());
+}
+
 TEST_F(ContextHubPageHandlerTest, InitialStatePushedIfGenerationInFlight) {
   ContextHubService* service =
       ContextHubServiceFactory::GetForProfile(&profile_);
@@ -632,6 +909,24 @@ TEST(ContextHubMojomTraitsTest,
                                        "History Page Title", visit_time)));
 }
 
+TEST(ContextHubMojomTraitsTest, SourceReferenceSerialization_SearchQuery) {
+  const base::Time search_time =
+      base::Time::FromMillisecondsSinceUnixEpoch(1700000000000);
+  context_hub::SourceReference input = context_hub::SearchQuery{
+      .query = "renew passport online",
+      .search_url = GURL("https://www.google.com/search?q=renew+passport"),
+      .timestamp = search_time,
+  };
+  context_hub::SourceReference output;
+  ASSERT_TRUE(mojo::test::SerializeAndDeserialize<
+              browser::context_hub::mojom::SourceReference>(input, output));
+  EXPECT_THAT(output,
+              ::testing::VariantWith<SearchQuery>(::testing::FieldsAre(
+                  "renew passport online",
+                  GURL("https://www.google.com/search?q=renew+passport"),
+                  search_time)));
+}
+
 TEST(ContextHubMojomTraitsTest, SmartSearchResultSerialization) {
   personal_context::proto::SmartSearchItem input;
   input.set_description("Document discussing project plan.");
@@ -723,6 +1018,48 @@ TEST(ContextHubMojomTraitsTest,
                 .visit_timestamp()
                 .nanos(),
             500000000);
+}
+
+TEST(ContextHubMojomTraitsTest, SmartSearchResultSerialization_SearchQuery) {
+  personal_context::proto::SmartSearchItem input;
+  input.set_description("Result with Search History source.");
+
+  personal_context::proto::SearchQuery* search_ref =
+      input.add_source_references()->mutable_search_query();
+  search_ref->set_query("renew passport online");
+  search_ref->mutable_timestamp()->set_seconds(1700000000);
+  search_ref->mutable_timestamp()->set_nanos(500000000);
+
+  personal_context::proto::SmartSearchItem output;
+  ASSERT_TRUE(mojo::test::SerializeAndDeserialize<
+              browser::context_hub::mojom::SmartSearchResult>(input, output));
+  EXPECT_EQ(output.description(), "Result with Search History source.");
+  ASSERT_EQ(output.source_references_size(), 1);
+  ASSERT_TRUE(output.source_references(0).has_search_query());
+  EXPECT_EQ(output.source_references(0).search_query().query(),
+            "renew passport online");
+  EXPECT_EQ(output.source_references(0).search_query().timestamp().seconds(),
+            1700000000);
+  EXPECT_EQ(output.source_references(0).search_query().timestamp().nanos(),
+            500000000);
+}
+
+TEST(ContextHubMojomTraitsTest,
+     SmartSearchResultSerialization_SearchQueryWithoutTimestamp) {
+  personal_context::proto::SmartSearchItem input;
+  input.set_description("Result with Search History source.");
+  input.add_source_references()->mutable_search_query()->set_query(
+      "renew passport online");
+
+  personal_context::proto::SmartSearchItem output;
+  ASSERT_TRUE(mojo::test::SerializeAndDeserialize<
+              browser::context_hub::mojom::SmartSearchResult>(input, output));
+  ASSERT_EQ(output.source_references_size(), 1);
+  ASSERT_TRUE(output.source_references(0).has_search_query());
+  EXPECT_EQ(output.source_references(0).search_query().query(),
+            "renew passport online");
+  // A null base::Time round-trips as an unset proto timestamp.
+  EXPECT_FALSE(output.source_references(0).search_query().has_timestamp());
 }
 
 TEST(ContextHubMojomTraitsTest, FirstPartyDataSerialization) {
@@ -904,6 +1241,85 @@ TEST(ContextHubMojomTraitsTest, AutoTodoItemSerialization_ThirdPartyData) {
       base::Time::FromMillisecondsSinceUnixEpoch(1700000000000));
   EXPECT_EQ(std::get<context_hub::ThirdPartyData>(output.data).group_type,
             context_hub::ThirdPartyData::GroupType::kUnfinishedAction);
+}
+
+TEST(ContextHubMojomTraitsTest, LaunchpadTaskSerialization) {
+  for (auto status : {launchpad::LaunchpadTask::Status::kActive,
+                      launchpad::LaunchpadTask::Status::kCompleted,
+                      launchpad::LaunchpadTask::Status::kDismissed}) {
+    launchpad::LaunchpadTask::Status status_output;
+    ASSERT_TRUE(mojo::test::SerializeAndDeserialize<
+                browser::context_hub::mojom::AutoTodoStatus>(status,
+                                                             status_output));
+    EXPECT_EQ(status_output, status);
+  }
+
+  const base::Time visit_time =
+      base::Time::FromMillisecondsSinceUnixEpoch(1700000000000);
+  launchpad::LaunchpadTask input;
+  input.id = "task_1";
+  input.title = "Review Document";
+  input.description = "Review the quarterly report";
+  input.importance_score = 0.95f;
+  input.status = launchpad::LaunchpadTask::Status::kCompleted;
+  input.actionable_url = GURL("https://docs.google.com/doc/123");
+  input.source_references.push_back(launchpad::GmailReference{
+      GURL("https://mail.google.com/mail/u/0/#inbox/123"), "Review Request"});
+  input.source_references.push_back(launchpad::ChromeHistoryEntry{
+      .url = GURL("https://example.com/history"),
+      .title = "History Page Title",
+      .visit_timestamp = visit_time,
+  });
+
+  launchpad::LaunchpadTask output;
+  ASSERT_TRUE(mojo::test::SerializeAndDeserialize<
+              browser::context_hub::mojom::LaunchpadTask>(input, output));
+
+  EXPECT_EQ(output.id, input.id);
+  EXPECT_EQ(output.title, input.title);
+  EXPECT_EQ(output.description, input.description);
+  EXPECT_EQ(output.status, launchpad::LaunchpadTask::Status::kCompleted);
+  EXPECT_FLOAT_EQ(output.importance_score, 0.95f);
+  EXPECT_EQ(output.actionable_url, GURL("https://docs.google.com/doc/123"));
+  ASSERT_EQ(output.source_references.size(), 2u);
+  EXPECT_THAT(output.source_references[0],
+              VariantWith<launchpad::GmailReference>(
+                  FieldsAre(GURL("https://mail.google.com/mail/u/0/#inbox/123"),
+                            "Review Request")));
+  EXPECT_THAT(output.source_references[1],
+              VariantWith<launchpad::ChromeHistoryEntry>(
+                  FieldsAre(GURL("https://example.com/history"),
+                            "History Page Title", visit_time)));
+
+  // Null `actionable_url` round-trip.
+  input.actionable_url = std::nullopt;
+  launchpad::LaunchpadTask null_url_output;
+  ASSERT_TRUE(
+      mojo::test::SerializeAndDeserialize<
+          browser::context_hub::mojom::LaunchpadTask>(input, null_url_output));
+  EXPECT_FALSE(null_url_output.actionable_url.has_value());
+
+  // Unsupported `SourceReference` union arms (`kPhotos`, `kDrive`,
+  // `kSearchQuery`) are rejected on deserialization.
+  auto raw_task = browser::context_hub::mojom::LaunchpadTask::New();
+  raw_task->id = "task_bad_ref";
+  raw_task->status = context_hub::AutoTodoEntry::Status::kActive;
+  raw_task->source_references.push_back(context_hub::SearchQuery{
+      .query = "test query",
+      .search_url = GURL("https://www.google.com/search?q=test"),
+  });
+  launchpad::LaunchpadTask rejected_output;
+  EXPECT_FALSE(mojo::test::SerializeAndDeserialize<
+               browser::context_hub::mojom::LaunchpadTask>(raw_task,
+                                                           rejected_output));
+
+  auto photos_ref = browser::context_hub::mojom::SourceReference::NewPhotos(
+      browser::context_hub::mojom::PhotosReference::New(
+          GURL("https://photos.google.com/photo/1")));
+  launchpad::SourceReference rejected_ref;
+  EXPECT_FALSE(mojo::test::SerializeAndDeserialize<
+               browser::context_hub::mojom::SourceReference>(photos_ref,
+                                                             rejected_ref));
 }
 
 TEST(ContextHubMojomTraitsTest, EntryTypeSerialization) {
@@ -1755,6 +2171,38 @@ TEST_F(ContextHubPageHandlerTest, GetAllMemoryBankEntries_Success) {
   EXPECT_FALSE(image_entry->selected_text.has_value());
   EXPECT_EQ(image_entry->image_url, GURL("https://example.com/photo.png"));
   EXPECT_FALSE(image_entry->timestamp.is_null());
+}
+
+TEST_F(ContextHubPageHandlerTest, SearchMemoryBankEntries_Empty) {
+  base::test::TestFuture<const std::vector<MemoryBankEntry>&> future;
+  handler_->SearchMemoryBankEntries("query", future.GetCallback());
+
+  std::vector<MemoryBankEntry> result = future.Take();
+  EXPECT_TRUE(result.empty());
+}
+
+TEST_F(ContextHubPageHandlerTest, SearchMemoryBankEntries_Success) {
+  ContextHubService* service =
+      ContextHubServiceFactory::GetForProfile(&profile_);
+  ASSERT_TRUE(service);
+
+  base::test::TestFuture<bool> save_selection_future;
+  service->SaveMemoryBankEntry(
+      MemoryBankEntry(MemoryBankType::kTextSelection,
+                      GURL("https://example.com/select"), "Selection Title",
+                      "Selected Text Detail"),
+      save_selection_future.GetCallback());
+  ASSERT_TRUE(save_selection_future.Wait());
+
+  base::test::TestFuture<const std::vector<MemoryBankEntry>&> future;
+  handler_->SearchMemoryBankEntries("Selected", future.GetCallback());
+
+  std::vector<MemoryBankEntry> result = future.Take();
+  ASSERT_EQ(result.size(), 1u);
+  EXPECT_EQ(result[0].type, MemoryBankType::kTextSelection);
+  EXPECT_EQ(result[0].url, GURL("https://example.com/select"));
+  EXPECT_EQ(result[0].tab_title, "Selection Title");
+  EXPECT_EQ(result[0].selected_text, "Selected Text Detail");
 }
 
 TEST_F(ContextHubPageHandlerTest, DeleteMemoryBankEntries_Success) {
@@ -2835,6 +3283,81 @@ TEST_F(ContextHubPageHandlerTest, ConfirmAllTabGroups) {
   EXPECT_TRUE(future.Get());
 }
 
+TEST_F(ContextHubPageHandlerTest, ConfirmAllTabGroups_NoGroupsEndsSession) {
+  ContextHubService* service =
+      ContextHubServiceFactory::GetForProfile(&profile_);
+  ASSERT_TRUE(service);
+  service->AddTabGroupChatHistoryTurn(
+      optimization_guide::proto::ChatHistoryTurn::ROLE_USER,
+      "keep work and personal separate");
+
+  // Nothing to confirm: the tab provider creates no group.
+  EXPECT_CALL(*mock_tab_provider_, ConfirmTabGroups(_))
+      .WillOnce(testing::Return(false));
+  EXPECT_CALL(*GetMockOptimizationGuideService(), ExecuteModel(_, _, _, _))
+      .Times(0);
+
+  base::test::TestFuture<bool> future;
+  handler_->ConfirmAllTabGroups(future.GetCallback());
+  EXPECT_FALSE(future.Get());
+
+  // "Create groups" still ends the session: no refinement, history cleared.
+  EXPECT_TRUE(service->GetTabGroupChatHistory().empty());
+}
+
+TEST_F(ContextHubPageHandlerTest,
+       ConfirmAllTabGroups_EndsSessionAndRefinesPreferences) {
+  ContextHubService* service =
+      ContextHubServiceFactory::GetForProfile(&profile_);
+  ASSERT_TRUE(service);
+  // A session: one suggested group and a follow-up prompt from the user.
+  TabGroupEntry group{
+      .label = "Work",
+      .tab_ids = {1, 2},
+  };
+  base::test::TestFuture<void> replace_future;
+  service->ReplaceTabGroups({group}, replace_future.GetCallback());
+  ASSERT_TRUE(replace_future.Wait());
+  service->AddTabGroupChatHistoryTurn(
+      optimization_guide::proto::ChatHistoryTurn::ROLE_USER,
+      "keep work and personal separate");
+
+  EXPECT_CALL(*mock_tab_provider_, ConfirmTabGroups(_))
+      .WillOnce(testing::Return(true));
+  optimization_guide::proto::ContextHubRequest request;
+  EXPECT_CALL(
+      *GetMockOptimizationGuideService(),
+      ExecuteModel(optimization_guide::ModelBasedCapabilityKey::kContextHub, _,
+                   _, _))
+      .WillOnce(
+          [&request](
+              optimization_guide::ModelBasedCapabilityKey feature,
+              const google::protobuf::MessageLite& request_metadata,
+              const optimization_guide::ModelExecutionOptions& options,
+              optimization_guide::OptimizationGuideModelExecutionResultCallback
+                  callback) {
+            ASSERT_EQ(request_metadata.GetTypeName(), request.GetTypeName());
+            request = static_cast<
+                const optimization_guide::proto::ContextHubRequest&>(
+                request_metadata);
+            std::move(callback).Run(
+                optimization_guide::OptimizationGuideModelExecutionResult(),
+                nullptr);
+          });
+
+  base::test::TestFuture<bool> future;
+  handler_->ConfirmAllTabGroups(future.GetCallback());
+  EXPECT_TRUE(future.Get());
+
+  EXPECT_EQ(request.request_type(),
+            optimization_guide::proto::
+                CONTEXT_HUB_REQUEST_TYPE_AUTO_TAB_GROUPS_PREFERENCE_REFINEMENT);
+  ASSERT_EQ(request.chat_history_size(), 1);
+  EXPECT_EQ(request.chat_history(0).message_content(),
+            "keep work and personal separate");
+  EXPECT_TRUE(service->GetTabGroupChatHistory().empty());
+}
+
 TEST_F(ContextHubPageHandlerTest, RemoveConfirmedTabGroup) {
   auto* sync_service =
       tab_groups::TabGroupSyncServiceFactory::GetForProfile(&profile_);
@@ -3716,10 +4239,11 @@ TEST_F(ContextHubPageHandlerTest,
 TEST_F(ContextHubPageHandlerTest,
        OpenUrlsInTabGroup_FeaturesDisabled_ReportsBadMessage) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({},
-                                {browser::context_hub::mojom::kAutoTodos,
-                                 browser::context_hub::mojom::kTopics,
-                                 browser::context_hub::mojom::kSmartSearch});
+  feature_list.InitWithFeatures(
+      {},
+      {browser::context_hub::mojom::kAutoTodos, launchpad::features::kLaunchpad,
+       browser::context_hub::mojom::kTopics,
+       browser::context_hub::mojom::kSmartSearch});
 
   EXPECT_CALL(*mock_tab_provider_, OpenUrlsInTabGroup(_, _)).Times(0);
 
@@ -3729,17 +4253,18 @@ TEST_F(ContextHubPageHandlerTest,
                                base::DoNothing());
 
   EXPECT_EQ(
-      "OpenUrlsInTabGroup cannot be called without AutoTodos, Topics, or "
-      "SmartSearch enabled.",
+      "OpenUrlsInTabGroup cannot be called without AutoTodos, Launchpad, "
+      "Topics, or SmartSearch enabled.",
       bad_message_observer.WaitForBadMessage());
 }
 
 TEST_F(ContextHubPageHandlerTest,
        OpenUrlsInTabGroup_AutoTodosOnlyEnabled_Succeeds) {
   base::test::ScopedFeatureList feature_list;
-  feature_list.InitWithFeatures({browser::context_hub::mojom::kAutoTodos},
-                                {browser::context_hub::mojom::kTopics,
-                                 browser::context_hub::mojom::kSmartSearch});
+  feature_list.InitWithFeatures(
+      {browser::context_hub::mojom::kAutoTodos},
+      {launchpad::features::kLaunchpad, browser::context_hub::mojom::kTopics,
+       browser::context_hub::mojom::kSmartSearch});
 
   std::vector<GURL> opened_urls;
   EXPECT_CALL(*mock_tab_provider_, OpenUrlsInTabGroup("History Todo", _))
@@ -3750,6 +4275,29 @@ TEST_F(ContextHubPageHandlerTest,
 
   base::test::TestFuture<bool> future;
   handler_->OpenUrlsInTabGroup("History Todo", {GURL("https://example.com/a")},
+                               future.GetCallback());
+
+  EXPECT_TRUE(future.Get());
+  EXPECT_THAT(opened_urls, testing::ElementsAre(GURL("https://example.com/a")));
+}
+
+TEST_F(ContextHubPageHandlerTest,
+       OpenUrlsInTabGroup_LaunchpadOnlyEnabled_Succeeds) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures({launchpad::features::kLaunchpad},
+                                {browser::context_hub::mojom::kAutoTodos,
+                                 browser::context_hub::mojom::kTopics,
+                                 browser::context_hub::mojom::kSmartSearch});
+
+  std::vector<GURL> opened_urls;
+  EXPECT_CALL(*mock_tab_provider_, OpenUrlsInTabGroup("History Task", _))
+      .WillOnce([&](const std::string&, base::span<const GURL> urls) {
+        opened_urls.assign(urls.begin(), urls.end());
+        return true;
+      });
+
+  base::test::TestFuture<bool> future;
+  handler_->OpenUrlsInTabGroup("History Task", {GURL("https://example.com/a")},
                                future.GetCallback());
 
   EXPECT_TRUE(future.Get());
@@ -3828,6 +4376,7 @@ class ContextHubPageHandlerGlicTest : public ChromeRenderViewHostTestHarness {
         TestingBrowserProcess::GetGlobal());
     ASSERT_TRUE(profile_manager_->SetUp());
 
+    LaunchpadServiceFactory::GetInstance();
     ChromeRenderViewHostTestHarness::SetUp();
 
     // Real tabs always carry a SessionTabHelper, and creating one keeps the
@@ -3866,6 +4415,13 @@ class ContextHubPageHandlerGlicTest : public ChromeRenderViewHostTestHarness {
   // profile is built, since the service is created with it.
   std::unique_ptr<TestingProfile> CreateTestingProfile() override {
     TestingProfile::Builder builder;
+    builder.AddTestingFactory(
+        PersonalContextServiceFactory::GetInstance(),
+        base::BindRepeating([](content::BrowserContext* context)
+                                -> std::unique_ptr<KeyedService> {
+          return std::make_unique<
+              personal_context::MockPersonalContextService>();
+        }));
     builder.AddTestingFactory(
         glic::GlicKeyedServiceFactory::GetInstance(),
         base::BindRepeating(
@@ -3915,7 +4471,7 @@ class ContextHubPageHandlerGlicTest : public ChromeRenderViewHostTestHarness {
                    glic::GlicInvokeWithAutoSubmitOptions auto_submit_options) {
               captured_options_ = std::move(options);
               captured_auto_submit_options_ = std::move(auto_submit_options);
-              return base::WeakPtr<glic::GlicInstance>();
+              return showing_instance_.GetWeakPtr();
             });
   }
 
@@ -4155,6 +4711,44 @@ TEST_F(ContextHubPageHandlerGlicTest, RunTodoTaskFailsWhenNotHostedInTab) {
   base::test::TestFuture<bool> future;
   handler_->RunTodoTask("Task: Reply to Alice", future.GetCallback());
   EXPECT_FALSE(future.Get());
+}
+
+class ContextHubPageHandlerGlicLaunchpadTest
+    : public ContextHubPageHandlerGlicTest {
+ private:
+  base::test::ScopedFeatureList feature_list_{launchpad::features::kLaunchpad};
+};
+
+TEST_F(ContextHubPageHandlerGlicLaunchpadTest,
+       RunTodoTaskDelegatesToLaunchpadServiceWhenEnabled) {
+  ASSERT_NE(LaunchpadServiceFactory::GetForProfile(profile()), nullptr);
+
+  AttachWebContentsToTab();
+  ExpectInvokeWithAutoSubmitCapturingOptions();
+
+  base::test::TestFuture<bool> future;
+  handler_->RunTodoTask("Book apartment tour https://example.com/a",
+                        future.GetCallback());
+  EXPECT_TRUE(future.Get());
+
+  ASSERT_TRUE(captured_options_.has_value());
+  EXPECT_EQ(captured_options_->GetInvocationSource(),
+            glic::mojom::InvocationSource::kContextHubAutoTodos);
+  EXPECT_THAT(
+      captured_options_->prompts,
+      testing::ElementsAre("Book apartment tour https://example.com/a"));
+  EXPECT_EQ(captured_options_->feature_mode,
+            glic::mojom::FeatureMode::kActuation);
+  EXPECT_THAT(captured_options_->target.actuation_target,
+              ::testing::VariantWith<glic::mojom::ActuationTarget>(
+                  glic::mojom::ActuationTarget::kAgentDecides));
+  EXPECT_TRUE(std::holds_alternative<glic::NewConversation>(
+      captured_options_->target.conversation));
+  EXPECT_TRUE(std::holds_alternative<glic::DefaultSurface>(
+      captured_options_->target.surface));
+
+  ASSERT_TRUE(captured_auto_submit_options_.has_value());
+  EXPECT_TRUE(captured_auto_submit_options_->show_panel);
 }
 
 TEST_F(ContextHubPageHandlerTest, OpenContextHubPage_Success) {
@@ -4888,13 +5482,67 @@ TEST_F(ContextHubPageHandlerTest, StartAndStopSkillRecording) {
   handler_->StartSkillRecording();
   EXPECT_TRUE(service->is_recording());
 
+  service->CaptureAction(
+      browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
+      "Mouse Clicked at X:10, Y:20");
+  auto valid_screenshot =
+      std::make_unique<page_content_annotations::FetchPageContextResult>();
+  valid_screenshot->screenshot_result =
+      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
+  valid_screenshot->screenshot_result->screenshot_data = {1, 2, 3, 4};
+  valid_screenshot->screenshot_result->mime_type = "image/jpeg";
+  service->BindScreenshotCapturedCallbackForTesting(0).Run(
+      base::ok(std::move(valid_screenshot)));
+
+  service->CaptureAction(
+      browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
+      "Mouse Clicked at X:30, Y:40");
+
+  service->CaptureAction(
+      browser::context_hub::mojom::SkillRecordingActionType::kLeftClick,
+      "Mouse Clicked at X:50, Y:60");
+  auto oversized_screenshot =
+      std::make_unique<page_content_annotations::FetchPageContextResult>();
+  oversized_screenshot->screenshot_result =
+      page_content_annotations::ScreenshotResult(/*dimensions=*/{});
+  oversized_screenshot->screenshot_result->screenshot_data.assign(
+      url::kMaxURLChars, 1);
+  oversized_screenshot->screenshot_result->mime_type = "image/jpeg";
+  service->BindScreenshotCapturedCallbackForTesting(2).Run(
+      base::ok(std::move(oversized_screenshot)));
+
+  EXPECT_CALL(mock_page_,
+              OnTranscriptUpdate("click", base::Milliseconds(100), false));
+  EXPECT_CALL(mock_page_, OnTranscriptUpdate("click submit",
+                                             base::Milliseconds(250), true));
+  service->OnTranscriptUpdateForTesting("click", base::Milliseconds(100),
+                                        /*is_final=*/false);
+  service->OnTranscriptUpdateForTesting("click submit", base::Milliseconds(250),
+                                        /*is_final=*/true);
+  mock_page_.Flush();
+
   base::test::TestFuture<
       browser::context_hub::mojom::SkillRecordingSessionDataPtr>
       future;
   handler_->StopSkillRecording(future.GetCallback());
   auto session_data = future.Take();
   ASSERT_TRUE(session_data);
-  EXPECT_TRUE(session_data->actions.empty());
+  ASSERT_EQ(session_data->actions.size(), 3u);
+  EXPECT_EQ(session_data->actions[0]->type,
+            browser::context_hub::mojom::SkillRecordingActionType::kLeftClick);
+  EXPECT_EQ(session_data->actions[0]->description,
+            "Mouse Clicked at X:10, Y:20");
+  EXPECT_EQ(session_data->actions[0]->current_url, std::nullopt);
+  EXPECT_EQ(session_data->actions[0]->screenshot_data_url,
+            GURL("data:image/jpeg;base64,AQIDBA=="));
+  EXPECT_EQ(session_data->actions[1]->description,
+            "Mouse Clicked at X:30, Y:40");
+  EXPECT_EQ(session_data->actions[1]->current_url, std::nullopt);
+  EXPECT_EQ(session_data->actions[1]->screenshot_data_url, std::nullopt);
+  EXPECT_EQ(session_data->actions[2]->description,
+            "Mouse Clicked at X:50, Y:60");
+  EXPECT_EQ(session_data->actions[2]->current_url, std::nullopt);
+  EXPECT_EQ(session_data->actions[2]->screenshot_data_url, std::nullopt);
   EXPECT_FALSE(service->is_recording());
 }
 
@@ -4903,14 +5551,22 @@ TEST_F(ContextHubPageHandlerTest, StartAndStopSkillRecording_ServiceDisabled) {
   disabled_feature_list.InitAndDisableFeature(
       browser::context_hub::mojom::kRecordReplay);
 
-  ASSERT_EQ(SkillRecordingServiceFactory::GetForProfile(&profile_), nullptr);
+  TestingProfile disabled_profile;
+  ASSERT_EQ(SkillRecordingServiceFactory::GetForProfile(&disabled_profile),
+            nullptr);
 
-  handler_->StartSkillRecording();
+  MockPage disabled_page;
+  ContextHubPageHandler disabled_handler(
+      disabled_page.BindAndGetRemote(),
+      mojo::PendingReceiver<browser::context_hub::mojom::PageHandler>(),
+      &disabled_profile, nullptr, std::make_unique<MockTabProvider>());
+
+  disabled_handler.StartSkillRecording();
 
   base::test::TestFuture<
       browser::context_hub::mojom::SkillRecordingSessionDataPtr>
       future;
-  handler_->StopSkillRecording(future.GetCallback());
+  disabled_handler.StopSkillRecording(future.GetCallback());
   auto session_data = future.Take();
   ASSERT_TRUE(session_data);
   EXPECT_TRUE(session_data->actions.empty());

@@ -13,11 +13,13 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/gmock_callback_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_command_line.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "components/account_id/account_id.h"
+#include "components/policy/buildflags/buildflags.h"
 #include "components/policy/core/common/cloud/cloud_policy_constants.h"
 #include "components/policy/core/common/cloud/mock_cloud_external_data_manager.h"
 #include "components/policy/core/common/cloud/mock_cloud_policy_store.h"
@@ -25,6 +27,7 @@
 #include "components/policy/core/common/features.h"
 #include "components/policy/core/common/policy_switches.h"
 #include "components/policy/policy_constants.h"
+#include "components/policy/proto/cloud_policy.pb.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -128,6 +131,12 @@ class UserCloudPolicyStoreTest : public testing::Test {
     ASSERT_TRUE(entry);
     EXPECT_EQ(true, *entry->value(base::Value::Type::BOOLEAN));
     ASSERT_TRUE(store->policy_map().Get(key::kURLBlocklist));
+  }
+
+  enterprise_management::PolicyData GetExpectedPolicyData() const {
+    enterprise_management::PolicyData expected = policy_.policy_data();
+    expected.clear_policy_value();
+    return expected;
   }
 
   // Install an expectation on |observer_| for an error code. Return a
@@ -273,8 +282,10 @@ TEST_F(UserCloudPolicyStoreTest, Store) {
   StorePolicyAndEnsureLoaded(policy_.policy());
 
   // Policy should be decoded and stored.
-  EXPECT_EQ(policy_.policy_data().SerializeAsString(),
+  EXPECT_EQ(GetExpectedPolicyData().SerializeAsString(),
             store_->policy()->SerializeAsString());
+  EXPECT_FALSE(store_->policy()->has_policy_value());
+  EXPECT_NE(0u, store_->policy_value_hash());
   VerifyPolicyMap(store_.get());
   EXPECT_EQ(CloudPolicyStore::STATUS_OK, store_->status());
 }
@@ -375,8 +386,10 @@ TEST_F(UserCloudPolicyStoreTest, StoreTwoTimes) {
   StorePolicyAndEnsureLoaded(policy_.policy());
 
   // Policy should be decoded and stored.
-  EXPECT_EQ(policy_.policy_data().SerializeAsString(),
+  EXPECT_EQ(GetExpectedPolicyData().SerializeAsString(),
             store_->policy()->SerializeAsString());
+  EXPECT_FALSE(store_->policy()->has_policy_value());
+  EXPECT_NE(0u, store_->policy_value_hash());
   VerifyPolicyMap(store_.get());
   EXPECT_EQ(CloudPolicyStore::STATUS_OK, store_->status());
 }
@@ -400,8 +413,11 @@ TEST_F(UserCloudPolicyStoreTest, StoreThenLoad) {
   EXPECT_TRUE(error_observed.Wait());
 
   ASSERT_TRUE(store2->policy());
-  EXPECT_EQ(policy_.policy_data().SerializeAsString(),
+  EXPECT_EQ(GetExpectedPolicyData().SerializeAsString(),
             store2->policy()->SerializeAsString());
+  EXPECT_FALSE(store2->policy()->has_policy_value());
+  EXPECT_NE(0u, store2->policy_value_hash());
+  EXPECT_EQ(store_->policy_value_hash(), store2->policy_value_hash());
   VerifyPolicyMap(store2.get());
   EXPECT_EQ(CloudPolicyStore::STATUS_OK, store2->status());
   store2->RemoveObserver(&observer_);
@@ -425,8 +441,9 @@ TEST_F(UserCloudPolicyStoreTest, StoreThenLoadImmediately) {
   store2->LoadImmediately();  // Should load without running the message loop.
 
   ASSERT_TRUE(store2->policy());
-  EXPECT_EQ(policy_.policy_data().SerializeAsString(),
+  EXPECT_EQ(GetExpectedPolicyData().SerializeAsString(),
             store2->policy()->SerializeAsString());
+  EXPECT_FALSE(store2->policy()->has_policy_value());
   VerifyPolicyMap(store2.get());
   EXPECT_EQ(CloudPolicyStore::STATUS_OK, store2->status());
   store2->RemoveObserver(&observer_);
@@ -507,6 +524,21 @@ TEST_F(UserCloudPolicyStoreTest, LoadValidationError) {
   ASSERT_FALSE(store4->policy());
   store4->RemoveObserver(&observer_);
 }
+
+#if BUILDFLAG(ALLOW_FAKE_DMSERVER)
+TEST_F(UserCloudPolicyStoreTest, UseFakeDmserverSkipsAccountValidation) {
+  base::test::ScopedCommandLine scoped_command_line;
+  base::CommandLine::ForCurrentProcess()->AppendSwitch(
+      switches::kUseFakeDmserver);
+  AccountId other_account_id = AccountId::FromUserEmailGaiaId(
+      "foobar@foobar.com", GaiaId("another-gaia-id"));
+  store_->SetSigninAccountId(other_account_id);
+
+  StorePolicyAndEnsureLoaded(policy_.policy());
+  VerifyPolicyMap(store_.get());
+  EXPECT_EQ(CloudPolicyStore::STATUS_OK, store_->status());
+}
+#endif
 
 TEST_F(UserCloudPolicyStoreTest, KeyRotation) {
   // Make sure when we load data from disk with a different key, that we trigger

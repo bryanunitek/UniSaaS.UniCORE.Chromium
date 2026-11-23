@@ -40,7 +40,6 @@ import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
@@ -65,6 +64,7 @@ import org.chromium.chrome.test.transit.Journeys;
 import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.common.ResourceRequestBody;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.mojom.WindowOpenDisposition;
@@ -166,12 +166,12 @@ public class TabModelImplTest {
     @SmallTest
     // TODO(crbug.com/457847264): Change to @Restriction(DeviceFormFactor.PHONE) after launch
     @DisableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
-    // TODO(crbug.com/572884732): Re-enable.
-    @DisableIf.Device(DeviceFormFactor.PHONE_OR_TABLET)
     public void validIndexAfterRestored_FromPreviousActivity_WithIncognitoTabs() {
         mPage = Journeys.createIncognitoTabsWithWebPages(mPage, List.of(mTestUrl));
 
         mActivityTestRule.recreateActivity();
+        mActivityTestRule.waitForActivityNativeInitializationComplete();
+        mActivityTestRule.waitForActivityCompletelyLoaded();
         ChromeTabbedActivity newActivity = mActivityTestRule.getActivity();
         CriteriaHelper.pollUiThread(newActivity.getTabModelSelector()::isTabStateInitialized);
 
@@ -966,7 +966,8 @@ public class TabModelImplTest {
                     assertEquals(groupId, tab1.getTabGroupId());
                     assertEquals(groupId, tab2.getTabGroupId());
                     assertEquals(groupId, tab3.getTabGroupId());
-                    assertEquals(3, tabModel.getTabCountForGroup(groupId));
+                    assertEquals(
+                            3, tabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(groupId)));
                 });
     }
 
@@ -998,8 +999,12 @@ public class TabModelImplTest {
 
                     assertEquals(groupAId, tab3.getTabGroupId());
                     assertEquals(groupBId, tab4.getTabGroupId());
-                    assertEquals(3, tabModel.getTabCountForGroup(groupAId));
-                    assertEquals(1, tabModel.getTabCountForGroup(groupBId));
+                    assertEquals(
+                            3,
+                            tabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(groupAId)));
+                    assertEquals(
+                            1,
+                            tabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(groupBId)));
                 });
     }
 
@@ -1480,7 +1485,8 @@ public class TabModelImplTest {
                             WindowOpenDisposition.NEW_WINDOW,
                             /* persistParentage= */ false,
                             /* isRendererInitiated= */ false,
-                            /* hasUserGesture= */ false);
+                            /* hasUserGesture= */ false,
+                            /* additionalNavigationParams= */ null);
                 });
         if (expectReparent) {
             CriteriaHelper.pollUiThread(
@@ -1687,7 +1693,7 @@ public class TabModelImplTest {
                             + " actual valid index "
                             + firstValidIndex);
         }
-        mTabModelJni.moveGroupToIndex(tabGroupId, requestedIndex);
+        mTabModelJni.moveGroupToIndex(TabGroupId.fromRawToken(tabGroupId), requestedIndex);
         if (ENABLE_DEBUG_LOGGING) {
             logTabModelStructure(mTabModelJni, "After move");
         }

@@ -6,6 +6,7 @@ import 'chrome://resources/cr_elements/cr_drawer/cr_drawer.js';
 import 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import 'chrome://resources/cr_elements/cr_toolbar/cr_toolbar.js';
 
+import type {CrIconButtonElement} from 'chrome://resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import type {CrToolbarElement} from 'chrome://resources/cr_elements/cr_toolbar/cr_toolbar.js';
 import type {CrToolbarSearchFieldElement} from 'chrome://resources/cr_elements/cr_toolbar/cr_toolbar_search_field.js';
 import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
@@ -13,18 +14,19 @@ import {OpenWindowProxyImpl} from 'chrome://resources/js/open_window_proxy.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import type {Route} from './router.js';
-import {Page, RouteObserverMixinLit, Router, UrlParam} from './router.js';
+import {Page, RouteObserverMixin, Router, UrlParam} from './router.js';
 import {getCss} from './toolbar.css.js';
 import {getHtml} from './toolbar.html.js';
 
 export interface PasswordManagerToolbarElement {
   $: {
+    helpButton: CrIconButtonElement,
     mainToolbar: CrToolbarElement,
   };
 }
 
 const PasswordManagerToolbarElementBase =
-    I18nMixinLit(RouteObserverMixinLit(CrLitElement));
+    I18nMixinLit(RouteObserverMixin(CrLitElement));
 
 export class PasswordManagerToolbarElement extends
     PasswordManagerToolbarElementBase {
@@ -90,8 +92,6 @@ export class PasswordManagerToolbarElement extends
     }
   }
 }
-
-export type ToolbarElement = PasswordManagerToolbarElement;
 
 declare global {
   interface HTMLElementTagNameMap {

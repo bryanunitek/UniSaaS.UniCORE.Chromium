@@ -32,6 +32,7 @@
 #include <utility>
 
 #include "base/memory/values_equivalent.h"
+#include "base/no_destructor.h"
 #include "cc/input/scroll_snap_data.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/public/platform/web_theme_engine.h"
@@ -1331,12 +1332,6 @@ LayoutUnit LayoutBox::DefaultIntrinsicContentBlockSize(
   }
 
   return kIndefiniteSize;
-}
-
-LogicalRect LayoutBox::LogicalRectInContainer() const {
-  NOT_DESTROYED();
-  return LocationContainer()->CreateWritingModeConverter().ToLogical(
-      PhysicalRect(PhysicalLocation(), StitchedSize()));
 }
 
 gfx::QuadF LayoutBox::AbsoluteContentQuad(MapCoordinatesFlags flags) const {
@@ -3447,6 +3442,19 @@ void LayoutBox::SetVisualOverflow(const PhysicalRect& self,
   }
 }
 
+void LayoutBox::RecalcVisualOverflow() {
+  NOT_DESTROYED();
+  if (!PhysicalFragmentCount()) {
+    ClearVisualOverflow();
+    return;
+  }
+
+  DCHECK(!DisplayLockUtilities::LockedAncestorPreventingPrePaint(*this));
+  for (const PhysicalBoxFragment& fragment : PhysicalFragments()) {
+    fragment.GetMutableForPainting().RecalcInkOverflow();
+  }
+}
+
 void LayoutBox::ClearVisualOverflow() {
   NOT_DESTROYED();
   if (overflow_)
@@ -3456,22 +3464,9 @@ void LayoutBox::ClearVisualOverflow() {
   // to store previous overflow data.
 }
 
-bool LayoutBox::CanUseFragmentsForVisualOverflow() const {
-  NOT_DESTROYED();
-  // TODO(crbug.com/1144203): Legacy, or no-fragments-objects such as
-  // table-column. What to do with them is TBD.
-  if (!PhysicalFragmentCount())
-    return false;
-  const PhysicalBoxFragment& fragment = *GetPhysicalFragment(0);
-  if (!fragment.CanUseFragmentsForInkOverflow())
-    return false;
-  return true;
-}
-
 // Copy visual overflow from |PhysicalFragments()|.
 void LayoutBox::CopyVisualOverflowFromFragments() {
   NOT_DESTROYED();
-  DCHECK(CanUseFragmentsForVisualOverflow());
   const PhysicalRect previous_visual_overflow =
       VisualOverflowRectAllowingUnset();
   CopyVisualOverflowFromFragmentsWithoutInvalidations();
@@ -3483,7 +3478,6 @@ void LayoutBox::CopyVisualOverflowFromFragments() {
 
 void LayoutBox::CopyVisualOverflowFromFragmentsWithoutInvalidations() {
   NOT_DESTROYED();
-  DCHECK(CanUseFragmentsForVisualOverflow());
   if (!PhysicalFragmentCount()) [[unlikely]] {
     DCHECK(IsLayoutTableCol());
     ClearVisualOverflow();
@@ -3492,7 +3486,6 @@ void LayoutBox::CopyVisualOverflowFromFragmentsWithoutInvalidations() {
 
   if (PhysicalFragmentCount() == 1) {
     const PhysicalBoxFragment& fragment = *GetPhysicalFragment(0);
-    DCHECK(fragment.CanUseFragmentsForInkOverflow());
     if (!fragment.HasInkOverflow()) {
       ClearVisualOverflow();
       return;
@@ -3503,13 +3496,69 @@ void LayoutBox::CopyVisualOverflowFromFragmentsWithoutInvalidations() {
   }
 
   // When block-fragmented, stitch visual overflows from all fragments.
-  const WritingMode writing_mode = ContainingBox()->Style().GetWritingMode();
   bool has_overflow = false;
   PhysicalRect self_rect;
   PhysicalRect contents_rect;
+  if (RuntimeEnabledFeatures::FragmentedBoxVisualOverflowEnabled()) {
+    const WritingMode writing_mode = Style().GetWritingMode();
+    LayoutUnit consumed_block_size;
+    LayoutUnit fragment_width_sum;
+    for (const PhysicalBoxFragment& fragment : PhysicalFragments()) {
+      PhysicalOffset offset_adjust;
+      switch (writing_mode) {
+        case WritingMode::kHorizontalTb:
+          offset_adjust = {LayoutUnit(), consumed_block_size};
+          break;
+        case WritingMode::kVerticalRl:
+        case WritingMode::kSidewaysRl:
+          // For flipped-blocks writing-modes, we build the total overflow rect
+          // from right-to-left (adding with negative offsets). At the end we
+          // need to make the origin relative to the LHS, so we add the total
+          // fragment width.
+          fragment_width_sum += fragment.Size().width;
+          offset_adjust = {-fragment.Size().width - consumed_block_size,
+                           LayoutUnit()};
+          break;
+        case WritingMode::kVerticalLr:
+        case WritingMode::kSidewaysLr:
+          offset_adjust = {consumed_block_size, LayoutUnit()};
+          break;
+      }
+
+      if (fragment.HasInkOverflow()) {
+        has_overflow = true;
+        self_rect.Unite(fragment.SelfInkOverflowRect() + offset_adjust);
+        contents_rect.Unite(fragment.ContentsInkOverflowRect() + offset_adjust);
+      }
+
+      if (const BlockBreakToken* break_token = fragment.GetBreakToken()) {
+        // Repeated content isn't stitched. Stop now. The overflow rectangle
+        // will represent the fragment(s) generated under the first repeated
+        // root.
+        if (break_token->IsRepeated()) {
+          break;
+        }
+        consumed_block_size = break_token->ConsumedBlockSize();
+      }
+    }
+
+    if (!has_overflow) {
+      ClearVisualOverflow();
+      return;
+    }
+
+    if (IsFlippedBlocksWritingMode(writing_mode)) {
+      self_rect.offset.left += fragment_width_sum;
+      contents_rect.offset.left += fragment_width_sum;
+    }
+
+    SetVisualOverflow(self_rect, contents_rect);
+    return;
+  }
+
+  const WritingMode writing_mode = ContainingBox()->Style().GetWritingMode();
   const PhysicalBoxFragment* last_fragment = nullptr;
   for (const PhysicalBoxFragment& fragment : PhysicalFragments()) {
-    DCHECK(fragment.CanUseFragmentsForInkOverflow());
     if (!fragment.HasInkOverflow()) {
       last_fragment = &fragment;
       continue;
@@ -3660,8 +3709,6 @@ void LayoutBox::CheckIsVisualOverflowComputed() const {
   /*
   if (InkOverflow::ReadUnsetAsNoneScope::IsActive())
     return;
-  if (!CanUseFragmentsForVisualOverflow())
-    return;
   // TODO(crbug.com/1203402): MathML needs some more work.
   if (IsMathML())
     return;
@@ -3735,20 +3782,6 @@ PhysicalSize LayoutBox::StitchedSize() const {
   return converter.ToPhysical(size);
 }
 
-LayoutBox* LayoutBox::LocationContainer() const {
-  NOT_DESTROYED();
-  // A non-root SVG object derived from LayoutBox doesn't have a meaningful
-  // location container.
-  if (IsSVGChild()) {
-    return nullptr;
-  }
-
-  // The box's location is relative to its containing box.
-  LayoutObject* container = Container();
-  while (container && !container->IsBox())
-    container = container->Container();
-  return To<LayoutBox>(container);
-}
 
 DISABLE_CFI_PERF
 PhysicalRect LayoutBox::PhysicalContractedBoxRect(
@@ -4431,33 +4464,15 @@ void LayoutBox::NotifyContainingDisplayLocksForAnchorPositioning(
 bool LayoutBox::NeedsAnchorPositionScrollAdjustmentInX() const {
   NOT_DESTROYED();
   const auto& layout_results = GetLayoutResults();
-  if (layout_results.empty()) {
-    return false;
-  }
-  // We only need to check the first fragment, because when the box is
-  // fragmented, position fallback results are duplicated on all fragments.
-#if EXPENSIVE_DCHECKS_ARE_ON()
-  AssertSameDataOnLayoutResults(layout_results, [](const auto& result) {
-    return result->NeedsAnchorPositionScrollAdjustmentInX();
-  });
-#endif
-  return layout_results.front()->NeedsAnchorPositionScrollAdjustmentInX();
+  return !layout_results.empty() &&
+         layout_results.front()->NeedsAnchorPositionScrollAdjustmentInX();
 }
 
 bool LayoutBox::NeedsAnchorPositionScrollAdjustmentInY() const {
   NOT_DESTROYED();
   const auto& layout_results = GetLayoutResults();
-  if (layout_results.empty()) {
-    return false;
-  }
-  // We only need to check the first fragment, because when the box is
-  // fragmented, position fallback results are duplicated on all fragments.
-#if EXPENSIVE_DCHECKS_ARE_ON()
-  AssertSameDataOnLayoutResults(layout_results, [](const auto& result) {
-    return result->NeedsAnchorPositionScrollAdjustmentInY();
-  });
-#endif
-  return layout_results.front()->NeedsAnchorPositionScrollAdjustmentInY();
+  return !layout_results.empty() &&
+         layout_results.front()->NeedsAnchorPositionScrollAdjustmentInY();
 }
 
 std::optional<PhysicalRect> LayoutBox::InsetModifiedContainingBlockRect()
@@ -4540,9 +4555,9 @@ const GCedHeapVector<Member<Node>>& LayoutBox::ReadingFlowNodes() const {
   if (const auto* nodes = GetPhysicalFragment(0)->ReadingFlowNodes()) {
     return *nodes;
   }
-  DEFINE_STATIC_LOCAL(Persistent<GCedHeapVector<Member<Node>>>, empty_vector,
-                      (MakeGarbageCollected<GCedHeapVector<Member<Node>>>()));
-  return *empty_vector.Get();
+  static base::NoDestructor<Persistent<GCedHeapVector<Member<Node>>>>
+      empty_vector(MakeGarbageCollected<GCedHeapVector<Member<Node>>>());
+  return *empty_vector->Get();
 }
 
 }  // namespace blink

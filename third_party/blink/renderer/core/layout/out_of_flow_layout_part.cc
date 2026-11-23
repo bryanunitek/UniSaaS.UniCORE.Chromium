@@ -55,6 +55,7 @@
 #include "third_party/blink/renderer/core/view_transition/view_transition.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/clear_collection_scope.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/stable_sort.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 
 namespace blink {
@@ -942,10 +943,32 @@ OutOfFlowLayoutPart::GetContainingBlockInfo(
 
   if (candidate.Node().Style().GetPosition() == EPosition::kFixed &&
       viewport_containing_block_) {
+    if (candidate.Node().Style().IsUnboundedElementActive()) {
+      return GetUnboundedViewportContainingBlockInfo(candidate);
+    }
     return *viewport_containing_block_;
   }
 
   return with_new_post_layout_offset_if_resuming(default_containing_block_);
+}
+
+OutOfFlowLayoutPart::ContainingBlockInfo
+OutOfFlowLayoutPart::GetUnboundedViewportContainingBlockInfo(
+    const LogicalOofPositionedNode& candidate) const {
+  DCHECK(viewport_containing_block_);
+  ContainingBlockInfo info = *viewport_containing_block_;
+  const LayoutBox* layout_box = candidate.Node().GetLayoutBox();
+  CHECK(layout_box);
+  std::optional<gfx::Rect> constraining_bounds =
+      layout_box->UnboundedAnchorConstrainingBounds();
+  if (!constraining_bounds) {
+    return info;
+  }
+  const WritingModeConverter converter(
+      info.writing_direction, container_builder_.SizeForAnchorQueries());
+  info.rect = converter.ToLogical(PhysicalRect(*constraining_bounds));
+  info.scroll_limit_rect = std::nullopt;
+  return info;
 }
 
 void OutOfFlowLayoutPart::ComputeInlineContainingBlocks(
@@ -2240,8 +2263,8 @@ void SortNonOverflowingCandidates(
 
   // §5.2, most-block-size (etc): "Stably sort the position fallbacks list
   // according to this size, with the largest coming first".
-  std::stable_sort(
-      candidates.begin(), candidates.end(),
+  StableSort(
+      candidates,
       [physical_position_try_order](const NonOverflowingCandidate& a,
                                     const NonOverflowingCandidate& b) {
         switch (physical_position_try_order) {
@@ -2885,9 +2908,11 @@ const LayoutResult* OutOfFlowLayoutPart::Layout(
   fragment.GetMutableForPositioned().SetUsedPositionInsets(
       offset_info.insets_for_get_computed_style);
 
-  layout_result->GetMutableForOutOfFlow().SetNeedsScrollAdjustment(
-      offset_info.needs_scroll_adjustment_in_x,
-      offset_info.needs_scroll_adjustment_in_y);
+  if (fragment.IsFirstForNode()) {
+    layout_result->GetMutableForOutOfFlow().SetNeedsScrollAdjustment(
+        offset_info.needs_scroll_adjustment_in_x,
+        offset_info.needs_scroll_adjustment_in_y);
+  }
 
   layout_result->GetMutableForOutOfFlow().SetNonOverflowingScrollRanges(
       offset_info.non_overflowing_scroll_ranges);

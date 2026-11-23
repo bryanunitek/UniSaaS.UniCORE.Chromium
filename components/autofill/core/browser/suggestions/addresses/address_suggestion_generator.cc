@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "base/functional/callback.h"
 #include "base/functional/function_ref.h"
 #include "base/i18n/case_conversion.h"
+#include "base/i18n/language_tag.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
@@ -77,9 +79,6 @@
 #include "third_party/libaddressinput/src/cpp/include/libaddressinput/address_data.h"
 #include "third_party/libaddressinput/src/cpp/include/libaddressinput/address_formatter.h"
 #include "ui/base/l10n/l10n_util.h"
-
-#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
-#endif
 
 namespace autofill {
 
@@ -197,7 +196,7 @@ bool ShouldTransliterateMainTextToKatakana(
 // handles type-specific formatting.
 std::u16string GetProfileSuggestionMainText(
     const AutofillProfile& profile,
-    const std::string& app_locale,
+    std::string_view app_locale,
     const FormFieldData& trigger_field,
     const FieldType trigger_field_type) {
   if (trigger_field_type == ADDRESS_HOME_STREET_ADDRESS) {
@@ -457,13 +456,13 @@ std::vector<AutofillProfile> GetProfilesToSuggest(
     FieldType trigger_field_type,
     const FieldTypeSet& field_types) {
   // Get the profiles with text to suggest, which are already sorted.
-  std::vector<ProfileWithText> profiles_to_suggest =
-      base::ToVector(address_data.GetProfilesToSuggest(),
-                     [&](const AutofillProfile* profile) -> ProfileWithText {
-                       return {profile, GetProfileSuggestionMainText(
-                                            *profile, address_data.app_locale(),
-                                            trigger_field, trigger_field_type)};
-                     });
+  std::vector<ProfileWithText> profiles_to_suggest = base::ToVector(
+      address_data.GetProfilesToSuggest(),
+      [&](const AutofillProfile* profile) -> ProfileWithText {
+        return {profile, GetProfileSuggestionMainText(
+                             *profile, address_data.app_locale().tag_string(),
+                             trigger_field, trigger_field_type)};
+      });
 
   // Erase profiles which has empty value for the trigger field type.
   std::erase_if(profiles_to_suggest, [](const ProfileWithText& profile) {
@@ -497,7 +496,7 @@ std::vector<AutofillProfile> GetProfilesToSuggest(
   // another profile that is later removed by another filtering strategy.
   profiles_to_suggest = DeduplicatedProfilesForSuggestions(
       profiles_to_suggest, field_types,
-      AutofillProfileComparator(address_data.app_locale()));
+      AutofillProfileComparator(address_data.app_locale().tag_string()));
 
   // For field-by-field filling suggestions, we also want to remove suggestions
   // that have the same value as the trigger field. Such suggestions would be
@@ -648,12 +647,22 @@ SuggestionType GetSuggestionType(FormFieldData trigger_field) {
 // available for filling or the filling conditions were not met.
 std::vector<AddressOnTypingSuggestionData>
 MaybeFetchAddressOnTypingSuggestionData(
-    const AddressDataManager& address_data_manager,
+    AutofillClient& client,
     const FormFieldData& trigger_field,
     const AutofillField* trigger_autofill_field) {
-  if (!trigger_field.should_autocomplete() ||
+  if constexpr (BUILDFLAG(IS_IOS)) {
+    return {};
+  }
+  if ((!trigger_field.should_autocomplete() &&
+       !base::FeatureList::IsEnabled(
+           features::kAutofillOnTypingIgnoresAutocompleteOff)) ||
       !base::FeatureList::IsEnabled(
           features::kAutofillAddressSuggestionsOnTyping)) {
+    return {};
+  }
+  if (trigger_autofill_field &&
+      SuppressSuggestionsForAutocompleteUnrecognizedField(
+          *trigger_autofill_field, GetAcUnrecognizedBehavior(client))) {
     return {};
   }
 
@@ -666,6 +675,8 @@ MaybeFetchAddressOnTypingSuggestionData(
   }
 
   // Get the profiles to suggest, which are already sorted by relevance.
+  const AddressDataManager& address_data_manager =
+      client.GetPersonalDataManager().address_data_manager();
   std::vector<const AutofillProfile*> profiles =
       address_data_manager.GetProfilesToSuggest();
   if (profiles.empty()) {
@@ -756,8 +767,8 @@ MaybeFetchAddressOnTypingSuggestionData(
         if (seen_profile_data.size() == kMaxValuesToUsePerFieldType) {
           break;
         }
-        std::u16string suggestion_text =
-            profile->GetInfo(type, address_data_manager.app_locale());
+        std::u16string suggestion_text = profile->GetInfo(
+            type, address_data_manager.app_locale().tag_string());
         const std::u16string profile_data =
             NormalizeForComparisonForType(suggestion_text, type);
         if (profile_data.empty() ||
@@ -789,8 +800,8 @@ MaybeFetchAddressOnTypingSuggestionData(
         continue;
       }
 
-      std::u16string suggestion_text =
-          profile->GetInfo(type, address_data_manager.app_locale());
+      std::u16string suggestion_text = profile->GetInfo(
+          type, address_data_manager.app_locale().tag_string());
       const std::u16string profile_data =
           NormalizeForComparisonForType(suggestion_text, type);
       if (profile_data.empty()) {
@@ -848,14 +859,14 @@ std::vector<Suggestion> GenerateAddressSuggestions(
           .email,
       field_types, GetSuggestionType(trigger_field),
       trigger_autofill_field->Type().GetAddressType(), trigger_field,
-      client.GetAppLocale());
+      std::string(client.GetAppLocale().tag_string()));
 
   // Add devtools test addresses suggestion if it exists.
   if (std::optional<Suggestion> test_addresses_suggestion =
           GetSuggestionForTestAddresses(
               std::vector(std::make_move_iterator(partition_it),
                           std::make_move_iterator(profiles_to_suggest.end())),
-              client.GetAppLocale())) {
+              std::string(client.GetAppLocale().tag_string()))) {
     suggestions.push_back(std::move(*test_addresses_suggestion));
   }
   if (suggestions.empty()) {
@@ -1077,9 +1088,8 @@ void AddressSuggestionGenerator::GenerateSuggestions(
   }
 
   if (std::vector<AddressOnTypingSuggestionData> addresses_to_suggest =
-          MaybeFetchAddressOnTypingSuggestionData(
-              client.GetPersonalDataManager().address_data_manager(),
-              trigger_field, trigger_autofill_field);
+          MaybeFetchAddressOnTypingSuggestionData(client, trigger_field,
+                                                  trigger_autofill_field);
       !addresses_to_suggest.empty()) {
     callback({SuggestionDataSource::kAddressOnTyping,
               GenerateAddressOnTypingSuggestions(addresses_to_suggest)});

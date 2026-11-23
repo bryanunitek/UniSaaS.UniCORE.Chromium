@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
@@ -18,8 +19,8 @@
 #include "chrome/browser/readaloud/read_aloud_playback_session.h"
 #include "chrome/browser/readaloud/read_aloud_voice_catalog.h"
 #include "chrome/common/readaloud/read_aloud.mojom.h"
-#include "components/dom_distiller/core/task_tracker.h"
 #include "components/keyed_service/core/keyed_service.h"
+#include "components/web_distiller/core/task_tracker.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -27,8 +28,13 @@
 #include "url/gurl.h"
 
 namespace content {
+class RenderFrameHost;
 class WebContents;
 }
+
+namespace feedback {
+class FeedbackUploader;
+}  // namespace feedback
 
 class Profile;
 
@@ -43,7 +49,7 @@ class VoicePreviewController;
 // Chrome, which allows users to listen to web page content.
 //
 // Manages Read Aloud audio playback of distilled web page content by
-// coordinating page distillation (via `DomDistillerService`), audio synthesis
+// coordinating page distillation (via `WebDistillerService`), audio synthesis
 // in the utility process, and UI state synchronization via `Delegate`.
 //
 // Instantiated per-Profile by `ReadAloudServiceFactory`. Observes the target
@@ -54,7 +60,7 @@ class VoicePreviewController;
 // user switches focus to a different tab.
 class ReadAloudService
     : public KeyedService,
-      public dom_distiller::ViewRequestDelegate,
+      public web_distiller::ViewRequestDelegate,
       public read_aloud::mojom::ReadAloudPlaybackControllerClient,
       public content::WebContentsObserver {
  public:
@@ -71,6 +77,9 @@ class ReadAloudService
     kOverview = 2,
   };
 
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  // LINT.IfChange(ReadAnythingAiPlaybackFeedbackSentiment)
   enum class FeedbackType {
     // No feedback provided.
     kNone = 0,
@@ -78,6 +87,31 @@ class ReadAloudService
     kPositive = 1,
     // Negative feedback (e.g. thumbs down).
     kNegative = 2,
+    kMaxValue = kNegative,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackFeedbackSentiment)
+
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  // LINT.IfChange(ReadAnythingAiPlaybackNegativeFeedbackReason)
+  enum class NegativeFeedbackReason {
+    kNotFactuallyCorrect = 0,
+    kBadVoice = 1,
+    kNotEngaging = 2,
+    kOffensiveContent = 3,
+    kTechnicalIssue = 4,
+    kOther = 5,
+    kMaxValue = kOther,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/accessibility/enums.xml:ReadAnythingAiPlaybackNegativeFeedbackReason)
+
+  static constexpr int kMaxFeedbackReportsPerPlayback = 20;
+
+  // Browser-side UI surface; selects the Listnr bucket and URL policy. Never
+  // populate from IPC.
+  enum class AiPlaybackFeedbackSurface {
+    kDesktopReadingMode,
+    kAndroidReadAloud,
   };
 
   // Outcome of overview generation and processing in ReadAloudService.
@@ -164,11 +198,15 @@ class ReadAloudService
       mojo::PendingRemote<
           read_aloud::mojom::ReadAloudPlaybackControllerClient>)>;
 
+  using FeedbackUploaderGetter =
+      base::RepeatingCallback<feedback::FeedbackUploader*()>;
+
   explicit ReadAloudService(
       Profile* profile,
       PlaybackControllerBinder controller_binder = {},
       ReadAloudAudioBroker::AudioStreamFactoryBinder factory_binder = {},
-      ReadAloudPlaybackSession::MediaSessionGetter media_session_getter = {});
+      ReadAloudPlaybackSession::MediaSessionGetter media_session_getter = {},
+      FeedbackUploaderGetter feedback_uploader_getter = {});
 
   ReadAloudService(const ReadAloudService&) = delete;
   ReadAloudService& operator=(const ReadAloudService&) = delete;
@@ -224,8 +262,22 @@ class ReadAloudService
   // Enables or disables synchronized word highlighting in the UI.
   void SetHighlightingEnabled(bool enabled);
 
-  // Submits user feedback (e.g., thumbs up/down) for logging.
+  // Legacy Android no-op; remove once `ReadAloudBridge` uses
+  // `SendAiPlaybackFeedback()`.
   void SendFeedback(FeedbackType feedback_type);
+
+  // Records AI Playback feedback UMA and queues a `FeedbackUploader` report
+  // when `web_contents` matches the active Overview playback with a loaded
+  // overview script, policy allows feedback, an uploader is available, and the
+  // playback is under cap. Returns `true` if accepted and queued, or `false` if
+  // dropped. Only `FeedbackType::kPositive` and `FeedbackType::kNegative` are
+  // accepted; `reasons` are deduplicated for negative feedback and ignored for
+  // positive feedback.
+  bool SendAiPlaybackFeedback(
+      content::WebContents* web_contents,
+      AiPlaybackFeedbackSurface surface,
+      FeedbackType feedback_type,
+      const std::vector<NegativeFeedbackReason>& reasons);
 
   // Initiates an asynchronous check to determine if the URL is readable.
   void CheckReadability(const GURL& url);
@@ -240,6 +292,8 @@ class ReadAloudService
   // content::WebContentsObserver:
   void WebContentsDestroyed() override;
   void PrimaryPageChanged(content::Page& page) override;
+  void OnFrameAudioStateChanged(content::RenderFrameHost* rfh,
+                                bool audible) override;
 
   // KeyedService:
   void Shutdown() override;
@@ -250,7 +304,7 @@ class ReadAloudService
   void Initialize(content::WebContents* web_contents);
 
   // TODO(b/553612030): Refactor out GetViewerHandleForTesting().
-  dom_distiller::ViewerHandle* GetViewerHandleForTesting() const {
+  web_distiller::ViewerHandle* GetViewerHandleForTesting() const {
     return viewer_handle_.get();
   }
 
@@ -269,14 +323,14 @@ class ReadAloudService
           RequestSpeechSynthesisCallback callback) override;
 
  private:
-  // Triggers distillation of a webpage using DomDistillerService.
+  // Triggers distillation of a webpage using WebDistillerService.
   void DistillPage(content::WebContents* web_contents);
 
-  // dom_distiller::ViewRequestDelegate:
+  // web_distiller::ViewRequestDelegate:
   void OnArticleReady(
-      const dom_distiller::DistilledArticleProto* article_proto) override;
+      const web_distiller::DistilledArticleProto* article_proto) override;
   void OnDistillationFailed(
-      dom_distiller::DistillationParseResult reason) override;
+      web_distiller::DistillationParseResult reason) override;
 
   // Sends page title and publisher metadata to the UI delegate.
   void ProvideInitialMetadata();
@@ -321,8 +375,9 @@ class ReadAloudService
   raw_ptr<Profile> profile_;
   PlaybackControllerBinder controller_binder_;
   ReadAloudPlaybackSession::MediaSessionGetter media_session_getter_;
+  FeedbackUploaderGetter feedback_uploader_getter_;
   std::unique_ptr<ReadAloudAudioBroker> audio_broker_;
-  std::unique_ptr<dom_distiller::ViewerHandle> viewer_handle_;
+  std::unique_ptr<web_distiller::ViewerHandle> viewer_handle_;
   std::unique_ptr<Delegate> delegate_;
   base::TimeTicks distillation_start_time_;
   base::TimeTicks overview_generation_start_time_;
@@ -363,6 +418,7 @@ class ReadAloudService
   bool waiting_for_first_audio_ = false;
   bool first_audio_emitted_ = false;
 
+  int ai_playback_feedback_reports_ = 0;
   base::WeakPtrFactory<ReadAloudService> weak_factory_{this};
 };
 

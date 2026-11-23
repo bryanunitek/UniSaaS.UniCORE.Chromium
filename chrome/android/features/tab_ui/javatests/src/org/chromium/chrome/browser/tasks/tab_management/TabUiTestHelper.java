@@ -88,6 +88,7 @@ import org.chromium.chrome.test.transit.hub.TabSwitcherStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.components.browser_ui.util.motion.MotionEventTestUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.common.ContentUrlConstants;
 
@@ -320,44 +321,40 @@ public class TabUiTestHelper {
                                 isDescendantOfA(withId(getTabSwitcherAncestorId(context))),
                                 withId(R.id.tab_list_recycler_view)))
                 .perform(
-                        new ViewAction() {
-                            @Override
-                            public Matcher<View> getConstraints() {
-                                return isDisplayed();
-                            }
+                        RecyclerViewActions.actionOnItemAtPosition(
+                                index,
+                                new ViewAction() {
+                                    @Override
+                                    public Matcher<View> getConstraints() {
+                                        return isDisplayed();
+                                    }
 
-                            @Override
-                            public String getDescription() {
-                                return "close tab with index " + index;
-                            }
+                                    @Override
+                                    public String getDescription() {
+                                        return "close tab with index " + index;
+                                    }
 
-                            @Override
-                            public void perform(UiController uiController, View view) {
-                                RecyclerView recyclerView = (RecyclerView) view;
-                                RecyclerView.ViewHolder viewHolder =
-                                        recyclerView.findViewHolderForAdapterPosition(index);
-                                assert viewHolder != null;
+                                    @Override
+                                    public void perform(UiController uiController, View view) {
+                                        View actionButton = view.findViewById(R.id.action_button);
+                                        if (!performMouseClick) {
+                                            actionButton.performClick();
+                                            return;
+                                        }
 
-                                View actionButton =
-                                        viewHolder.itemView.findViewById(R.id.action_button);
-                                if (!performMouseClick) {
-                                    actionButton.performClick();
-                                    return;
-                                }
-
-                                long motionDownTime = SystemClock.uptimeMillis();
-                                actionButton.dispatchTouchEvent(
-                                        MotionEventTestUtils.createMouseMotionEvent(
-                                                motionDownTime,
-                                                /* eventTime= */ motionDownTime,
-                                                MotionEvent.ACTION_DOWN));
-                                actionButton.dispatchTouchEvent(
-                                        MotionEventTestUtils.createMouseMotionEvent(
-                                                motionDownTime,
-                                                /* eventTime= */ motionDownTime + 200,
-                                                MotionEvent.ACTION_UP));
-                            }
-                        });
+                                        long motionDownTime = SystemClock.uptimeMillis();
+                                        actionButton.dispatchTouchEvent(
+                                                MotionEventTestUtils.createMouseMotionEvent(
+                                                        motionDownTime,
+                                                        /* eventTime= */ motionDownTime,
+                                                        MotionEvent.ACTION_DOWN));
+                                        actionButton.dispatchTouchEvent(
+                                                MotionEventTestUtils.createMouseMotionEvent(
+                                                        motionDownTime,
+                                                        /* eventTime= */ motionDownTime + 200,
+                                                        MotionEvent.ACTION_UP));
+                                    }
+                                }));
     }
 
     /**
@@ -535,7 +532,8 @@ public class TabUiTestHelper {
                         assertEquals(isIncognito, tab.isIncognito());
                         Token groupId = tab.getTabGroupId();
                         if (groupId != null) {
-                            tabsToMerge.addAll(tabModel.getTabsInGroup(groupId));
+                            tabsToMerge.addAll(
+                                    tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)));
                         } else {
                             tabsToMerge.add(tab);
                         }

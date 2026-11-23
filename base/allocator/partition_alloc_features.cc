@@ -132,41 +132,38 @@ constinit const FeatureParam<PartitionAllocWithAdvancedChecksEnabledProcesses>
 // remains effectively disabled.
 BASE_FEATURE(kPartitionAllocSchedulerLoopQuarantine,
              FEATURE_ENABLED_BY_DEFAULT);
+// Strip excess whitespace from multiline JSON strings.
+#define PA_JSON_STRING(...) #__VA_ARGS__
+
 // Scheduler Loop Quarantine's config.
 // Note: Do not use the prepared macro as of no need for a local cache.
 constinit const FeatureParam<std::string>
     kPartitionAllocSchedulerLoopQuarantineConfig{
         &kPartitionAllocSchedulerLoopQuarantine,
         "PartitionAllocSchedulerLoopQuarantineConfig",
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-        R"({
-          "browser":{
-            "main":{
-              "branch-capacity-in-bytes":524288,
-              "enable-quarantine":true,
-              "leak-on-destruction":false
+        // clang-format off
+        PA_JSON_STRING({
+          "*": {
+            "amsc": {
+              "branch-capacity-in-bytes": 524288,
+              "enable-quarantine": true,
+              "enable-zapping": true,
+              "leak-on-destruction": false
             }
           },
-          "*":{
-            "amsc":{
-              "branch-capacity-in-bytes":524288,
-              "enable-quarantine":true,
-              "leak-on-destruction":false
+          "browser": {
+            "main": {
+              "branch-capacity-in-bytes": 2147483647,
+              "enable-quarantine": true,
+              "enable-task-controlled-purge": true,
+              "enable-zapping": true,
+              "leak-on-destruction": false,
+              "pause-in-between-tasks": true
             }
           }
-        })"
-#else
-        R"({
-          "*":{
-            "amsc":{
-              "branch-capacity-in-bytes":524288,
-              "enable-quarantine":true,
-              "leak-on-destruction":false
-            }
-          }
-        })"
-#endif
-};
+        })
+        // clang-format on
+    };
 
 BASE_FEATURE(kPartitionAllocEventuallyZeroFreedMemory,
              FEATURE_DISABLED_BY_DEFAULT);
@@ -174,11 +171,13 @@ BASE_FEATURE(kPartitionAllocEventuallyZeroFreedMemory,
 #endif  // PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 
 BASE_FEATURE(kPartitionAllocBackupRefPtr,
-#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_FEATURE_FLAG)
+#if PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_FEATURE_FLAG) || \
+    PA_BUILDFLAG(USE_ASAN_BACKUP_REF_PTR)
              FEATURE_ENABLED_BY_DEFAULT
 #else
              FEATURE_DISABLED_BY_DEFAULT
-#endif
+#endif  // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_FEATURE_FLAG) ||
+        // PA_BUILDFLAG(USE_ASAN_BACKUP_REF_PTR)
 );
 
 constexpr FeatureParam<BackupRefPtrEnabledProcesses>::Option
@@ -423,9 +422,6 @@ BASE_FEATURE_PARAM(int,
 BASE_FEATURE(kPartitionAllocUsePriorityInheritanceLocks,
              FEATURE_DISABLED_BY_DEFAULT);
 #endif  // PA_BUILDFLAG(ENABLE_PARTITION_LOCK_PRIORITY_INHERITANCE)
-
-BASE_FEATURE(kPartitionAllocTighterAlignedAllocBound,
-             FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPartitionAllocMemoryPressureMonitor, FEATURE_ENABLED_BY_DEFAULT);
 

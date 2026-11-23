@@ -154,6 +154,9 @@ void DumpAccessibilityTreeTest::ChooseFeatures(
   // Enable UIA MathML support on Windows.
   enabled_features->emplace_back(features::kUiaMathMlSupport);
 #endif  // BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_ANDROID)
+  disabled_features->emplace_back(features::kAccessibilityAndroidMath);
+#endif  // BUILDFLAG(IS_ANDROID)
   DumpAccessibilityTestBase::ChooseFeatures(enabled_features,
                                             disabled_features);
 }
@@ -3052,6 +3055,16 @@ IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest, AccessibilityInterestFor) {
   RunHtmlTest(FILE_PATH_LITERAL("interest-for.html"));
 }
 
+IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest,
+                       AccessibilityInterestForExpanded) {
+  RunHtmlTest(FILE_PATH_LITERAL("interest-for-expanded.html"));
+}
+
+IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest,
+                       AccessibilityInvokerAriaExpanded) {
+  RunHtmlTest(FILE_PATH_LITERAL("invoker-aria-expanded.html"));
+}
+
 IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest, AccessibilityInPageLinks) {
   RunHtmlTest(FILE_PATH_LITERAL("in-page-links.html"));
 }
@@ -4447,6 +4460,18 @@ IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest,
   }
 #endif
   RunHtmlTest(FILE_PATH_LITERAL("no-source-video.html"));
+}
+
+IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest,
+                       AccessibilityNoSourceVideoAuthorName) {
+#if BUILDFLAG(IS_MAC)
+  // The /blink test pass is different on macOS than on other platforms. See
+  // https://crbug.com/1314896.
+  if (GetParam() == ui::AXApiType::kBlink) {
+    return;
+  }
+#endif
+  RunHtmlTest(FILE_PATH_LITERAL("no-source-video-author-name.html"));
 }
 
 IN_PROC_BROWSER_TEST_P(DumpAccessibilityTreeTest, AccessibilityVideoControls) {

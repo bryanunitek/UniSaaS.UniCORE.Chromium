@@ -34,6 +34,7 @@
 #include <optional>
 
 #include "base/memory/raw_ptr.h"
+#include "base/time/time.h"
 #include "third_party/blink/public/mojom/loader/same_document_navigation_type.mojom-blink.h"
 #include "third_party/blink/renderer/core/ad_tracker/ad_tracker.h"
 #include "third_party/blink/renderer/core/core_export.h"
@@ -140,7 +141,8 @@ class CORE_EXPORT InspectorPageAgent final
   protocol::Response setLifecycleEventsEnabled(bool) override;
   protocol::Response reload(std::optional<bool> bypass_cache,
                             std::optional<String> script_to_evaluate_on_load,
-                            std::optional<String> loader_id) override;
+                            std::optional<String> loader_id,
+                            std::optional<bool> check_for_repost) override;
   protocol::Response stopLoading() override;
   protocol::Response setAdBlockingEnabled(bool) override;
   protocol::Response getResourceTree(
@@ -245,7 +247,7 @@ class CORE_EXPORT InspectorPageAgent final
                       DocumentLoader*,
                       const char* name,
                       double timestamp);
-  void PaintTiming(Document*, const char* name, double timestamp);
+  void PaintTiming(Document*, const char* name, base::TimeTicks timestamp);
   void Will(const probe::UpdateLayout&);
   void Did(const probe::UpdateLayout&);
   void Will(const probe::RecalculateStyle&);

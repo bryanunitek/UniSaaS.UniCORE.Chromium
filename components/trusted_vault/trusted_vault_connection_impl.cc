@@ -34,6 +34,7 @@
 #include "components/trusted_vault/trusted_vault_connection.h"
 #include "components/trusted_vault/trusted_vault_crypto.h"
 #include "components/trusted_vault/trusted_vault_histograms.h"
+#include "components/trusted_vault/trusted_vault_key_and_version.h"
 #include "components/trusted_vault/trusted_vault_request.h"
 #include "components/trusted_vault/trusted_vault_server_constants.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -151,11 +152,9 @@ const trusted_vault_pb::SharedMemberKey* FindKeyWithHighestEpoch(
 }
 
 std::string GetSecurityDomainMemberName(const SecureBoxPublicKey& public_key) {
-  std::string encoded_public_key;
-  base::Base64UrlEncode(public_key.ExportToBytes(),
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &encoded_public_key);
-  return kSecurityDomainMemberNamePrefix + encoded_public_key;
+  return kSecurityDomainMemberNamePrefix +
+         base::Base64UrlEncode(public_key.ExportToBytes(),
+                               base::Base64UrlEncodePolicy::OMIT_PADDING);
 }
 
 trusted_vault_pb::SecurityDomainMember CreateSecurityDomainMember(
@@ -201,6 +200,10 @@ trusted_vault_pb::SecurityDomainMember CreateSecurityDomainMember(
           [&member](const ICloudKeychain&) {
             member.set_member_type(trusted_vault_pb::SecurityDomainMember::
                                        MEMBER_TYPE_ICLOUD_KEYCHAIN);
+          },
+          [&member](const GaiaPassword&) {
+            member.set_member_type(trusted_vault_pb::SecurityDomainMember::
+                                       MEMBER_TYPE_GAIA_PASSWORD);
           }},
       authentication_factor_type_and_registration_params);
   return member;
@@ -578,6 +581,9 @@ GetURLFetchReasonForUMAForJoinSecurityDomainsRequest(
           },
           [](const ICloudKeychain&) {
             return TrustedVaultURLFetchReasonForUMA::kRegisterICloudKeychain;
+          },
+          [](const GaiaPassword&) {
+            return TrustedVaultURLFetchReasonForUMA::kRegisterGaiaPassword;
           }},
       authentication_factor_type_and_registration_params);
 }
@@ -637,7 +643,7 @@ void ProcessDownloadGaiaPasswordPublicKeyResponse(
       response.current_gaia_password_encryption_key_data().public_key();
   if (key_str.empty()) {
     std::move(callback).Run(
-        TrustedVaultDownloadPasswordPublicKeyStatus::kOtherError,
+        TrustedVaultDownloadPasswordPublicKeyStatus::kNoPublicKey,
         std::vector<uint8_t>());
     return;
   }
@@ -932,18 +938,6 @@ class RotateSharedKeyRequest : public TrustedVaultConnection::Request {
 };
 
 }  // namespace
-
-std::vector<TrustedVaultKeyAndVersion> GetTrustedVaultKeysWithVersions(
-    const std::vector<std::vector<uint8_t>>& trusted_vault_keys,
-    int last_key_version) {
-  const int first_key_version =
-      last_key_version - static_cast<int>(trusted_vault_keys.size()) + 1;
-  std::vector<TrustedVaultKeyAndVersion> result;
-  for (size_t i = 0; i < trusted_vault_keys.size(); ++i) {
-    result.emplace_back(trusted_vault_keys[i], first_key_version + i);
-  }
-  return result;
-}
 
 TrustedVaultConnectionImpl::TrustedVaultConnectionImpl(
     const GURL& trusted_vault_service_url,

@@ -5,12 +5,20 @@
 #ifndef CHROME_BROWSER_UI_WEBUI_TOP_CHROME_TOP_CHROME_WEBUI_PROFILE_H_
 #define CHROME_BROWSER_UI_WEBUI_TOP_CHROME_TOP_CHROME_WEBUI_PROFILE_H_
 
+class GURL;
 class Profile;
 
 // The process-wide profile that hosts the Top Chrome WebUIs of the windows of
-// all profiles when features::kTopChromeWebUISharedRenderer is enabled. It is
-// not managed by ProfileManager. See TopChromeWebUIProfileImpl.
+// all profiles if ShouldUseTopChromeWebUIProfile(). It is not managed by
+// ProfileManager. See TopChromeWebUIProfileImpl.
 namespace webui {
+
+// Returns whether the Top Chrome WebUIs in the list of
+// GetProfileForTopChromeWebUIContents() are created in the profile:
+// features::kTopChromeWebUISharedRenderer is enabled, and renderers don't run
+// in the browser process (--single-process), where the only renderer process
+// can't host the WebUIs of another BrowserContext.
+bool ShouldUseTopChromeWebUIProfile();
 
 // Creates the profile. Called once at startup, after the initial user profile
 // is loaded and before any Top Chrome WebUI is created.
@@ -25,11 +33,12 @@ void DestroyTopChromeWebUIProfile();
 // destroyed.
 Profile* GetTopChromeWebUIProfile();
 
-// Returns the profile to create the WebContents of a Top Chrome WebUI in for a
-// window of `user_profile`: this profile if
-// features::kTopChromeWebUISharedRenderer is enabled, or `user_profile`
-// otherwise.
-Profile& GetProfileForTopChromeWebUIContents(Profile* user_profile);
+// Returns the profile to create the WebContents of the Top Chrome WebUI at
+// `url` in for a window of `user_profile`: this profile if
+// ShouldUseTopChromeWebUIProfile() and the WebUI has moved to this profile, or
+// `user_profile` otherwise.
+Profile& GetProfileForTopChromeWebUIContents(Profile* user_profile,
+                                             const GURL& url);
 
 // Creates the profile for the lifetime of this object.
 class ScopedTopChromeWebUIProfileForTesting {

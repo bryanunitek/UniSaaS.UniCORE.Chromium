@@ -25,7 +25,7 @@ suite('PermissionChipTest', function() {
       accessibilityName: 'Camera',
       tooltip: 'Camera in use',
       isVisible: true,
-      iconName: 'kVideocamChromeRefreshOldIcon',
+      iconName: 'webui-toolbar-shared:videocam',
       theme: PermissionChipTheme.kNormalVisibility,
       promptStyle: PermissionPromptStyle.kChip,
       userDecision: PermissionAction.kGranted,
@@ -53,7 +53,7 @@ suite('PermissionChipTest', function() {
     chip.chipState = state;
     await microtasksFinished();
 
-    const chipEl = chip.shadowRoot.querySelector<HTMLElement>('#chip');
+    const chipEl = chip.$.chip;
     assertTrue(!!chipEl);
     const style = window.getComputedStyle(chipEl);
     assertEquals('hidden', style.visibility);
@@ -65,7 +65,7 @@ suite('PermissionChipTest', function() {
     chip.chipState = createBaseState();
     await microtasksFinished();
 
-    const chipEl = chip.shadowRoot.querySelector<HTMLElement>('#chip');
+    const chipEl = chip.$.chip;
     assertTrue(!!chipEl);
     const style = window.getComputedStyle(chipEl);
     assertEquals('visible', style.visibility);
@@ -83,11 +83,35 @@ suite('PermissionChipTest', function() {
     assertEquals('Camera', chipEl.getAttribute('aria-label'));
   });
 
+  // The browser sends the iconset id, so any permission icon renders, not only
+  // the camera, microphone, location and notifications icons.
+  test('Render icon from iconset id', async function() {
+    const state = createBaseState();
+    state.iconName = 'webui-toolbar-shared:content_paste';
+    state.message = 'Clipboard';
+    chip.chipState = state;
+    await microtasksFinished();
+
+    const iconEl = chip.shadowRoot.querySelector<CrIconElement>('#icon');
+    assertTrue(!!iconEl);
+    assertEquals('webui-toolbar-shared:content_paste', iconEl.icon);
+    assertTrue(!!iconEl.shadowRoot.querySelector('svg'));
+  });
+
+  test('Render no icon for empty icon name', async function() {
+    const state = createBaseState();
+    state.iconName = '';
+    chip.chipState = state;
+    await microtasksFinished();
+
+    assertFalse(!!chip.shadowRoot.querySelector('#icon'));
+  });
+
   test('Click events', async function() {
     chip.chipState = createBaseState();
     await microtasksFinished();
 
-    const chipEl = chip.shadowRoot.querySelector<HTMLElement>('#chip');
+    const chipEl = chip.$.chip;
     assertTrue(!!chipEl);
 
     // Left press (pointerdown)
@@ -147,7 +171,7 @@ suite('PermissionChipTest', function() {
     chip.chipState = createBaseState();
     await microtasksFinished();
 
-    const chipEl = chip.shadowRoot.querySelector<HTMLElement>('#chip');
+    const chipEl = chip.$.chip;
     assertTrue(!!chipEl);
 
     chipEl.dispatchEvent(new PointerEvent('pointerenter'));

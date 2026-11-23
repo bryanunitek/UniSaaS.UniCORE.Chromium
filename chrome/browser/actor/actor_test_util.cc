@@ -27,6 +27,7 @@
 #include "chrome/browser/actor/tools/click_tool_request.h"
 #include "chrome/browser/actor/tools/drag_and_release_tool_request.h"
 #include "chrome/browser/actor/tools/find_and_highlight_tool_request.h"
+#include "chrome/browser/actor/tools/get_screenshot_tool_request.h"
 #include "chrome/browser/actor/tools/history_tool_request.h"
 #include "chrome/browser/actor/tools/media_control_tool_request.h"
 #include "chrome/browser/actor/tools/move_mouse_tool_request.h"
@@ -40,6 +41,7 @@
 #include "chrome/browser/actor/tools/select_tool_request.h"
 #include "chrome/browser/actor/tools/site_based_search_tool_request.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
+#include "chrome/browser/actor/tools/tool_result.h"
 #include "chrome/browser/actor/tools/translate_page_tool_request.h"
 #include "chrome/browser/actor/tools/type_tool_request.h"
 #include "chrome/browser/actor/tools/wait_tool_request.h"
@@ -867,6 +869,11 @@ std::unique_ptr<ToolRequest> MakeFindAndHighlightRequest(
       ActorSurfaceHandle::From(tab.GetHandle()), query);
 }
 
+std::unique_ptr<ToolRequest> MakeGetScreenshotRequest(tabs::TabInterface& tab) {
+  return std::make_unique<GetScreenshotToolRequest>(
+      ActorSurfaceHandle::From(tab.GetHandle()));
+}
+
 std::vector<std::unique_ptr<ToolRequest>> ToRequestList(
     std::unique_ptr<ToolRequest> request) {
   std::vector<std::unique_ptr<ToolRequest>> vec;
@@ -887,7 +894,7 @@ void ExpectOkResult(base::test::TestFuture<mojom::ActionResultPtr>& future) {
 void ExpectOkResult(ActResultFuture& future) {
   const auto& action_results = future.Get();
   for (const auto& action_result : action_results) {
-    ExpectOkResult(*action_result.result);
+    ExpectOkResult(*action_result.tool_result.deprecated_action_result());
   }
 }
 
@@ -895,8 +902,9 @@ void ExpectErrorResult(ActResultFuture& future,
                        mojom::ActionResultCode expected_code) {
   const auto& action_results = future.Get();
   for (const auto& action_result : action_results) {
-    if (!IsOk(*action_result.result)) {
-      EXPECT_EQ(action_result.result->code, expected_code);
+    if (!IsOk(*action_result.tool_result.deprecated_action_result())) {
+      EXPECT_EQ(action_result.tool_result.deprecated_action_result()->code,
+                expected_code);
       return;
     }
   }
@@ -910,7 +918,8 @@ void ExpectElementDisabledResultWithReason(ActResultFuture& future,
   ASSERT_EQ(1u, action_results.size());
 
   // The actor layer uses one result for one requested action.
-  const mojom::ActionResultPtr& result = action_results[0].result;
+  const mojom::ActionResultPtr& result =
+      action_results[0].tool_result.deprecated_action_result();
   EXPECT_EQ(mojom::ActionResultCode::kElementDisabled, result->code);
   EXPECT_FALSE(result->requires_page_stabilization);
 
@@ -1083,7 +1092,6 @@ TestTabState::TestTabState(content::WebContents* web_contents) {
   ON_CALL(tab, GetUnownedUserDataHost())
       .WillByDefault(::testing::ReturnRef(user_data_host));
 
-  tab_data = std::make_unique<ActorTabData>(&tab);
   if (web_contents) {
     actor_surface_tab_helper = std::make_unique<ActorSurfaceTabHelper>(tab);
   }

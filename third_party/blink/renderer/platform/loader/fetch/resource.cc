@@ -66,7 +66,6 @@
 #include "third_party/blink/renderer/platform/weborigin/kurl.h"
 #include "third_party/blink/renderer/platform/wtf/math_extras.h"
 #include "third_party/blink/renderer/platform/wtf/shared_buffer.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
@@ -287,7 +286,7 @@ void Resource::CheckResourceIntegrity() {
 
   HashMap<HashAlgorithm, String> integrity_hashes;
   bool is_cors_same_origin = response_.IsCorsSameOrigin();
-  HashSet<HashAlgorithm> csp_hash_reports_needed;
+  HashAlgorithmSet csp_hash_reports_needed;
   if ((type_ == ResourceType::kScript) && loader_) {
     csp_hash_reports_needed = loader_->Fetcher()->Context().CSPHashesToReport();
   }
@@ -303,11 +302,11 @@ void Resource::CheckResourceIntegrity() {
       integrity_disposition_ =
           ResourceIntegrityDisposition::kFailedIntegrityMetadata;
       // The resource was blocked so there's nothing to report.
-      csp_hash_reports_needed = HashSet<HashAlgorithm>();
+      csp_hash_reports_needed.Clear();
     }
   }
 
-  if (csp_hash_reports_needed.size()) {
+  if (!csp_hash_reports_needed.empty()) {
     if (is_cors_same_origin) {
       for (HashAlgorithm algorithm : csp_hash_reports_needed) {
         if (integrity_hashes.Contains(algorithm)) {
@@ -711,7 +710,7 @@ String Resource::ReasonNotDeletable() const {
       builder.Append(' ');
     builder.Append("in_memory_cache");
   }
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 void Resource::DidAddClient(ResourceClient* client) {
@@ -937,7 +936,7 @@ Resource::MatchStatus Resource::CanReuse(const FetchParameters& params) const {
     //    could modify the response of a resource that is later loaded by an
     //    isolated world (e.g., an extension, DevTools, or a userscript),
     //    leading to unexpected code execution in that world. This behavior is
-    //    tested in `ResourceTest.CanReuseServiceWorkerResource`.
+    //    tested in `ResourceTest.CanReuseAcrossWorlds`.
     if (base::FeatureList::IsEnabled(
             kPreventCrossWorldServiceWorkerResourceReuse) &&
         GetResponse().WasFetchedViaServiceWorker()) {
@@ -1109,7 +1108,7 @@ void Resource::OnMemoryDump(WebMemoryDumpLevelOfDetail level_of_detail,
                            kMaxResourceClientToShowInMemoryInfra);
       builder.Append(" more");
     }
-    dump->AddString("ResourceClient", "", builder.ToString());
+    dump->AddString("ResourceClient", "", builder);
   }
 
   const String overhead_name = StrCat({dump_name, "/metadata"});

@@ -16,6 +16,7 @@
 #include "ash/constants/ash_switches.h"
 #include "ash/login/resources/grit/ash_login_strings.h"
 #include "ash/public/cpp/login_screen.h"
+#include "ash/strings/grit/ash_strings.h"
 #include "base/check.h"
 #include "base/check_deref.h"
 #include "base/check_is_test.h"
@@ -77,7 +78,6 @@
 #include "chrome/browser/ui/webui/ash/login/signin_fatal_error_screen_handler.h"
 #include "chrome/browser/ui/webui/ash/login/user_creation_screen_handler.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
-#include "chrome/grit/generated_resources.h"
 #include "chrome/installer/util/google_update_settings.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
 #include "chromeos/ash/components/channel/channel_info.h"
@@ -97,7 +97,7 @@
 #include "chromeos/components/security_token_pin/constants.h"
 #include "chromeos/components/security_token_pin/error_generator.h"
 #include "chromeos/constants/devicetype.h"
-#include "chromeos/strings/grit/chromeos_strings.h"
+#include "chromeos/resources/grit/chromeos_strings.h"
 #include "chromeos/version/version_loader.h"
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/login/base_screen_handler_utils.h"
@@ -630,7 +630,9 @@ void GaiaScreenHandler::LoadGaiaWithPartitionAndVersionAndConsent(
         login::GetAccountId(local_state_.get(), context.email,
                             context.gaia_id.ToString(), AccountType::GOOGLE);
     auto* user = user_manager::UserManager::Get()->FindUser(account_id);
-    CHECK(user, base::NotFatalUntil::M162);
+    // TODO(crbug.com/581841490): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK(user);
     bool is_child_account = user && user->IsChild();
     // Enable the new endpoint for supervised account for now. We might expand
     // it to other account type in the future.

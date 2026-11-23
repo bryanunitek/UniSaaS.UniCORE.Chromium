@@ -122,9 +122,6 @@ BASE_DECLARE_FEATURE(kIOSChooseFromDriveSignedOut);
 // ExperienceKit for signed out users.
 BASE_DECLARE_FEATURE(kIOSDateToCalendarSignedOut);
 
-// Feature flag enabling the save to drive feature for signed out users.
-BASE_DECLARE_FEATURE(kIOSSaveToDriveSignedOut);
-
 // Feature flag enabling the save to photos feature for signed out users.
 BASE_DECLARE_FEATURE(kIOSSaveToPhotosSignedOut);
 
@@ -372,9 +369,6 @@ extern const char kIOSExpandedTipsOrderParam[];
 
 // Returns whether `kIOSExpandTips` is enabled.
 bool IsIOSExpandedTipsEnabled();
-
-// Feature flag for the one-time default browser notification.
-BASE_DECLARE_FEATURE(kIOSOneTimeDefaultBrowserNotification);
 
 // Feature flag to show an alert to the user when only provisiona notifications
 // are allowed.
@@ -810,27 +804,6 @@ BASE_DECLARE_FEATURE(kAssistantSidePanel);
 // Returns true if the AssistantSidePanel feature is enabled.
 bool IsAssistantSidePanelEnabled();
 
-// Enables the YourSavedInfoSettingsPageIos feature.
-BASE_DECLARE_FEATURE(kYourSavedInfoSettingsPageIos);
-
-// Returns true if the YourSavedInfoSettingsPageIos feature is enabled.
-bool IsYourSavedInfoSettingsPageIosEnabled();
-
-// Arms for the BackgroundRefreshRegressionTest experiment.
-enum class BackgroundRefreshRegressionTestArm {
-  kControl = 0,
-  kBaseline = 1,
-  kShortPersistenceDelay = 2,
-  kLongRefreshInterval = 3,
-  kNoBeacon = 4,
-};
-
-// Feature flag for the BackgroundRefreshRegressionTest experiment.
-BASE_DECLARE_FEATURE(kBackgroundRefreshRegressionTest);
-
-// Returns the current arm for the BackgroundRefreshRegressionTest experiment.
-BackgroundRefreshRegressionTestArm GetBackgroundRefreshRegressionTestArm();
-
 // Returns true if the UpdateTabGroupColors feature is enabled.
 bool IsUpdateTabGroupColorsEnabled();
 
@@ -890,12 +863,6 @@ BASE_DECLARE_FEATURE(kIOSDarkModeDetection);
 
 // Returns true if the Native Dark Mode Detection feature is enabled.
 bool IsIOSDarkModeDetectionEnabled();
-
-// Enables sign-in/account menu button in the overflow menu.
-BASE_DECLARE_FEATURE(kIdentityAwareness);
-
-// Returns true if the IdentityAwareness feature is enabled.
-bool IsIdentityAwarenessEnabled();
 
 // Finch experiment flag to display a ring around the avatar in the NTP and
 // account menu for users with an AI subscription.
@@ -1066,5 +1033,24 @@ bool IsAppBarDisableLongPressEnabled();
 // Enables startup cleanup of corrupted multi-profile account mappings caused by
 // crbug.com/577577623.
 BASE_DECLARE_FEATURE(kCleanupCorruptedAccountProfileMappings);
+
+// Enables the EphemeralBottomSheet feature.
+BASE_DECLARE_FEATURE(kEphemeralBottomSheet);
+
+// Returns true if the EphemeralBottomSheet feature is enabled.
+bool IsEphemeralBottomSheetEnabled();
+
+// Enables a built-in WKWebExtension that attaches the variations header (as
+// `x-temp-tablet`) to web-initiated requests to Google-associated domains.
+BASE_DECLARE_FEATURE(kVariationsHeaderWebExtension);
+
+// Returns true if the VariationsHeaderWebExtension feature is enabled.
+bool IsVariationsHeaderWebExtensionEnabled();
+
+// Enables the IOSSupportMediaCapturePolicies feature.
+BASE_DECLARE_FEATURE(kIOSSupportMediaCapturePolicies);
+
+// Returns true if the IOSSupportMediaCapturePolicies feature is enabled.
+bool IsIOSSupportMediaCapturePoliciesEnabled();
 
 #endif  // IOS_CHROME_BROWSER_SHARED_PUBLIC_FEATURES_FEATURES_H_

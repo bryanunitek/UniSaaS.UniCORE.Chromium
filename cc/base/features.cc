@@ -64,14 +64,6 @@ BASE_FEATURE_PARAM(int,
                    "size_in_pixels",
                    kDefaultInterestAreaSizeInPixels);
 
-BASE_FEATURE(kReclaimOldPrepaintTiles, base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE_PARAM(int,
-                   kReclaimDelayInSeconds,
-                   &kReclaimOldPrepaintTiles,
-                   "reclaim_delay_s",
-                   30);
-
 BASE_FEATURE(kTileOOMFreezeMitigation, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kStopDeferringCommitsInCompositeForTest,
@@ -299,9 +291,6 @@ BASE_FEATURE_PARAM(double,
                    "fling_continuity_threshold_pixels",
                    0.2);
 
-BASE_FEATURE(kScrollJankV4MetricFastScrollContinuityRequiresSameDirection,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kScrollJankV4MetricReportAndroidAppJankStats,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -341,7 +330,7 @@ BASE_FEATURE(kResourcePoolPreferExactSizeReuse,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Killswitch for disabling SendEarlyBeginMainFrame function in cc/scheduler.
-BASE_FEATURE(kSendEarlyFinalBeginMainFrame, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kSendEarlyFinalBeginMainFrame, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool SendEarlyFinalBeginMainFrameIsEnabled() {
   return base::FeatureList::IsEnabled(kSendEarlyFinalBeginMainFrame);
@@ -365,5 +354,8 @@ BASE_FEATURE(kOmitTransparentSolidQuadsForNoopBlendModes,
 
 BASE_FEATURE(kViewTransitionsAvoidDuplicateCaptureRenderPass,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kViewTransitionEarlySnapshotRelease,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 }  // namespace features

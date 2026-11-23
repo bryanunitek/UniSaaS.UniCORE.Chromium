@@ -154,6 +154,7 @@
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
 #include "components/sync/test/test_sync_service.h"
+#include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
@@ -174,6 +175,8 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/events/event_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
+#include "ui/views/test/views_test_utils.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "url/gurl.h"
 
@@ -576,6 +579,26 @@ IN_PROC_BROWSER_TEST_F(ProfilePickerViewBrowserTest,
 
   WaitForLoadStop(bad_target_url, web_contents());
   EXPECT_FALSE(navigation_finished_future.IsReady());
+}
+
+IN_PROC_BROWSER_TEST_F(ProfilePickerViewBrowserTest,
+                       GetDialogPositionUsesWidgetCoordinates) {
+  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+  WaitForLoadStop(GURL("chrome://profile-picker"));
+
+  widget()->client_view()->SetBorder(
+      views::CreateEmptyBorder(gfx::Insets::TLBR(30, 8, 8, 8)));
+  views::test::RunScheduledLayout(widget());
+
+  const gfx::Rect bounds =
+      view()->ConvertRectToWidget(view()->GetLocalBounds());
+  web_modal::WebContentsModalDialogHost* modal_host = view();
+  constexpr gfx::Size kDialogSize(200, 100);
+  EXPECT_EQ(gfx::Point(bounds.x() + (bounds.width() - kDialogSize.width()) / 2,
+                       bounds.y()),
+            modal_host->GetDialogPosition(kDialogSize));
+  EXPECT_EQ(bounds.size(), modal_host->GetMaximumDialogSize());
 }
 
 // Regression test for crbug.com/40910391.
@@ -1858,6 +1881,76 @@ IN_PROC_BROWSER_TEST_F(ForceSigninProfilePickerCreationFlowBrowserTestWithPRE,
 
 #endif  // !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS)
 
+// Regression test for crbug.com/580195900: when an unloaded locked profile has
+// cached sign-in attributes in `ProfileAttributesStorage`, but loading the
+// profile clears its primary account (for example due to
+// `RestrictSigninToPattern`), `OnProfileLoadedForSwitchToReauth` must not
+// construct `ProfilePickerReauthProvider` with an empty GAIA ID and should
+// display the `ReauthNotAllowed` error dialog instead.
+IN_PROC_BROWSER_TEST_F(ProfilePickerCreationFlowBrowserTest,
+                       LockedProfilePrimaryAccountClearedOnLoad) {
+  size_t initial_browser_count =
+      GlobalBrowserCollection::GetInstance()->GetSize();
+  ASSERT_EQ(1u, initial_browser_count);
+
+  ProfileManager* profile_manager = g_browser_process->profile_manager();
+  base::FilePath locked_profile_path =
+      profile_manager->GenerateNextProfileDirectoryPath();
+  Profile* locked_profile = &profiles::testing::CreateProfileSync(
+      profile_manager, locked_profile_path);
+  signin::MakePrimaryAccountAvailable(
+      IdentityManagerFactory::GetForProfile(locked_profile),
+      "joe.consumer@gmail.com", signin::ConsentLevel::kSignin);
+
+  // Open and close a browser for `locked_profile` so it has a non-null active
+  // time and is unloaded from memory while retaining its
+  // `ProfileAttributesEntry`.
+  ProfileDestructionWaiter profile_destruction_waiter(locked_profile);
+  BrowserWindowInterface* extra_browser = CreateBrowser(locked_profile);
+  CloseBrowserSynchronously(extra_browser);
+  profile_destruction_waiter.Wait();
+  locked_profile = nullptr;
+  ASSERT_EQ(nullptr, profile_manager->GetProfileByPath(locked_profile_path));
+
+  ProfileAttributesEntry* entry =
+      profile_manager->GetProfileAttributesStorage()
+          .GetProfileAttributesWithPath(locked_profile_path);
+  ASSERT_TRUE(entry);
+  ASSERT_FALSE(entry->GetActiveTime().is_null());
+  ASSERT_FALSE(entry->GetGAIAId().empty());
+  ASSERT_EQ(entry->GetSigninState(),
+            SigninState::kSignedInWithUnconsentedPrimaryAccount);
+
+  // Enable ForceSignin, lock the unloaded profile, and restrict allowed
+  // usernames so `AccountsPolicyManager` clears the primary account when
+  // `LoadProfileByPath()` initializes the profile.
+  signin_util::ScopedForceSigninSetterForTesting force_signin_setter{true};
+  entry->LockForceSigninProfile(true);
+  g_browser_process->local_state()->SetString(
+      prefs::kGoogleServicesUsernamePattern, "*@corp.com");
+
+  ShowPickerAndWait(/*start_on_management_page=*/true);
+  ASSERT_TRUE(ProfilePicker::IsOpen());
+  ASSERT_FALSE(IsSigninErrorDialogShown(web_contents()));
+
+  OpenProfileFromPicker(locked_profile_path, /*open_settings=*/false);
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return IsSigninErrorDialogShown(web_contents()); }));
+  EXPECT_TRUE(entry->GetGAIAId().empty());
+  EXPECT_EQ(entry->GetSigninState(), SigninState::kNotSignedIn);
+  EXPECT_TRUE(entry->IsSigninRequired());
+  EXPECT_EQ(initial_browser_count,
+            GlobalBrowserCollection::GetInstance()->GetSize());
+
+  ForceSigninUIError::UiTexts expected_errors =
+      ForceSigninUIError::ReauthNotAllowed().GetErrorTexts();
+  EXPECT_EQ(GetSigninErrorDialogTitleText(web_contents()),
+            expected_errors.first);
+  EXPECT_EQ(GetSigninErrorDialogBodyText(web_contents()),
+            expected_errors.second);
+}
+
 // Regression test for crbug.com/40802113.
 IN_PROC_BROWSER_TEST_F(ProfilePickerCreationFlowBrowserTest,
                        CreateSignedInProfileWithSyncEncryptionKeys) {
@@ -2747,13 +2840,48 @@ IN_PROC_BROWSER_TEST_F(ProfilePickerCreationFlowBrowserTest, DeleteProfile) {
   WaitForLoadStop(GURL("chrome://profile-picker"));
   ProfilePickerHandler* handler = profile_picker_handler();
 
-  // Simulate profile deletion from the picker.
+  // Simulate opening and canceling the profile deletion dialog first, then
+  // deleting the profile after `HandleCloseProfileStatistics()` has reset
+  // `profile_statistics_keep_alive_`.
   ProfileDestructionWaiter waiter(profile);
   base::ListValue args;
   args.Append(base::FilePathToValue(other_path));
   handler->HandleGetProfileStatistics(args);
+  handler->HandleCloseProfileStatistics(base::ListValue());
   handler->HandleRemoveProfile(args);
   waiter.Wait();
+}
+
+IN_PROC_BROWSER_TEST_F(ProfilePickerCreationFlowBrowserTest,
+                       DeleteUnloadedProfile) {
+  base::FilePath other_path = CreateNewProfileAndUnload();
+  ASSERT_FALSE(
+      g_browser_process->profile_manager()->GetProfileByPath(other_path));
+
+  // Open the picker.
+  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+      ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+  WaitForLoadStop(GURL("chrome://profile-picker"));
+  ProfilePickerHandler* handler = profile_picker_handler();
+
+  // `other_path` is unloaded, so `HandleGetProfileStatistics()` starts an
+  // asynchronous `LoadProfileByPath()` and `profile_statistics_keep_alive_` is
+  // not yet populated. Simulate opening the remove confirmation dialog,
+  // canceling it (`HandleCloseProfileStatistics()` cancels the first pending
+  // load), reopening the dialog (`HandleGetProfileStatistics()` starts a new
+  // load), and confirming deletion while the profile is still loading.
+  ProfileDeletionObserver observer;
+  base::ListValue args;
+  args.Append(base::FilePathToValue(other_path));
+  handler->HandleGetProfileStatistics(args);
+  handler->HandleCloseProfileStatistics(base::ListValue());
+  handler->HandleGetProfileStatistics(args);
+  handler->HandleRemoveProfile(args);
+  observer.Wait();
+
+  EXPECT_EQ(nullptr, g_browser_process->profile_manager()
+                         ->GetProfileAttributesStorage()
+                         .GetProfileAttributesWithPath(other_path));
 }
 
 // Regression test for https://crbug.com/40934491

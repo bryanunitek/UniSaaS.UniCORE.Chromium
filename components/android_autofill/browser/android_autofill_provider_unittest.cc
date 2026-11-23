@@ -4,10 +4,15 @@
 
 #include "components/android_autofill/browser/android_autofill_provider.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/android/android_info.h"
+#include "base/check.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/memory/raw_ptr.h"
 #include "base/test/bind.h"
@@ -30,24 +35,32 @@
 #include "components/autofill/content/browser/test_autofill_driver_injector.h"
 #include "components/autofill/content/browser/test_autofill_manager_injector.h"
 #include "components/autofill/content/browser/test_content_autofill_client.h"
+#include "components/autofill/core/browser/field_types.h"
+#include "components/autofill/core/browser/form_structure.h"
 #include "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #include "components/autofill/core/browser/foundations/test_autofill_manager.h"
 #include "components/autofill/core/browser/foundations/test_autofill_manager_waiter.h"
 #include "components/autofill/core/browser/test_utils/autofill_form_test_util.h"
+#include "components/autofill/core/common/aliases.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_test_util.h"
 #include "components/autofill/core/common/form_data.h"
 #include "components/autofill/core/common/form_data_test_api.h"
 #include "components/autofill/core/common/form_field_data.h"
+#include "components/autofill/core/common/mojom/autofill_types.mojom.h"
 #include "components/autofill/core/common/signatures.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/webauthn/android/mock_webauthn_cred_man_delegate.h"
 #include "components/webauthn/android/stub_webauthn_client_android.h"
 #include "components/webauthn/android/webauthn_cred_man_delegate_factory.h"
 #include "components/webauthn/android/webauthn_cred_man_delegate_factory_test_api.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/rect.h"
+#include "url/gurl.h"
 #include "url/origin.h"
 
 namespace autofill {
@@ -281,6 +294,13 @@ class AndroidAutofillProviderTestBase
 
   MockAndroidAutofillProviderBridge& provider_bridge() {
     return *provider_bridge_;
+  }
+
+  MockFormFieldDataAndroidBridge& field_bridge(size_t index) {
+    FormDataAndroid* form = test_api(autofill_provider()).form();
+    CHECK(form);
+    return static_cast<MockFormFieldDataAndroidBridge&>(
+        test_api(*form).field_bridge(index));
   }
 
  private:
@@ -567,6 +587,131 @@ TEST_F(AndroidAutofillProviderTest, OnAskForValuesToFillOnChangedForm) {
   android_autofill_manager().OnAskForValuesToFillTest(
       form_changed, form_changed.fields()[1].global_id());
   check.Call();
+}
+
+// Tests that with `kAutofillAndroidUseGlobalIdForFormComparison` enabled,
+// dynamic changes to form attributes, field labels, or field count on the same
+// `FormGlobalId` do not restart the ongoing Autofill session.
+TEST_F(AndroidAutofillProviderTest,
+       OnAskForValuesToFillOnChangedFormWithGlobalIdComparisonKeepsSession) {
+  base::test::ScopedFeatureList scoped_feature_list{
+      features::kAutofillAndroidUseGlobalIdForFormComparison};
+
+  FormData form = CreateFormDataForFrame(
+      CreateTestPersonalInformationFormData(), main_frame_token());
+  form.set_name_attribute(u"old_name");
+  android_autofill_manager().OnFormsSeen({form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  EXPECT_CALL(
+      provider_bridge(),
+      StartAutofillSession(EqualsFormData(form), EqualsFieldInfo(/*index=*/1),
+                           /*has_server_predictions=*/false));
+  android_autofill_manager().OnAskForValuesToFillTest(
+      form, form.fields()[1].global_id());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  FormData form_changed = form;
+  form_changed.set_name_attribute(u"changed_name");
+  test_api(form_changed).field(0).set_label(u"Updated First Name");
+  FormFieldData injected_field = CreateTestFormField(
+      /*label=*/"Injected", /*name=*/"injected", /*value=*/"",
+      FormControlType::kInputText);
+  injected_field.set_host_frame(main_frame_token());
+  injected_field.set_origin(form.fields()[0].origin());
+  test_api(form_changed).Append(injected_field);
+
+  android_autofill_manager().OnFormsSeen({form_changed}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
+  android_autofill_manager().OnAskForValuesToFillTest(
+      form_changed, form_changed.fields()[0].global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            form_changed.fields()[0].global_id());
+}
+
+// Tests that with `kAutofillAndroidUseGlobalIdForFormComparison` enabled,
+// prepending a dynamically injected field preserves event routing by
+// `FieldGlobalId` (reporting original session indices for existing fields,
+// ignoring events on the injected field without restarting the session, and
+// committing on submission).
+TEST_F(AndroidAutofillProviderTest,
+       DynamicFormModificationWithGlobalIdComparisonPreservesSessionEvents) {
+  base::test::ScopedFeatureList scoped_feature_list{
+      features::kAutofillAndroidUseGlobalIdForFormComparison};
+
+  FormData form = CreateFormDataForFrame(
+      CreateTestPersonalInformationFormData(), main_frame_token());
+  test_api(form).field(0).set_is_focusable(false);
+  android_autofill_manager().OnFormsSeen({form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  // Start session on field 1 while field 0 is hidden/unfocusable.
+  android_autofill_manager().OnAskForValuesToFillTest(
+      form, form.fields()[1].global_id());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  // Prepend a new field at index 0 and make original field 0 (now at index 1 in
+  // `changed_form`, still at index 0 in the session form) focusable.
+  FormData changed_form = form;
+  changed_form.set_name_attribute(u"mutated_form");
+  test_api(changed_form).field(0).set_is_focusable(true);
+  FormFieldData injected_field = CreateTestFormField(
+      /*label=*/"Injected", /*name=*/"injected", /*value=*/"x",
+      FormControlType::kInputText);
+  injected_field.set_host_frame(main_frame_token());
+  injected_field.set_origin(form.fields()[0].origin());
+  test_api(changed_form).Insert(0, injected_field);
+  android_autofill_manager().OnFormsSeen({changed_form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  // Focusing original field 0 (`changed_form.fields()[1]`) reports visibility
+  // and focus changes using its index (`0`) in the session's `FormDataAndroid`.
+  EXPECT_CALL(provider_bridge(),
+              OnFormFieldVisibilitiesDidChange(ElementsAre(0)));
+  EXPECT_CALL(provider_bridge(),
+              OnFocusChanged(Optional(EqualsFieldInfo(/*index=*/0))));
+  android_autofill_manager().OnFocusOnFormField(
+      changed_form, changed_form.fields()[1].global_id(),
+      AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  // Editing original field 1 (`changed_form.fields()[2]`) reports index `1` in
+  // the session's `FormDataAndroid` and updates the value of that field.
+  test_api(changed_form).field(2).set_value(u"UpdatedValue");
+  EXPECT_CALL(provider_bridge(),
+              OnFormFieldDidChange(EqualsFieldInfo(/*index=*/1)));
+  android_autofill_manager().OnTextFieldValueChanged(
+      changed_form, changed_form.fields()[2].global_id(),
+      base::TimeTicks::Now(), AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+  ASSERT_TRUE(test_api(autofill_provider()).form());
+  EXPECT_EQ(test_api(autofill_provider()).form()->form().fields()[1].value(),
+            u"UpdatedValue");
+
+  // Fields injected mid-session (here `changed_form.fields()[0]`) are not part
+  // of the session's `FormDataAndroid`, so events on them are ignored rather
+  // than restarting the session.
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
+  EXPECT_CALL(provider_bridge(), OnFocusChanged).Times(0);
+  EXPECT_CALL(provider_bridge(), OnFormFieldDidChange).Times(0);
+  android_autofill_manager().OnFocusOnFormField(
+      changed_form, changed_form.fields()[0].global_id(),
+      AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnAskForValuesToFillTest(
+      changed_form, changed_form.fields()[0].global_id());
+  android_autofill_manager().OnTextFieldValueChanged(
+      changed_form, changed_form.fields()[0].global_id(),
+      base::TimeTicks::Now(), AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  // Submitting the mutated form still commits the session.
+  EXPECT_CALL(provider_bridge(),
+              OnFormSubmitted(mojom::SubmissionSource::FORM_SUBMISSION));
+  android_autofill_manager().OnFormSubmitted(
+      changed_form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
 }
 
 // Tests that asking for values to fill on the same form as that of the current
@@ -1016,6 +1161,223 @@ TEST_F(AndroidAutofillProviderTest,
 
   histogram_tester.ExpectUniqueSample(
       "Autofill.WebView.KeyMetrics.FillingAcceptance.Password", false, 1);
+}
+
+// Tests that filling via `OnAutofillAvailable()` caches `is_autofilled` in the
+// provider's `FormDataAndroid`, forwards `OnDidAutofillForm()` only for the
+// linked form, and records `FillingCorrectness2=true` when submitted unedited.
+TEST_F(AndroidAutofillProviderTest,
+       OnAutofillAvailableWithoutEditsRecordsFillingCorrectnessTrue) {
+  base::HistogramTester histogram_tester;
+
+  FormData postal_form = CreateFormDataForFrame(
+      GetFormData({NAME_FULL, ADDRESS_HOME_LINE1, ADDRESS_HOME_CITY,
+                   ADDRESS_HOME_STATE, ADDRESS_HOME_ZIP}),
+      main_frame_token());
+  FormData other_form =
+      CreateFormDataForFrame(CreateTestLoginForm(), main_frame_token());
+  android_autofill_manager().OnFormsSeen({postal_form, other_form},
+                                         /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  android_autofill_manager().OnAskForValuesToFillTest(
+      postal_form, postal_form.fields()[0].global_id());
+
+  EXPECT_CALL(field_bridge(0), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"Jane Doe");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  provider_bridge_delegate().OnAutofillAvailable();
+
+  EXPECT_TRUE(
+      autofill_provider().GetCachedIsAutofilled(postal_form.fields()[0]));
+  EXPECT_FALSE(
+      autofill_provider().GetCachedIsAutofilled(postal_form.fields()[1]));
+
+  // `OnDidAutofillForm()` is ignored for unlinked forms and forwarded to Java
+  // for the linked session form.
+  EXPECT_CALL(provider_bridge(), OnDidAutofillForm()).Times(0);
+  android_autofill_manager().OnDidAutofillForm(
+      other_form, AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  EXPECT_CALL(provider_bridge(), OnDidAutofillForm());
+  android_autofill_manager().OnDidAutofillForm(
+      postal_form, AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  android_autofill_manager().OnFormSubmitted(
+      postal_form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.Address", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.PostalAddress", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FormSubmission.Autofilled2.Address", true,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.WebView.KeyMetrics.FormSubmission.NotAutofilled2.Address", 0);
+}
+
+// Tests that editing a field previously filled via `OnAutofillAvailable()`
+// consults `GetCachedIsAutofilled()` (even after Blink clears
+// `is_autofilled_according_to_renderer` on the incoming `FormData`), clears the
+// cached autofilled flag, updates the Java field bridge, and records
+// `FillingCorrectness2=false` upon submission.
+TEST_F(AndroidAutofillProviderTest,
+       EditingAutofilledFieldRecordsFillingCorrectnessFalse) {
+  base::HistogramTester histogram_tester;
+
+  FormData postal_form = CreateFormDataForFrame(
+      GetFormData({NAME_FULL, ADDRESS_HOME_LINE1, ADDRESS_HOME_CITY,
+                   ADDRESS_HOME_STATE, ADDRESS_HOME_ZIP}),
+      main_frame_token());
+  android_autofill_manager().OnFormsSeen({postal_form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  android_autofill_manager().OnAskForValuesToFillTest(
+      postal_form, postal_form.fields()[0].global_id());
+
+  EXPECT_CALL(field_bridge(0), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"Jane Doe");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  provider_bridge_delegate().OnAutofillAvailable();
+  ASSERT_TRUE(
+      autofill_provider().GetCachedIsAutofilled(postal_form.fields()[0]));
+
+  // Blink clears `is_autofilled_according_to_renderer` before sending the
+  // value-changed notification.
+  FormData edited_form = postal_form;
+  test_api(edited_form).field(0).set_value(u"Jane Roe");
+  test_api(edited_form).field(0).set_is_autofilled_according_to_renderer(false);
+
+  EXPECT_CALL(field_bridge(0), UpdateValue(std::u16string_view(u"Jane Roe")));
+  EXPECT_CALL(provider_bridge(),
+              OnFormFieldDidChange(EqualsFieldInfo(/*index=*/0)));
+  android_autofill_manager().OnTextFieldValueChanged(
+      edited_form, edited_form.fields()[0].global_id(), base::TimeTicks::Now(),
+      AutofillManagerTestApi::pass_key());
+  EXPECT_FALSE(
+      autofill_provider().GetCachedIsAutofilled(edited_form.fields()[0]));
+
+  android_autofill_manager().OnFormSubmitted(
+      edited_form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.Address", false, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.PostalAddress", false,
+      1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FormSubmission.Autofilled2.Address", true,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.WebView.KeyMetrics.FormSubmission.NotAutofilled2.Address", 0);
+}
+
+// Tests that typing into an unfilled field of a partially autofilled form does
+// not mark the autofilled fields as edited, keeping `FillingCorrectness2=true`.
+TEST_F(AndroidAutofillProviderTest,
+       TypingIntoUnfilledFieldOfAutofilledFormKeepsFillingCorrectnessTrue) {
+  base::HistogramTester histogram_tester;
+
+  FormData postal_form = CreateFormDataForFrame(
+      GetFormData({NAME_FULL, ADDRESS_HOME_LINE1, ADDRESS_HOME_CITY,
+                   ADDRESS_HOME_STATE, ADDRESS_HOME_ZIP}),
+      main_frame_token());
+  android_autofill_manager().OnFormsSeen({postal_form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  android_autofill_manager().OnAskForValuesToFillTest(
+      postal_form, postal_form.fields()[0].global_id());
+
+  EXPECT_CALL(field_bridge(0), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"Jane Doe");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  provider_bridge_delegate().OnAutofillAvailable();
+
+  // Type into unfilled field 1 (`ADDRESS_HOME_LINE1`).
+  FormData typed_form = postal_form;
+  test_api(typed_form).field(0).set_value(u"Jane Doe");
+  test_api(typed_form).field(0).set_is_autofilled_according_to_renderer(true);
+  test_api(typed_form).field(1).set_value(u"123 Main St");
+  android_autofill_manager().OnTextFieldValueChanged(
+      typed_form, typed_form.fields()[1].global_id(), base::TimeTicks::Now(),
+      AutofillManagerTestApi::pass_key());
+
+  android_autofill_manager().OnFormSubmitted(
+      typed_form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.Address", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.PostalAddress", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FormSubmission.Autofilled2.Address", true,
+      1);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.WebView.KeyMetrics.FormSubmission.NotAutofilled2.Address", 0);
+}
+
+// Tests that typing manually without autofill records
+// `FormSubmission.NotAutofilled2` (`true` on submission, `false` on navigation
+// without submission) and omits `FillingCorrectness2`.
+TEST_F(AndroidAutofillProviderTest,
+       TypingWithoutAutofillRecordsNotAutofilledSubmission) {
+  base::HistogramTester histogram_tester;
+
+  FormData form = CreateFormDataForFrame(
+      CreateTestPersonalInformationFormData(), main_frame_token());
+  android_autofill_manager().OnFormsSeen({form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+
+  android_autofill_manager().OnAskForValuesToFillTest(
+      form, form.fields()[0].global_id());
+  test_api(form).field(0).set_value(u"Jane");
+  android_autofill_manager().OnTextFieldValueChanged(
+      form, form.fields()[0].global_id(), base::TimeTicks::Now(),
+      AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnFormSubmitted(
+      form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FormSubmission.NotAutofilled2.Address", true,
+      1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingAssistance2.Address", false, 1);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.Address", 0);
+
+  // Now type into a new form and navigate away without submitting.
+  FormData abandoned_form = CreateFormDataForFrame(
+      CreateTestPersonalInformationFormData(), main_frame_token());
+  android_autofill_manager().OnFormsSeen({abandoned_form}, /*removed_forms=*/{},
+                                         AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnAskForValuesToFillTest(
+      abandoned_form, abandoned_form.fields()[0].global_id());
+  test_api(abandoned_form).field(0).set_value(u"John");
+  android_autofill_manager().OnTextFieldValueChanged(
+      abandoned_form, abandoned_form.fields()[0].global_id(),
+      base::TimeTicks::Now(), AutofillManagerTestApi::pass_key());
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectBucketCount(
+      "Autofill.WebView.KeyMetrics.FormSubmission.NotAutofilled2.Address",
+      false, 1);
 }
 
 // Tests that if Android Autofill is disabled in OS settings, no funnel or key
@@ -1573,6 +1935,31 @@ class AndroidAutofillProviderWithCredManTest
                                                         field.global_id());
   }
 
+  void StartSessionOnField(const FormData& form, const FormFieldData& field) {
+    android_autofill_manager().OnAskForValuesToFillTest(form,
+                                                        field.global_id());
+  }
+
+  base::RepeatingCallback<void(bool)> TriggerLongPressCredMan() {
+    base::RepeatingCallback<void(bool)> completed_callback;
+    EXPECT_CALL(cred_man_delegate(), SetRequestCompletionCallback)
+        .WillOnce(SaveArg<0>(&completed_callback));
+    EXPECT_CALL(
+        cred_man_delegate(),
+        TriggerCredManUi(
+            Eq(webauthn::WebAuthnCredManDelegate::RequestPasswords(false))));
+    test_api(autofill_provider()).OnTriggerPasskeyRequest();
+    Mock::VerifyAndClearExpectations(&cred_man_delegate());
+    return completed_callback;
+  }
+
+  void DismissCredManSheet(base::RepeatingCallback<void(bool)> callback,
+                           bool success = false) {
+    EXPECT_CALL(cred_man_delegate(), SetRequestCompletionCallback);
+    callback.Run(success);
+    Mock::VerifyAndClearExpectations(&cred_man_delegate());
+  }
+
   webauthn::MockWebAuthnCredManDelegate& cred_man_delegate() {
     return *static_cast<webauthn::MockWebAuthnCredManDelegate*>(
         web_authn_delegate_factory()->GetRequestDelegate(main_frame()));
@@ -1660,6 +2047,7 @@ TEST_F(AndroidAutofillProviderWithCredManTest,
 
 TEST_F(AndroidAutofillProviderWithCredManTest,
        LogConditionalPasskeysFlowPasskeysAvailableOnLongPress) {
+  base::HistogramTester histogram_tester;
   ON_CALL(cred_man_delegate(), HasPasskeys())
       .WillByDefault(
           Return(webauthn::WebAuthnCredManDelegate::State::kNoPasskeys));
@@ -1668,11 +2056,18 @@ TEST_F(AndroidAutofillProviderWithCredManTest,
   FocusFormField(webauthn_email_field());
   EXPECT_FALSE(keyboard_suppressor().is_suppressing());
 
-  // Simulate the long-press suggestion was accepted.
-  EXPECT_CALL(cred_man_delegate(),
-              TriggerCredManUi(Eq(
-                  webauthn::WebAuthnCredManDelegate::RequestPasswords(false))));
-  test_api(autofill_provider()).OnTriggerPasskeyRequest();
+  // Trigger CredMan via long-press, then dismiss and verify callback cleanup,
+  // no unexpected focus notification, and histogram emission.
+  base::RepeatingCallback<void(bool)> completed_callback =
+      TriggerLongPressCredMan();
+  ASSERT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  EXPECT_CALL(provider_bridge(), OnFocusChanged).Times(0);
+  DismissCredManSheet(completed_callback);
+  EXPECT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.ConditionalPasskeysFlow.PasskeysState",
+      webauthn::WebAuthnCredManDelegate::State::kNoPasskeys, 1);
 }
 
 TEST_F(AndroidAutofillProviderWithCredManTest,
@@ -1701,6 +2096,9 @@ TEST_F(AndroidAutofillProviderWithCredManTest, NoCredManWithoutAnnotation) {
   FocusFormField(non_webauthn_password_field());
 
   EXPECT_FALSE(keyboard_suppressor().is_suppressing());
+
+  test_api(autofill_provider()).OnTriggerPasskeyRequest();
+  EXPECT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
 }
 
 TEST_F(AndroidAutofillProviderWithCredManTest, SkipsCredManCallBeforeReady) {
@@ -1710,6 +2108,56 @@ TEST_F(AndroidAutofillProviderWithCredManTest, SkipsCredManCallBeforeReady) {
 
   EXPECT_CALL(cred_man_delegate(), TriggerCredManUi).Times(0);
   FocusFormField(webauthn_email_field());
+}
+
+TEST_F(AndroidAutofillProviderWithCredManTest,
+       SkipsLongPressCredManCallBeforeReady) {
+  ON_CALL(cred_man_delegate(), HasPasskeys())
+      .WillByDefault(
+          Return(webauthn::WebAuthnCredManDelegate::State::kNotReady));
+  StartSessionOnField(test_form(), webauthn_email_field());
+
+  EXPECT_CALL(cred_man_delegate(), SetRequestCompletionCallback).Times(0);
+  EXPECT_CALL(cred_man_delegate(), TriggerCredManUi).Times(0);
+  test_api(autofill_provider()).OnTriggerPasskeyRequest();
+  EXPECT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
+}
+
+TEST_F(AndroidAutofillProviderWithCredManTest,
+       IgnoresRepeatedLongPressWhileCredManShowing) {
+  StartSessionOnField(test_form(), webauthn_email_field());
+  TriggerLongPressCredMan();
+  ASSERT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  EXPECT_CALL(cred_man_delegate(), SetRequestCompletionCallback).Times(0);
+  EXPECT_CALL(cred_man_delegate(), TriggerCredManUi).Times(0);
+  test_api(autofill_provider()).OnTriggerPasskeyRequest();
+  EXPECT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+  Mock::VerifyAndClearExpectations(&cred_man_delegate());
+}
+
+TEST_F(AndroidAutofillProviderWithCredManTest,
+       LongPressReopensClosedCredManSheet) {
+  base::RepeatingCallback<void(bool)> initial_callback;
+  EXPECT_CALL(cred_man_delegate(), SetRequestCompletionCallback)
+      .WillOnce(SaveArg<0>(&initial_callback));
+  EXPECT_CALL(cred_man_delegate(), TriggerCredManUi);
+  FocusFormField(webauthn_email_field());
+  Mock::VerifyAndClearExpectations(&cred_man_delegate());
+  ASSERT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  // Dismissing transitions to `kClosed`; focusing again does not auto-reopen.
+  DismissCredManSheet(initial_callback);
+  FocusFormField(webauthn_email_field());
+  ASSERT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  // Long-press reopens the closed sheet (`kClosed -> kIsShowing`).
+  base::RepeatingCallback<void(bool)> reopen_callback =
+      TriggerLongPressCredMan();
+  EXPECT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  DismissCredManSheet(reopen_callback);
+  EXPECT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
 }
 
 TEST_F(AndroidAutofillProviderWithCredManTest, OfferLongPressOption) {
@@ -1807,6 +2255,30 @@ class AndroidAutofillProviderWithCredManMultiFrameTest
     return sub_frame_test_form().fields()[0];
   }
 
+  FormData CreateMultiFrameForm() {
+    const url::Origin foo_origin = url::Origin::Create(GURL("https://foo.com"));
+    const url::Origin bar_origin = url::Origin::Create(GURL("https://bar.com"));
+    FormData form = test::GetFormData({
+        .fields = {{
+                       .host_frame = LocalFrameToken(
+                           main_frame()->GetFrameToken().value()),
+                       .autocomplete_attribute = "username webauthn",
+                       .origin = foo_origin,
+                   },
+                   {
+                       .host_frame =
+                           LocalFrameToken(sub_frame_->GetFrameToken().value()),
+                       .autocomplete_attribute = "webauthn",
+                       .origin = bar_origin,
+                   }},
+        .url = "https://foo.com/form.html",
+        .main_frame_origin = foo_origin,
+    });
+    android_autofill_manager().OnFormsSeen({form}, /*removed_forms=*/{},
+                                           AutofillManagerTestApi::pass_key());
+    return form;
+  }
+
  protected:
   raw_ptr<content::RenderFrameHost> sub_frame_ = nullptr;
   raw_ptr<webauthn::MockWebAuthnCredManDelegate> sub_frame_mock_delegate_ =
@@ -1826,19 +2298,84 @@ TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
   FocusSubFrameFormField(sub_frame_webauthn_email_field());
 }
 
-// Tests that when CredMan is triggered for a field in an unrelated form
-// (different from the active session's form), the session origin is preserved
-// rather than overwritten with the unrelated form's origin. (see
-// crbug.com/523714535, crbug.com/518084475).
+// Tests that when a subframe is showing the CredMan sheet and the main frame
+// navigates away (e.g., placing the subframe into BFCache), the CredMan sheet
+// status and completion callback are reset.
 TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
-       CredManTriggerForUnrelatedFormPreservesSessionOrigin) {
+       MainFrameNavigationResetsSubFrameCredManSheet) {
+  EXPECT_CALL(*sub_frame_mock_delegate_, TriggerCredManUi);
+  FocusSubFrameFormField(sub_frame_webauthn_email_field());
+  ASSERT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+  Mock::VerifyAndClearExpectations(sub_frame_mock_delegate_);
+
+  EXPECT_CALL(*sub_frame_mock_delegate_, SetRequestCompletionCallback);
+  sub_frame_mock_delegate_ = nullptr;
+  sub_frame_ = nullptr;
+  NavigateAndCommitFrame(main_frame(), GURL("https://other.com/"));
+
+  EXPECT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
+}
+
+// Tests that when CredMan is triggered for a same-origin field in an unrelated
+// form (different from the active session's form), the active session is
+// preserved without cancelling it or overwriting its focused field.
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       CredManTriggerForUnrelatedSameOriginFormPreservesSession) {
+  const url::Origin foo_origin = url::Origin::Create(GURL("https://foo.com"));
+  FormData other_form =
+      CreateFormDataForFrame(CreateTestLoginForm(), main_frame_token());
+  test_api(other_form).field(0).set_origin(foo_origin);
+  test_api(other_form).field(1).set_origin(foo_origin);
+  const FormFieldData& other_field = other_form.fields()[0];
+
+  android_autofill_manager().OnFormsSeen({other_form, test_form()}, {},
+                                         AutofillManagerTestApi::pass_key());
+
+  // 1. Start session on `other_form` (origin https://foo.com).
+  android_autofill_manager().OnFocusOnFormField(
+      other_form, other_field.global_id(), AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnAskForValuesToFillTest(other_form,
+                                                      other_field.global_id());
+  ASSERT_NE(test_api(autofill_provider()).form(), nullptr);
+  ASSERT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            other_field.global_id());
+  ASSERT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_origin);
+
+  // 2. Focus `webauthn_email_field()` on the unrelated same-origin
+  // `test_form()`, triggering CredMan. The existing session must not be
+  // cancelled and must retain `other_field` as its current field.
+  EXPECT_CALL(cred_man_delegate(), TriggerCredManUi);
+  EXPECT_CALL(provider_bridge(), CancelSession).Times(0);
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
+
+  android_autofill_manager().OnFocusOnFormField(
+      test_form(), webauthn_email_field().global_id(),
+      AutofillManagerTestApi::pass_key());
+  EXPECT_NE(test_api(autofill_provider()).form(), nullptr);
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            other_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_origin);
+
+  // Paired `OnAskForValuesToFill()` returns early while CredMan is showing.
+  android_autofill_manager().OnAskForValuesToFillTest(
+      test_form(), webauthn_email_field().global_id());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+  EXPECT_NE(test_api(autofill_provider()).form(), nullptr);
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            other_field.global_id());
+}
+
+// Tests that when CredMan is triggered for a cross-origin field in an unrelated
+// form (different from the active session's form), the active session is
+// cancelled rather than overwritten with the unrelated form's origin
+// (see crbug.com/523714535, crbug.com/518084475, crbug.com/581907790).
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       CredManTriggerForUnrelatedCrossOriginFormCancelsSession) {
   // 1. Start session on main frame (origin https://foo.com).
   android_autofill_manager().OnFormsSeen({test_form()}, {},
                                          AutofillManagerTestApi::pass_key());
-  // Focus main frame field to start session and set origin to foo.com.
-  test_api(autofill_provider())
-      .StartNewSession(&android_autofill_manager(), test_form(),
-                       non_webauthn_password_field());
   android_autofill_manager().OnFocusOnFormField(
       test_form(), non_webauthn_password_field().global_id(),
       AutofillManagerTestApi::pass_key());
@@ -1848,32 +2385,124 @@ TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
             url::Origin::Create(GURL("https://foo.com")));
 
   // 2. Focus subframe field (origin https://bar.com) on an unrelated form,
-  // which triggers CredMan. Expect CredMan to be triggered on subframe.
+  // which triggers CredMan. Expect CredMan to be triggered on subframe and the
+  // active foo.com session to be cancelled.
   EXPECT_CALL(*sub_frame_mock_delegate_, TriggerCredManUi);
+  EXPECT_CALL(provider_bridge(), CancelSession);
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
 
-  // Simulate Focus FIRST (which should NOT update origin to bar.com because the
-  // field does not belong to the active session form).
   android_autofill_manager().OnFocusOnFormField(
       sub_frame_test_form(), sub_frame_webauthn_email_field().global_id(),
       AutofillManagerTestApi::pass_key());
-  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
-            url::Origin::Create(GURL("https://foo.com")));
+  EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+  EXPECT_TRUE(
+      test_api(autofill_provider()).last_focused_field_origin().opaque());
 
-  // Simulate AskForValuesToFill() SECOND (which returns early because CredMan
-  // is showing) and verify origin is STILL foo.com (not overwritten by
-  // bar.com).
+  // Simulate `OnAskForValuesToFill()` second (which returns early because
+  // CredMan is showing) and verify no session or origin is set to bar.com while
+  // CredMan is active.
   android_autofill_manager().OnAskForValuesToFillTest(
       sub_frame_test_form(), sub_frame_webauthn_email_field().global_id());
-  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
-            url::Origin::Create(GURL("https://foo.com")));
+  EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+  EXPECT_TRUE(
+      test_api(autofill_provider()).last_focused_field_origin().opaque());
 }
 
-// Tests that when CredMan is triggered for a field that belongs to the active
-// session's form (even in a different frame of a multi-frame form), the current
-// field's origin is proactively updated to that field's origin.
-// (see crbug.com/518084475).
+// Tests that when CredMan is triggered for a same-origin field that belongs to
+// the active session's form (even in a different same-origin frame), the
+// current field is proactively updated without cancelling the session, and
+// dismissing CredMan notifies Java of the focus change.
 TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
-       CredManTriggerForSessionFormFieldUpdatesOrigin) {
+       CredManTriggerForSameOriginSessionFormFieldUpdatesCurrentField) {
+  const url::Origin foo_origin = url::Origin::Create(GURL("https://foo.com"));
+
+  content::RenderFrameHost* same_origin_sub_frame =
+      content::RenderFrameHostTester::For(main_frame())
+          ->AppendChild(std::string("same_origin_child"));
+  same_origin_sub_frame = NavigateAndCommitFrame(same_origin_sub_frame,
+                                                 GURL("https://foo.com/sub"));
+  auto same_origin_mock_delegate =
+      std::make_unique<NiceMock<webauthn::MockWebAuthnCredManDelegate>>();
+  auto* same_origin_delegate = same_origin_mock_delegate.get();
+  ON_CALL(*same_origin_delegate, HasPasskeys())
+      .WillByDefault(
+          Return(webauthn::WebAuthnCredManDelegate::State::kHasPasskeys));
+  webauthn::test_api(web_authn_delegate_factory())
+      .EmplaceDelegateForFrame(same_origin_sub_frame,
+                               std::move(same_origin_mock_delegate));
+
+  FormData multi_frame_form = test::GetFormData({
+      .fields = {{
+                     .host_frame =
+                         LocalFrameToken(main_frame()->GetFrameToken().value()),
+                     .origin = foo_origin,
+                 },
+                 {
+                     .host_frame = LocalFrameToken(
+                         same_origin_sub_frame->GetFrameToken().value()),
+                     .autocomplete_attribute = "webauthn",
+                     .origin = foo_origin,
+                 }},
+      .url = "https://foo.com/form.html",
+      .main_frame_origin = foo_origin,
+  });
+
+  const FormFieldData& first_field = multi_frame_form.fields()[0];
+  const FormFieldData& second_field = multi_frame_form.fields()[1];
+
+  android_autofill_manager().OnFormsSeen({multi_frame_form}, {},
+                                         AutofillManagerTestApi::pass_key());
+
+  // 1. Start session on `first_field` (origin https://foo.com).
+  android_autofill_manager().OnFocusOnFormField(
+      multi_frame_form, first_field.global_id(),
+      AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
+                                                      first_field.global_id());
+  ASSERT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            first_field.global_id());
+  ASSERT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_origin);
+
+  // 2. Focus `second_field` (same origin https://foo.com) in the same form,
+  // triggering CredMan.
+  base::RepeatingCallback<void(bool)> completed_callback;
+  EXPECT_CALL(*same_origin_delegate, SetRequestCompletionCallback)
+      .WillOnce(SaveArg<0>(&completed_callback));
+  EXPECT_CALL(*same_origin_delegate, TriggerCredManUi);
+  EXPECT_CALL(provider_bridge(), CancelSession).Times(0);
+
+  android_autofill_manager().OnFocusOnFormField(
+      multi_frame_form, second_field.global_id(),
+      AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(same_origin_delegate);
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            second_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_origin);
+
+  // Paired `OnAskForValuesToFill()` returns early while CredMan is showing.
+  android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
+                                                      second_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            second_field.global_id());
+
+  // 3. Dismissing CredMan completes the deferred focus change on the existing
+  // session.
+  EXPECT_CALL(provider_bridge(),
+              OnFocusChanged(Optional(EqualsFieldInfo(/*index=*/1))));
+  completed_callback.Run(/*success=*/false);
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+}
+
+// Tests that when CredMan is triggered for a cross-origin field in the active
+// session's flattened form, the previous origin's session is cancelled rather
+// than having its origin rewritten in place, preventing datasets from the
+// previous origin's session from being re-anchored and filled under the new
+// origin (crbug.com/581907790).
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       CredManTriggerForCrossOriginSessionFormFieldCancelsSession) {
   const url::Origin foo_origin = url::Origin::Create(GURL("https://foo.com"));
   const url::Origin bar_origin = url::Origin::Create(GURL("https://bar.com"));
 
@@ -1899,35 +2528,101 @@ TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
   android_autofill_manager().OnFormsSeen({multi_frame_form}, {},
                                          AutofillManagerTestApi::pass_key());
 
-  // 1. Start session on foo_field (origin https://foo.com).
-  test_api(autofill_provider())
-      .StartNewSession(&android_autofill_manager(), multi_frame_form,
-                       foo_field);
+  // 1. Start session on `foo_field` (origin https://foo.com).
+  EXPECT_CALL(provider_bridge(),
+              StartAutofillSession(EqualsFormData(multi_frame_form),
+                                   EqualsFieldInfo(/*index=*/0),
+                                   /*has_server_predictions=*/false));
   android_autofill_manager().OnFocusOnFormField(
       multi_frame_form, foo_field.global_id(),
       AutofillManagerTestApi::pass_key());
   android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
                                                       foo_field.global_id());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
   ASSERT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
             foo_origin);
 
-  // 2. Focus bar_field (origin https://bar.com) which is part of the SAME form
-  // and triggers CredMan.
+  // 2. Focus `bar_field` (origin https://bar.com) in the same flattened form,
+  // triggering CredMan. This must cancel the foo.com session without starting a
+  // competing Autofill session while CredMan is opening.
+  base::RepeatingCallback<void(bool)> completed_callback;
+  EXPECT_CALL(*sub_frame_mock_delegate_, SetRequestCompletionCallback)
+      .WillOnce(SaveArg<0>(&completed_callback));
   EXPECT_CALL(*sub_frame_mock_delegate_, TriggerCredManUi);
+  EXPECT_CALL(provider_bridge(), CancelSession);
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
 
-  // Simulate Focus FIRST (which should proactively update origin to bar.com).
   android_autofill_manager().OnFocusOnFormField(
       multi_frame_form, bar_field.global_id(),
       AutofillManagerTestApi::pass_key());
-  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
-            bar_origin);
+  Mock::VerifyAndClearExpectations(sub_frame_mock_delegate_);
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+  EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+  EXPECT_TRUE(
+      test_api(autofill_provider()).last_focused_field_origin().opaque());
 
-  // Simulate AskForValuesToFill() SECOND (which returns early because CredMan
-  // is showing) and verify origin is STILL bar.com.
+  // Paired `OnAskForValuesToFill()` while CredMan is showing is ignored.
+  android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
+                                                      bar_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+
+  // 3. Dismissing CredMan and programmatically re-focusing `bar_field` without
+  // user activation must not re-anchor any session on `bar_field`.
+  EXPECT_CALL(provider_bridge(), OnFocusChanged).Times(0);
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
+  completed_callback.Run(/*success=*/false);
+  android_autofill_manager().OnFocusOnFormField(
+      multi_frame_form, bar_field.global_id(),
+      AutofillManagerTestApi::pass_key());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  // 4. A subsequent `OnAskForValuesToFill()` on `bar_field` starts a fresh
+  // session scoped to `bar_origin`.
+  EXPECT_CALL(provider_bridge(),
+              StartAutofillSession(EqualsFormData(multi_frame_form),
+                                   EqualsFieldInfo(/*index=*/1),
+                                   /*has_server_predictions=*/false));
   android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
                                                       bar_field.global_id());
   EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
             bar_origin);
+}
+
+// Tests that a cross-origin `OnFocusOnFormField()` on a linked multi-origin
+// form (without CredMan) does not notify Java of a focus change on the
+// previous origin's session.
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       CrossOriginFocusOnLinkedFormDoesNotChangeSessionFocus) {
+  const url::Origin foo_origin = url::Origin::Create(GURL("https://foo.com"));
+  const url::Origin bar_origin = url::Origin::Create(GURL("https://bar.com"));
+
+  FormData multi_frame_form = test::GetFormData({
+      .fields = {{
+                     .host_frame =
+                         LocalFrameToken(main_frame()->GetFrameToken().value()),
+                     .origin = foo_origin,
+                 },
+                 {
+                     .host_frame =
+                         LocalFrameToken(sub_frame_->GetFrameToken().value()),
+                     .origin = bar_origin,
+                 }},
+      .url = "https://foo.com/form.html",
+      .main_frame_origin = foo_origin,
+  });
+
+  android_autofill_manager().OnFormsSeen({multi_frame_form}, {},
+                                         AutofillManagerTestApi::pass_key());
+  android_autofill_manager().OnAskForValuesToFillTest(
+      multi_frame_form, multi_frame_form.fields()[0].global_id());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  EXPECT_CALL(provider_bridge(), OnFocusChanged).Times(0);
+  android_autofill_manager().OnFocusOnFormField(
+      multi_frame_form, multi_frame_form.fields()[1].global_id(),
+      AutofillManagerTestApi::pass_key());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_origin);
 }
 
 // Tests that a compromised renderer cannot spoof the session origin by sending
@@ -2026,6 +2721,78 @@ TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
   EXPECT_TRUE(
       test_api(autofill_provider()).last_focused_field_origin().opaque());
   EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+}
+
+// Tests that while a long-press CredMan sheet (`OnTriggerPasskeyRequest`) is
+// showing, cross-origin form events and subframe navigations are ignored and
+// preserve the session origin.
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       LongPressCredManBlocksCrossOriginUpdates) {
+  base::test::ScopedFeatureList scoped_feature_list{
+      features::kAndroidAutofillFieldsUpdatedOnSelect};
+  FormData multi_frame_form = CreateMultiFrameForm();
+  const FormFieldData& foo_field = multi_frame_form.fields()[0];
+  const FormFieldData& bar_field = multi_frame_form.fields()[1];
+
+  StartSessionOnField(multi_frame_form, foo_field);
+  TriggerLongPressCredMan();
+  ASSERT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  EXPECT_CALL(provider_bridge(), StartAutofillSession).Times(0);
+  EXPECT_CALL(provider_bridge(), OnFocusChanged).Times(0);
+  EXPECT_CALL(provider_bridge(), OnFormFieldDidChange).Times(0);
+  EXPECT_CALL(provider_bridge(), OnFormSubmitted).Times(0);
+  EXPECT_CALL(*sub_frame_mock_delegate_, TriggerCredManUi).Times(0);
+
+  android_autofill_manager().OnAskForValuesToFillTest(multi_frame_form,
+                                                      bar_field.global_id());
+  android_autofill_manager().OnFocusOnFormField(
+      multi_frame_form, bar_field.global_id(),
+      AutofillManagerTestApi::pass_key());
+  autofill_provider().OnSelectControlSelectionChanged(
+      &android_autofill_manager(), multi_frame_form, bar_field);
+  autofill_provider().OnSelectControlSelectionChanged(
+      &android_autofill_manager(), sub_frame_test_form(),
+      sub_frame_webauthn_email_field());
+  android_autofill_manager().OnFormSubmitted(
+      multi_frame_form, mojom::SubmissionSource::FORM_SUBMISSION,
+      AutofillManagerTestApi::pass_key());
+  sub_frame_mock_delegate_ = nullptr;
+  sub_frame_ = NavigateAndCommitFrame(sub_frame_.ExtractAsDangling(),
+                                      GURL("https://bar.com/other.html"));
+
+  EXPECT_TRUE(test_api(autofill_provider()).is_credman_sheet_showing());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            foo_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            foo_field.origin());
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+}
+
+// Tests that dismissing a long-press CredMan sheet restores normal cross-origin
+// session startup.
+TEST_F(AndroidAutofillProviderWithCredManMultiFrameTest,
+       LongPressCredManDismissalRestoresCrossOriginUpdates) {
+  FormData multi_frame_form = CreateMultiFrameForm();
+  const FormFieldData& foo_field = multi_frame_form.fields()[0];
+  const FormFieldData& bar_field = multi_frame_form.fields()[1];
+
+  StartSessionOnField(multi_frame_form, foo_field);
+  base::RepeatingCallback<void(bool)> completed_callback =
+      TriggerLongPressCredMan();
+  DismissCredManSheet(completed_callback);
+  ASSERT_FALSE(test_api(autofill_provider()).is_credman_sheet_showing());
+
+  EXPECT_CALL(provider_bridge(),
+              StartAutofillSession(EqualsFormData(multi_frame_form),
+                                   EqualsFieldInfo(/*index=*/1),
+                                   /*has_server_predictions=*/false));
+  StartSessionOnField(multi_frame_form, bar_field);
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_id(),
+            bar_field.global_id());
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            bar_field.origin());
 }
 
 class AndroidAutofillProviderCredManSpoofSheetStatusTest
@@ -2864,7 +3631,7 @@ TEST_F(AndroidAutofillProviderTestHidingLogic,
 // *main frame* hides the popup.
 TEST_F(AndroidAutofillProviderTestHidingLogic,
        HideInSubFrameOnMainFrameNavigation) {
-  AskForValuesToFill(main_frame());
+  AskForValuesToFill(sub_frame_);
   EXPECT_CALL(provider_bridge(), HideDatalistPopup).Times(AtLeast(1));
   NavigateAndCommitFrame(main_frame(), GURL("https://bar.com/"));
 }
@@ -2877,6 +3644,152 @@ TEST_F(AndroidAutofillProviderTestHidingLogic,
   AskForValuesToFill(sub_frame_);
   EXPECT_CALL(provider_bridge(), Reset);
   NavigateAndCommitFrame(sub_frame_, GURL("https://bar.com/"));
+}
+
+// Tests cross-frame form flattening, session start, and subframe submission
+// routing through the real `ContentAutofillDriver` and `AutofillDriverRouter`.
+class AndroidAutofillProviderCrossFrameRouterTest
+    : public AndroidAutofillProviderTest {
+ public:
+  void SetUp() override {
+    AndroidAutofillProviderTest::SetUp();
+    NavigateAndCommit(GURL("https://merchant.test/checkout.html"));
+    payment_frame_ = content::RenderFrameHostTester::For(main_frame())
+                         ->AppendChild(std::string("payment"));
+    payment_frame_ = NavigateAndCommitFrame(payment_frame_,
+                                            GURL("https://psp.test/card.html"));
+
+    iframe_form_.set_renderer_id(test::MakeFormRendererId());
+    iframe_form_.set_fields(
+        {CreateTestFormField("Card number", "number", "",
+                             FormControlType::kInputText, "cc-number"),
+         CreateTestFormField("CVC", "cvc", "", FormControlType::kInputText,
+                             "cc-csc")});
+
+    main_form_.set_renderer_id(test::MakeFormRendererId());
+    main_form_.set_fields(
+        {CreateTestFormField("Name on card", "name", "",
+                             FormControlType::kInputText, "cc-name"),
+         CreateTestFormField("Expiration month", "month", "",
+                             FormControlType::kInputText, "cc-exp-month"),
+         CreateTestFormField("Expiration year", "year", "",
+                             FormControlType::kInputText, "cc-exp-year")});
+    FrameTokenWithPredecessor child_frame;
+    child_frame.token =
+        LocalFrameToken(payment_frame_->GetFrameToken().value());
+    child_frame.predecessor = 0;
+    main_form_.set_child_frames({child_frame});
+
+    autofill_driver(payment_frame_)
+        .renderer_events()
+        .FormsSeen({iframe_form_}, /*removed_forms=*/{});
+    autofill_driver(main_frame())
+        .renderer_events()
+        .FormsSeen({main_form_}, /*removed_forms=*/{});
+
+    const FormStructure* form_structure =
+        android_autofill_manager(main_frame())
+            .FindCachedFormById(
+                FormGlobalId(main_frame_token(), main_form_.renderer_id()));
+    ASSERT_TRUE(form_structure);
+    browser_form_ = form_structure->ToFormData();
+    ASSERT_EQ(browser_form_.fields().size(), 5u);
+  }
+
+  void TearDown() override {
+    payment_frame_ = nullptr;
+    AndroidAutofillProviderTest::TearDown();
+  }
+
+ protected:
+  raw_ptr<content::RenderFrameHost> payment_frame_ = nullptr;
+  FormData main_form_;
+  FormData iframe_form_;
+  FormData browser_form_;
+};
+
+// Tests that submitting the child-frame form of a flattened cross-frame
+// checkout form commits the ongoing `AndroidAutofillProvider` session and
+// records CreditCard submission metrics on the root manager.
+TEST_F(AndroidAutofillProviderCrossFrameRouterTest,
+       SubframeSubmissionCommitsCrossFrameSession) {
+  base::HistogramTester histogram_tester;
+
+  EXPECT_CALL(provider_bridge(),
+              StartAutofillSession(EqualsFormData(browser_form_),
+                                   EqualsFieldInfo(/*index=*/1),
+                                   /*has_server_predictions=*/false));
+  autofill_driver(payment_frame_)
+      .renderer_events()
+      .AskForValuesToFill(
+          iframe_form_, iframe_form_.fields()[0].renderer_id(),
+          gfx::Rect(10, 10),
+          AutofillSuggestionTriggerSource::kTextFieldValueChanged,
+          /*password_request=*/std::nullopt);
+  Mock::VerifyAndClearExpectations(&provider_bridge());
+
+  EXPECT_EQ(test_api(autofill_provider()).last_focused_field_origin(),
+            url::Origin::Create(GURL("https://psp.test")));
+  EXPECT_EQ(test_api(autofill_provider()).last_queried_field_rfh_id(),
+            payment_frame_->GetGlobalId());
+
+  EXPECT_CALL(field_bridge(1), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"4111111111111111");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  provider_bridge_delegate().OnAutofillAvailable();
+
+  EXPECT_CALL(provider_bridge(),
+              OnFormSubmitted(mojom::SubmissionSource::FORM_SUBMISSION));
+  autofill_driver(payment_frame_)
+      .renderer_events()
+      .FormSubmitted(iframe_form_, mojom::SubmissionSource::FORM_SUBMISSION);
+  EXPECT_EQ(test_api(autofill_provider()).form(), nullptr);
+
+  Reset(autofill_driver());
+
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingAssistance2.CreditCard", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FillingCorrectness2.CreditCard", true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.WebView.KeyMetrics.FormSubmission.Autofilled2.CreditCard", true,
+      1);
+}
+
+// Tests that a `FormSubmitted()` event from an unlinked subframe does not
+// commit or reset an ongoing cross-frame Autofill session.
+TEST_F(AndroidAutofillProviderCrossFrameRouterTest,
+       SubframeSubmissionOfUnlinkedFormIsIgnored) {
+  autofill_driver(payment_frame_)
+      .renderer_events()
+      .AskForValuesToFill(
+          iframe_form_, iframe_form_.fields()[0].renderer_id(),
+          gfx::Rect(10, 10),
+          AutofillSuggestionTriggerSource::kTextFieldValueChanged,
+          /*password_request=*/std::nullopt);
+  ASSERT_NE(test_api(autofill_provider()).form(), nullptr);
+
+  content::RenderFrameHost* unlinked_frame =
+      content::RenderFrameHostTester::For(main_frame())
+          ->AppendChild(std::string("unlinked"));
+  unlinked_frame = NavigateAndCommitFrame(
+      unlinked_frame, GURL("https://other.test/widget.html"));
+
+  FormData unlinked_form;
+  unlinked_form.set_renderer_id(test::MakeFormRendererId());
+  unlinked_form.set_fields({CreateTestFormField("Search", "q", "query",
+                                                FormControlType::kInputText)});
+  autofill_driver(unlinked_frame)
+      .renderer_events()
+      .FormsSeen({unlinked_form}, /*removed_forms=*/{});
+
+  EXPECT_CALL(provider_bridge(), OnFormSubmitted).Times(0);
+  autofill_driver(unlinked_frame)
+      .renderer_events()
+      .FormSubmitted(unlinked_form, mojom::SubmissionSource::FORM_SUBMISSION);
+  EXPECT_NE(test_api(autofill_provider()).form(), nullptr);
 }
 
 class MockContentAutofillDriver : public ContentAutofillDriver {
@@ -3002,11 +3915,12 @@ class AndroidAutofillManagerSecurityPolicyTypesTest
     return *autofill_manager_injector_[main_rfh()];
   }
 
- private:
+ protected:
   MockContentAutofillDriver& driver() {
     return *autofill_driver_injector_[main_rfh()];
   }
 
+ private:
   test::AutofillUnitTestEnvironment autofill_environment_;
   TestAutofillClientInjector<TestContentAutofillClient>
       autofill_client_injector_;
@@ -3280,6 +4194,135 @@ TEST_F(AndroidAutofillManagerSecurityPolicyTypesTest,
   histogram_tester.ExpectUniqueSample(
       kCrossOriginMainFrameValidationHistogram,
       MainFrameCreditCardFieldValidationResult::kAllowed, 2);
+}
+
+// Tests `AndroidAutofillProvider::OnAutofillAvailable()` end-to-end on a
+// cross-origin form, verifying the autofilled fields and `triggered_origin`
+// forwarded to `ContentAutofillDriver::ApplyFormAction()`.
+class AndroidAutofillProviderCrossFrameFillTest
+    : public AndroidAutofillManagerSecurityPolicyTypesTest {
+ public:
+  void SetUp() override {
+    AndroidAutofillBridgeFactory::GetInstance()
+        .SetFormFieldDataAndroidTestingFactory(base::BindLambdaForTesting(
+            []() -> std::unique_ptr<FormFieldDataAndroidBridge> {
+              return std::make_unique<
+                  NiceMock<MockFormFieldDataAndroidBridge>>();
+            }));
+    AndroidAutofillBridgeFactory::GetInstance()
+        .SetAndroidAutofillProviderTestingFactory(base::BindLambdaForTesting(
+            [&bridge_ptr = provider_bridge_](
+                AndroidAutofillProviderBridge::Delegate* delegate)
+                -> std::unique_ptr<AndroidAutofillProviderBridge> {
+              auto bridge = std::make_unique<
+                  NiceMock<MockAndroidAutofillProviderBridge>>();
+              bridge_ptr = bridge.get();
+              return bridge;
+            }));
+    AndroidAutofillManagerSecurityPolicyTypesTest::SetUp();
+    AndroidAutofillProvider::CreateForWebContents(web_contents());
+  }
+
+  void TearDown() override {
+    provider_bridge_ = nullptr;
+    AndroidAutofillManagerSecurityPolicyTypesTest::TearDown();
+    AndroidAutofillBridgeFactory::GetInstance()
+        .SetFormFieldDataAndroidTestingFactory({});
+    AndroidAutofillBridgeFactory::GetInstance()
+        .SetAndroidAutofillProviderTestingFactory({});
+  }
+
+  AndroidAutofillProvider& autofill_provider() {
+    return *AndroidAutofillProvider::FromWebContents(web_contents());
+  }
+
+  AndroidAutofillProviderBridge::Delegate& provider_bridge_delegate() {
+    return static_cast<AndroidAutofillProviderBridge::Delegate&>(
+        autofill_provider());
+  }
+
+  MockFormFieldDataAndroidBridge& field_bridge(size_t index) {
+    FormDataAndroid* session_form = test_api(autofill_provider()).form();
+    CHECK(session_form);
+    return static_cast<MockFormFieldDataAndroidBridge&>(
+        test_api(*session_form).field_bridge(index));
+  }
+
+ private:
+  raw_ptr<MockAndroidAutofillProviderBridge> provider_bridge_ = nullptr;
+};
+
+// Tests that when autofill is triggered from a main-frame field,
+// `OnAutofillAvailable()` passes only the autofilled fields across both frames
+// and uses the main frame's origin as `triggered_origin`.
+TEST_F(AndroidAutofillProviderCrossFrameFillTest,
+       CrossFrameAutofillFromMainFramePassesFilledFieldsAndMainOrigin) {
+  manager().OnAskForValuesToFillTest(form(), field_id(kName));
+
+  EXPECT_CALL(field_bridge(kName), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"Jane Doe");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  EXPECT_CALL(field_bridge(kNumber), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"4111111111111111");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+
+  EXPECT_CALL(
+      driver(),
+      ApplyFormAction(
+          mojom::FormActionType::kFill, mojom::ActionPersistence::kFill,
+          ElementsAre(
+              AllOf(Property(&FormFieldData::global_id, field_id(kName)),
+                    Property(&FormFieldData::value, u"Jane Doe")),
+              AllOf(Property(&FormFieldData::global_id, field_id(kNumber)),
+                    Property(&FormFieldData::value, u"4111111111111111"))),
+          _, /*supports_refill=*/false, main_origin(),
+          UnorderedElementsAre(Pair(field_id(kName), UNKNOWN_TYPE),
+                               Pair(field_id(kNumber), UNKNOWN_TYPE))))
+      .WillOnce(Return(base::flat_set<FieldGlobalId>()));
+
+  provider_bridge_delegate().OnAutofillAvailable();
+}
+
+// Tests that when autofill is triggered from an iframe field,
+// `OnAutofillAvailable()` passes the autofilled fields across both frames and
+// uses the iframe field's origin as `triggered_origin`.
+TEST_F(AndroidAutofillProviderCrossFrameFillTest,
+       CrossFrameAutofillFromIframePassesFilledFieldsAndIframeOrigin) {
+  base::test::ScopedFeatureList feature_list(
+      features::kAndroidAutofillFillNonSensitiveCardFieldsInMainFrame);
+
+  manager().OnAskForValuesToFillTest(form(), field_id(kNumber));
+
+  EXPECT_CALL(field_bridge(kName), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"Jane Doe");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+  EXPECT_CALL(field_bridge(kNumber), UpdateFieldFromJava)
+      .WillOnce([](FormFieldData& field) {
+        field.set_value(u"4111111111111111");
+        field.set_is_autofilled_according_to_renderer(true);
+      });
+
+  EXPECT_CALL(
+      driver(),
+      ApplyFormAction(
+          mojom::FormActionType::kFill, mojom::ActionPersistence::kFill,
+          ElementsAre(
+              AllOf(Property(&FormFieldData::global_id, field_id(kName)),
+                    Property(&FormFieldData::value, u"Jane Doe")),
+              AllOf(Property(&FormFieldData::global_id, field_id(kNumber)),
+                    Property(&FormFieldData::value, u"4111111111111111"))),
+          _, /*supports_refill=*/false, iframe_origin(),
+          UnorderedElementsAre(Pair(field_id(kName), CREDIT_CARD_NAME_FULL),
+                               Pair(field_id(kNumber), UNKNOWN_TYPE))))
+      .WillOnce(Return(base::flat_set<FieldGlobalId>()));
+
+  provider_bridge_delegate().OnAutofillAvailable();
 }
 
 }  // namespace

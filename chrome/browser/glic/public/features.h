@@ -12,18 +12,16 @@
 #include "base/metrics/field_trial_params.h"
 #include "build/build_config.h"
 
-// Macros to define the default state of features explicitly across platforms.
-#if BUILDFLAG(IS_ANDROID)
-#define FEATURE_ENABLED_BY_DEFAULT_NON_ANDROID base::FEATURE_DISABLED_BY_DEFAULT
-#define FEATURE_ENABLED_BY_DEFAULT_ANDROID_ONLY base::FEATURE_ENABLED_BY_DEFAULT
-#else
-#define FEATURE_ENABLED_BY_DEFAULT_NON_ANDROID base::FEATURE_ENABLED_BY_DEFAULT
-#define FEATURE_ENABLED_BY_DEFAULT_ANDROID_ONLY \
-  base::FEATURE_DISABLED_BY_DEFAULT
-#endif
-
-#define FEATURE_ENABLED_BY_DEFAULT_ALL_PLATFORMS \
-  base::FEATURE_ENABLED_BY_DEFAULT
+// Don't add a flag here if it decides whether a feature is available for some
+// providers only. Instead:
+//   1. Declare the flag and its parameters in `provider_features.h`.
+//   2. Add a value for the feature to `glic::GlicFeature` in
+//      `glic_feature.h`.
+//   3. Handle the value in each provider's `SupportsFeature()` in
+//      `glic_provider_spec_impl.cc`, and cover it in
+//      `glic_provider_spec_impl_unittest.cc`.
+//   4. Gate production code on `GlicProviderSpec::SupportsFeature()` instead
+//      of `base::FeatureList::IsEnabled()`.
 
 namespace features {
 
@@ -38,9 +36,6 @@ BASE_DECLARE_FEATURE(kGlicAndroidOffscreenRendering);
 BASE_DECLARE_FEATURE(kGlicClearTurnIdOnPanelWillOpen);
 
 BASE_DECLARE_FEATURE(kGlicChromeStatusIconWin);
-
-BASE_DECLARE_FEATURE(kGlicOSIconVariant);
-extern const base::FeatureParam<int> kGlicOSIconVariantParam;
 
 BASE_DECLARE_FEATURE(kGlicOrphanedReattachment);
 
@@ -59,6 +54,7 @@ BASE_DECLARE_FEATURE(kGlicSelectionSmallChip);
 extern const base::FeatureParam<bool> kGlicSelectionSmallChipOnTop;
 
 BASE_DECLARE_FEATURE(kGlicSuggestionContextMenu);
+BASE_DECLARE_FEATURE(kGlicSmartSelectionToolbarButton);
 
 BASE_DECLARE_FEATURE(kGlicCreateTabAdjacent);
 
@@ -71,13 +67,6 @@ extern const base::FeatureParam<std::string> kGlicContextMenuArm;
 extern const base::FeatureParam<bool> kGlicContextMenuWithOnboarding;
 
 BASE_DECLARE_FEATURE(kGlicContextMenuBelowSearch);
-
-BASE_DECLARE_FEATURE(kGlicTextSelectionContextMenu);
-extern const base::FeatureParam<bool>
-    kGlicTextSelectionContextMenuMessageFirstFre;
-// Whether the selected text is auto-submitted with a default prompt instead of
-// only being attached to the input area for the user to submit manually.
-extern const base::FeatureParam<bool> kGlicTextSelectionContextMenuAutoSubmit;
 
 BASE_DECLARE_FEATURE(kGlicTieredRolloutV2);
 extern const base::FeatureParam<std::string> kGlicTieredRolloutV2EligibleTiers;
@@ -197,15 +186,29 @@ BASE_DECLARE_FEATURE(kGeicActuation);
 // can be rolled out separately.
 BASE_DECLARE_FEATURE(kGeicSsr);
 
+// Serves the Glic API bundle at `chrome__glic_api.js` (relative to the guest
+// document) to allowed Gemini Enterprise (GEiC) guest frames instead of sending
+// it via `glic-bootstrap` postMessage. Independent of `kGlicApiBundleResource`
+// so GEiC and consumer Gemini can roll out separately.
+BASE_DECLARE_FEATURE(kGeicApiBundleResource);
+
 // Prompts the user to relaunch Chrome when the Glic provider configuration
 // (e.g. the `GeminiEnterpriseUrl` policy) changes mid-session. Requires
 // `kGeic`.
 BASE_DECLARE_FEATURE(kGeicProviderChangePrompt);
 
+// After a relaunch that switched the Glic provider (e.g. the admin added,
+// removed or changed the `GeminiEnterpriseUrl` policy), tells the user once that
+// they've been switched. Independent of `kGeicProviderChangePrompt`. Requires
+// `kGeic`.
+BASE_DECLARE_FEATURE(kGeicProviderSwitchNotice);
+
 BASE_DECLARE_FEATURE(kGlicHotkeyLocalScope);
+BASE_DECLARE_FEATURE(kGlicKeyboardPrint);
 
 BASE_DECLARE_FEATURE(kGlicPasteEligibilityCheck);
 BASE_DECLARE_FEATURE(kGlicWebPasteEligibilityCheck);
+BASE_DECLARE_FEATURE(kGlicCrossProfileTransfer);
 
 BASE_DECLARE_FEATURE(kGlicTabGroups);
 BASE_DECLARE_FEATURE(kGlicSparkSettingsAccessibleLabels);
@@ -225,6 +228,10 @@ BASE_DECLARE_FEATURE(kGlicGuestInitialSize);
 
 BASE_DECLARE_FEATURE(kGlicShakeTrigger);
 extern const base::FeatureParam<bool> kGlicShakeTriggerOnlyOnSidePanel;
+// Whether a wiggle opens the overlay.
+extern const base::FeatureParam<bool> kGlicShakeTriggerShouldTrigger;
+// Whether every available detector also runs, only to count wiggles.
+extern const base::FeatureParam<bool> kGlicShakeTriggerShouldCount;
 
 BASE_DECLARE_FEATURE(kGlicAndroidTablet);
 
@@ -232,12 +239,21 @@ BASE_DECLARE_FEATURE(kGlicAndroidTablet);
 // toggle in Glic settings.
 BASE_DECLARE_FEATURE(kGlicVoice);
 
+// When enabled, Auto Browse settings show a variant of the second "things to
+// consider" disclosure to users in the countries listed by its
+// `enabled_countries` param (defaults to "gb,au,nz").
+BASE_DECLARE_FEATURE(kGlicWebActuationDisclosureCountryVariant);
+
 // When enabled, the Android experimental opt-in dialog uses a taller 380x710dp
 // max size, so its content fits without scrolling, instead of the default
 // 380x567dp.
 BASE_DECLARE_FEATURE(kGlicExperimentalOptInDialogNonScrollable);
 
 #if BUILDFLAG(IS_ANDROID)
+// TODO(b/586590010): Enable by default and remove once the <600dp experimental
+// opt-in -> Glic bottom-sheet transition is finalized with UX.
+BASE_DECLARE_FEATURE(kGlicExperimentalOptInBottomSheet);
+
 // Enables the native FRE on Android.
 BASE_DECLARE_FEATURE(kGlicNativeFreAndroid);
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -259,6 +275,8 @@ extern const base::FeatureParam<bool> kGlicShowLoaderUntilMainPageOnload;
 
 BASE_DECLARE_FEATURE(kGlicClientDataStorage);
 
+BASE_DECLARE_FEATURE(kGlicGuestUrlQueryParams);
+
 BASE_DECLARE_FEATURE(kGlicShowNotTellTutorials);
 extern const base::FeatureParam<int> kGlicShowNotTellTutorialsArm;
 
@@ -271,6 +289,15 @@ BASE_DECLARE_FEATURE(kGlicExperimentalTriggeringOsNotificationUpdatedStrings);
 BASE_DECLARE_FEATURE(kGlicRecordPeriodicInstanceCountMetrics);
 
 BASE_DECLARE_FEATURE(kGlicWhatsNewLuminous);
+BASE_DECLARE_FEATURE(kGlicBrowserCommandFallback);
+BASE_DECLARE_FEATURE_PARAM(std::string, kGlicBrowserCommandFallbackUrl);
+
+BASE_DECLARE_FEATURE(kGlicWhatsNewQuizzes);
+
+// Enabled alongside a What's New module feature flag to invoke Glic via
+// `GlicKeyedService::Invoke` (or `InvokeWithAutoSubmit` for approved modules
+// such as `kGlicWhatsNewQuizzes`) when the module's CTA is clicked.
+BASE_DECLARE_FEATURE(kGlicBrowserCommandInvoke);
 
 // Test only. When enabled, Android drops incoming Glic experimental triggering
 // TriggerActuationRequest messages without replying or acking, as if the FCM
@@ -287,6 +314,33 @@ extern const base::FeatureParam<base::TimeDelta>
 // Highlights the Ask Gemini button when users who started from a secondary
 // entry point close the Glic panel.
 BASE_DECLARE_FEATURE(kGlicAskGeminiWayfinding);
+
+// Keeps a GlicInstance alive across side-panel embedder unbinds and blank
+// instance cleanup while an experimental triggering actuation session is
+// active, unless the last bound/pinned tab itself was closed (b/581951225).
+BASE_DECLARE_FEATURE(kGlicExperimentalTriggeringKeepInstanceOnUnbind);
+
+BASE_DECLARE_FEATURE(kGlicConversationSharing);
+extern const base::FeatureParam<std::string>
+    kGlicConversationSharingCaptureUrls;
+
+#if BUILDFLAG(IS_ANDROID)
+BASE_DECLARE_FEATURE(kGlicExperimentalTriggeringBackgroundOptInNotification);
+extern const base::FeatureParam<base::TimeDelta>
+    kGlicExperimentalTriggeringBackgroundOptInTimeout;
+#endif  // BUILDFLAG(IS_ANDROID)
+// Serves the Glic API bundle at `chrome__glic_api.js` (relative to the guest
+// document) to allowed consumer Gemini NoWebview guest frames instead of
+// sending it via `glic-bootstrap` postMessage.
+BASE_DECLARE_FEATURE(kGlicApiBundleResource);
+
+BASE_DECLARE_FEATURE(kGlicDrivePicker);
+
+// Enables loading the Google-internal CiC client inside the Glic guest via a
+// browser-process proxy while keeping Blink's committed origin at the Glic
+// guest origin.
+BASE_DECLARE_FEATURE(kGlicCic);
+extern const base::FeatureParam<std::string> kGlicCicUrl;
 }  // namespace features
 
 #endif  // CHROME_BROWSER_GLIC_PUBLIC_FEATURES_H_

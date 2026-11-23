@@ -5,6 +5,7 @@
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {RestartType} from '../relaunch_mixin_lit.js';
+
 import type {SettingsGlicSubpageElement} from './glic_subpage.js';
 
 export function getHtml(this: SettingsGlicSubpageElement) {
@@ -94,7 +95,7 @@ export function getHtml(this: SettingsGlicSubpageElement) {
             </div>
           </div>
           <cr-shortcut-input class="cr-padded-text shortcut-input"
-              input-aria-label="$i18n{glicNavigationShortcut}"
+              input-aria-label="$i18n{glicSelectionShortcut}"
               edit-button-aria-label="$i18n{glicSelectionShortcutEditLabel}"
               clear-button-aria-label="$i18n{glicSelectionShortcutClearLabel}"
               .shortcut="${this.registeredSelectionShortcut_}"
@@ -618,7 +619,7 @@ export function getHtml(this: SettingsGlicSubpageElement) {
   ` : ''}
 <if expr="not is_chromeos">
   ${this.shouldShowRelaunchDialog ? html`
-    <relaunch-confirmation-dialog .restartType="${RestartType.RELAUNCH}"
+    <relaunch-confirmation-dialog .restartType="${RestartType.RESTART}"
         @close="${this.onRelaunchDialogClose}">
     </relaunch-confirmation-dialog>
   ` : ''}

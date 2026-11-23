@@ -384,7 +384,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
   static RenderFrameHostImpl* FromID(GlobalRenderFrameHostId id);
-  static RenderFrameHostImpl* FromID(int process_id, int routing_id);
   static RenderFrameHostImpl* FromID(ChildProcessId process_id, int routing_id);
   // Returns the `RenderFrameHostImpl` with the given `blink::LocalFrameToken`,
   // or `nullptr` if no such `RenderFrameHostImpl` exists.
@@ -396,11 +395,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // `process_mismatch_callback` (if non-null) and returns `nullptr`.
   static RenderFrameHostImpl* FromFrameToken(
       const GlobalRenderFrameHostToken& frame_token,
-      mojo::ReportBadMessageCallback* process_mismatch_callback = nullptr);
-  // TODO(crbug.com/379869738) Remove this method when usages are ported.
-  static RenderFrameHostImpl* FromFrameToken(
-      int process_id,
-      const blink::LocalFrameToken& frame_token,
       mojo::ReportBadMessageCallback* process_mismatch_callback = nullptr);
   static RenderFrameHostImpl* FromFrameToken(
       ChildProcessId process_id,
@@ -416,11 +410,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // `process_mismatch_callback` (if non-null) and returns `nullptr`.
   static RenderFrameHostImpl* FromDocumentToken(
       ChildProcessId process_id,
-      const blink::DocumentToken& document_token,
-      mojo::ReportBadMessageCallback* process_mismatch_callback = nullptr);
-  // TODO(crbug.com/379869738) Remove this method when usages are ported.
-  static RenderFrameHostImpl* FromDocumentToken(
-      int process_id,
       const blink::DocumentToken& document_token,
       mojo::ReportBadMessageCallback* process_mismatch_callback = nullptr);
 
@@ -1157,13 +1146,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // all the RenderFrameHosts for that FrameTreeNode.
   bool HasPendingCommitForCrossDocumentNavigation() const;
 
-  // Helper for recording metrics when another NavigationRequest is blocked by
-  // navigation queueing, i.e. because this NavigationRequest is in the process
-  // of committing a navigation in a kPendingCommit RenderFrameHost.
-  // `commit_attempt` should be true if the other NavigationRequest was also
-  // trying to commit a navigation.
-  void RecordMetricsForBlockedGetFrameHostAttempt(bool commit_attempt);
-
   // Return true if Unload() was called on the frame or one of its ancestors.
   // If true, this corresponds either to unload handlers running for this
   // RenderFrameHost (LifecycleStateImpl::kRunningUnloadHandlers) or when this
@@ -1349,8 +1331,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   // Request a one-time snapshot of the accessibility tree without changing
   // the accessibility mode.
-  void RequestAXTreeSnapshot(AXTreeSnapshotCallback callback,
-                             mojom::SnapshotAccessibilityTreeParamsPtr params);
+  void RequestAXTreeSnapshot(
+      AXTreeSnapshotCallback callback,
+      blink::mojom::SnapshotAccessibilityTreeParamsPtr params);
 
   // Resets the accessibility serializer in the renderer.
   void AccessibilityReset();
@@ -1405,8 +1388,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
   }
 
   // Indicates that this process wants the |untrusted_stack_trace| parameter of
-  // FrameHost.DidAddMessageToConsole() to be filled in as much as possible for
-  // log_level == kError messages.
+  // LocalFrameHost.DidAddMessageToConsole() to be filled in as much as possible
+  // for log_level == kError messages.
   void SetWantErrorMessageStackTrace() override;
 
   // Listens to the change events of the cookies associated with the domain of
@@ -2448,7 +2431,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const blink::DOMNodeIdType& editable_dom_node_id) override;
   void TextSelectionChanged(const std::u16string& text,
                             uint32_t offset,
-                            const gfx::Range& range) override;
+                            const gfx::Range& range,
+                            bool has_selection) override;
   void ShowPopupMenu(
       mojo::PendingRemote<blink::mojom::PopupMenuClient> popup_client,
       const gfx::Rect& bounds,
@@ -2532,6 +2516,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
       const gfx::Rect& bounds) override;
   void DidHaveFormEdit() override;
   void DidHaveUserEdit() override;
+  void DidOpenDocumentInputStream(const GURL& url) override;
+  void DidCommitDocumentReplacement() override;
   enum class UnboundedElementAuth {
     kDenied,
     kAllowedOpenWeb,
@@ -2587,6 +2573,7 @@ class CONTENT_EXPORT RenderFrameHostImpl
   void SuppressXSLTDeprecationBanner() override;
   void OnFirstContentfulPaint(base::TimeTicks presentation_time) override;
   void OnLargestContentfulPaint(base::TimeTicks presentation_time) override;
+  void UpdateEncoding(const std::string& encoding) override;
   void SetStorageAccessApiStatus(net::StorageAccessApiStatus status) override;
   std::unique_ptr<download::DownloadUrlParameters> CreateDownloadUrlParameters(
       const GURL& url,
@@ -3535,8 +3522,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
       mojom::DidCommitProvisionalLoadParamsPtr params,
       mojom::DidCommitSameDocumentNavigationParamsPtr same_document_params)
       override;
-  void DidOpenDocumentInputStream(const GURL& url) override;
-  void DidCommitDocumentReplacement() override;
   // |initiator_navigation_state_keep_alive_handle| is needed to ensure that the
   // NavigationStateKeepAlive of the initiator RenderFrameHost can still be
   // retrieved even if the RenderFrameHost has been deleted.
@@ -3561,10 +3546,8 @@ class CONTENT_EXPORT RenderFrameHostImpl
       blink::mojom::ResourceLoadInfoPtr resource_load_info) override;
   void DidChangeName(const std::string& name,
                      const std::string& unique_name) override;
-  void CancelInitialHistoryLoad() override;
   void DidInferColorScheme(
       blink::mojom::PreferredColorScheme color_scheme) override;
-  void UpdateEncoding(const std::string& encoding) override;
   void UpdateState(const blink::PageState& state) override;
   void OpenURL(blink::mojom::OpenURLParamsPtr params) override;
   void DidStopLoading() override;
@@ -3725,9 +3708,9 @@ class CONTENT_EXPORT RenderFrameHostImpl
       blink::mojom::HitTestResponsePtr hit_test_response);
 
   // Callback that will be called as a response to the call to the method
-  // content::mojom::RenderAccessibility::SnapshotAccessibilityTree(). The
-  // |callback| passed will be invoked after the renderer has responded with a
-  // standalone snapshot of the accessibility tree as |snapshot|.
+  // blink::mojom::LocalFrame::SnapshotAccessibilityTree(). The |callback|
+  // passed will be invoked after the renderer has responded with a standalone
+  // snapshot of the accessibility tree as |snapshot|.
   void RequestAXTreeSnapshotCallback(AXTreeSnapshotCallback callback,
                                      const ui::AXTreeUpdate& snapshot);
 
@@ -4142,6 +4125,10 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // Sets the embedding token corresponding to the document in this
   // RenderFrameHost.
   void SetEmbeddingToken(const base::UnguessableToken& embedding_token);
+
+  // Detaches `browser_accessibility_manager_` from its parent manager and
+  // resets it.
+  void ResetBrowserAccessibilityManager();
 
   // Records a DocumentCreated UKM event. Called after the navigation has
   // committed.
@@ -4786,33 +4773,22 @@ class CONTENT_EXPORT RenderFrameHostImpl
 
   std::unique_ptr<service_manager::InterfaceProvider> remote_interfaces_;
 
+  // A mapping of each AXNodeID managed by `browser_accessibility_manager_`,
+  // which is only unique within its renderer, to an AXUniqueId, which is unique
+  // within the scope of the web contents. Declared before
+  // `browser_accessibility_manager_` so it outlives the manager
+  // (`OnAXNodeDeleted`).
+  absl::flat_hash_map<ui::AXNodeID, ui::AXUniqueId> ax_unique_ids_;
+
   // The object managing the accessibility tree for this frame.
   std::unique_ptr<ui::BrowserAccessibilityManager>
       browser_accessibility_manager_;
-
-  // A mapping of each AXNodeID managed by `browser_accessibility_manager_`,
-  // which is only unique within its renderer, to an AXUniqueId, which is unique
-  // within the scope of the web contents.
-  absl::flat_hash_map<ui::AXNodeID, ui::AXUniqueId> ax_unique_ids_;
 
   // This is the value of the reset token expected for accessibility messages.
   // Any message with a different reset token will be dropped.
   // std::nullopt means that accessibility has never been turned on for
   // this renderer (delegate_->GetAccessibilityMode().is_mode_off()).
   std::optional<uint32_t> accessibility_reset_token_;
-
-  // The instant just before a set of accessibility mode flags are sent to the
-  // renderer. This is used at the starting point when measuring the time to
-  // receive and process a response from the renderer. When
-  // `is_first_accessibility_request_` is true, this includes the time to bind
-  // to the renderer's `RenderAccessibility` interface.
-  base::TimeTicks accessibility_reset_start_;
-
-  // True when the first set of accessibility mode flags are sent to the
-  // renderer. This is used to split timing-related accessibility metrics into
-  // two groups: one for the initial request when accessibility is first enabled
-  // for a WebContents' frames, and one for all subsequent requests.
-  bool is_first_accessibility_request_ = true;
 
   // The last AXTreeData for this frame received from the RenderFrame.
   ui::AXTreeData ax_tree_data_;
@@ -5203,8 +5179,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // shortly after navigation.
   std::map<std::string, base::WeakPtr<ServiceWorkerClient>>
       service_worker_clients_;
-  // Keeps the track of the latest ServiceWorkerClient.
-  base::WeakPtr<ServiceWorkerClient> last_committed_service_worker_client_;
 
   // The guest frame trees owned by this document.
   std::vector<std::unique_ptr<GuestPageHolderImpl>> guest_pages_;
@@ -5418,14 +5392,6 @@ class CONTENT_EXPORT RenderFrameHostImpl
   // CodeCacheHost processes requests to fetch / write generated code for
   // JavaScript / WebAssembly resources.
   CodeCacheHostImpl::ReceiverSet code_cache_host_receivers_;
-
-  // Holds the mapping of names to URLs of reporting endpoints for the current
-  // document, as parsed from the Reporting-Endpoints response header. This data
-  // comes directly from the structured header parser, and does not necessarily
-  // represent a valid reporting configuration. This is passed to the network
-  // service to set up the actual endpoint configuration once the document load
-  // commits.
-  base::flat_map<std::string, std::string> reporting_endpoints_;
 
   // This indicates whether `this` is not nested in a fenced frame, or `this` is
   // associated with a fenced frame root, or `this` is associated with an iframe

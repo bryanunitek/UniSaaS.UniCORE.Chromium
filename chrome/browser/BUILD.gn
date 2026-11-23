@@ -798,6 +798,7 @@ if (is_chromeos) {
       "//ash/webui/color_internals",
       "//ash/webui/color_internals/mojom",
       "//ash/webui/common/mojom",
+      "//ash/webui/common/mojom:office_fallback",
       "//ash/webui/connectivity_diagnostics",
       "//ash/webui/demo_mode_app_ui",
       "//ash/webui/diagnostics_ui",
@@ -907,7 +908,7 @@ if (is_chromeos) {
       "//chrome/browser/ui:simple_message_box_headers",
       "//chrome/browser/ui/browser_window",
       "//chromeos/constants",
-      "//chromeos/strings",
+      "//chromeos/resources:strings",
       "//content/public/browser",
       "//ui/aura",
       "//ui/base",
@@ -1014,6 +1015,7 @@ source_set("core") {
     "chrome_content_browser_client_receiver_bindings.cc",
     "chrome_resource_bundle_helper.cc",
     "chrome_resource_bundle_helper.h",
+    "chrome_runtime_mutable_features.cc",
     "expired_flags_list.h",
     "file_select_helper.cc",
     "font_family_cache.cc",
@@ -1035,7 +1037,10 @@ source_set("core") {
     "universal_web_contents_observers.cc",
   ]
 
-  configs += [ "//build/config:precompiled_headers" ]
+  configs += [
+    "//build/config:precompiled_headers",
+    "//build/config/compiler:wglobal_constructors",
+  ]
   defines = [ "ZLIB_CONST" ]
 
   if (is_chrome_branded || use_official_enterprise_connectors_api_keys) {
@@ -1136,6 +1141,7 @@ source_set("core") {
     "//chrome/browser/interstitials",
     "//chrome/browser/language",
     "//chrome/browser/language_detection",
+    "//chrome/browser/launchpad",
     "//chrome/browser/lifetime",
     "//chrome/browser/loader",
     "//chrome/browser/local_network_access",
@@ -1243,10 +1249,12 @@ source_set("core") {
     "//chrome/browser/ui/startup",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs/tab_group_home:constants",
+    "//chrome/browser/ui/waap:waap_utils",
     "//chrome/browser/ui/webid",
     "//chrome/browser/ui/webui:chrome_web_ui_controller_factory",
     "//chrome/browser/ui/webui:configs",
     "//chrome/browser/ui/webui:log_web_ui_url",
+    "//chrome/browser/ui/webui:webui_url_utils",
     "//chrome/browser/ui/webui/actor_internals",
     "//chrome/browser/ui/webui/bluetooth_internals",
     "//chrome/browser/ui/webui/bluetooth_internals:mojo_bindings",
@@ -1314,8 +1322,6 @@ source_set("core") {
     "//components/data_sharing/public:features",
     "//components/desktop_to_mobile_promos",
     "//components/device_event_log",
-    "//components/dom_distiller/content/browser",
-    "//components/dom_distiller/content/common/mojom",
     "//components/embedder_support",
     "//components/embedder_support:content_settings",
     "//components/embedder_support:user_agent",
@@ -1430,6 +1436,8 @@ source_set("core") {
     "//components/variations/service",
     "//components/visited_url_ranking/public",
     "//components/wallet/core/common:features",
+    "//components/web_distiller/content/browser",
+    "//components/web_distiller/content/common/mojom",
     "//components/web_resource",
     "//components/webui/chrome_urls",
     "//device/base",
@@ -1479,7 +1487,6 @@ source_set("core") {
       "composeplate/android/composeplate_utils.cc",
       "icon_loader_android.cc",
       "incognito/android/incognito_utils_android.cc",
-      "incognito/android/incognito_utils_android.h",
       "memory_details_android.cc",
       "platform_util_android.cc",
       "shell_integration_android.cc",
@@ -1565,7 +1572,6 @@ source_set("core") {
       "//chrome/browser/apps/link_capturing",
       "//chrome/browser/badging",
       "//chrome/browser/captive_portal",
-      "//chrome/browser/child_module",
       "//chrome/browser/device_api",
       "//chrome/browser/device_api:impl",
       "//chrome/browser/dictation",
@@ -1604,7 +1610,6 @@ source_set("core") {
       "//chrome/browser/ui/views/tabs/organizer",
       "//chrome/browser/ui/views/toolbar",
       "//chrome/browser/ui/views/toolbar:impl",
-      "//chrome/browser/ui/waap:waap_utils",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/ui/web_applications:impl",
       "//chrome/browser/ui/webui:chrome_content_browser_client_webui_part",
@@ -1650,6 +1655,7 @@ source_set("core") {
     sources += [ "platform_util.cc" ]
     deps += [
       "//chrome/browser/browser_switcher",
+      "//chrome/browser/child_module",
       "//chrome/browser/default_browser",
       "//chrome/browser/ui/startup/default_browser_prompt",
       "//chrome/browser/ui/views/scheduled_restart",
@@ -1835,6 +1841,7 @@ source_set("core") {
       "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/cocoa",
       "//chrome/browser/ui/views:color_provider_browser_helper",
+      "//chrome/browser/ui/waap:window_creation",
       "//chrome/browser/web_applications/os_integration/mac:web_app_shortcut_copier_lib",
       "//chrome/browser/webshare",
       "//chrome/browser/webshare:impl",
@@ -1924,6 +1931,7 @@ source_set("core") {
         "platform_util_linux.cc",
       ]
       deps += [
+        "//chrome/browser/ui/browser_window",
         "//chrome/common:chrome_features",
         "//components/dbus",
         "//components/memory_pressure",
@@ -2119,6 +2127,13 @@ source_set("core") {
       "//chrome/browser/guest_view",
       "//extensions/components/javascript_dialog_extensions_client",
     ]
+    if (is_android) {
+      deps += [
+        "//chrome/browser/extensions/api/image_writer_private",
+        "//chrome/common/extensions/api",
+        "//services/device/public/mojom",
+      ]
+    }
   } else if (is_android) {
     deps += [ "//chrome/browser/android/guest_view" ]
   }
@@ -2201,7 +2216,7 @@ source_set("core") {
     ]
   }
 
-  if (enable_webui_tabstrip_ntb) {
+  if (is_android) {
     deps += [ "//chrome/browser/ui/webui/tabstrip_ntb" ]
   }
 }
@@ -2215,6 +2230,7 @@ source_set("browser") {
   public_deps = [
     ":browser_features",
     ":buildflags",
+    ":primitives",
     "//chrome/browser/accessibility/accessibility_prefs",
     "//chrome/browser/browsing_data",
     "//chrome/browser/download",
@@ -2295,6 +2311,7 @@ source_set("browser") {
     "//chrome/browser/account_settings",
     "//chrome/browser/actor",
     "//chrome/browser/actor:impl",
+    "//chrome/browser/actor/task_ui",
     "//chrome/browser/affiliations",
     "//chrome/browser/ai",
     "//chrome/browser/ai:impl",
@@ -2403,6 +2420,7 @@ source_set("browser") {
     "//chrome/browser/language:impl",
     "//chrome/browser/language_detection",
     "//chrome/browser/language_detection:impl",
+    "//chrome/browser/launchpad",
     "//chrome/browser/lifetime",
     "//chrome/browser/lifetime:impl",
     "//chrome/browser/loader",
@@ -2491,11 +2509,11 @@ source_set("browser") {
     "//chrome/browser/profiles:renderer_updater",
     "//chrome/browser/push_messaging",
     "//chrome/browser/push_messaging:impl",
+    "//chrome/browser/readaloud",
+    "//chrome/browser/readaloud:impl",
     "//chrome/browser/reader_mode",
     "//chrome/browser/reader_mode:impl",
     "//chrome/browser/reading_list",
-    "//chrome/browser/reduce_accept_language",
-    "//chrome/browser/reduce_accept_language:impl",
     "//chrome/browser/regional_capabilities:metrics_provider_impl",
     "//chrome/browser/renderer_context_menu",
     "//chrome/browser/renderer_context_menu:impl",
@@ -2695,7 +2713,6 @@ source_set("browser") {
     "//components/country_codes",
     "//components/crash/core/app",
     "//components/device_event_log",
-    "//components/dom_distiller/content/browser",
     "//components/domain_reliability",
     "//components/download/content/factory",
     "//components/embedder_support:user_agent",
@@ -2761,6 +2778,7 @@ source_set("browser") {
     "//components/user_prefs",
     "//components/variations",
     "//components/viz/host",
+    "//components/web_distiller/content/browser",
     "//components/webapps/browser",
     "//components/webdata/common",
     "//components/webui/chrome_urls",
@@ -2859,7 +2877,7 @@ source_set("browser") {
       "//chrome/browser/ui/webui/side_panel/customize_chrome:impl",
     ]
   }
-  if (enable_webui_ntp || enable_webui_tabstrip_ntb) {
+  if (enable_webui_ntp || is_android) {
     deps += [
       "//chrome/browser/ui/webui/top_chrome",
       "//chrome/browser/ui/webui/top_chrome:impl",
@@ -3409,6 +3427,7 @@ source_set("browser") {
     assert(enable_supervised_users)
     assert(toolkit_views)
     public_deps += [
+      "//ash/webui/common/mojom:office_fallback",
       "//chrome/browser/apps/app_preload_service/proto",
       "//chrome/browser/ash/app_list/search/ranking:proto",
       "//chrome/browser/ash/app_list/search/util:proto",
@@ -3425,7 +3444,6 @@ source_set("browser") {
       "//chrome/browser/ui/webui/ash/launcher_internals:mojo_bindings",
       "//chrome/browser/ui/webui/ash/lobster:lobster_mojom",
       "//chrome/browser/ui/webui/ash/login/mojom",
-      "//chrome/browser/ui/webui/ash/office_fallback:mojo_bindings",
       "//chrome/browser/ui/webui/ash/parent_access:mojo_bindings",
       "//chrome/browser/ui/webui/ash/sensor_info:mojo_bindings",
       "//chrome/browser/ui/webui/ash/settings/pages/apps/mojom",
@@ -3613,7 +3631,6 @@ source_set("browser") {
       "//chrome/browser/chromeos/extensions/login_screen/login/cleanup",
       "//chrome/browser/chromeos/extensions/vpn_provider",
       "//chrome/browser/chromeos/gemini_app",
-      "//chrome/browser/chromeos/platform_keys",
       "//chrome/browser/chromeos/policy/dlp",
       "//chrome/browser/media_galleries",
       "//chrome/browser/media_galleries:impl",
@@ -3770,7 +3787,7 @@ source_set("browser") {
       "//chromeos/dbus/regmon",
       "//chromeos/dbus/regmon:regmon_proto",
       "//chromeos/dbus/tpm_manager",
-      "//chromeos/strings",
+      "//chromeos/resources:strings",
       "//chromeos/ui/base",
       "//chromeos/ui/clipboard_history",
       "//chromeos/ui/wm",
@@ -3855,7 +3872,6 @@ source_set("browser") {
       "//chrome/browser/win:impl",
       "//chrome/browser/win:jumplist",
       "//components/app_launch_prefetch",
-      "//services/webnn/public/cpp:buildflags",
       "//third_party/wtl",
     ]
   }
@@ -4304,8 +4320,6 @@ source_set("browser") {
       "//chrome/browser/ui/views/apps/app_info_dialog",
       "//chrome/browser/ui/views/apps/app_info_dialog:impl",
       "//chrome/browser/ui/views/autofill:address_editor_view",
-      "//chrome/browser/ui/views/autofill:at_memory_promo_bubble_view",
-      "//chrome/browser/ui/views/autofill:at_memory_promo_bubble_view_impl",
       "//chrome/browser/ui/views/autofill:autofill_bubble_handler_impl",
       "//chrome/browser/ui/views/autofill:autofill_bubble_utils",
       "//chrome/browser/ui/views/autofill:autofill_field_promo_view_impl",
@@ -4659,6 +4673,9 @@ source_set("primitives") {
     "command_updater.h",
     "platform_util.h",
   ]
+  if (is_android) {
+    sources += [ "incognito/android/incognito_utils_android.h" ]
+  }
   public_deps = [
     "//base",
     "//build/config/linux/dbus:buildflags",
@@ -4764,10 +4781,8 @@ action("unexpire_flags_gen") {
 }
 
 source_set("unexpire_flags") {
-  deps = [
-    ":unexpire_flags_gen",
-    "//base",
-  ]
+  public_deps = [ ":unexpire_flags_gen" ]
+  deps = [ "//base" ]
   sources = [
     "$root_gen_dir/chrome/browser/unexpire_flags_gen.cc",
     "$root_gen_dir/chrome/browser/unexpire_flags_gen.h",
@@ -4903,7 +4918,6 @@ source_set("test_support") {
   } else {
     public_deps += [
       "//chrome/browser/apps/intent_helper:test_support",
-      "//chrome/browser/privacy_sandbox:attestations_mixin",
       "//chrome/browser/sessions:test_support",
     ]
     deps += [
@@ -4912,7 +4926,6 @@ source_set("test_support") {
       "//chrome/browser/speech",
       "//chrome/browser/speech:test_support",
       "//components/privacy_sandbox:features",
-      "//components/privacy_sandbox/privacy_sandbox_attestations:test_support",
       "//components/services/app_service",
     ]
   }
@@ -5022,11 +5035,14 @@ source_set("core_unit_tests") {
     ":process_singleton",
     ":renderer_preferences_util",
     ":resources_util",
+    "//base/test:test_support",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/devtools",
+    "//chrome/browser/enterprise/connectors/test:test_support",
     "//chrome/browser/lifetime",
     "//chrome/browser/media/prefs",
     "//chrome/browser/metrics",
+    "//chrome/browser/permissions:test_support",
     "//chrome/browser/picture_in_picture",
     "//chrome/browser/policy",
     "//chrome/browser/search",
@@ -5082,8 +5098,14 @@ source_set("core_unit_tests") {
     }
   } else {
     deps += [
-      "//chrome/browser/child_module",
       "//chrome/browser/ui/webui/top_chrome",
+      "//chrome/browser/web_applications:web_applications_test_support",
+    ]
+  }
+
+  if (is_win || is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/child_module",
       "//chrome/common/child_module",
     ]
   }
@@ -5100,10 +5122,6 @@ source_set("core_unit_tests") {
       "//extensions/browser/mime_handler:stream_container",
       "//extensions/browser/mime_handler:test_helpers",
     ]
-  }
-
-  if (enable_pdf) {
-    deps += [ "//pdf:features" ]
   }
 
   if (is_win) {
@@ -5139,6 +5157,7 @@ source_set("core_unit_tests") {
       "//chrome/app:command_ids",
       "//chrome/browser/profiles:profile",
       "//chrome/common:channel_info",
+      "//chrome/test/base:chrome_test_scoped_utils",
       "//components/version_info:channel",
     ]
   }
@@ -5163,6 +5182,9 @@ source_set("core_unit_tests") {
       "//chrome/browser/policy:system_features_disable_list",
       "//chromeos/components/kiosk",
       "//chromeos/components/kiosk:test_support",
+      "//components/metrics",
+      "//components/metrics:test_support",
+      "//components/variations:test_support",
     ]
   }
 
@@ -5173,6 +5195,7 @@ source_set("core_unit_tests") {
       ":shell_integration_linux",
       "//chrome/browser/web_applications",
       "//chrome/common:channel_info",
+      "//chrome/test/base:chrome_test_scoped_utils",
       "//components/version_info:channel",
       "//components/webapps/common",
       "//ui/ozone",
@@ -5225,6 +5248,7 @@ if (!is_android) {
     sources = [
       "browser_encoding_browsertest.cc",
       "chained_back_navigation_tracker_browsertest.cc",
+      "chrome_browser_interface_binders_browsertest.cc",
       "chrome_content_browser_client_browsertest.cc",
       "chrome_data_use_measurement_browsertest.cc",
       "chrome_do_not_track_browsertest.cc",
@@ -5268,12 +5292,18 @@ if (!is_android) {
       "//chrome/browser/custom_handlers",
       "//chrome/browser/devtools:test_support",
       "//chrome/browser/enterprise/connectors/test:test_support",
+      "//chrome/browser/extensions:test_support",
       "//chrome/browser/glic/test_support",
       "//chrome/browser/login_detection",
       "//chrome/browser/net",
       "//chrome/browser/policy:test_support",
       "//chrome/browser/prefs:util",
+      "//chrome/browser/preloading:test_support",
+      "//chrome/browser/profiles:profile_test_util",
+      "//chrome/browser/renderer_context_menu",
+      "//chrome/browser/renderer_context_menu:test_support",
       "//chrome/browser/search_engines",
+      "//chrome/browser/sessions:test_support",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui:browser_window_header",
@@ -5282,28 +5312,38 @@ if (!is_android) {
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/login",
       "//chrome/browser/ui/search:test_support_ui",
+      "//chrome/browser/ui/webui/top_chrome",
+      "//chrome/services/speech/buildflags",
+      "//chrome/test/base:chrome_test_scoped_utils",
       "//chrome/test/base:profile_lifecycle_test_utils",
       "//chrome/test/base:test_launcher_utils",
       "//chrome/test/base:testing_browser_process",
+      "//chrome/test/base:ui_test_utils",
       "//components/embedder_support",
       "//components/enterprise/data_controls/core/browser:test_support",
+      "//components/guest_view/browser",
+      "//components/guest_view/browser:test_support",
       "//components/javascript_dialogs",
+      "//components/live_caption:utils",
       "//components/prefs",
-      "//components/privacy_sandbox/privacy_sandbox_attestations:test_support",
       "//components/site_isolation",
       "//components/tabs:public",
+      "//components/ukm:test_support",
       "//components/universal_optout",
       "//components/universal_optout:features",
       "//components/webui/chrome_urls",
       "//content/test:browsertest_support",
       "//content/test:test_support",
+      "//extensions:test_support",
+      "//extensions/browser:test_support",
       "//net:test_support",
-      "//pdf:features",
       "//services/network/public/cpp:ip_address_space_overrides_test_utils",
       "//storage/browser:test_support",
       "//testing/gtest",
       "//third_party/blink/public/common",
+      "//ui/native_theme:test_support",
       "//ui/shell_dialogs:test_support",
+      "//ui/views:test_support",
     ]
 
     if (is_win || is_linux || is_chromeos) {
@@ -5328,7 +5368,10 @@ if (!is_android) {
         "chrome_browser_main_win_browsertest.cc",
         "font_prewarmer_tab_helper_browsertest.cc",
       ]
-      deps += [ ":font_prewarmer_tab_helper" ]
+      deps += [
+        ":font_prewarmer_tab_helper",
+        "//components/search_engines:test_support",
+      ]
     }
 
     if (is_mac) {
@@ -5345,7 +5388,11 @@ if (!is_android) {
         "//chrome/browser/bookmarks:test_support",
         "//chrome/browser/prefs",
         "//chrome/browser/shortcuts",
+        "//chrome/browser/ui/cocoa/test:test_support",
+        "//chrome/browser/ui/profiles:test_support",
+        "//chrome/browser/ui/search:test_support_ui",
         "//chrome/browser/ui/startup",
+        "//chrome/test/base:test_utils_mac",
         "//ui/events:test_support",
       ]
     }
@@ -5358,6 +5405,7 @@ if (!is_android) {
         "//chrome/browser/ash/fileapi",
         "//chrome/browser/prefs",
         "//chrome/browser/prefs:util",
+        "//chrome/browser/ui/profiles:test_support",
         "//chrome/browser/ui/startup",
       ]
     }
@@ -5368,6 +5416,7 @@ if (!is_android) {
 
     if (toolkit_views) {
       sources += [ "platform_util_browsertest.cc" ]
+      deps += [ "//chrome/test/base:testing_profile" ]
     }
   }
 
@@ -5400,6 +5449,7 @@ if (!is_android) {
       "//chrome/common:chrome_features",
       "//chrome/common:non_code_constants",
       "//chrome/test:test_support",
+      "//chrome/test/base:chrome_test_path_utils",
       "//components/javascript_dialogs",
       "//components/surface_embed/common",
       "//components/webui/flags",
@@ -5491,10 +5541,6 @@ source_set("platform_browser_tests") {
 }
 
 if (is_android) {
-  java_cpp_enum("tos_dialog_behavior_generated_enum") {
-    sources = [ "first_run/android/first_run_prefs.h" ]
-  }
-
   java_cpp_enum("screenshot_mode_enum") {
     sources = [ "android/feedback/screenshot_mode.h" ]
   }
@@ -5514,6 +5560,7 @@ if (is_android) {
       "//chrome/test:test_support_ui_android",
       "//chrome/test/base:chrome_test_utils",
       "//components/download/public/common:public",
+      "//components/site_token_provider",
       "//content/test:test_support",
       "//net:test_support",
       "//services/network:network_service",

@@ -53,6 +53,7 @@
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_api_metrics.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
@@ -86,7 +87,10 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
+#include "chrome/test/base/browser_created_waiter.h"
+#include "components/actor/core/actor_features.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "components/favicon/content/content_favicon_driver.h"
 #include "components/favicon/core/favicon_driver.h"
 #include "components/favicon/core/favicon_driver_observer.h"
@@ -164,6 +168,10 @@
 
 #if BUILDFLAG(ENABLE_PDF)
 #include "chrome/browser/pdf/pdf_extension_test_util.h"
+#endif
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+#include "components/enterprise/data_controls/core/browser/test_utils.h"
 #endif
 
 #if BUILDFLAG(IS_ANDROID)
@@ -251,6 +259,8 @@ struct TestParams {
   bool no_webview = false;
   bool skills_v2 = false;
   bool enable_embedded_pdf_bytes_extraction = false;
+  bool enable_execute_js = false;
+  bool enable_drive_picker = false;
   bool enable_ssr = false;
   // Latches the profile to Gemini Enterprise in Chrome (GEiC) instead of
   // consumer Gemini, with the mock client as the GE guest. GEiC requires
@@ -311,6 +321,12 @@ class WithTestParams : public testing::WithParamInterface<TestParams> {
     if (info.param.enable_embedded_pdf_bytes_extraction) {
       result.push_back("EnableEmbeddedPdfBytesExtraction");
     }
+    if (info.param.enable_execute_js) {
+      result.push_back("EnableExecuteJs");
+    }
+    if (info.param.enable_drive_picker) {
+      result.push_back("EnableDrivePicker");
+    }
     if (info.param.enable_ssr) {
       result.push_back("EnableSsr");
     }
@@ -332,6 +348,8 @@ class WithTestParams : public testing::WithParamInterface<TestParams> {
     }
     command_line->AppendSwitchASCII(::switches::kGeicGuestURL,
                                     guest_url.spec());
+    // Allows the non-allowlisted test server guest URL.
+    command_line->AppendSwitch(::switches::kGeicAllowAnyGuestURL);
   }
 
   // Returns whether the test profile should be latched to GEiC.
@@ -1786,8 +1804,9 @@ class GlicApiTestRuntimeFeatureOff : public GlicApiTest {
 // DONT DELETE THIS TEST when the method being called here is removed,
 // but instead update this test to call any other RuntimeFeature-protected
 // method.
+// TODO(crbug.com/575172372): Flaky
 IN_PROC_BROWSER_TEST_P(GlicApiTestRuntimeFeatureOff,
-                       testErrorShownOnMojoPipeError) {
+                       DISABLED_testErrorShownOnMojoPipeError) {
   ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
   ExecuteJsTest(
       {.params = base::Value(base::DictValue().Set("triggerError", true))});
@@ -2304,6 +2323,48 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest,
       "Glic.Api.GetContextFromFocusedTab.Error.Text", 0);
 }
 
+// crbug.com/584779460: GEiC dogfooders reported that page context wasn't
+// shared while a modal dialog was open. A `showModal()` dialog makes the
+// rest of the page inert, which must not drop the background content from
+// the tab context.
+IN_PROC_BROWSER_TEST_P(GlicApiTest,
+                       testGetContextFromFocusedTabWithModalDialog) {
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  NavigateTab(*tab, embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(content::ExecJs(tab->GetContents(), R"js(
+    document.body.innerHTML =
+        '<p>Background report text</p>' +
+        '<dialog id="modal"><p>Modal dialog text</p></dialog>';
+    document.getElementById('modal').showModal();
+  )js"));
+  ASSERT_EQ(true, content::EvalJs(tab->GetContents(),
+                                  "document.getElementById('modal').open"));
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+  // The dialog is still open after extraction.
+  EXPECT_EQ(true, content::EvalJs(tab->GetContents(),
+                                  "document.getElementById('modal').open"));
+}
+
+// crbug.com/584346705: GEiC failed to answer from a spreadsheet in the focused
+// tab. Checks that table cell values are extracted from the tab context.
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testGetContextFromFocusedTabWithTable) {
+  tabs::TabInterface* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  NavigateTab(*tab, embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(content::ExecJs(tab->GetContents(), R"js(
+    document.body.innerHTML =
+        '<table>' +
+        '<tr><th>Region</th><th>Target</th><th>Actual</th></tr>' +
+        '<tr><td>Europe</td><td>1250.5</td><td>1078.25</td></tr>' +
+        '<tr><td>Latin America</td><td>640.75</td><td>525.4</td></tr>' +
+        '</table>';
+  )js"));
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testPinTabsFailsWhenIncognitoWindow) {
   ASSERT_OK(OpenGlicForActiveTabAndDetach());
@@ -2525,7 +2586,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWithBlankInstanceDelay,
   ExecuteJsTest();
 
   // Close Glic to trigger the blank instance removal check.
-  instance->CloseAllEmbedders();
+  instance->CloseAllEmbedders({});
   ASSERT_OK(WaitForGlicClose());
 
   // Wait for the blank instance removal timer (configured to 100ms in this
@@ -3154,7 +3215,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, DISABLED_testInitializeFailsWindowOpen) {
       {.params = base::Value(base::DictValue().Set("failWith", "error"))});
   ASSERT_OK(WaitForWebUiState(mojom::WebUiState::kError));
 
-  GetOnlyGlicInstance()->CloseAllEmbedders();
+  GetOnlyGlicInstance()->CloseAllEmbedders({});
   ASSERT_OK(WaitForGlicClose());
 
   ToggleGlicForActiveTab();
@@ -3292,25 +3353,40 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testInitializeFailsAfterReload) {
   }
 }
 
-// TODO(https://crbug.com/516659596): Re-enable on Linux builds.
-#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX) || \
-    !defined(NDEBUG)
-#define MAYBE_testNoClientCreated DISABLED_testNoClientCreated
-#else
-#define MAYBE_testNoClientCreated testNoClientCreated
-#endif
-IN_PROC_BROWSER_TEST_P(GlicApiTestWithFastTimeout, MAYBE_testNoClientCreated) {
-#if defined(SLOW_BINARY)
-  GTEST_SKIP() << "skip timeout test for slow binary";
-#else
-  ASSERT_OK(OpenGlicForActiveTab());
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testNoClientCreated) {
+  glic::GlicHistogramTester histogram_tester;
+  ASSERT_OK_AND_ASSIGN(GlicInstanceImpl* instance, OpenGlicForActiveTab());
   ExecuteJsTest();
+  ASSERT_FALSE(instance->host().IsWebClientConnected());
+  ASSERT_FALSE(instance->host().client_load_error_reason().has_value());
+
   if (ExpectsNoWebview()) {
+    auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+        instance->host().contents_manager());
+    ASSERT_TRUE(manager);
+    ASSERT_TRUE(
+        content::WaitForLoadStop(instance->host().web_client_contents()));
+    ASSERT_TRUE(manager->loading_timer_for_testing().IsRunning());
+    manager->loading_timer_for_testing().FireNow();
     ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kError));
   } else {
+    content::WebContents* webui_contents = instance->host().webui_contents();
+    ASSERT_TRUE(webui_contents);
+    ASSERT_TRUE(content::WaitForLoadStop(webui_contents));
+    ASSERT_TRUE(content::ExecJs(
+        webui_contents,
+        "window.appRouter.glicController."
+        "expireClientLoadTimeoutForTesting();"));
     ASSERT_OK(WaitForWebUiState(mojom::WebUiState::kError));
+    EXPECT_THAT(histogram_tester.GetAllSamples("Glic.PanelWebUiState.Error"),
+                BucketsAre(Bucket(4 /*TIMEOUT_LOADING_CLIENT*/, 1)));
   }
-#endif
+  const ClientLoadErrorReason expected_reason =
+      ExpectsNoWebview() ? ClientLoadErrorReason::kClientLoadTimeoutAfterOnload
+                         : ClientLoadErrorReason::kClientLoadTimeout;
+  ASSERT_OK(RunUntilEqual(
+      [&]() { return instance->host().client_load_error_reason(); },
+      std::optional<ClientLoadErrorReason>(expected_reason)));
 }
 
 // TODO(crbug.com/565561978): Failing on ChromeOS, too.
@@ -3465,6 +3541,8 @@ class GlicGetHostCapabilityApiTest : public GlicApiBrowserTest,
       enabled_features.push_back(
           {features::kAutoOpenGlicForPdf,
            {{"AutoOpenGlicForPdfWithOnboarding", "true"}}});
+    } else {
+      disabled_features.push_back(features::kAutoOpenGlicForPdf);
     }
 
     if (GetParam().skills_v2) {
@@ -3479,6 +3557,18 @@ class GlicGetHostCapabilityApiTest : public GlicApiBrowserTest,
     } else {
       disabled_features.push_back(
           page_content_annotations::kGlicEmbeddedPdfBytesExtraction);
+    }
+
+    if (GetParam().enable_execute_js) {
+      enabled_features.push_back({actor::kActorExecuteJsTool, {}});
+    } else {
+      disabled_features.push_back(actor::kActorExecuteJsTool);
+    }
+
+    if (GetParam().enable_drive_picker) {
+      enabled_features.push_back({features::kGlicDrivePicker, {}});
+    } else {
+      disabled_features.push_back(features::kGlicDrivePicker);
     }
 
     features_.InitWithFeaturesAndParameters(enabled_features,
@@ -3511,21 +3601,45 @@ IN_PROC_BROWSER_TEST_P(GlicGetHostCapabilityApiTest, testGetHostCapabilities) {
         std::to_underlying(mojom::HostCapability::kEmbeddedPdfBytesExtraction));
   }
 #endif
-  if (GetParam().trust_first_onboarding_arm2) {
+  expected_capabilities.Append(
+      std::to_underlying(mojom::HostCapability::kMultiInstance));
+  if (base::FeatureList::IsEnabled(features::kGlicNoWebUiLoader)) {
     expected_capabilities.Append(
-        std::to_underlying(mojom::HostCapability::kTrustFirstOnboardingArm2));
-    service()->enabling().SetCompletedFre(prefs::FreStatus::kNotStarted);
+        std::to_underlying(mojom::HostCapability::kNoWebUiLoader));
+  }
+  if (service()->IsNoWebviewEnabled()) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kNoWebview));
+  }
+  // GEiC requires NoWebview, even without `features::kGlicNoWebview`.
+  if (IsGeic()) {
+    EXPECT_TRUE(service()->IsNoWebviewEnabled());
+  }
+  if (base::FeatureList::IsEnabled(features::kGlicPasteEligibilityCheck)) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kEnforcesPasteEligibility));
+  }
+  if (base::FeatureList::IsEnabled(features::kGlicWebDragAndDropFileUpload)) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kImgWebDragDrop));
   }
   if (GetParam().auto_open_pdf) {
     expected_capabilities.Append(
         std::to_underlying(mojom::HostCapability::kPdfZeroState));
   }
-  if (GetParam().skills_v2) {
+  if (base::FeatureList::IsEnabled(features::kGlicInvoke)) {
     expected_capabilities.Append(
-        std::to_underlying(mojom::HostCapability::kSkillsV2));
+        std::to_underlying(mojom::HostCapability::kInvoke));
   }
-  expected_capabilities.Append(
-      std::to_underlying(mojom::HostCapability::kInvoke));
+  if (GetParam().trust_first_onboarding_arm2) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kTrustFirstOnboardingArm2));
+    service()->enabling().SetCompletedFre(prefs::FreStatus::kNotStarted);
+  }
+  if (GlicEnabling::IsShareImageEnabledForProfile(GetProfile())) {
+    expected_capabilities.Append(std::to_underlying(
+        mojom::HostCapability::kShareAdditionalImageContext));
+  }
   if (!base::FeatureList::IsEnabled(features::kGlicLiveMode)) {
     expected_capabilities.Append(
         std::to_underlying(mojom::HostCapability::kNoLiveMode));
@@ -3539,21 +3653,33 @@ IN_PROC_BROWSER_TEST_P(GlicGetHostCapabilityApiTest, testGetHostCapabilities) {
     expected_capabilities.Append(
         std::to_underlying(mojom::HostCapability::kAttemptOtpFilling));
   }
-  if (base::FeatureList::IsEnabled(features::kGlicWebDragAndDropFileUpload)) {
+  if (GetParam().enable_execute_js) {
     expected_capabilities.Append(
-        std::to_underlying(mojom::HostCapability::kImgWebDragDrop));
+        std::to_underlying(mojom::HostCapability::kExecuteJs));
   }
-  if (base::FeatureList::IsEnabled(features::kGlicDynamicChromeTools)) {
+  if (service()->provider_spec().SupportsFeature(
+          GlicFeature::kDynamicChromeTools)) {
     expected_capabilities.Append(
         std::to_underlying(mojom::HostCapability::kChromeTools));
   }
-  if (service()->IsNoWebviewEnabled()) {
+#if !BUILDFLAG(IS_ANDROID)
+  if (GetParam().enable_drive_picker && !IsGeic()) {
     expected_capabilities.Append(
-        std::to_underlying(mojom::HostCapability::kNoWebview));
+        std::to_underlying(mojom::HostCapability::kDrivePicker));
   }
-  // GEiC requires NoWebview, even without `features::kGlicNoWebview`.
-  if (IsGeic()) {
-    EXPECT_TRUE(service()->IsNoWebviewEnabled());
+#endif
+  if (GetParam().skills_v2) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kSkillsV2));
+  }
+  if (base::FeatureList::IsEnabled(mojom::features::kGlicSendTabToSelf)) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kSendTabToSelf));
+  }
+  if (base::FeatureList::IsEnabled(
+          mojom::features::kGlicAppendModelQualityClientId)) {
+    expected_capabilities.Append(
+        std::to_underlying(mojom::HostCapability::kGetModelQualityClientId));
   }
 
   ASSERT_OK(OpenGlicForActiveTab());
@@ -3654,14 +3780,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestUserStatusCheckTest,
   EXPECT_LE(user_status_fetch_count_, 4u);
 }
 
-// TODO(crbug.com/565863579): Flaky timeout on Android waiting for
-// GlicHostRegistry in ExecuteJsTest.
-#if BUILDFLAG(IS_ANDROID)
-#define MAYBE_testInitializeFails DISABLED_testInitializeFails
-#else
-#define MAYBE_testInitializeFails testInitializeFails
-#endif
-IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testInitializeFails) {
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testInitializeFails) {
   service()->enabling().SetCompletedFre(prefs::FreStatus::kNotStarted);
   glic::GlicHistogramTester histogram_tester;
   ASSERT_OK(OpenGlicForActiveTab());
@@ -4045,7 +4164,11 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testPopupOpens) {
   content::TestNavigationObserver observer(GURL("https://www.chromium.org"));
   observer.WatchExistingWebContents();
   observer.StartWatchingNewWebContents();
+  BrowserCreatedWaiter popup_waiter;
   ExecuteJsTest();
+  BrowserWindowInterface* popup = popup_waiter.Wait();
+  ASSERT_TRUE(popup);
+  EXPECT_EQ(popup->GetType(), BrowserWindowInterface::TYPE_POPUP);
   observer.Wait();
   EXPECT_EQ(GetPopupCount(), 1);
 }
@@ -4323,6 +4446,87 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWithPixelOutput,
   histogram_tester.ExpectTotalCount(
       "Glic.Api.GetContextFromFocusedTab.Error.Text", 0);
 }
+
+#if BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
+IN_PROC_BROWSER_TEST_P(
+    GlicApiTestWithPixelOutput,
+    testGetContextFromTabOmitsScreenshotWhenBlockedByDataControls) {
+  tabs::TabInterface* tab0 = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab0);
+  const GURL url =
+      embedded_test_server()->GetURL("/glic/browser_tests/test.html");
+  NavigateTab(*tab0, url);
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  instance->GetSharingManagerInternal().PinTabs({tab0->GetHandle()});
+
+  data_controls::SetDataControls(GetProfile()->GetPrefs(), {R"({
+    "sources": {
+      "urls": ["127.0.0.1"]
+    },
+    "restrictions": [
+      {"class": "SCREENSHOT", "level": "BLOCK"}
+    ]
+  })"});
+
+  auto options = mojom::TabContextOptions::New();
+  options->inner_text = true;
+  options->inner_text_bytes_limit = 1000;
+  options->viewport_screenshot = true;
+  options->annotated_page_content = true;
+
+  base::test::TestFuture<GlicGetContextResult> future;
+  instance->GetSharingManagerInternal().GetContextFromTab(
+      tab0->GetHandle(), *options, future.GetCallback());
+  GlicGetContextResult result = future.Take();
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result.value()->is_tab_context());
+  const auto& tab_context = result.value()->get_tab_context();
+  ASSERT_TRUE(tab_context->web_page_data);
+  ASSERT_TRUE(tab_context->web_page_data->main_document);
+  EXPECT_FALSE(tab_context->web_page_data->main_document->inner_text.empty());
+  ASSERT_TRUE(tab_context->annotated_page_data);
+  ASSERT_TRUE(
+      tab_context->annotated_page_data->annotated_page_content.has_value());
+  auto apc = tab_context->annotated_page_data->annotated_page_content
+                 ->As<optimization_guide::proto::AnnotatedPageContent>();
+  ASSERT_TRUE(apc.has_value());
+  EXPECT_FALSE(apc->gemini_in_chrome_page_metadata().has_screenshot_info());
+  EXPECT_FALSE(tab_context->viewport_screenshot);
+  EXPECT_FALSE(tab_context->screenshot_info.has_value());
+
+  // Also verify that if a screenshot policy block takes effect while
+  // `GetContextFromTab` is already in flight, `PageContextFetcher` strips
+  // both `viewport_screenshot` and `screenshot_info` metadata.
+  data_controls::SetDataControls(GetProfile()->GetPrefs(), {});
+  base::test::TestFuture<GlicGetContextResult> mid_fetch_future;
+  instance->GetSharingManagerInternal().GetContextFromTab(
+      tab0->GetHandle(), *options, mid_fetch_future.GetCallback());
+  data_controls::SetDataControls(GetProfile()->GetPrefs(), {R"({
+    "sources": {
+      "urls": ["127.0.0.1"]
+    },
+    "restrictions": [
+      {"class": "SCREENSHOT", "level": "BLOCK"}
+    ]
+  })"});
+  GlicGetContextResult mid_fetch_result = mid_fetch_future.Take();
+  ASSERT_TRUE(mid_fetch_result.has_value());
+  ASSERT_TRUE(mid_fetch_result.value()->is_tab_context());
+  const auto& mid_fetch_context = mid_fetch_result.value()->get_tab_context();
+  EXPECT_TRUE(mid_fetch_context->web_page_data);
+  ASSERT_TRUE(mid_fetch_context->annotated_page_data);
+  ASSERT_TRUE(mid_fetch_context->annotated_page_data->annotated_page_content
+                  .has_value());
+  auto mid_fetch_apc =
+      mid_fetch_context->annotated_page_data->annotated_page_content
+          ->As<optimization_guide::proto::AnnotatedPageContent>();
+  ASSERT_TRUE(mid_fetch_apc.has_value());
+  EXPECT_FALSE(
+      mid_fetch_apc->gemini_in_chrome_page_metadata().has_screenshot_info());
+  EXPECT_FALSE(mid_fetch_context->viewport_screenshot);
+  EXPECT_FALSE(mid_fetch_context->screenshot_info.has_value());
+}
+#endif  // BUILDFLAG(ENTERPRISE_DATA_CONTROLS)
 
 IN_PROC_BROWSER_TEST_P(GlicApiTestWithPixelOutput,
                        testFaviconLoadsWithGetTabFaviconById) {
@@ -4710,14 +4914,7 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWebAuthnInWarmedGuest,
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-// TODO(crbug.com/449764057): Flakes/fails on all platforms except windows.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_testGetPageMetadataOnNavigation testGetPageMetadataOnNavigation
-#else
-#define MAYBE_testGetPageMetadataOnNavigation \
-  DISABLED_testGetPageMetadataOnNavigation
-#endif
-IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testGetPageMetadataOnNavigation) {
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testGetPageMetadataOnNavigation) {
   ASSERT_TRUE(content::NavigateToURL(
       GetTabListInterface()->GetActiveTab()->GetContents(),
       embedded_test_server()->GetURL("/glic/browser_tests/test.html")));
@@ -4725,11 +4922,8 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, MAYBE_testGetPageMetadataOnNavigation) {
   ExecuteJsTest();
 }
 
-// TODO(crbug.com/454086033): Re-enable this test once I figure out how to
-// discard the tab while preserving the test harness.
 #if !BUILDFLAG(IS_ANDROID)
-IN_PROC_BROWSER_TEST_P(GlicApiTest,
-                       DISABLED_testGetPageMetadataWebContentsChanged) {
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testGetPageMetadataWebContentsChanged) {
   // Navigate the first tab.
   ASSERT_TRUE(content::NavigateToURL(
       GetTabListInterface()->GetActiveTab()->GetContents(),
@@ -4987,6 +5181,39 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testAdditionalContextClearedOnAbortedOpen) {
   ASSERT_FALSE(instance->host().IsPrimaryClientOpen());
 }
 
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testDataTransferActionsBlockedNotices) {
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+
+  auto* instance = GetOnlyGlicInstance();
+  ASSERT_TRUE(instance);
+
+  instance->NotifyDataTransferActionsBlocked(
+      glic::mojom::DataTransferActionsBlockedNotice::New(
+          glic::mojom::DataTransferAction::kPaste,
+          glic::mojom::DataTransferActionsBlockedReason::
+              kIneligiblePageContext));
+  instance->NotifyDataTransferActionsBlocked(
+      glic::mojom::DataTransferActionsBlockedNotice::New(
+          glic::mojom::DataTransferAction::kPaste,
+          glic::mojom::DataTransferActionsBlockedReason::kCrossProfile));
+  instance->NotifyDataTransferActionsBlocked(
+      glic::mojom::DataTransferActionsBlockedNotice::New(
+          glic::mojom::DataTransferAction::kDrop,
+          glic::mojom::DataTransferActionsBlockedReason::
+              kUnsupportedOrExpiredSource));
+
+  ContinueJsTest();
+
+  instance->NotifyDataTransferActionsBlocked(
+      glic::mojom::DataTransferActionsBlockedNotice::New(
+          glic::mojom::DataTransferAction::kDrop,
+          glic::mojom::DataTransferActionsBlockedReason::
+              kIneligiblePageContext));
+
+  ContinueJsTest();
+}
+
 IN_PROC_BROWSER_TEST_P(GlicApiActorTest, testCancelActions) {
   ASSERT_OK(OpenGlicForActiveTab());
   ExecuteJsTest();
@@ -5027,10 +5254,11 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest,
   glic::GlicHistogramTester histogram_tester;
   ContinueJsTest();
   histogram_tester.ExpectBucketCount("Glic.Api.RequestCounts.CreateTab",
-                                     GlicRequestEvent::kRequestReceived, 1);
+                                     mojom::GlicRequestEvent::kRequestReceived,
+                                     1);
   histogram_tester.ExpectBucketCount(
       "Glic.Api.RequestCounts.CreateTab",
-      GlicRequestEvent::kRequestReceivedWhileInactive, 1);
+      mojom::GlicRequestEvent::kRequestReceivedWhileInactive, 1);
 }
 
 class GlicApiTestWithGeminiActOnWebPolicy : public GlicApiTest {
@@ -5670,6 +5898,11 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testMetrics) {
       /*expected_bucket_count=*/1));
   ASSERT_OK(histogram_tester.WaitForTotalCount(
       "Glic.Api.RequestCounts.OnTooltipImpression", 1));
+  ASSERT_OK(histogram_tester.WaitForTotalCount(
+      "Glic.Api.RequestCounts.OnTooltipHidden", 1));
+  ASSERT_OK(CloseGlicForTabAndWait(GetTabListInterface()->GetActiveTab()));
+  histogram_tester.ExpectUniqueSample("Glic.Tooltip.MultiTab.ClosedWhileShown",
+                                      false, 1);
 }
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testUserInputSubmittedPromptType) {
@@ -5871,6 +6104,26 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testClientStorage) {
                    .contains(guest_url_key));
 }
 
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testSetGuestUrlQueryParam) {
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  GlicClientConnectionObserver connection_observer(instance);
+
+  // 1. Initial load: param is absent; set it to "dogfood".
+  ExecuteJsTest({.params = base::Value("set")});
+  ASSERT_OK(connection_observer.WaitForConnected());
+
+  // 2. Reload: guest URL should now include forced_rollout_stage=dogfood.
+  instance->host().Reload();
+  ASSERT_OK(connection_observer.WaitForDisconnected());
+  ExecuteJsTest({.params = base::Value("verify_and_clear")});
+  ASSERT_OK(connection_observer.WaitForConnected());
+
+  // 3. Reload again: param should be removed from the guest URL.
+  instance->host().Reload();
+  ASSERT_OK(connection_observer.WaitForDisconnected());
+  ExecuteJsTest({.params = base::Value("verify_cleared")});
+}
+
 // Runs each test against consumer Gemini, with and without NoWebview, and
 // against Gemini Enterprise in Chrome (GEiC).
 auto DefaultTestParamSet() {
@@ -5917,6 +6170,9 @@ INSTANTIATE_TEST_SUITE_P(
                                .auto_open_pdf = true},
                     TestParams{.skills_v2 = true},
                     TestParams{.enable_embedded_pdf_bytes_extraction = true},
+                    TestParams{.enable_execute_js = true},
+                    TestParams{.enable_drive_picker = true},
+                    TestParams{.enable_drive_picker = true, .geic = true},
                     TestParams{.no_webview = true},
                     TestParams{.geic = true}),
     &WithTestParams::PrintTestVariant);

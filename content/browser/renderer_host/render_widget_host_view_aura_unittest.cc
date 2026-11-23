@@ -15,6 +15,7 @@
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
@@ -33,6 +34,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "cc/trees/render_frame_metadata.h"
+#include "components/input/event_with_latency_info.h"
 #include "components/input/input_router.h"
 #include "components/input/mouse_wheel_event_queue.h"
 #include "components/input/native_web_keyboard_event.h"
@@ -321,6 +323,8 @@ class FakeRenderWidgetHostViewAura : public RenderWidgetHostViewAura {
         window()->GetHost()->compositor());
   }
 
+  DelegatedFrameHost* delegated_frame_host() { return GetDelegatedFrameHost(); }
+
   viz::SurfaceId surface_id() const {
     return GetDelegatedFrameHost()->GetCurrentSurfaceId();
   }
@@ -368,10 +372,19 @@ class FakeRenderWidgetHostViewAura : public RenderWidgetHostViewAura {
     }
   }
 
+#if BUILDFLAG(IS_WIN)
+  void SetPendingStylusHandwritingProperties(
+      uint32_t touch_start_event_id,
+      const ui::StylusHandwritingPropertiesWin& properties) {
+    pending_stylus_handwriting_properties_.insert_or_assign(
+        touch_start_event_id, properties);
+  }
+#endif
+
   bool use_real_should_skip_cursor_update_ = false;
   size_t can_synchronize_visual_properties_count_ = 0;
-  // If set, this runs at the end of the next SetBounds(), which is where
-  // UpdateLegacyWin() can run a nested message loop on Windows.
+  // If set, runs synchronously at the end of the next SetBounds() to simulate
+  // re-entrant native window or focus notifications.
   base::OnceClosure set_bounds_callback_;
   gfx::Size last_frame_size_;
   raw_ptr<FakeWindowEventDispatcher> dispatcher_;
@@ -518,47 +531,6 @@ class MockRenderWidgetHostImpl : public RenderWidgetHostImpl {
   bool new_content_rendering_timeout_fired_ = false;
   MockWidget widget_;
 };
-
-class TestScopedKeyboardHook : public aura::ScopedKeyboardHook {
- public:
-  TestScopedKeyboardHook();
-
-  TestScopedKeyboardHook(const TestScopedKeyboardHook&) = delete;
-  TestScopedKeyboardHook& operator=(const TestScopedKeyboardHook&) = delete;
-
-  ~TestScopedKeyboardHook() override;
-
-  // aura::ScopedKeyboardHook override.
-  bool IsKeyLocked(ui::DomCode dom_code) override;
-
-  // Set up the keys being locked for testing.  One of these methods must be
-  // called before using an instance.
-  void LockAllKeys();
-  void LockSpecificKey(ui::DomCode dom_code);
-
- private:
-  bool keyboard_lock_active_ = false;
-  std::optional<ui::DomCode> locked_key_;
-};
-
-TestScopedKeyboardHook::TestScopedKeyboardHook() = default;
-
-TestScopedKeyboardHook::~TestScopedKeyboardHook() = default;
-
-bool TestScopedKeyboardHook::IsKeyLocked(ui::DomCode dom_code) {
-  DCHECK(keyboard_lock_active_) << "Did you forget to reserve keys to lock?";
-  return !locked_key_ || (locked_key_.value() == dom_code);
-}
-
-void TestScopedKeyboardHook::LockAllKeys() {
-  keyboard_lock_active_ = true;
-  locked_key_.reset();
-}
-
-void TestScopedKeyboardHook::LockSpecificKey(ui::DomCode dom_code) {
-  keyboard_lock_active_ = true;
-  locked_key_ = dom_code;
-}
 
 class RenderWidgetHostViewAuraTest : public testing::Test {
  public:
@@ -1222,6 +1194,194 @@ TEST_F(RenderWidgetHostViewAuraTest, InitController) {
   EXPECT_EQ(StylusHandwritingControllerWin::StylusHandwritingSupportedOnBuild(),
             StylusHandwritingControllerWin::BindInterfacesCalledForTesting());
 }
+
+class RenderWidgetHostViewAuraHandwritingPropertiesTest
+    : public RenderWidgetHostViewAuraTest {
+ protected:
+  void SetUp() override {
+    feature_list_.InitAndEnableFeature(
+        stylus_handwriting::win::kStylusHandwritingWin);
+    RenderWidgetHostViewAuraTest::SetUp();
+    InitViewForFrame(nullptr);
+    ParentHostView(view_, parent_view_);
+    view_->ShowWithVisibility(PageVisibilityState::kVisible);
+    widget_host_->input_router()->OnHasTouchEventConsumers(
+        blink::mojom::TouchEventConsumers::New(HasTouchEventHandlers(true),
+                                               HasHitTestableScrollbar(false)));
+  }
+
+  ui::TouchEvent PenPress() {
+    return ui::TouchEvent(ui::EventType::kTouchPressed, gfx::Point(),
+                          ui::EventTimeForNow(),
+                          ui::PointerDetails(ui::EventPointerType::kPen, 0));
+  }
+};
+
+TEST_F(RenderWidgetHostViewAuraTest, TakesPropertiesForMatchingTouchStart) {
+  InitViewForFrame(nullptr);
+  const ui::StylusHandwritingPropertiesWin first_properties(
+      1, 101, gfx::Vector2dF(192.f, 288.f));
+  const ui::StylusHandwritingPropertiesWin second_properties(
+      2, 202, gfx::Vector2dF(240.f, 360.f));
+  view_->SetPendingStylusHandwritingProperties(1, first_properties);
+  view_->SetPendingStylusHandwritingProperties(2, second_properties);
+
+  EXPECT_FALSE(view_->TakeStylusHandwritingProperties(3));
+  auto first = view_->TakeStylusHandwritingProperties(1);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first_properties.handwriting_pointer_id,
+            first->handwriting_pointer_id);
+  EXPECT_EQ(first_properties.handwriting_stroke_id,
+            first->handwriting_stroke_id);
+  EXPECT_EQ(first_properties.pixels_per_inch, first->pixels_per_inch);
+  EXPECT_FALSE(view_->TakeStylusHandwritingProperties(1));
+
+  auto second = view_->TakeStylusHandwritingProperties(2);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second_properties.handwriting_pointer_id,
+            second->handwriting_pointer_id);
+  EXPECT_EQ(second_properties.handwriting_stroke_id,
+            second->handwriting_stroke_id);
+  EXPECT_EQ(second_properties.pixels_per_inch, second->pixels_per_inch);
+  EXPECT_FALSE(view_->TakeStylusHandwritingProperties(2));
+}
+
+TEST_F(RenderWidgetHostViewAuraTest, DiscardsUnclaimedPropertiesOnTouchAck) {
+  InitViewForFrame(nullptr);
+  blink::SyntheticWebTouchEvent touch;
+  touch.PressPoint(0, 0);
+  view_->SetPendingStylusHandwritingProperties(
+      touch.unique_touch_event_id, ui::StylusHandwritingPropertiesWin(1, 0));
+  const uint32_t other_id = touch.unique_touch_event_id + 1;
+  view_->SetPendingStylusHandwritingProperties(
+      other_id, ui::StylusHandwritingPropertiesWin(2, 0));
+
+  view_->ProcessAckedTouchEvent(input::TouchEventWithLatencyInfo(touch),
+                                blink::mojom::InputEventResultState::kConsumed);
+
+  EXPECT_FALSE(
+      view_->TakeStylusHandwritingProperties(touch.unique_touch_event_id));
+  auto remaining = view_->TakeStylusHandwritingProperties(other_id);
+  ASSERT_TRUE(remaining);
+  EXPECT_EQ(2u, remaining->handwriting_pointer_id);
+}
+
+TEST_F(RenderWidgetHostViewAuraHandwritingPropertiesTest,
+       StagesPropertiesForTouchStart) {
+  const ui::StylusHandwritingPropertiesWin properties(
+      1, 101, gfx::Vector2dF(192.f, 288.f));
+  ui::TouchEvent press = PenPress();
+  ui::SetStylusHandwritingProperties(press, properties);
+  view_->OnTouchEvent(&press);
+
+  ASSERT_TRUE(press.synchronous_handling_disabled());
+  auto taken = view_->TakeStylusHandwritingProperties(press.unique_event_id());
+  ASSERT_TRUE(taken);
+  EXPECT_EQ(properties.handwriting_pointer_id, taken->handwriting_pointer_id);
+  EXPECT_EQ(properties.handwriting_stroke_id, taken->handwriting_stroke_id);
+  EXPECT_EQ(properties.pixels_per_inch, taken->pixels_per_inch);
+}
+
+TEST_F(RenderWidgetHostViewAuraHandwritingPropertiesTest,
+       DiscardsPropertiesForRejectedTouchStart) {
+  ui::TouchEvent press = PenPress();
+  ui::SetStylusHandwritingProperties(press,
+                                     ui::StylusHandwritingPropertiesWin(1, 0));
+  view_->OnTouchEvent(&press);
+
+  ui::TouchEvent duplicate_press = PenPress();
+  ui::SetStylusHandwritingProperties(duplicate_press,
+                                     ui::StylusHandwritingPropertiesWin(2, 0));
+  view_->OnTouchEvent(&duplicate_press);
+
+  EXPECT_TRUE(duplicate_press.stopped_propagation());
+  EXPECT_FALSE(duplicate_press.synchronous_handling_disabled());
+  EXPECT_FALSE(view_->TakeStylusHandwritingProperties(
+      duplicate_press.unique_event_id()));
+}
+
+TEST_F(RenderWidgetHostViewAuraTest, StartsWritingWithPassedProperties) {
+  feature_list_.InitAndEnableFeature(
+      stylus_handwriting::win::kStylusHandwritingWin);
+  StylusHandwritingWinTestHelper handwriting_helper;
+  handwriting_helper.SetUpDefaultMockInfrastructure();
+  handwriting_helper.DefaultMockRequestHandwritingForPointerMethod();
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+
+  const ui::StylusHandwritingPropertiesWin properties(1, 101);
+  EXPECT_CALL(*handwriting_helper.mock_tf_impl(),
+              RequestHandwritingForPointer(1, 101, _, _))
+      .Times(3);
+
+  ASSERT_FALSE(view_->last_stylus_handwriting_properties());
+  view_->OnStartStylusWriting(properties);
+
+  // Populate the legacy cache with different properties to verify that the
+  // explicitly passed properties take precedence over the latest contact.
+  ui::TouchEvent press(ui::EventType::kTouchPressed, gfx::Point(),
+                       ui::EventTimeForNow(),
+                       ui::PointerDetails(ui::EventPointerType::kPen, 0));
+  ui::SetStylusHandwritingProperties(
+      press, ui::StylusHandwritingPropertiesWin(2, 202));
+  EXPECT_CALL(*handwriting_helper.mock_tf_impl(),
+              GetHandwritingDistanceThreshold(_))
+      .WillOnce(SetValueParamAndReturnResult<0>(SIZE{10, 10}, S_OK));
+  view_->OnTouchEvent(&press);
+  ASSERT_TRUE(view_->last_stylus_handwriting_properties());
+  EXPECT_EQ(
+      2u, view_->last_stylus_handwriting_properties()->handwriting_pointer_id);
+  EXPECT_EQ(202u,
+            view_->last_stylus_handwriting_properties()->handwriting_stroke_id);
+
+  // Both start writing with explicit properties entry points must leave the
+  // legacy cache intact.
+  view_->OnStartStylusWriting(properties);
+  ASSERT_TRUE(view_->last_stylus_handwriting_properties());
+  EXPECT_EQ(
+      2u, view_->last_stylus_handwriting_properties()->handwriting_pointer_id);
+  EXPECT_EQ(202u,
+            view_->last_stylus_handwriting_properties()->handwriting_stroke_id);
+
+  view_->StartStylusWritingFromChildHostView(view_, base::DoNothing(),
+                                             properties);
+  ASSERT_TRUE(view_->last_stylus_handwriting_properties());
+  EXPECT_EQ(
+      2u, view_->last_stylus_handwriting_properties()->handwriting_pointer_id);
+  EXPECT_EQ(202u,
+            view_->last_stylus_handwriting_properties()->handwriting_stroke_id);
+
+  // Absent properties preserve the legacy behavior: use and clear the cache.
+  EXPECT_CALL(*handwriting_helper.mock_tf_impl(),
+              RequestHandwritingForPointer(2, 202, _, _));
+  view_->OnStartStylusWriting(std::nullopt);
+  EXPECT_FALSE(view_->last_stylus_handwriting_properties());
+}
+
+TEST_F(RenderWidgetHostViewAuraTest,
+       HandwritingPropertiesNotStagedWithoutSmallGestures) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      stylus_handwriting::win::kStylusHandwritingWin,
+      {{stylus_handwriting::win::kStylusHandwritingWinSmallGestures.name,
+        "false"}});
+  InitViewForFrame(nullptr);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  widget_host_->input_router()->OnHasTouchEventConsumers(
+      blink::mojom::TouchEventConsumers::New(HasTouchEventHandlers(true),
+                                             HasHitTestableScrollbar(false)));
+  ui::TouchEvent press(ui::EventType::kTouchPressed, gfx::Point(),
+                       ui::EventTimeForNow(),
+                       ui::PointerDetails(ui::EventPointerType::kPen, 0));
+  ui::SetStylusHandwritingProperties(press,
+                                     ui::StylusHandwritingPropertiesWin(1, 0));
+  view_->OnTouchEvent(&press);
+
+  EXPECT_FALSE(view_->TakeStylusHandwritingProperties(press.unique_event_id()));
+  ASSERT_TRUE(view_->last_stylus_handwriting_properties());
+  EXPECT_EQ(
+      1u, view_->last_stylus_handwriting_properties()->handwriting_pointer_id);
+}
 #endif  // BUILDFLAG(IS_WIN)
 
 // Checks that moving parent sends new screen bounds.
@@ -1423,9 +1583,9 @@ TEST_F(RenderWidgetHostViewAuraTest, PopupClosesWhenParentMoves) {
 }
 #endif
 
-// A popup can be closed in a nested message loop while InitAsPopup() sets its
-// bounds, e.g. because its parent loses focus. It must not be deleted until
-// InitAsPopup() returns, or be initialized any further, e.g. shown.
+// A popup may be closed synchronously while InitAsPopup() sets its bounds, e.g.
+// because its parent loses focus. It must not be deleted until InitAsPopup()
+// returns, or be initialized any further, e.g. shown.
 TEST_F(RenderWidgetHostViewAuraTest, PopupClosedWhileSettingBounds) {
   parent_view_->SetBounds(gfx::Rect(10, 10, 400, 400));
   parent_view_->Focus();
@@ -1698,12 +1858,14 @@ TEST_F(RenderWidgetHostViewAuraTest, TouchEventState) {
 
 TEST_F(RenderWidgetHostViewAuraTest,
        KeyEventRoutingWithKeyboardLockActiveForOneKey) {
-  InitViewForFrame(nullptr);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kSystemKeyboardLock);
+
+  InitViewForFrame(parent_view_->GetNativeView());
   view_->ShowWithVisibility(PageVisibilityState::kVisible);
 
-  auto test_hook = std::make_unique<TestScopedKeyboardHook>();
-  test_hook->LockSpecificKey(ui::DomCode::US_A);
-  view_->event_handler()->scoped_keyboard_hook_ = std::move(test_hook);
+  ASSERT_TRUE(
+      view_->LockKeyboard(base::flat_set<ui::DomCode>{ui::DomCode::US_A}));
 
   // This locked key will skip the prehandler and be sent to the input handler.
   ui::KeyEvent key_event1(ui::EventType::kKeyPressed,
@@ -1747,12 +1909,14 @@ TEST_F(RenderWidgetHostViewAuraTest,
 
 TEST_F(RenderWidgetHostViewAuraTest,
        KeyEventRoutingWithKeyboardLockActiveForEscKey) {
-  InitViewForFrame(nullptr);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kSystemKeyboardLock);
+
+  InitViewForFrame(parent_view_->GetNativeView());
   view_->ShowWithVisibility(PageVisibilityState::kVisible);
 
-  auto test_hook = std::make_unique<TestScopedKeyboardHook>();
-  test_hook->LockSpecificKey(ui::DomCode::ESCAPE);
-  view_->event_handler()->scoped_keyboard_hook_ = std::move(test_hook);
+  ASSERT_TRUE(
+      view_->LockKeyboard(base::flat_set<ui::DomCode>{ui::DomCode::ESCAPE}));
 
   // Although this key was locked, it will still pass through the prehandler as
   // we do not want to prevent ESC from being used to exit fullscreen.
@@ -1783,12 +1947,13 @@ TEST_F(RenderWidgetHostViewAuraTest,
 
 TEST_F(RenderWidgetHostViewAuraTest,
        KeyEventRoutingWithKeyboardLockActiveForAllKeys) {
-  InitViewForFrame(nullptr);
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kSystemKeyboardLock);
+
+  InitViewForFrame(parent_view_->GetNativeView());
   view_->ShowWithVisibility(PageVisibilityState::kVisible);
 
-  auto test_hook = std::make_unique<TestScopedKeyboardHook>();
-  test_hook->LockAllKeys();
-  view_->event_handler()->scoped_keyboard_hook_ = std::move(test_hook);
+  ASSERT_TRUE(view_->LockKeyboard(std::nullopt));
 
   // These keys will skip the prehandler and be sent to the input handler.
   std::vector<ui::DomCode> dom_codes = {ui::DomCode::US_A, ui::DomCode::US_B,
@@ -1838,6 +2003,9 @@ TEST_F(RenderWidgetHostViewAuraTest,
 
 TEST_F(RenderWidgetHostViewAuraTest,
        KeyEventRoutingKeyboardLockAndChildPopupWithInputGrab) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(features::kSystemKeyboardLock);
+
   parent_view_->SetBounds(gfx::Rect(10, 10, 400, 400));
   parent_view_->Focus();
   ASSERT_TRUE(parent_view_->HasFocus());
@@ -1857,9 +2025,7 @@ TEST_F(RenderWidgetHostViewAuraTest,
   parent_host->input_handler()->GetAndResetDispatchedMessages();
 
   // The parent view owns the KeyboardLock for this test.
-  auto test_hook = std::make_unique<TestScopedKeyboardHook>();
-  test_hook->LockAllKeys();
-  parent_view_->event_handler()->scoped_keyboard_hook_ = std::move(test_hook);
+  ASSERT_TRUE(parent_view_->LockKeyboard(std::nullopt));
 
   // These keys will not be processed by the parent view but will be handled in
   // the child (popup) view.
@@ -2216,6 +2382,253 @@ TEST_F(RenderWidgetHostViewAuraTest,
   wheel_event = static_cast<const WebMouseWheelEvent*>(
       &events[2]->ToEvent()->Event()->Event());
   EXPECT_EQ(WebMouseWheelEvent::kPhaseBegan, wheel_event->phase);
+}
+
+// Tests that touchpad scroll latching (a scroll sequence that started with a
+// GFC, e.g. on Wayland) breaks when the scroll direction changes and the first
+// GSU of the sequence was not consumed.
+TEST_F(RenderWidgetHostViewAuraTest,
+       TouchpadScrollLatchingBreaksWithDirectionChange) {
+  InitViewForFrame(nullptr);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+
+  // The user puts their fingers down.
+  ui::ScrollEvent fling_cancel(ui::EventType::kScrollFlingCancel,
+                               gfx::Point(2, 2), ui::EventTimeForNow(), 0, 0, 0,
+                               0, 0, 2);
+  view_->OnScrollEvent(&fling_cancel);
+  GetAndResetDispatchedMessages();
+
+  // The user scrolls in a direction that nothing can scroll in.
+  ui::ScrollEvent scroll0(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 0, 5, 0, 5, 2);
+  view_->OnScrollEvent(&scroll0);
+  MockWidgetInputHandler::MessageVector events =
+      GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel", GetMessageNames(events));
+  const WebMouseWheelEvent* wheel_event =
+      static_cast<const WebMouseWheelEvent*>(
+          &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseBegan, wheel_event->phase);
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  // ACK the GSU as NOT_CONSUMED.
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("GestureScrollBegin GestureScrollUpdate", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+  EXPECT_EQ(
+      content::TOUCHPAD_SCROLL_IN_PROGRESS,
+      GetMouseWheelPhaseHandler()->touchpad_scroll_phase_state_for_test());
+
+  // Continuing in the same direction keeps the latching.
+  ui::ScrollEvent scroll1(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 0, 5, 0, 5, 2);
+  view_->OnScrollEvent(&scroll1);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollUpdate", GetMessageNames(events));
+  wheel_event = static_cast<const WebMouseWheelEvent*>(
+      &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseChanged, wheel_event->phase);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  // Reversing the direction without lifting the fingers ends the current
+  // sequence and starts a new one.
+  ui::ScrollEvent scroll2(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 0, -5, 0, -5, 2);
+  view_->OnScrollEvent(&scroll2);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollEnd MouseWheel", GetMessageNames(events));
+  wheel_event = static_cast<const WebMouseWheelEvent*>(
+      &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseEnded, wheel_event->phase);
+  wheel_event = static_cast<const WebMouseWheelEvent*>(
+      &events[2]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseBegan, wheel_event->phase);
+  EXPECT_EQ(
+      content::TOUCHPAD_SCROLL_IN_PROGRESS,
+      GetMouseWheelPhaseHandler()->touchpad_scroll_phase_state_for_test());
+}
+
+// Tests that touchpad scroll latching does not break on a direction change
+// when the first GSU of the sequence was consumed.
+TEST_F(RenderWidgetHostViewAuraTest,
+       TouchpadScrollLatchingKeptWithDirectionChangeAfterConsumedGSU) {
+  InitViewForFrame(nullptr);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+
+  ui::ScrollEvent fling_cancel(ui::EventType::kScrollFlingCancel,
+                               gfx::Point(2, 2), ui::EventTimeForNow(), 0, 0, 0,
+                               0, 0, 2);
+  view_->OnScrollEvent(&fling_cancel);
+  GetAndResetDispatchedMessages();
+
+  ui::ScrollEvent scroll0(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 0, 5, 0, 5, 2);
+  view_->OnScrollEvent(&scroll0);
+  MockWidgetInputHandler::MessageVector events =
+      GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  // ACK the GSU as CONSUMED.
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("GestureScrollBegin GestureScrollUpdate", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kConsumed);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kConsumed);
+
+  ui::ScrollEvent scroll1(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 0, -5, 0, -5, 2);
+  view_->OnScrollEvent(&scroll1);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollUpdate", GetMessageNames(events));
+  const WebMouseWheelEvent* wheel_event =
+      static_cast<const WebMouseWheelEvent*>(
+          &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseChanged, wheel_event->phase);
+}
+
+// Tests that small secondary-axis scroll deltas (e.g. vertical jitter during a
+// large horizontal scroll) do not count as a direction change and do not break
+// touchpad scroll latching when the main axis of movement stays the same.
+TEST_F(RenderWidgetHostViewAuraTest,
+       TouchpadScrollLatchingKeptWithSecondaryAxisJitter) {
+  InitViewForFrame(nullptr);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+
+  ui::ScrollEvent fling_cancel(ui::EventType::kScrollFlingCancel,
+                               gfx::Point(2, 2), ui::EventTimeForNow(), 0, 0, 0,
+                               0, 0, 2);
+  view_->OnScrollEvent(&fling_cancel);
+  GetAndResetDispatchedMessages();
+
+  // Start with a horizontal scroll whose first GSU is not consumed.
+  ui::ScrollEvent scroll0(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 50, 1, 50, 1, 2);
+  view_->OnScrollEvent(&scroll0);
+  MockWidgetInputHandler::MessageVector events =
+      GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("GestureScrollBegin GestureScrollUpdate", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  // Continue scrolling in the same horizontal direction with opposite vertical
+  // jitter. Since the main axis of movement is still +x, latching is kept.
+  ui::ScrollEvent scroll1(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, 50, -2, 50, -2, 2);
+  view_->OnScrollEvent(&scroll1);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollUpdate", GetMessageNames(events));
+  const WebMouseWheelEvent* wheel_event =
+      static_cast<const WebMouseWheelEvent*>(
+          &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseChanged, wheel_event->phase);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  // Reversing the main axis (-x) breaks latching even if the secondary axis
+  // has the same sign as the initial event.
+  ui::ScrollEvent scroll2(ui::EventType::kScroll, gfx::Point(2, 2),
+                          ui::EventTimeForNow(), 0, -50, 1, -50, 1, 2);
+  view_->OnScrollEvent(&scroll2);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollEnd MouseWheel", GetMessageNames(events));
+  wheel_event = static_cast<const WebMouseWheelEvent*>(
+      &events[0]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseEnded, wheel_event->phase);
+  wheel_event = static_cast<const WebMouseWheelEvent*>(
+      &events[2]->ToEvent()->Event()->Event());
+  EXPECT_EQ(WebMouseWheelEvent::kPhaseBegan, wheel_event->phase);
+}
+
+// Tests that when a touchpad scroll initiates a history-swipe overscroll in one
+// direction and then reverses direction without lifting the fingers, the
+// direction reversal cancels the overscroll rather than initiating a history
+// navigation in the other direction.
+TEST_F(RenderWidgetHostViewAuraOverscrollTest,
+       TouchpadScrollDirectionChangeCancelsOverscroll) {
+  SetUpOverscrollEnvironment();
+
+  ui::ScrollEvent fling_cancel(ui::EventType::kScrollFlingCancel,
+                               gfx::Point(2, 2), ui::EventTimeForNow(), 0, 0, 0,
+                               0, 0, 2);
+  view_->OnScrollEvent(&fling_cancel);
+  GetAndResetDispatchedMessages();
+
+  // Scroll right past the overscroll start threshold (60 DIPs) to initiate an
+  // east history-swipe overscroll.
+  ui::ScrollEvent scroll_east(ui::EventType::kScroll, gfx::Point(2, 2),
+                              ui::EventTimeForNow(), 0, 70, 0, 70, 0, 2);
+  view_->OnScrollEvent(&scroll_east);
+  MockWidgetInputHandler::MessageVector events =
+      GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("GestureScrollBegin GestureScrollUpdate", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kConsumed);
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+  EXPECT_EQ(OVERSCROLL_EAST, overscroll_mode());
+  EXPECT_EQ(OverscrollSource::TOUCHPAD, overscroll_source());
+  EXPECT_EQ(OVERSCROLL_EAST, overscroll_delegate()->current_mode());
+
+  // Reverse direction enough to abort the east overscroll.
+  ui::ScrollEvent scroll_west1(ui::EventType::kScroll, gfx::Point(2, 2),
+                               ui::EventTimeForNow(), 0, -20, 0, -20, 0, 2);
+  view_->OnScrollEvent(&scroll_west1);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel GestureScrollEnd MouseWheel", GetMessageNames(events));
+  events[1]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+  events[2]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kNotConsumed);
+
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("GestureScrollBegin", GetMessageNames(events));
+  events[0]->ToEvent()->CallCallback(
+      blink::mojom::InputEventResultState::kConsumed);
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_mode());
+  EXPECT_EQ(OverscrollSource::NONE, overscroll_source());
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_delegate()->current_mode());
+
+  // Continue scrolling in the reverse direction well past the overscroll
+  // threshold. Overscroll in the west direction must not be initiated.
+  ui::ScrollEvent scroll_west2(ui::EventType::kScroll, gfx::Point(2, 2),
+                               ui::EventTimeForNow(), 0, -100, 0, -100, 0, 2);
+  view_->OnScrollEvent(&scroll_west2);
+  events = GetAndResetDispatchedMessages();
+  ASSERT_EQ("MouseWheel", GetMessageNames(events));
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_mode());
+  EXPECT_EQ(OverscrollSource::NONE, overscroll_source());
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_delegate()->current_mode());
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_delegate()->completed_mode());
+
+  // Lifting the fingers ends the sequence without completing any navigation.
+  ui::ScrollEvent fling_start(ui::EventType::kScrollFlingStart,
+                              gfx::Point(2, 2), ui::EventTimeForNow(), 0, 0, 0,
+                              0, 0, 2);
+  view_->OnScrollEvent(&fling_start);
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_mode());
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_delegate()->current_mode());
+  EXPECT_EQ(OVERSCROLL_NONE, overscroll_delegate()->completed_mode());
 }
 
 TEST_F(RenderWidgetHostViewAuraTest,
@@ -3655,6 +4068,8 @@ TEST_F(RenderWidgetHostViewAuraTest,
     view_->CreateUnboundedSurface(kSurfaceBounds, nullptr);
     UnboundedSurfaceWindow* surface = view_->GetUnboundedSurfaceWindow();
     ASSERT_TRUE(surface);
+    EXPECT_TRUE(surface->GetNativeWindow()->GetProperty(
+        aura::client::kAnimationsDisabledKey));
     EXPECT_EQ(wm::kShadowElevationDefault,
               surface->GetNativeWindow()->GetProperty(wm::kShadowElevationKey));
     surface->Dismiss();
@@ -5973,7 +6388,8 @@ class PointerLockTestScreenWin : public display::win::ScreenWin {
       display_infos.emplace_back(
           /*hmonitor=*/std::nullopt,
           display::win::test::CreateMonitorInfo(bounds, bounds, L"primary"),
-          primary_scale, /*text_scale_multiplier=*/1.0f,
+          /*config_path=*/std::nullopt, primary_scale,
+          /*text_scale_multiplier=*/1.0f,
           display::Display::kDefaultBitsPerPixel,
           /*sdr_white_level=*/1.0f, display::Display::ROTATE_0,
           /*display_frequency=*/60.0f, /*pixels_per_inch=*/gfx::Vector2dF(),
@@ -5989,7 +6405,8 @@ class PointerLockTestScreenWin : public display::win::ScreenWin {
       display_infos.emplace_back(
           /*hmonitor=*/std::nullopt,
           display::win::test::CreateMonitorInfo(bounds, bounds, L"secondary"),
-          secondary_scale, /*text_scale_multiplier=*/1.0f,
+          /*config_path=*/std::nullopt, secondary_scale,
+          /*text_scale_multiplier=*/1.0f,
           display::Display::kDefaultBitsPerPixel,
           /*sdr_white_level=*/1.0f, display::Display::ROTATE_0,
           /*display_frequency=*/60.0f, /*pixels_per_inch=*/gfx::Vector2dF(),
@@ -6342,6 +6759,9 @@ class MockWindowEventTarget : public ui::WindowEventTarget {
                                LPARAM l_param,
                                bool* handled) override {
     handle_pointer_count_++;
+    if (on_handle_pointer_) {
+      on_handle_pointer_.Run(message);
+    }
     return S_OK;
   }
 
@@ -6391,6 +6811,7 @@ class MockWindowEventTarget : public ui::WindowEventTarget {
   void ApplyPanGestureScrollEnd(bool tranisitioning_to_pinch) override {}
 
   uint32_t handle_pointer_count_ = 0;
+  base::RepeatingCallback<void(unsigned int message)> on_handle_pointer_;
 };
 
 // On Windows, a native HWND (Chrome_RenderWidgetHostHWND) forwards mouse events
@@ -6522,6 +6943,47 @@ TEST_F(RenderWidgetHostViewAuraTest,
                                               0);
   legacy_render_widget_host_HWND()->OnPointer(WM_POINTERUP, pointer_id_a, 0);
   EXPECT_EQ(3, new_event_target.handle_pointer_count_);
+}
+
+// Ensures that if the view is hidden synchronously while handling
+// WM_POINTERDOWN, the rest of the pointer sequence is still routed to the
+// pre-hide WindowEventTarget and cleaned up on WM_POINTERUP.
+TEST_F(RenderWidgetHostViewAuraTest,
+       LegacyRenderWidgetHostHWNDHiddenDuringPointerDown) {
+  MockWindowEventTarget event_target;
+  auto prop_window_target = std::make_unique<ui::ViewProp>(
+      parent_view_->GetHostWindowHWND(),
+      ui::WindowEventTarget::kWin32InputEventTarget,
+      static_cast<ui::WindowEventTarget*>(&event_target));
+
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+
+  event_target.on_handle_pointer_ =
+      base::BindLambdaForTesting([&](unsigned int message) {
+        if (message == WM_POINTERDOWN) {
+          view_->Hide();
+        }
+      });
+
+  const uint32_t pointer_id = 1;
+  legacy_render_widget_host_HWND()->OnPointer(WM_POINTERDOWN, pointer_id, 0);
+  legacy_render_widget_host_HWND()->OnPointer(WM_POINTERUP, pointer_id, 0);
+  EXPECT_EQ(2u, event_target.handle_pointer_count_);
+
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  legacy_render_widget_host_HWND()->OnPointer(WM_POINTERDOWN, pointer_id, 0);
+  legacy_render_widget_host_HWND()->OnPointer(WM_POINTERUP, pointer_id, 0);
+  EXPECT_EQ(4u, event_target.handle_pointer_count_);
+
+  // Once all pointers are up, hiding the view should not reroute subsequent
+  // pointer events to the pre-hide parent.
+  event_target.on_handle_pointer_.Reset();
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  view_->Hide();
+  legacy_render_widget_host_HWND()->OnPointer(WM_POINTERUPDATE, pointer_id, 0);
+  EXPECT_EQ(4u, event_target.handle_pointer_count_);
 }
 #endif
 
@@ -6795,6 +7257,7 @@ TEST_F(RenderWidgetHostViewAuraTest, MAYBE_NewContentRenderingTimeout) {
   view_->ShowWithVisibility(PageVisibilityState::kVisible);
   // No new LocalSurfaceId should be allocated for the first navigation and the
   // timer should not fire.
+  view_->OnOldViewDidNavigatePreCommit();
   widget_host_->DidNavigate();
   widget_host_->InitializePaintHolding(true);
   viz::LocalSurfaceId id1 = view_->GetLocalSurfaceId();
@@ -6810,6 +7273,7 @@ TEST_F(RenderWidgetHostViewAuraTest, MAYBE_NewContentRenderingTimeout) {
   widget_host_->reset_new_content_rendering_timeout_fired();
 
   // Start the timer. Verify that a new LocalSurfaceId is allocated.
+  view_->OnOldViewDidNavigatePreCommit();
   widget_host_->DidNavigate();
   widget_host_->InitializePaintHolding(true);
   viz::LocalSurfaceId id2 = view_->GetLocalSurfaceId();
@@ -6826,6 +7290,135 @@ TEST_F(RenderWidgetHostViewAuraTest, MAYBE_NewContentRenderingTimeout) {
   }
   EXPECT_TRUE(widget_host_->new_content_rendering_timeout_fired());
   widget_host_->reset_new_content_rendering_timeout_fired();
+}
+
+// Runs the steps of a navigation commit that reuses `view`, in production
+// order: WebContentsImpl::DidNavigateMainFramePreCommit(),
+// WebContentsImpl::PrimaryMainFrameCommitted(), then
+// RenderWidgetHostImpl::DidNavigate().
+void CommitNavigation(FakeRenderWidgetHostViewAura* view,
+                      RenderWidgetHostImpl* widget_host) {
+  view->OnOldViewDidNavigatePreCommit();
+  view->ShowWithVisibility(PageVisibilityState::kVisible);
+  widget_host->DidNavigate();
+}
+
+// A view that has shown no content keeps the LocalSurfaceId it already embeds
+// across its first navigation, so the browser does not depend on a surface the
+// renderer never submits to.
+TEST_F(RenderWidgetHostViewAuraTest,
+       FirstNavigationKeepsLocalSurfaceIdWithoutContent) {
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->SetSize(gfx::Size(100, 100));
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id0 = view_->GetLocalSurfaceId();
+  ASSERT_TRUE(id0.is_valid());
+  const viz::SurfaceId primary0 =
+      *view_->GetNativeView()->layer()->AsSurface()->GetSurfaceId();
+  EXPECT_EQ(id0, primary0.local_surface_id());
+
+  CommitNavigation(view_, widget_host_);
+
+  EXPECT_EQ(id0, view_->GetLocalSurfaceId());
+  EXPECT_EQ(primary0,
+            *view_->GetNativeView()->layer()->AsSurface()->GetSurfaceId());
+
+  // The re-embed of `id0` completes the navigation in the
+  // DelegatedFrameHost, which then falls back to `id0` without evicting it.
+  DelegatedFrameHost* dfh = view_->delegated_frame_host();
+  EXPECT_FALSE(dfh->GetPreNavigationSurfaceIdForTesting().is_valid());
+  EXPECT_EQ(
+      id0,
+      dfh->GetFirstSurfaceIdAfterNavigationForTesting().local_surface_id());
+  dfh->ResetFallbackToFirstNavigationSurface();
+  EXPECT_EQ(id0, dfh->GetFallbackSurfaceIdForTesting().local_surface_id());
+  // Eviction would invalidate the view's id.
+  EXPECT_EQ(id0, view_->GetLocalSurfaceId());
+  EXPECT_TRUE(dfh->HasPrimarySurface());
+}
+
+// A first navigation while hidden still drops the LocalSurfaceId, and the
+// next show allocates a new one, as for any hidden navigation.
+TEST_F(RenderWidgetHostViewAuraTest,
+       HiddenFirstNavigationInvalidatesLocalSurfaceId) {
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->SetSize(gfx::Size(100, 100));
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id0 = view_->GetLocalSurfaceId();
+  ASSERT_TRUE(id0.is_valid());
+  view_->Hide();
+
+  view_->OnOldViewDidNavigatePreCommit();
+  widget_host_->DidNavigate();
+  EXPECT_FALSE(view_->GetLocalSurfaceId().is_valid());
+
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id1 = view_->GetLocalSurfaceId();
+  EXPECT_TRUE(id1.is_valid());
+  EXPECT_LT(id0.parent_sequence_number(), id1.parent_sequence_number());
+}
+
+// Once a renderer frame has activated, the first navigation gets a new
+// LocalSurfaceId, so the old content is not reused across documents.
+TEST_F(RenderWidgetHostViewAuraTest,
+       FirstNavigationAllocatesLocalSurfaceIdAfterContent) {
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->SetSize(gfx::Size(100, 100));
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id0 = view_->GetLocalSurfaceId();
+  ASSERT_TRUE(id0.is_valid());
+  cc::RenderFrameMetadata metadata;
+  metadata.local_surface_id = id0;
+  view_->SetRenderFrameMetadata(metadata);
+  view_->OnRenderFrameMetadataChangedAfterActivation(base::TimeTicks::Now());
+
+  CommitNavigation(view_, widget_host_);
+
+  const viz::LocalSurfaceId id1 = view_->GetLocalSurfaceId();
+  EXPECT_TRUE(id1.is_valid());
+  EXPECT_LT(id0.parent_sequence_number(), id1.parent_sequence_number());
+}
+
+// A navigation after the first one gets a new LocalSurfaceId.
+TEST_F(RenderWidgetHostViewAuraTest, SecondNavigationAllocatesLocalSurfaceId) {
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->SetSize(gfx::Size(100, 100));
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id0 = view_->GetLocalSurfaceId();
+  CommitNavigation(view_, widget_host_);
+  const viz::LocalSurfaceId id1 = view_->GetLocalSurfaceId();
+  EXPECT_EQ(id0, id1);
+
+  CommitNavigation(view_, widget_host_);
+
+  const viz::LocalSurfaceId id2 = view_->GetLocalSurfaceId();
+  EXPECT_TRUE(id2.is_valid());
+  EXPECT_LT(id1.parent_sequence_number(), id2.parent_sequence_number());
+}
+
+// With the kill switch off, the first navigation gets a new LocalSurfaceId even
+// without content.
+TEST_F(RenderWidgetHostViewAuraTest,
+       FirstNavigationAllocatesLocalSurfaceIdWithKillSwitch) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kKeepLocalSurfaceIdOnFirstNavigation);
+  InitViewForFrame(nullptr);
+  ParentHostView(view_, parent_view_);
+  view_->SetSize(gfx::Size(100, 100));
+  view_->ShowWithVisibility(PageVisibilityState::kVisible);
+  const viz::LocalSurfaceId id0 = view_->GetLocalSurfaceId();
+  ASSERT_TRUE(id0.is_valid());
+
+  CommitNavigation(view_, widget_host_);
+
+  const viz::LocalSurfaceId id1 = view_->GetLocalSurfaceId();
+  EXPECT_TRUE(id1.is_valid());
+  EXPECT_LT(id0.parent_sequence_number(), id1.parent_sequence_number());
 }
 
 // If a tab is evicted, allocate a new LocalSurfaceId next time it's shown.
@@ -7212,10 +7805,10 @@ class InputMethodAuraTestBase : public RenderWidgetHostViewAuraTest {
 
   MockRenderWidgetHostImpl* tab_widget_host() const { return widget_host_; }
 
-  std::vector<raw_ptr<RenderWidgetHostViewBase, VectorExperimental>> views_;
-  std::vector<raw_ptr<MockRenderWidgetHostImpl, VectorExperimental>>
+  std::vector<raw_ptr<RenderWidgetHostViewBase, DanglingUntriaged>> views_;
+  std::vector<raw_ptr<MockRenderWidgetHostImpl, DanglingUntriaged>>
       widget_hosts_;
-  std::vector<raw_ptr<MockRenderWidgetHostImpl, VectorExperimental>>
+  std::vector<raw_ptr<MockRenderWidgetHostImpl, DanglingUntriaged>>
       widget_hosts_to_cleanup_;
   // A sequence of indices in [0, 3] which determines the index of a RWHV in
   // |views_|. This sequence is used in the tests to sequentially make a RWHV

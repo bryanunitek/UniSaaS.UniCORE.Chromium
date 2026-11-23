@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/check_deref.h"
@@ -26,6 +27,7 @@
 #include "components/autofill/core/browser/form_structure.h"
 #include "components/autofill/core/browser/foundations/autofill_client.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
+#include "components/autofill/core/browser/metrics/payments/cardholder_name_update_flow_metrics.h"
 #include "components/autofill/core/browser/metrics/payments/wallet_reminder_notice_metrics.h"
 #include "components/autofill/core/browser/payments/credit_card_save_manager.h"
 #include "components/autofill/core/browser/payments/iban_save_manager.h"
@@ -39,6 +41,35 @@
 #include "services/metrics/public/cpp/ukm_source_id.h"
 
 namespace autofill::payments {
+
+namespace {
+
+// Returns why the cardholder name of `existing_server_card` can't be updated
+// from `extracted_credit_card`, or nullopt if it can.
+std::optional<autofill_metrics::CardholderNameUpdateFlowEligibility>
+GetCardholderNameUpdateExclusionReason(const CreditCard& existing_server_card,
+                                       const CreditCard& extracted_credit_card,
+                                       std::string_view app_locale) {
+  using autofill_metrics::CardholderNameUpdateFlowEligibility;
+  if (existing_server_card.HasNameOnCard()) {
+    return CardholderNameUpdateFlowEligibility::kServerCardAlreadyHasName;
+  }
+  if (!extracted_credit_card.HasNameOnCard()) {
+    return CardholderNameUpdateFlowEligibility::kNoNameExtractedFromForm;
+  }
+  if (!IsValidNameOnCard(
+          extracted_credit_card.GetInfo(CREDIT_CARD_NAME_FULL, app_locale))) {
+    return CardholderNameUpdateFlowEligibility::kInvalidNameExtractedFromForm;
+  }
+  if (!IsValidCreditCardSecurityCode(extracted_credit_card.cvc(),
+                                     extracted_credit_card.network())) {
+    return CardholderNameUpdateFlowEligibility::
+        kInvalidOrMissingCvcExtractedFromForm;
+  }
+  return std::nullopt;
+}
+
+}  // namespace
 
 PaymentsFormDataImporter::PaymentsFormDataImporter(AutofillClient* client)
     : client_(CHECK_DEREF(client)),
@@ -97,7 +128,7 @@ PaymentsFormDataImporter::ExtractCreditCardFromFormResult
 PaymentsFormDataImporter::ExtractCreditCardFromForm(const FormStructure& form) {
   // Populated by the lambdas below.
   ExtractCreditCardFromFormResult result;
-  std::string app_locale = client_->GetAppLocale();
+  const std::string_view app_locale = client_->GetAppLocale().tag_string();
 
   // Populates `result` from `field` if it's a credit card field.
   // For example, if `field` contains credit card number, this sets the number
@@ -290,8 +321,8 @@ std::optional<CreditCard> PaymentsFormDataImporter::ExtractCreditCard(
   // Capture the cardholder name extracted from `form` before merging with local
   // cards, so a matched server card does not inherit a local card's name when
   // `form` has no cardholder name field.
-  const std::u16string extracted_name =
-      candidate.GetInfo(CREDIT_CARD_NAME_FULL, client_->GetAppLocale());
+  const std::u16string extracted_name = candidate.GetInfo(
+      CREDIT_CARD_NAME_FULL, client_->GetAppLocale().tag_string());
 
   // Attempt to merge with an existing local credit card without presenting a
   // prompt.
@@ -300,8 +331,8 @@ std::optional<CreditCard> PaymentsFormDataImporter::ExtractCreditCard(
     // Make a local copy so that the data in `local_credit_cards_` isn't
     // modified directly by the UpdateFromImportedCard() call.
     CreditCard maybe_updated_card = *local_card;
-    if (maybe_updated_card.UpdateFromImportedCard(candidate,
-                                                  client_->GetAppLocale())) {
+    if (maybe_updated_card.UpdateFromImportedCard(
+            candidate, std::string(client_->GetAppLocale().tag_string()))) {
       payments_data_manager().UpdateCreditCard(maybe_updated_card);
       credit_card_import_type_ = CreditCardImportType::kLocalCard;
       // Update `candidate` to reflect all the details of the updated card.
@@ -386,6 +417,18 @@ bool PaymentsFormDataImporter::ProcessExtractedCreditCard(
               kNotShownDueToVcnEnrollment,
           WalletReminderNoticeManager::FlowType::kChromeDownstream);
     }
+    if (const CreditCard* existing_server_card =
+            GetServerCardForCardholderNameUpdate(
+                *extracted_credit_card, is_credit_card_upstream_enabled)) {
+      // Only count the cardholder name update as suppressed if it would
+      // otherwise have been offered.
+      autofill_metrics::LogCardholderNameUpdateFlowEligibility(
+          GetCardholderNameUpdateExclusionReason(
+              *existing_server_card, *extracted_credit_card,
+              client_->GetAppLocale().tag_string())
+              .value_or(autofill_metrics::CardholderNameUpdateFlowEligibility::
+                            kSuppressedByVcnEnrollment));
+    }
     virtual_card_enrollment_manager->InitVirtualCardEnroll(
         *extracted_credit_card, VirtualCardEnrollmentSource::kDownstream,
         base::BindOnce(
@@ -399,8 +442,12 @@ bool PaymentsFormDataImporter::ProcessExtractedCreditCard(
                                       is_credit_card_upstream_enabled) &&
       credit_card_save_manager_->AttemptToOfferCardholderNameUpdate(
           *extracted_credit_card)) {
-    // TODO(crbug.com/564568880): Log that the Wallet reminder notice was not
-    // shown because the cardholder name update was offered.
+    if (is_wallet_reminder_notice_eligible) {
+      autofill_metrics::LogWalletReminderNoticeShowResult(
+          autofill_metrics::WalletReminderNoticeShowResult::
+              kNotShownDueToCardholderNameUpdate,
+          WalletReminderNoticeManager::FlowType::kChromeDownstream);
+    }
     return true;
   }
 
@@ -440,6 +487,25 @@ bool PaymentsFormDataImporter::ProcessExtractedCreditCard(
 bool PaymentsFormDataImporter::ShouldOfferCardholderNameUpdate(
     const CreditCard& extracted_credit_card,
     bool is_credit_card_upstream_enabled) {
+  const CreditCard* existing_server_card = GetServerCardForCardholderNameUpdate(
+      extracted_credit_card, is_credit_card_upstream_enabled);
+  if (!existing_server_card) {
+    return false;
+  }
+  if (std::optional<autofill_metrics::CardholderNameUpdateFlowEligibility>
+          exclusion_reason = GetCardholderNameUpdateExclusionReason(
+              *existing_server_card, extracted_credit_card,
+              client_->GetAppLocale().tag_string())) {
+    autofill_metrics::LogCardholderNameUpdateFlowEligibility(*exclusion_reason);
+    return false;
+  }
+  return true;
+}
+
+const CreditCard*
+PaymentsFormDataImporter::GetServerCardForCardholderNameUpdate(
+    const CreditCard& extracted_credit_card,
+    bool is_credit_card_upstream_enabled) {
   // A card with an updated expiration date doesn't match the existing server
   // card, so it isn't a masked server card here. The expiration date fix
   // (upload save) takes precedence in that case.
@@ -448,18 +514,10 @@ bool PaymentsFormDataImporter::ShouldOfferCardholderNameUpdate(
       !is_credit_card_upstream_enabled ||
       extracted_credit_card.record_type() !=
           CreditCard::RecordType::kMaskedServerCard) {
-    return false;
+    return nullptr;
   }
-
-  const CreditCard* existing_server_card =
-      payments_data_manager().GetCreditCardByInstrumentId(
-          extracted_credit_card.instrument_id());
-  return existing_server_card && !existing_server_card->HasNameOnCard() &&
-         extracted_credit_card.HasNameOnCard() &&
-         IsValidNameOnCard(extracted_credit_card.GetInfo(
-             CREDIT_CARD_NAME_FULL, client_->GetAppLocale())) &&
-         IsValidCreditCardSecurityCode(extracted_credit_card.cvc(),
-                                       extracted_credit_card.network());
+  return payments_data_manager().GetCreditCardByInstrumentId(
+      extracted_credit_card.instrument_id());
 }
 
 bool PaymentsFormDataImporter::
@@ -539,7 +597,7 @@ PaymentsFormDataImporter::TryMatchingExistingServerCard(
           base::FeatureList::IsEnabled(
               features::kAutofillEnableCardholderNameFixFlow)) {
         server_card_with_cvc.SetInfo(CREDIT_CARD_NAME_FULL, extracted_name,
-                                     client_->GetAppLocale());
+                                     client_->GetAppLocale().tag_string());
       }
 
       // If `credit_card_import_type_` was local card, then a local card was

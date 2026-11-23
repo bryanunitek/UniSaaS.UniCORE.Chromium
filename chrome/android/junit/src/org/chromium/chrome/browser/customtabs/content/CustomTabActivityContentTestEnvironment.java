@@ -55,6 +55,7 @@ import org.chromium.chrome.browser.customtabs.CustomTabDelegateFactory;
 import org.chromium.chrome.browser.customtabs.CustomTabIntentDataProvider;
 import org.chromium.chrome.browser.customtabs.CustomTabNavigationEventObserver;
 import org.chromium.chrome.browser.customtabs.CustomTabObserver;
+import org.chromium.chrome.browser.customtabs.CustomTabResumeManager;
 import org.chromium.chrome.browser.customtabs.CustomTabTabPersistencePolicy;
 import org.chromium.chrome.browser.customtabs.CustomTabsConnection;
 import org.chromium.chrome.browser.customtabs.features.minimizedcustomtab.CustomTabMinimizationManagerHolder;
@@ -77,6 +78,9 @@ import org.chromium.content_public.browser.NavigationController;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.mock.MockWebContents;
 import org.chromium.url.JUnitTestGURLs;
+
+import java.util.Collections;
+import java.util.List;
 
 /**
  * A TestRule that sets up the mocks and contains helper methods for JUnit/Robolectric tests scoped
@@ -139,6 +143,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
     public CompositorViewHolder compositorViewHolder;
     public Tab tabFromFactory;
     public boolean isOffTheRecord;
+    public @Nullable CustomTabResumeManager resumeManager;
     private @Nullable Bundle mSavedInstanceState;
 
     @Override
@@ -175,6 +180,8 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         when(tabModelOrchestrator.getTabModelSelector()).thenReturn(tabModelSelector);
         when(tabModelSelector.getModel(anyBoolean())).thenReturn(tabModel);
         when(tabModelSelector.getCurrentModel()).thenReturn(tabModel);
+        when(tabModel.iterator()).thenAnswer(inv -> Collections.emptyList().iterator());
+        when(tabModel.indexOf(any())).thenReturn(TabModel.INVALID_TAB_INDEX);
         when(browserInitializer.isFullBrowserInitialized()).thenReturn(true);
         // Default setup is toolbarManager doesn't consume back press event.
         when(toolbarManager.back()).thenReturn(false);
@@ -183,6 +190,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
 
         when(profileProvider.getOriginalProfile()).thenReturn(mProfile);
         when(profileProvider.getOffTheRecordProfile(eq(true))).thenReturn(mIncognitoProfile);
+        setOffTheRecordProfileExists(false);
         when(mIncognitoProfile.isOffTheRecord()).thenReturn(true);
         when(webContents.getLastCommittedUrl()).thenReturn(JUnitTestGURLs.INITIAL_URL);
         when(verifier.verify(any())).thenReturn(Promise.fulfilled(true));
@@ -219,7 +227,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
                 tabModelInitializer,
                 cipherFactory,
                 lifecycleDispatcher,
-                /* resumeManager= */ null);
+                resumeManager);
     }
 
     public CustomTabActivityNavigationController createNavigationController(
@@ -265,6 +273,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         mSavedInstanceState = new Bundle();
         when(tabModelSelector.getCurrentTab()).thenReturn(tab);
         when(tabModelOrchestrator.getCurrentTab()).thenReturn(tab);
+        when(tabModel.iterator()).thenAnswer(inv -> List.of(tab).iterator());
     }
 
     public WebContents prepareTransferredWebcontents() {
@@ -288,10 +297,42 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         Tab tab = prepareTab();
         when(tab.getId()).thenReturn(tabId);
         AsyncTabParamsManagerSingleton.getInstance()
-                .add(tabId, new TabReparentingParams(tab, null));
+                .add(
+                        tabId,
+                        new TabReparentingParams(
+                                tab,
+                                /* sourceSelector= */ null,
+                                /* shouldReload= */ false,
+                                /* finalizeCallback= */ null));
         IntentHandler.setTabId(mIntent, tabId);
         IntentUtils.setForceIsTrustedIntentForTesting(true);
         return tab;
+    }
+
+    /**
+     * Adds {@code tab} to the {@link AsyncTabParamsManagerSingleton} as a tab awaiting reparenting,
+     * as the previous activity does before an activity recreation, without pointing the intent at
+     * it.
+     */
+    public void addTabAwaitingReparenting(Tab tab) {
+        AsyncTabParamsManagerSingleton.getInstance()
+                .add(
+                        tab.getId(),
+                        new TabReparentingParams(
+                                tab,
+                                /* sourceSelector= */ null,
+                                /* shouldReload= */ false,
+                                /* finalizeCallback= */ null));
+    }
+
+    /** Makes {@code getOffTheRecordProfile(false)} return the off-the-record profile. */
+    public void setOffTheRecordProfileExists(boolean exists) {
+        when(profileProvider.getOffTheRecordProfile(eq(false)))
+                .thenReturn(exists ? mIncognitoProfile : null);
+    }
+
+    public Profile getIncognitoProfile() {
+        return mIncognitoProfile;
     }
 
     @SuppressWarnings("DirectInvocationOnMock")
@@ -305,6 +346,7 @@ public class CustomTabActivityContentTestEnvironment extends TestWatcher {
         when(tab.isIncognito()).thenAnswer((mock) -> isOffTheRecord);
         when(tab.isOffTheRecord()).thenAnswer((mock) -> isOffTheRecord);
         when(tab.isIncognitoBranded()).thenAnswer((mock) -> isOffTheRecord);
+        when(tab.getProfile()).thenAnswer((mock) -> isOffTheRecord ? mIncognitoProfile : mProfile);
         when(intentDataProvider.isOffTheRecord()).thenReturn(isOffTheRecord);
         tab.getUserDataHost().setUserData(ReparentingTask.class, reparentingTask);
         return tab;

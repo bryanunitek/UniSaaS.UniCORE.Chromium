@@ -518,7 +518,6 @@ IN_PROC_BROWSER_TEST_F(BrowserTest, NoTitleFileUrl) {
   GURL prefix_url = chrome_test_utils::GetTestUrl(
       base::FilePath(base::FilePath::kCurrentDirectory),
       base::FilePath(kTitle1File));
-  std::u16string tab_title;
   std::u16string test_title;
   for (const auto& c : cases) {
     SCOPED_TRACE(c.message);
@@ -553,8 +552,8 @@ namespace {
 class MockTabStripModelObserver : public TabStripModelObserver {
  public:
   MOCK_METHOD(void,
-              OnTabChangedAt,
-              (tabs::TabInterface * tab, TabChangeType change_type),
+              OnTabChanged,
+              (tabs::TabHandle tab, TabChangeType change_type),
               (override));
 };
 
@@ -574,7 +573,7 @@ IN_PROC_BROWSER_TEST_F(BrowserTest, FirstIconUpdatesTabStripSynchronously) {
   testing::Mock::VerifyAndClearExpectations(&observer);
 
   // With INVALIDATE_TYPE_ICON, the tab strip should update synchronously.
-  EXPECT_CALL(observer, OnTabChangedAt(testing::_, TabChangeType::kAll));
+  EXPECT_CALL(observer, OnTabChanged(testing::_, TabChangeType::kAll));
   ui_controller->ScheduleUIUpdate(
       contents, content::INVALIDATE_TYPE_TAB | content::INVALIDATE_TYPE_ICON);
   testing::Mock::VerifyAndClearExpectations(&observer);
@@ -2279,9 +2278,7 @@ IN_PROC_BROWSER_TEST_F(KioskModeTest, MAYBE_EnableKioskModeTest) {
 
 #if BUILDFLAG(IS_CHROMEOS)
 IN_PROC_BROWSER_TEST_F(KioskModeTest, DoNotExitFullscreen) {
-  BrowserWindow::FromBrowser(browser())
-      ->GetExclusiveAccessContext()
-      ->ExitFullscreen();
+  ExclusiveAccessManager::From(browser())->context()->ExitFullscreen();
   ASSERT_TRUE(browser()->GetWindow()->IsFullscreen());
 }
 
@@ -3663,6 +3660,11 @@ IN_PROC_BROWSER_TEST_F(BrowserTest, MAYBE_SetBackgroundColorForNewTab) {
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), GURL("data:text/html,<body style='background-color:red;'>")));
+  content::WebContents* contents1 = tab_strip_model->GetActiveWebContents();
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return contents1->GetPrimaryMainFrame()->GetView()->GetBackgroundColor() ==
+           SK_ColorRED;
+  }));
 
   // Add a second tab in the background.
   chrome::AddTabAt(browser(), GURL(), -1, /*foreground=*/false);

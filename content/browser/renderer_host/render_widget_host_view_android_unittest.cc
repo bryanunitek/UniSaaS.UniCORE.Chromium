@@ -834,15 +834,20 @@ TEST_F(RenderWidgetHostViewAndroidTest, ClampBrowserControls) {
   EXPECT_FLOAT_EQ(75.f, clamped.top_content_offset);
   EXPECT_FLOAT_EQ(20.f, clamped.top_min_height_offset);
   EXPECT_FLOAT_EQ(60.f, clamped.bottom_translate);
+  EXPECT_FLOAT_EQ(20.f, clamped.bottom_content_offset);
   EXPECT_FLOAT_EQ(10.f, clamped.bottom_min_height_offset);
 
   // A zero height with the controls fully shown must not report a zero content
   // offset: the controls are still drawn at full height.
   metadata.top_controls_height = 0.f;
   metadata.top_controls_shown_ratio = 1.f;
+  metadata.bottom_controls_height = 0.f;
+  metadata.bottom_controls_shown_ratio = 1.f;
   clamped = ClampBrowserControls(metadata);
   EXPECT_FLOAT_EQ(0.f, clamped.top_translate);
   EXPECT_FLOAT_EQ(150.f, clamped.top_content_offset);
+  EXPECT_FLOAT_EQ(0.f, clamped.bottom_translate);
+  EXPECT_FLOAT_EQ(80.f, clamped.bottom_content_offset);
 
   // Oversized values are bounded by the browser's heights.
   metadata.top_controls_height = 4294967296.f;
@@ -856,6 +861,7 @@ TEST_F(RenderWidgetHostViewAndroidTest, ClampBrowserControls) {
   EXPECT_FLOAT_EQ(0.f, clamped.top_content_offset);
   EXPECT_FLOAT_EQ(150.f, clamped.top_min_height_offset);
   EXPECT_FLOAT_EQ(80.f, clamped.bottom_translate);
+  EXPECT_FLOAT_EQ(0.f, clamped.bottom_content_offset);
   EXPECT_FLOAT_EQ(80.f, clamped.bottom_min_height_offset);
 }
 
@@ -2216,8 +2222,9 @@ TEST_F(RenderWidgetHostViewAndroidTest,
       client_remote.BindNewEndpointAndPassDedicatedReceiver());
 
   std::string bad_message_error;
-  mojo::SetDefaultProcessErrorHandler(base::BindLambdaForTesting(
-      [&](const std::string& error) { bad_message_error = error; }));
+  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler(
+      base::BindLambdaForTesting(
+          [&](const std::string& error) { bad_message_error = error; }));
 
   // Send an unexpected kKeyDown event from the GPU process.
   blink::WebKeyboardEvent key_event(blink::WebInputEvent::Type::kKeyDown,
@@ -2232,8 +2239,6 @@ TEST_F(RenderWidgetHostViewAndroidTest,
 
   EXPECT_EQ(bad_message_error,
             "Unexpected event type received from GPU process");
-
-  mojo::SetDefaultProcessErrorHandler(base::NullCallback());
 }
 
 // Verifies that MojoRenderInputRouterDelegateImpl rejects non-touch/non-gesture
@@ -2250,8 +2255,9 @@ TEST_F(RenderWidgetHostViewAndroidTest,
       client_remote.BindNewEndpointAndPassDedicatedReceiver());
 
   std::string bad_message_error;
-  mojo::SetDefaultProcessErrorHandler(base::BindLambdaForTesting(
-      [&](const std::string& error) { bad_message_error = error; }));
+  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler(
+      base::BindLambdaForTesting(
+          [&](const std::string& error) { bad_message_error = error; }));
 
   // Send an unexpected kKeyDown ack from the GPU process.
   blink::WebKeyboardEvent key_event(blink::WebInputEvent::Type::kKeyDown,
@@ -2268,8 +2274,6 @@ TEST_F(RenderWidgetHostViewAndroidTest,
 
   EXPECT_EQ(bad_message_error,
             "Unexpected event type received from GPU process");
-
-  mojo::SetDefaultProcessErrorHandler(base::NullCallback());
 }
 
 TEST_F(RenderWidgetHostViewAndroidTest, UpdateVisibilityWhileDetached) {

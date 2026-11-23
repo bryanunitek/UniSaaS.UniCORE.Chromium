@@ -8,11 +8,13 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/check.h"
 #include "base/i18n/case_conversion.h"
 #include "base/i18n/string_search.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/ui/fuzzy_search/fuzzy_search_item.h"
 
@@ -21,16 +23,6 @@ namespace {
 // Minimum non-whitespace character threshold required for a search query.
 // Queries shorter than this return an empty result set.
 constexpr size_t kMinQueryLength = 2;
-
-// Multiplier applied to scores when a match is found in an item's title.
-constexpr double kTitleWeight = 1.00;
-
-// Multiplier applied to scores when a match is found in an item's synonyms.
-constexpr double kSynonymWeight = 0.85;
-
-// Multiplier applied to scores when a match is found in an item's secondary
-// text (e.g. section headers or descriptions).
-constexpr double kSecondaryTextWeight = 0.80;
 
 // Base score awarded for each matching character between query and candidate.
 constexpr int kMatchScore = 16;
@@ -68,9 +60,9 @@ constexpr int kGapExtensionPenalty = 2;
 // range ([0.25, 1.0]) above non-matches (0.0).
 constexpr double kScoreBias = 0.25;
 
-// Minimum score cutoff threshold. Results with score below this threshold are
-// dropped to filter out weak or low-confidence matches.
-constexpr double kMinScore = 0.60;
+// Discounts word-by-word multi-word scores so an exact in-order phrase match
+// ranks above a split or cross-field match.
+constexpr double kMultiTokenScale = 0.88;
 
 // Returns true if index `i` of `text` is the start of the string or immediately
 // follows a whitespace delimiter.
@@ -78,10 +70,44 @@ bool IsWordBoundary(std::u16string_view text, size_t i) {
   return i == 0 || base::IsUnicodeWhitespace(text[i - 1]);
 }
 
+gfx::Range FindExactMatchRange(
+    base::i18n::FixedPatternStringSearchIgnoringCaseAndAccents& search,
+    std::u16string_view text) {
+  size_t match_start = 0;
+  size_t match_length = 0;
+  if (!search.Search(text, &match_start, &match_length) || match_length == 0) {
+    return gfx::Range::InvalidRange();
+  }
+  return gfx::Range(match_start, match_start + match_length);
+}
+
+std::vector<gfx::Range> MergeRanges(std::vector<gfx::Range> ranges) {
+  std::ranges::sort(ranges);
+  std::vector<gfx::Range> merged;
+  for (const gfx::Range& range : ranges) {
+    if (!merged.empty() && range.start() <= merged.back().end()) {
+      merged.back().set_end(std::max(merged.back().end(), range.end()));
+    } else {
+      merged.push_back(range);
+    }
+  }
+  return merged;
+}
+
 }  // namespace
 
 FuzzyFinder::FuzzyFinder(std::vector<raw_ptr<FuzzySearchItem>> searchable_items)
     : searchable_items_(std::move(searchable_items)) {}
+
+FuzzyFinder::FuzzyFinder(std::vector<raw_ptr<FuzzySearchItem>> searchable_items,
+                         ScoringParams params)
+    : searchable_items_(std::move(searchable_items)),
+      params_{
+          .title = std::clamp(params.title, 0.0, 1.0),
+          .secondary_text = std::clamp(params.secondary_text, 0.0, 1.0),
+          .synonym = std::clamp(params.synonym, 0.0, 1.0),
+          .min_score = std::clamp(params.min_score, 0.0, 1.0),
+      } {}
 
 FuzzyFinder::~FuzzyFinder() = default;
 
@@ -100,28 +126,28 @@ std::vector<FuzzySearchResult> FuzzyFinder::Find(std::u16string_view query,
   const std::u16string_view trimmed_query =
       base::TrimWhitespace(query, base::TRIM_ALL);
 
-  // Reject queries shorter than the minimum threshold to avoid broad/low-signal
-  // results.
+  // Reject queries shorter than the minimum threshold to avoid
+  // broad/low-signal results.
   if (!HasMinQueryLength(trimmed_query)) {
     return {};
   }
 
-  std::vector<FuzzySearchResult> results;
-  results.reserve(max_results);
-
-  // Create the searcher object once per query; ignores case and accents.
   base::i18n::FixedPatternStringSearchIgnoringCaseAndAccents search{
       std::u16string(trimmed_query)};
+
+  std::vector<FuzzySearchResult> results;
+  results.reserve(max_results);
 
   // Iterate through the searchable items and perform the search.
   for (FuzzySearchItem* item : searchable_items_) {
     CHECK(item);
-    size_t match_start = 0;
-    size_t match_length = 0;
-    if (search.Search(item->GetTitle(), &match_start, &match_length)) {
+    const gfx::Range match_range =
+        FindExactMatchRange(search, item->GetTitle());
+    if (match_range.IsValid()) {
       FuzzySearchResult result;
       result.item = item;
-      result.match_ranges.emplace_back(match_start, match_start + match_length);
+      result.match_ranges.push_back(match_range);
+      result.exact_match_range = match_range;
       results.emplace_back(std::move(result));
       if (results.size() >= max_results) {
         break;
@@ -147,6 +173,16 @@ std::vector<FuzzySearchResult> FuzzyFinder::FuzzyFind(std::u16string_view query,
   }
 
   const std::u16string normalized_query = base::i18n::ToLower(trimmed_query);
+  const std::vector<std::u16string_view> tokens =
+      base::SplitStringPiece(normalized_query, base::kWhitespaceUTF16,
+                             base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  const bool is_multi_word = tokens.size() >= 2;
+  if (is_multi_word &&
+      std::ranges::none_of(tokens, [](std::u16string_view token) {
+        return token.size() >= kMinQueryLength;
+      })) {
+    return {};
+  }
 
   std::vector<FuzzySearchResult> results;
   results.reserve(searchable_items_.size());
@@ -154,20 +190,61 @@ std::vector<FuzzySearchResult> FuzzyFinder::FuzzyFind(std::u16string_view query,
   for (FuzzySearchItem* item : searchable_items_) {
     CHECK(item);
     std::vector<gfx::Range> match_ranges;
-    const double score = ScoreItem(item, normalized_query, match_ranges);
-    if (score >= kMinScore) {
+    double score = ScoreItem(item, normalized_query, match_ranges);
+
+    if (is_multi_word) {
+      double token_sum = 0.0;
+      std::vector<gfx::Range> token_ranges;
+      bool all_matched = true;
+      for (std::u16string_view token : tokens) {
+        std::vector<gfx::Range> ranges;
+        const double token_score = ScoreItem(item, token, ranges);
+        if (token_score <= 0.0 || token_score < params_.min_score) {
+          all_matched = false;
+          break;
+        }
+        token_sum += token_score;
+        token_ranges.insert(token_ranges.end(), ranges.begin(), ranges.end());
+      }
+      if (!all_matched) {
+        continue;
+      }
+      const double split_score = (token_sum / tokens.size()) * kMultiTokenScale;
+      if (split_score > score) {
+        score = split_score;
+        match_ranges = MergeRanges(std::move(token_ranges));
+      }
+    }
+
+    // Non-matches (score 0) are always dropped, even if `min_score` is 0.
+    if (score > 0.0 && score >= params_.min_score) {
       results.push_back(
           FuzzySearchResult{item, score, std::move(match_ranges)});
     }
   }
 
-  // Stable sort in descending order by score (preserving insertion order on
-  // ties).
+  // Stable sort in descending order by score plus the item's bonus weight
+  // (preserving insertion order on ties). Only items that passed the cutoff
+  // above reach the sort, so a bonus reorders matches and never turns a
+  // non-match into a match.
   std::ranges::stable_sort(results, std::ranges::greater(),
-                           &FuzzySearchResult::score);
+                           [](const FuzzySearchResult& result) {
+                             const double bonus = result.item->GetBonusWeight();
+                             CHECK(bonus >= 0.0 && bonus <= 1.0);
+                             return result.score + bonus;
+                           });
 
   if (results.size() > max_results) {
     results.resize(max_results);
+  }
+
+  if (!results.empty()) {
+    base::i18n::FixedPatternStringSearchIgnoringCaseAndAccents search{
+        std::u16string(trimmed_query)};
+    for (FuzzySearchResult& result : results) {
+      result.exact_match_range =
+          FindExactMatchRange(search, result.item->GetTitle());
+    }
   }
 
   return results;
@@ -187,7 +264,7 @@ double FuzzyFinder::ScoreItem(const FuzzySearchItem* item,
   double best_score =
       MatchCandidate(norm_query, base::i18n::ToLower(item->GetTitle()),
                      &match_ranges) *
-      kTitleWeight;
+      params_.title;
 
   // 2. Secondary text and synonym matches. Match ranges are only reported for
   // the title, so they are cleared if any other field scores higher.
@@ -199,9 +276,9 @@ double FuzzyFinder::ScoreItem(const FuzzySearchItem* item,
       match_ranges.clear();
     }
   };
-  score_field(item->GetSecondaryText(), kSecondaryTextWeight);
+  score_field(item->GetSecondaryText(), params_.secondary_text);
   for (const std::u16string& synonym : item->GetSynonyms()) {
-    score_field(synonym, kSynonymWeight);
+    score_field(synonym, params_.synonym);
   }
 
   return best_score;
@@ -251,8 +328,8 @@ double FuzzyFinder::MatchCandidate(std::u16string_view query,
   const size_t m = query.length();
   const size_t n = candidate.length();
 
-  // Row j starts at candidate index i = j, so a query longer than the candidate
-  // can never be fully aligned.
+  // Row j starts at candidate index i = j, so a query longer than the
+  // candidate can never be fully aligned.
   //
   // TODO(crbug.com/549169077): Support queries longer than candidate strings.
   if (m == 0 || m > n) {
@@ -402,7 +479,8 @@ double FuzzyFinder::MatchCandidate(std::u16string_view query,
           break;
         case MatchStep::kSubstitution:
           // Character at candidate index `curr_i` substituted query character
-          // `curr_j`; not an exact character match, so omit from match_ranges.
+          // `curr_j`; not an exact character match, so omit from
+          // match_ranges.
           --curr_j;
           --curr_i;
           break;
@@ -427,7 +505,11 @@ double FuzzyFinder::MatchCandidate(std::u16string_view query,
       kInitialBoundaryBonus + kMatchScore +
       (kBoundaryBonus + kMatchScore) * static_cast<double>(m - 1);
 
-  const double raw_norm =
-      kScoreBias + (max_score / max_possible) * (1.0 - kScoreBias);
-  return std::clamp(raw_norm, 0.0, 1.0);
+  constexpr double kMaxCoverageBonus = 0.02;
+  const double alignment_norm =
+      kScoreBias +
+      (max_score / max_possible) * (1.0 - kScoreBias - kMaxCoverageBonus);
+  const double coverage_bonus =
+      (static_cast<double>(m) / n) * kMaxCoverageBonus;
+  return std::clamp(alignment_norm + coverage_bonus, 0.0, 1.0);
 }

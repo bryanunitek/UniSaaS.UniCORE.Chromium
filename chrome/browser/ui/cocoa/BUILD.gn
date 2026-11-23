@@ -169,6 +169,7 @@ source_set("cocoa") {
     "//chrome/browser/ui/tabs/saved_tab_groups",
     "//chrome/browser/ui/views/frame:browser_native_widget_mac",
     "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/waap:window_creation",
     "//chrome/browser/ui/window_metadata",
     "//chrome/browser/web_applications",
     "//components/bookmarks/browser",
@@ -312,8 +313,6 @@ source_set("browser_tests") {
 
   sources = [
     "accelerators_cocoa_browsertest.mm",
-    "applescript/applescript_test_utils.h",
-    "applescript/applescript_test_utils.mm",
     "applescript/bookmark_applescript_test_utils.h",
     "applescript/bookmark_applescript_test_utils.mm",
     "applescript/bookmark_folder_applescript_browsertest.mm",

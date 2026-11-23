@@ -15,6 +15,7 @@
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "components/contextual_search/contextual_search_service.h"
 #import "components/contextual_search/contextual_search_session_handle.h"
+#import "components/contextual_search/footprints/public/drive_disclaimer_controller.h"
 #import "components/contextual_search/internal/ios/composebox_query_controller_ios.h"
 #import "components/lens/lens_features.h"
 #import "components/lens/lens_overlay_invocation_source.h"
@@ -27,7 +28,6 @@
 #import "ios/chrome/browser/cobrowse/model/cobrowse_context.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_cobrowse_omnibox_client.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_input_plate_mediator.h"
-#import "ios/chrome/browser/composebox/coordinator/composebox_mode_holder.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_omnibox_client.h"
 #import "ios/chrome/browser/composebox/debugger/composebox_debugger_logger.h"
 #import "ios/chrome/browser/composebox/menu/coordinator/composebox_menu_coordinator.h"
@@ -39,12 +39,14 @@
 #import "ios/chrome/browser/composebox/public/composebox_theme.h"
 #import "ios/chrome/browser/composebox/public/features.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_attachment_diff.h"
+#import "ios/chrome/browser/composebox/shared/coordinator/composebox_drive_disclaimer_util.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_drive_result.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_presenter.h"
 #import "ios/chrome/browser/composebox/shared/metrics/composebox_metrics_recorder.h"
 #import "ios/chrome/browser/composebox/shared/ui/composebox_snackbar_presenter.h"
 #import "ios/chrome/browser/composebox/ui/composebox_input_plate_view_controller.h"
 #import "ios/chrome/browser/composebox/ui/composebox_input_plate_view_controller_delegate.h"
+#import "ios/chrome/browser/composebox/ui/composebox_ui_input_state.h"
 #import "ios/chrome/browser/drag_and_drop/model/drag_item_util.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_favicon_loader_factory.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
@@ -90,6 +92,7 @@
 #import "net/base/apple/url_conversions.h"
 #import "services/network/public/cpp/shared_url_loader_factory.h"
 #import "third_party/omnibox_proto/searchbox_config.pb.h"
+#import "third_party/omnibox_proto/tool_mode.pb.h"
 #import "ui/base/mojom/window_open_disposition.mojom-shared.h"
 
 namespace {
@@ -100,14 +103,13 @@ const CGFloat kSnackbarBottomMargin = 10;
 contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
     ComposeboxEntrypoint entrypoint) {
   switch (entrypoint) {
-    case ComposeboxEntrypoint::kNTPAttachImageButton: {
-      AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-      CHECK(arm == AimButtonRefactorArm::kAttachImageQuickAction ||
-            arm == AimButtonRefactorArm::kImageGenerationQuickAction);
+    case ComposeboxEntrypoint::kNTPAttachImageButton:
+      CHECK(AreAimMerchandisingQuickActionsEnabled());
       return contextual_search::ContextualSearchSource::kNewTabPage;
-    }
-    case ComposeboxEntrypoint::kNTPAIMButton:
     case ComposeboxEntrypoint::kNTPImageGenerationButton:
+      CHECK(IsImageGenerationQuickActionEnabled());
+      return contextual_search::ContextualSearchSource::kNewTabPage;
+    case ComposeboxEntrypoint::kNTPAIMButton:
     case ComposeboxEntrypoint::kNTPPlusButton:
       return contextual_search::ContextualSearchSource::kNewTabPage;
     case ComposeboxEntrypoint::kNTPFakebox:
@@ -115,6 +117,24 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
       return contextual_search::ContextualSearchSource::kOmnibox;
     case ComposeboxEntrypoint::kCobrowse:
       return contextual_search::ContextualSearchSource::kContextualTasks;
+  }
+}
+
+// Returns the `omnibox::ToolMode` corresponding to `mode`.
+omnibox::ToolMode ToolModeForComposeboxMode(ComposeboxMode mode) {
+  switch (mode) {
+    case ComposeboxMode::kAIM:
+      return omnibox::ToolMode::TOOL_MODE_AIM;
+    case ComposeboxMode::kImageGeneration:
+      return omnibox::ToolMode::TOOL_MODE_IMAGE_GEN;
+    case ComposeboxMode::kCanvas:
+      return omnibox::ToolMode::TOOL_MODE_CANVAS;
+    case ComposeboxMode::kDeepSearch:
+      return omnibox::ToolMode::TOOL_MODE_DEEP_SEARCH;
+    case ComposeboxMode::kPTM:
+      return omnibox::ToolMode::TOOL_MODE_GEMINI_PRO;
+    case ComposeboxMode::kRegularSearch:
+      return omnibox::ToolMode::TOOL_MODE_UNSPECIFIED;
   }
 }
 
@@ -161,7 +181,6 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
   raw_ptr<contextual_search::ContextualSearchService> _contextualService;
   ComposeboxTheme* _theme;
   ComposeboxMetricsRecorder* _metricsRecorder;
-  ComposeboxModeHolder* _modeHolder;
   ComposeboxSnackbarPresenter* _snackbarPresenter;
 
   // The coordinator for the bottom sheet menu.
@@ -178,8 +197,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
                                    browser:(Browser*)browser
                                focusParams:(ComposeboxFocusParams*)focusParams
                                  URLLoader:(id<ComposeboxURLLoader>)URLLoader
-                                     theme:(ComposeboxTheme*)theme
-                                modeHolder:(ComposeboxModeHolder*)modeHolder {
+                                     theme:(ComposeboxTheme*)theme {
   self = [super initWithBaseViewController:baseViewController browser:browser];
   if (self) {
     _entrypoint = focusParams.entrypoint;
@@ -191,7 +209,6 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
     _metricsRecorder = focusParams.metricsRecorder
                            ?: [[ComposeboxMetricsRecorder alloc]
                                   initWithEntrypoint:_entrypoint];
-    _modeHolder = modeHolder;
     _focusParams = focusParams;
   }
   return self;
@@ -204,7 +221,9 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
   _viewController.delegate = self;
   _pickerPresenter = [[ComposeboxPickerPresenter alloc]
       initWithBaseViewController:_viewController
-                         browser:self.browser];
+                         browser:self.browser
+       driveDisclaimerController:composebox::CreateDriveDisclaimerController(
+                                     self.browser)];
   _pickerPresenter.delegate = self;
   _pickerPresenter.dataSource = self;
   _pickerPresenter.metricsRecorder = _metricsRecorder;
@@ -263,7 +282,6 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
                persistTabContextAgent:PersistTabContextBrowserAgent::
                                           FromBrowser(self.browser)
                           isIncognito:self.isOffTheRecord
-                           modeHolder:_modeHolder
                    templateURLService:templateURLService
                 aimEligibilityService:aimEligibilityService
                           prefService:self.profile->GetPrefs()
@@ -365,7 +383,6 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
   _omniboxCoordinator = nil;
   _metricsRecorder = nil;
   _theme = nil;
-  _modeHolder = nil;
   _contextualService = nullptr;
 
   _locationBar = nullptr;
@@ -406,6 +423,10 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)updateTheme:(ComposeboxTheme*)theme {
   _theme = theme;
   [_viewController updateTheme:theme];
+}
+
+- (void)setToolMode:(omnibox::ToolMode)toolMode {
+  [_mediator setToolMode:toolMode];
 }
 
 #pragma mark - ComposeboxInputPlateViewControllerDelegate
@@ -552,19 +573,7 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 - (void)didFailToAttachDueToIneligibleAttachments:
     (ComposeboxInputPlateViewController*)composeboxViewController {
   CHECK_EQ(_viewController, composeboxViewController);
-  switch (_modeHolder.mode) {
-    case ComposeboxMode::kRegularSearch:
-    case ComposeboxMode::kAIM:
-    case ComposeboxMode::kCanvas:
-    case ComposeboxMode::kDeepSearch:
-    case ComposeboxMode::kPTM:
-      [self showMaxAttachmentSnackbarError];
-      return;
-    case ComposeboxMode::kImageGeneration:
-      [self showMaxAttachmentForImageGenerationSnackbarError];
-      return;
-  }
-  NOTREACHED();
+  [self showMaxAttachmentSnackbarError];
 }
 
 - (UIMenu*)composeboxViewControllerPlusButtonMenu:
@@ -744,18 +753,8 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 /// already active, and records associated metrics.
 - (void)selectTool:(ComposeboxMode)toolMode
     activationSource:(AiModeActivationSource)activationSource {
-  if (_modeHolder.mode == toolMode) {
-    ComposeboxMode defaultMode = _entrypoint == ComposeboxEntrypoint::kCobrowse
-                                     ? ComposeboxMode::kAIM
-                                     : ComposeboxMode::kRegularSearch;
-    _modeHolder.mode = defaultMode;
-  } else {
-    _modeHolder.mode = toolMode;
-    if (toolMode == ComposeboxMode::kAIM) {
-      [_metricsRecorder recordAiModeActivationSource:activationSource];
-    }
-    [_metricsRecorder recordToolSelected:toolMode];
-  }
+  [_mediator toggleToolMode:ToolModeForComposeboxMode(toolMode)
+           activationSource:activationSource];
 }
 
 /// Dismisses the composebox via a command to the browser coordinator.
@@ -786,19 +785,6 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
     offset += _viewController.inputHeight + kSnackbarBottomMargin;
   }
   [_snackbarPresenter showUnableToAddAttachmentSnackbarWithBottomOffset:offset];
-}
-
-/// Displays a snackbar error indicating the maximum number of attachments has
-/// been reached.
-- (void)showMaxAttachmentForImageGenerationSnackbarError {
-  [self createSnackbarPresenterIfNeeded];
-  CGFloat offset = _viewController.keyboardHeight;
-  if (_theme.isBottomInputPlate) {
-    offset += _viewController.inputHeight + kSnackbarBottomMargin;
-  }
-  [_snackbarPresenter showAttachmentLimitForImageGenerationSnackbar:
-                          kAttachmentLimitForImageGeneration
-                                                   withBottomOffset:offset];
 }
 
 - (void)createSnackbarPresenterIfNeeded {
@@ -992,8 +978,9 @@ contextual_search::ContextualSearchSource ContextualSearchSourceFromEntrypoint(
 #pragma mark - ComposeboxMenuCoordinatorInputPlateDelegate
 
 - (void)composeboxMenuCoordinator:(ComposeboxMenuCoordinator*)coordinator
-                       didTapTool:(ComposeboxMode)toolMode {
-  [self selectTool:toolMode activationSource:AiModeActivationSource::kToolMenu];
+                   didTapToolMode:(omnibox::ToolMode)toolMode {
+  [_mediator toggleToolMode:toolMode
+           activationSource:AiModeActivationSource::kToolMenu];
 }
 
 - (void)composeboxMenuCoordinator:(ComposeboxMenuCoordinator*)coordinator

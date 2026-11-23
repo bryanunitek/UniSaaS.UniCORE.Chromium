@@ -210,7 +210,8 @@ Matcher<AutofillUploadContents> EqualsIgnoringMetadataValues(
       PROPERTY_EQ(password_special_symbol), PROPERTY_EQ(submission_event),
       PROPERTY_EQ(has_form_tag), PROPERTY_EQ(last_address_form_submitted),
       PROPERTY_EQ(second_last_address_form_submitted),
-      PROPERTY_EQ(last_credit_card_form_submitted),
+      PROPERTY_EQ(last_credit_card_form_submitted), PROPERTY_EQ(has_is_subform),
+      PROPERTY_EQ(is_subform),
       Property("field_data", &AutofillUploadContents::field_data,
                ElementsAreArray(
                    base::ToVector(expected.field_data(), field_matcher))),
@@ -1119,6 +1120,65 @@ TEST_F(AutofillCrowdsourcingEncoding, EncodeUploadRequest_WithSubForms) {
                            EqualsIgnoringMetadataValues(upload_number),
                            EqualsIgnoringMetadataValues(upload_cvc)));
 }
+
+class AutofillCrowdsourcingEncodingIsSubformTest
+    : public AutofillCrowdsourcingEncoding,
+      public testing::WithParamInterface<bool> {
+ public:
+  void SetUp() override {
+    feature_list_.InitWithFeatureState(
+        features::kAutofillUploadPerIframeStructuralSignatures, GetParam());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Tests that `is_subform` is populated on single-frame uploads iff
+// `kAutofillUploadPerIframeStructuralSignatures` is enabled.
+TEST_P(AutofillCrowdsourcingEncodingIsSubformTest,
+       EncodeUploadRequest_SetsIsSubformForSingleForm) {
+  const bool kEnabled = GetParam();
+  FormStructure single_form(
+      test::GetFormData({.fields = {{.label = u"Name", .name = u"name"}}}));
+  std::vector<AutofillUploadContents> uploads =
+      EncodeUploadRequest(single_form, {});
+  ASSERT_EQ(uploads.size(), 1u);
+  EXPECT_EQ(uploads[0].has_is_subform(), kEnabled);
+  if (kEnabled) {
+    EXPECT_FALSE(uploads[0].is_subform());
+  }
+}
+
+// Tests that `is_subform` distinguishes the main upload from subform uploads
+// iff `kAutofillUploadPerIframeStructuralSignatures` is enabled.
+TEST_P(AutofillCrowdsourcingEncodingIsSubformTest,
+       EncodeUploadRequest_SetsIsSubformForSubforms) {
+  const bool kEnabled = GetParam();
+  FormStructure multi_form(
+      test::GetFormData({.fields = {{.host_form_signature = FormSignature(123),
+                                     .label = u"Cardholder name",
+                                     .name = u"cc-name"},
+                                    {.host_frame = test::MakeLocalFrameToken(),
+                                     .host_form_signature = FormSignature(456),
+                                     .label = u"Credit card number",
+                                     .name = u"cc-number"}}}));
+  std::vector<AutofillUploadContents> uploads =
+      EncodeUploadRequest(multi_form, {});
+  ASSERT_EQ(uploads.size(), 3u);
+  EXPECT_EQ(uploads[0].has_is_subform(), kEnabled);
+  EXPECT_EQ(uploads[1].has_is_subform(), kEnabled);
+  EXPECT_EQ(uploads[2].has_is_subform(), kEnabled);
+  if (kEnabled) {
+    EXPECT_FALSE(uploads[0].is_subform());
+    EXPECT_TRUE(uploads[1].is_subform());
+    EXPECT_TRUE(uploads[2].is_subform());
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         AutofillCrowdsourcingEncodingIsSubformTest,
+                         testing::Bool());
 
 class AutofillCrowdsourcingEncodingUploadProto
     : public AutofillCrowdsourcingEncoding,
@@ -2151,6 +2211,30 @@ TEST_F(AutofillCrowdsourcingEncoding,
   EXPECT_EQ(upload.field_data_size(), 1);
 }
 
+// Tests that `FormControlType::kSyntheticSelectOne` fields are excluded from
+// vote uploads.
+TEST_F(AutofillCrowdsourcingEncoding,
+       EncodeUploadRequest_ExcludesSyntheticSelect) {
+  FormData form = test::GetFormData(
+      {.fields = {{.name = u"country",
+                   .form_control_type = FormControlType::kSyntheticSelectOne},
+                  {.name = u"first_name",
+                   .form_control_type = FormControlType::kInputText},
+                  {.name = u"last_name",
+                   .form_control_type = FormControlType::kInputText}}});
+  FormStructure form_structure(form);
+
+  EncodeUploadRequestOptions options;
+  std::vector<AutofillUploadContents> uploads =
+      EncodeUploadRequest(form_structure, options);
+  ASSERT_EQ(uploads.size(), 1u);
+  ASSERT_EQ(uploads[0].field_data_size(), 2);
+  EXPECT_EQ(uploads[0].field_data(0).signature(),
+            form_structure.field(1)->GetFieldSignature().value());
+  EXPECT_EQ(uploads[0].field_data(1).signature(),
+            form_structure.field(2)->GetFieldSignature().value());
+}
+
 TEST_F(AutofillCrowdsourcingEncoding, EncodeAutofillPageQueryRequest) {
   base::test::ScopedFeatureList feature_list{
       features::kAutofillQueryPerIframeStructuralSignatures};
@@ -2501,8 +2585,11 @@ TEST_F(AutofillCrowdsourcingEncoding,
   });
 
   FormSignature form_signature = CalculateFormSignature(form);
+  FormSignature structural_form_signature =
+      CalculateStructuralFormSignature(form);
   for (FormFieldData& fs_field : test_api(form).fields()) {
     fs_field.set_host_form_signature(form_signature);
+    fs_field.set_host_form_structural_signature(structural_form_signature);
   }
 
   std::vector<FormData> forms = {form};
@@ -2526,6 +2613,28 @@ TEST_F(AutofillCrowdsourcingEncoding,
   ASSERT_EQ(encoded_signatures.size(), 1U);
   EXPECT_EQ(encoded_signatures.front(), kExpectedSignature);
   EXPECT_THAT(encoded_query, EqualsIgnoringMetadataValues(query));
+}
+
+// Tests that `FormControlType::kSyntheticSelectOne` fields are excluded from
+// queries.
+TEST_F(AutofillCrowdsourcingEncoding,
+       EncodeAutofillPageQueryRequest_ExcludesSyntheticSelect) {
+  FormData form = test::GetFormData(
+      {.fields = {{.name = u"country",
+                   .form_control_type = FormControlType::kSyntheticSelectOne},
+                  {.name = u"first_name",
+                   .form_control_type = FormControlType::kInputText},
+                  {.name = u"last_name",
+                   .form_control_type = FormControlType::kInputText}}});
+
+  auto [encoded_query, encoded_signatures] =
+      EncodeAutofillPageQueryRequest({form});
+  ASSERT_EQ(encoded_query.forms_size(), 1);
+  ASSERT_EQ(encoded_query.forms(0).fields_size(), 2);
+  EXPECT_EQ(encoded_query.forms(0).fields(0).signature(),
+            CalculateFieldSignatureForField(form.fields()[1]).value());
+  EXPECT_EQ(encoded_query.forms(0).fields(1).signature(),
+            CalculateFieldSignatureForField(form.fields()[2]).value());
 }
 
 TEST_F(AutofillCrowdsourcingEncoding, AllowBigForms) {

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -27,12 +28,14 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/autofill/autofill_entity_data_manager_factory.h"
+#include "chrome/browser/autofill/valuables_data_manager_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/autofill_private/autofill_ai_util.h"
 #include "chrome/browser/extensions/api/autofill_private/autofill_private_event_router_factory.h"
 #include "chrome/browser/extensions/api/autofill_private/autofill_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+#include "chrome/browser/ui/webui/settings/settings_localized_strings_provider.h"
 #include "chrome/common/extensions/api/autofill_private.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
@@ -40,6 +43,7 @@
 #include "components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
+#include "components/autofill/core/browser/data_manager/valuables/valuables_data_manager.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_constants.h"
 #include "components/autofill/core/browser/data_model/addresses/autofill_structured_address_util.h"
@@ -122,6 +126,8 @@ static const char kErrorPaymentsDataManagerUnavailable[] =
     "Autofill payments data manager unavailable.";
 static const char kErrorPaymentsDataManagerLoadingUnfinished[] =
     "Autofill payments data manager loading unfinished.";
+static const char kErrorValuablesDataManagerUnavailable[] =
+    "Autofill valuables data manager unavailable.";
 static const char kErrorAddressProfileUnavailable[] =
     "Autofill address profile unavailable.";
 static const char kErrorAutofillAiUnavailable[] =
@@ -310,6 +316,18 @@ AutofillPrivateExtensionFunction::payments_data_manager() {
   autofill::ContentAutofillClient* client = autofill_client();
   return client ? &client->GetPersonalDataManager().payments_data_manager()
                 : nullptr;
+}
+
+autofill::ValuablesDataManager*
+AutofillPrivateExtensionFunction::valuables_data_manager() {
+  content::BrowserContext* context = browser_context();
+  if (!context) {
+    return nullptr;
+  }
+  AutofillPrivateEventRouterFactory::GetForProfile(context);
+  Profile* profile = Profile::FromBrowserContext(context);
+  return profile ? autofill::ValuablesDataManagerFactory::GetForProfile(profile)
+                 : nullptr;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -947,6 +965,43 @@ AutofillPrivateGetPayOverTimeIssuerListFunction::Run() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// AutofillPrivateGetLoyaltyCardListFunction
+
+ExtensionFunction::ResponseAction
+AutofillPrivateGetLoyaltyCardListFunction::Run() {
+  autofill::ValuablesDataManager* vdm = valuables_data_manager();
+  if (!vdm) {
+    return RespondNow(Error(base::StrCat(
+        {"Get loyalty card list - ", kErrorValuablesDataManagerUnavailable})));
+  }
+  return RespondNow(
+      ArgumentList(api::autofill_private::GetLoyaltyCardList::Results::Create(
+          autofill_util::GenerateLoyaltyCardList(*vdm))));
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// AutofillPrivateGetWalletDirectOfferListFunction
+
+ExtensionFunction::ResponseAction
+AutofillPrivateGetWalletDirectOfferListFunction::Run() {
+  PaymentsDataManager* paydm = payments_data_manager();
+  if (!paydm) {
+    return RespondNow(
+        Error(base::StrCat({"Get wallet direct offer list - ",
+                            kErrorPaymentsDataManagerUnavailable})));
+  }
+  if (!paydm->is_payments_data_loaded()) {
+    return RespondNow(ArgumentList(
+        api::autofill_private::GetWalletDirectOfferList::Results::Create({})));
+  }
+  autofill_util::WalletDirectOfferEntryList wallet_direct_offer_list =
+      autofill_util::GenerateWalletDirectOfferList(*paydm);
+  return RespondNow(ArgumentList(
+      api::autofill_private::GetWalletDirectOfferList::Results::Create(
+          wallet_direct_offer_list)));
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // AutofillPrivateAuthenticateUserAndFlipMandatoryAuthToggleFunction
 
 ExtensionFunction::ResponseAction
@@ -1201,10 +1256,17 @@ AutofillPrivateAddOrUpdateEntityInstanceFunction::Run() {
   if (GetWalletPassType(entity_instance->type(),
                         entity_instance->record_type()) ==
       EntityInstance::WalletPassType::kPrivate) {
-    // If the request is successfully started, the callback will handle the
-    // response.
-    if (TrySavePrivatePassWithWalletAPI(*entity_instance)) {
-      return RespondLater();
+    base::span<const std::string> consent_string_names =
+        private_api_entity_instance.consent_string_names
+            ? base::span<const std::string>(
+                  *private_api_entity_instance.consent_string_names)
+            : base::span<const std::string>();
+    // If a Wallet save is possible, return the response action directly;
+    // otherwise fall back to a local save.
+    if (std::optional<ResponseAction> response =
+            TrySavePrivatePassWithWalletAPI(*entity_instance,
+                                            consent_string_names)) {
+      return std::move(*response);
     }
 
     SavePrivatePassLocallyAndNotifyAsFallback(*edm,
@@ -1238,15 +1300,18 @@ AutofillPrivateAddOrUpdateEntityInstanceFunction::Run() {
   return RespondNow(NoArguments());
 }
 
-bool AutofillPrivateAddOrUpdateEntityInstanceFunction::
-    TrySavePrivatePassWithWalletAPI(const EntityInstance& entity_instance) {
+std::optional<ExtensionFunction::ResponseAction>
+AutofillPrivateAddOrUpdateEntityInstanceFunction::
+    TrySavePrivatePassWithWalletAPI(
+        const EntityInstance& entity_instance,
+        base::span<const std::string> consent_string_names) {
   if (!base::FeatureList::IsEnabled(
           autofill::features::kAutofillAiWalletPrivatePasses)) {
-    return false;
+    return std::nullopt;
   }
 
   if (!autofill_client()) {
-    return false;
+    return std::nullopt;
   }
 
   if (autofill::WalletPassAccessManager* pass_manager =
@@ -1256,11 +1321,25 @@ bool AutofillPrivateAddOrUpdateEntityInstanceFunction::
     consent_auditor::ConsentAuditor::SessionId session_id;
     if (base::FeatureList::IsEnabled(
             wallet::features::kWalletApiPrivatePassesConsent)) {
-      // Sadly, the string IDs are hardcoded here, because the TypeScript code
-      // only has access to the strings themselves, not their IDs.
+      if (consent_string_names.empty()) {
+        return RespondNow(
+            Error(base::StrCat({"Add or update entity instance - ",
+                                kErrorAutofillAiInvalidData})));
+      }
+      std::vector<int> consent_string_ids;
+      consent_string_ids.reserve(consent_string_names.size());
+      for (const std::string& name : consent_string_names) {
+        std::optional<int> grd_id =
+            settings::GetAutofillLocalizedStringId(name);
+        if (!grd_id.has_value()) {
+          return RespondNow(
+              Error(base::StrCat({"Add or update entity instance - ",
+                                  kErrorAutofillAiInvalidData})));
+        }
+        consent_string_ids.push_back(*grd_id);
+      }
       session_id = autofill::RecordWalletPrivatePassConsent(
-          /*accepted_consent_string_id=*/
-          IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE_NEW,
+          consent_string_ids,
           /*accept_button_string_id=*/IDS_SAVE,
           *autofill_client()->GetConsentAuditor(),
           *autofill_client()->GetIdentityManager());
@@ -1270,10 +1349,10 @@ bool AutofillPrivateAddOrUpdateEntityInstanceFunction::
         base::BindOnce(&AutofillPrivateAddOrUpdateEntityInstanceFunction::
                            OnSavePrivatePassToWalletFinished,
                        base::RetainedRef(this), entity_instance));
-    return true;
+    return RespondLater();
   }
 
-  return false;
+  return std::nullopt;
 }
 
 void AutofillPrivateAddOrUpdateEntityInstanceFunction::
@@ -1404,7 +1483,8 @@ AutofillPrivateGetEntityInstanceByGuidFunction::Run() {
     return RespondNow(ArgumentList(
         api::autofill_private::GetEntityInstanceByGuid::Results::Create(
             autofill_ai_util::EntityInstanceToPrivateApiEntityInstance(
-                entity_instance.value(), autofill_client()->GetAppLocale(),
+                entity_instance.value(),
+                autofill_client()->GetAppLocale().tag_string(),
                 IsEligibleForWalletStorage(autofill_client(),
                                            entity_instance.value().type())))));
   }
@@ -1428,7 +1508,7 @@ void AutofillPrivateGetEntityInstanceByGuidFunction::OnReauthCompleted(
     Respond(ArgumentList(
         api::autofill_private::GetEntityInstanceByGuid::Results::Create(
             autofill_ai_util::EntityInstanceToPrivateApiEntityInstance(
-                entity_instance, autofill_client()->GetAppLocale(),
+                entity_instance, autofill_client()->GetAppLocale().tag_string(),
                 IsEligibleForWalletStorage(autofill_client(),
                                            entity_instance.type())))));
     return;

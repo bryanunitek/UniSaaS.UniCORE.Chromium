@@ -48,6 +48,9 @@ public interface EducationTipModuleActionDelegate {
     /** Opens the NTP theme customization bottom sheet. */
     void openNtpThemeCustomizationBottomSheet();
 
+    /** Opts the user in to Tips notifications and confirms it with a snackbar. */
+    void optInToTipsNotifications();
+
     /**
      * Opens the the history sync opt in page.
      *
@@ -75,13 +78,6 @@ public interface EducationTipModuleActionDelegate {
 
     /** Creates a configuration for the history sync opt in page. */
     BottomSheetSigninAndHistorySyncConfig createHistorySyncBottomSheetConfig();
-
-    /**
-     * Launch the Role Manager for the Setup list default browser promo if eligible.
-     *
-     * @return True if the Role Manager was shown.
-     */
-    boolean maybeShowDefaultBrowserPromoWithRoleManager();
 
     /**
      * Returns whether customized NTP background can be displayed on this device. It returns true on

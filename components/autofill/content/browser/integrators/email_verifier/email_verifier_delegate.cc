@@ -38,6 +38,7 @@
 #include "components/autofill/core/browser/logging/log_manager.h"
 #include "components/autofill/core/browser/strike_databases/evp/email_verification_not_signed_in_strike_database.h"
 #include "components/autofill/core/browser/strike_databases/evp/email_verification_strike_database.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_internals/logging_scope.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/autofill_switches.h"
@@ -57,6 +58,7 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom.h"
+#include "ui/gfx/image/image.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -442,9 +444,13 @@ void EmailVerifierDelegate::OnIsVerifiable(
     return;
   }
 
-  url::Origin issuer_origin = result->issuer_origin;
+  const url::Origin issuer_origin = result->issuer_origin;
+  // Nothing reads `brand_icon` after the prompt is shown, so it is moved out
+  // of `result` rather than kept alive by the callback below.
+  const gfx::Image issuer_logo = std::move(result->brand_icon);
   manager->client().ShowEmailVerificationPopup(
-      email_field_bounds, issuer_origin, base::UTF8ToUTF16(normalized_email),
+      email_field_bounds, issuer_origin, issuer_logo,
+      base::UTF8ToUTF16(normalized_email),
       base::BindOnce(&EmailVerifierDelegate::OnEmailVerificationDecision,
                      weak_ptr_factory_.GetWeakPtr(), manager, email_field_id,
                      request_id, email_utf8, nonce, std::move(*result)));
@@ -731,6 +737,16 @@ void EmailVerifierDelegate::OnFieldLostFocus(AutofillManager& manager,
   // Check 3: Value validation
   const std::u16string& value = email_field->value();
   if (!IsValidEmailAddress(value)) {
+    return;
+  }
+
+  // Only the typing/blur trigger is gated behind
+  // kAutofillEmailVerificationOnTyping; OnFillOrPreviewForm and
+  // OnFillOrPreviewField stay active for Autofill/Autocomplete. Checked after
+  // validation so Finch trial activation only happens on user-typed valid
+  // email blurs.
+  if (!base::FeatureList::IsEnabled(
+          features::kAutofillEmailVerificationOnTyping)) {
     return;
   }
 

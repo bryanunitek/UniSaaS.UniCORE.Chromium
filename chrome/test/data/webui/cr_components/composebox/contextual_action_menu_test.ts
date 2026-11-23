@@ -78,7 +78,6 @@ suite('ContextualActionMenu', () => {
   setup(async () => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     loadTimeData.overrideValues({
-      composeboxContextMenuEnableMultiTabSelection: true,
       composeboxFileMaxCount: 10,
       composeboxShowContextMenuTabPreviews: true,
       ShowContextMenuHeaders: true,
@@ -260,6 +259,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -270,6 +270,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Generate Image',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -329,6 +330,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -339,6 +341,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Generate Image',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -386,6 +389,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -396,6 +400,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Generate Image',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -627,6 +632,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           icon: 94,
           hintText: '',
           aimUrlParams: [],
@@ -637,6 +643,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Create Images',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           icon: 100,
           hintText: '',
           aimUrlParams: [],
@@ -647,6 +654,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Canvas',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           icon: 96,
           hintText: '',
           aimUrlParams: [],
@@ -690,6 +698,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Deep Search',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 0,
               hintText: '',
               aimUrlParams: [],
@@ -700,6 +709,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Create Images',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 0,
               hintText: '',
               aimUrlParams: [],
@@ -710,6 +720,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Canvas',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 0,
               hintText: '',
               aimUrlParams: [],
@@ -792,6 +803,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Deep Search',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 94,
               hintText: '',
               aimUrlParams: [],
@@ -802,6 +814,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Create Images',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 100,
               hintText: '',
               aimUrlParams: [],
@@ -812,6 +825,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Canvas',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               icon: 96,
               hintText: '',
               aimUrlParams: [],
@@ -911,6 +925,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -921,6 +936,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Generate Image',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: '',
@@ -1047,6 +1063,7 @@ suite('ContextualActionMenu', () => {
         menuLabel: 'Deep Search',
         disableActiveModelSelection: false,
         chipLabel: '',
+        chipA11yLabel: '',
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
@@ -1105,6 +1122,7 @@ suite('ContextualActionMenu', () => {
         menuLabel: 'Canvas',
         disableActiveModelSelection: false,
         chipLabel: '',
+        chipA11yLabel: '',
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
@@ -1302,6 +1320,7 @@ suite('ContextualActionMenu', () => {
         menuLabel: deepSearchLabel,
         disableActiveModelSelection: false,
         chipLabel: '',
+        chipA11yLabel: '',
         hintText: '',
         aimUrlParams: [],
         menuTooltip: '',
@@ -1359,6 +1378,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Deep Search',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               hintText: '',
               aimUrlParams: [],
               menuTooltip: deepSearchTooltip,
@@ -1369,6 +1389,7 @@ suite('ContextualActionMenu', () => {
               menuLabel: 'Generate Image',
               disableActiveModelSelection: false,
               chipLabel: '',
+              chipA11yLabel: '',
               hintText: '',
               aimUrlParams: [],
               menuTooltip: '',
@@ -1432,6 +1453,7 @@ suite('ContextualActionMenu', () => {
           menuLabel: 'Deep Search',
           disableActiveModelSelection: false,
           chipLabel: '',
+          chipA11yLabel: '',
           hintText: '',
           aimUrlParams: [],
           menuTooltip: 'Deep search tooltip content',
@@ -2665,9 +2687,6 @@ suite('ContextualActionMenu', () => {
   test(
       'Menu stays open after tab selection in Side Panel with multi-tab selection',
       async () => {
-        loadTimeData.overrideValues({
-          composeboxContextMenuEnableMultiTabSelection: true,
-        });
         actionMenu.remove();
         actionMenu =
             document.createElement('cr-composebox-contextual-action-menu');
@@ -2709,7 +2728,6 @@ suite('ContextualActionMenu', () => {
           title: 'Tab 1',
         });
         loadTimeData.overrideValues({
-          composeboxContextMenuEnableMultiTabSelection: true,
           keepMenuOpenOnTabSelectForRealbox: false,
         });
         actionMenu.remove();
@@ -2750,7 +2768,6 @@ suite('ContextualActionMenu', () => {
         });
         loadTimeData.overrideValues({
           contextManagementInComposeboxEnabled: false,
-          composeboxContextMenuEnableMultiTabSelection: true,
         });
         actionMenu.remove();
         actionMenu =
@@ -2802,7 +2819,6 @@ suite('ContextualActionMenu', () => {
         overrides: Partial<ContextualActionMenuElement> = {}) {
       loadTimeData.overrideValues({
         composeboxSingleTabMenuItemEnabled: enabled,
-        composeboxContextMenuEnableMultiTabSelection: true,
       });
       actionMenu.remove();
       actionMenu =
@@ -2826,12 +2842,18 @@ suite('ContextualActionMenu', () => {
 
     test('Item hidden when the param is disabled', async () => {
       await createMenu(/*enabled=*/ false);
+      assertFalse(!!$$(actionMenu, '#tabHeader'));
       assertFalse(!!$$(actionMenu, '#singleTabItem'));
       assertTrue(!!$$(actionMenu, '#shareTabsTrigger'));
     });
 
     test('Item rendered above the Add tabs trigger', async () => {
       await createMenu(/*enabled=*/ true);
+
+      const header = $$(actionMenu, '#tabHeader') as HTMLElement;
+      assertTrue(!!header);
+      assertTrue(isVisible(header));
+      assertEquals('Tabs', header.textContent.trim());
 
       const item = $$(actionMenu, '#singleTabItem') as HTMLButtonElement;
       assertTrue(!!item);
@@ -2846,7 +2868,10 @@ suite('ContextualActionMenu', () => {
       const favicon = item.querySelector('cr-composebox-tab-favicon');
       assertTrue(!!favicon);
 
-      // DOM order: item, then the "Add tabs" trigger.
+      // DOM order: header, then item, then the "Add tabs" trigger.
+      assertTrue(
+          !!(header.compareDocumentPosition(item) &
+             Node.DOCUMENT_POSITION_FOLLOWING));
       const trigger = $$(actionMenu, '#shareTabsTrigger') as HTMLElement;
       assertTrue(!!trigger);
       assertTrue(
@@ -2861,8 +2886,16 @@ suite('ContextualActionMenu', () => {
       assertEquals(2, flyoutItems.length);
     });
 
+    test('Header hidden when ShowContextMenuHeaders is false', async () => {
+      loadTimeData.overrideValues({ShowContextMenuHeaders: false});
+      await createMenu(/*enabled=*/ true);
+      assertFalse(!!$$(actionMenu, '#tabHeader'));
+      assertTrue(!!$$(actionMenu, '#singleTabItem'));
+    });
+
     test('Item hidden when the recent tab is not a suggestion', async () => {
       await createMenu(/*enabled=*/ true, {recentTabId: 999});
+      assertFalse(!!$$(actionMenu, '#tabHeader'));
       assertFalse(!!$$(actionMenu, '#singleTabItem'));
       assertTrue(!!$$(actionMenu, '#shareTabsTrigger'));
     });
@@ -3004,6 +3037,7 @@ suite('ContextualActionMenu', () => {
         smartTabSharingVisible: true,
         smartTabSharingActive: true,
       });
+      assertFalse(!!$$(actionMenu, '#tabHeader'));
       assertFalse(!!$$(actionMenu, '#singleTabItem'));
       assertTrue(!!$$(actionMenu, '#smartTabSharingItem'));
       assertFalse(!!$$(actionMenu, '#shareTabsTrigger'));

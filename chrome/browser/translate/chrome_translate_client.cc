@@ -161,11 +161,10 @@ class ChromeTranslateClient::ReadAnythingObserver
 };
 #endif
 
-void ChromeTranslateClient::TriggerPdfTranslation() {
+void ChromeTranslateClient::OnPdfTranslationRequested() {
 #if !BUILDFLAG(IS_ANDROID)
-  if (!IsReadingModeOpen()) {
-    opened_side_panel_for_pdf_translation_ = true;
-  }
+  // Observe Reading Mode whether or not it's already open, so that the
+  // translation is reverted when it closes.
   tabs::TabInterface* tab =
       tabs::TabInterface::MaybeGetFromContents(web_contents());
   if (tab) {
@@ -181,6 +180,12 @@ void ChromeTranslateClient::TriggerPdfTranslation() {
       controller->AddObserver(read_anything_observer_.get());
     }
   }
+  // If Reading Mode is already open, the translation was dispatched directly,
+  // so there's nothing to show.
+  if (IsReadingModeOpen()) {
+    return;
+  }
+  opened_side_panel_for_pdf_translation_ = true;
   read_anything::ReadAnythingEntryPointController::ShowUI(
       tab ? tab->GetBrowserWindowInterface() : nullptr,
       ReadAnythingOpenTrigger::kPdfTranslation,
@@ -213,14 +218,19 @@ void ChromeTranslateClient::OnSidePanelClosed() {
     opened_side_panel_for_pdf_translation_ = false;
     translate::LanguageState* language_state =
         GetTranslateManager()->GetLanguageState();
+    // A translation can be pending even if the page is already translated,
+    // e.g. when re-translating it to another language, so handle both.
+    if (language_state->translation_pending()) {
+      // Reading Mode closed before the PDF translation finished. It may not
+      // have started yet, which only happens once Reading Mode's content is
+      // distilled, or it may be in progress in Reading Mode, whose contents
+      // stay alive while it's closed. Cancel it, so that it doesn't start
+      // while Reading Mode is closed, or is stopped and reverted if it's in
+      // progress.
+      GetTranslateManager()->CancelPendingTranslation();
+    }
     if (language_state->IsPageTranslated()) {
       GetTranslateManager()->RevertTranslation();
-    } else if (language_state->pending_source_language().has_value()) {
-      // Reading Mode closed before the PDF translation started, which only
-      // happens once its content is distilled. Cancel the translation, which
-      // also clears the pending translation languages, so that it doesn't
-      // start while Reading Mode is closed.
-      language_state->set_translation_pending(false);
     }
   }
 #endif

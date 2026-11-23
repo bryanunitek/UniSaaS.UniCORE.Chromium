@@ -28,6 +28,7 @@
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 #include "third_party/blink/renderer/core/html/forms/text_control_element.h"
+#include "third_party/blink/renderer/core/html/html_body_element.h"
 #include "third_party/blink/renderer/core/layout/anchor_position_scroll_data.h"
 #include "third_party/blink/renderer/core/layout/block_break_token.h"
 #include "third_party/blink/renderer/core/layout/fragmentation_utils.h"
@@ -530,6 +531,15 @@ static bool NeedsScrollAndScrollTranslation(
   if (direct_compositing_reasons.Has(CompositingReason::kRootScroller)) {
     return true;
   }
+  if (IsA<LayoutView>(object)) {
+    const HTMLBodyElement* body = object.GetDocument().FirstBodyElement();
+    if (const LayoutObject* body_object =
+            body ? body->GetLayoutObject() : nullptr;
+        body_object && body_object->OverscrollAreasReparentView()) {
+      // The body's overscroll area parents reparent these nodes.
+      return true;
+    }
+  }
 
   auto* scrollable_area = To<LayoutBox>(object).GetScrollableArea();
   CHECK(scrollable_area);
@@ -822,12 +832,29 @@ void FragmentPaintPropertyTreeBuilder::UpdatePaintOffsetTranslation(
                                kDirectReasonsForPaintOffsetTranslationProperty);
     if (auto* box = DynamicTo<LayoutBox>(object_)) {
       if (box->IsFixedToView(full_context_.container_for_fixed_position) &&
-          object_.View()->FirstFragment().PaintProperties()->Scroll()) {
+          object_.View()->FirstFragment().PaintProperties()->Scroll() &&
+          // Normally, a fixed-to-view element's PaintOffsetTranslation is
+          // parented above LayoutView's ScrollTranslation while scrolls over it
+          // still chain to LayoutView; |scroll_parent_scroll_translation|
+          // associates it with LayoutView's scroll node for GeometryMapper /
+          // compositor hit-testing and ensures PropertyTreeManager creates that
+          // transform node first.
+          //
+          // A viewport-fixed ::-internal-overscroll-area-parent is the
+          // opposite: its scroll node sits *above* LayoutView's scroll node,
+          // and in non-overlay mode LayoutView's ScrollTranslation is
+          // reparented *under* its ScrollTranslation. Setting
+          // |scroll_parent_scroll_translation| to a descendant transform
+          // (LayoutView's ScrollTranslation) would associate the area with the
+          // wrong scroll node and cause a cycle in
+          // PropertyTreeManager::EnsureCompositorTransformNode().
+          !box->IsOverscrollAreaParent()) {
         state.scroll_parent_scroll_translation = object_.View()
                                                      ->FirstFragment()
                                                      .PaintProperties()
                                                      ->ScrollTranslation();
-      } else if (box->IsBackdropForOverscrollAreaParent()) {
+      } else if (box->Style().GetPosition() == EPosition::kAbsolute &&
+                 box->IsBackdropForOverscrollAreaParent()) {
         Element& overscroll_target =
             To<PseudoElement>(box->GetNode())->UltimateOriginatingElement();
         PseudoElement* overscroll_area_parent =
@@ -1296,32 +1323,29 @@ TransformPaintPropertyNode::TransformAndOrigin
 FragmentPaintPropertyTreeBuilder::TransformAndOriginForSVGChild() const {
   if (full_context_.direct_compositing_reasons.Has(
           CompositingReason::kActiveTransformAnimation)) {
-    if (CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG(
-            *To<SVGElement>(object_.GetNode()))) {
-      const gfx::RectF reference_box =
-          TransformHelper::ComputeReferenceBox(object_);
-      // Composited transform animation works only if
-      // LocalToSVGParentTransform() reflects the CSS transform properties.
-      // If this fails, we need to exclude the case in
-      // CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG().
-      DCHECK_EQ(TransformHelper::ComputeTransform(
-                    object_.GetDocument(), object_.Style(), reference_box,
-                    ComputedStyle::kIncludeTransformOrigin),
-                object_.LocalToSVGParentTransform());
-      // For composited transform animation to work, we need to store transform
-      // origin separately. It's baked in object_.LocalToSVGParentTransform().
-      gfx::Transform matrix =
-          TransformHelper::HasCss3DTransform(object_)
-              ? TransformHelper::ComputeTransform3D(
-                    object_.GetDocument(), object_.Style(), reference_box,
-                    ComputedStyle::kExcludeTransformOrigin)
-              : TransformHelper::ComputeTransform(
-                    object_.GetDocument(), object_.Style(), reference_box,
-                    ComputedStyle::kExcludeTransformOrigin)
-                    .ToTransform();
-      return {matrix, gfx::Point3F(TransformHelper::ComputeTransformOrigin(
-                          object_.Style(), reference_box))};
-    }
+    const gfx::RectF reference_box =
+        TransformHelper::ComputeReferenceBox(object_);
+    // Composited transform animation works only if
+    // LocalToSVGParentTransform() reflects the CSS transform properties.
+    // If this fails, we need to exclude the case in
+    // CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG().
+    DCHECK_EQ(TransformHelper::ComputeTransform(
+                  object_.GetDocument(), object_.Style(), reference_box,
+                  ComputedStyle::kIncludeTransformOrigin),
+              object_.LocalToSVGParentTransform());
+    // For composited transform animation to work, we need to store transform
+    // origin separately. It's baked in object_.LocalToSVGParentTransform().
+    gfx::Transform matrix =
+        TransformHelper::HasCss3DTransform(object_)
+            ? TransformHelper::ComputeTransform3D(
+                  object_.GetDocument(), object_.Style(), reference_box,
+                  ComputedStyle::kExcludeTransformOrigin)
+            : TransformHelper::ComputeTransform(
+                  object_.GetDocument(), object_.Style(), reference_box,
+                  ComputedStyle::kExcludeTransformOrigin)
+                  .ToTransform();
+    return {matrix, gfx::Point3F(TransformHelper::ComputeTransformOrigin(
+                        object_.Style(), reference_box))};
   }
   if (TransformHelper::HasCss3DTransform(object_)) {
     return {TransformHelper::LocalToSVGParentTransform3D(object_)};
@@ -2852,25 +2876,6 @@ void FragmentPaintPropertyTreeBuilder::UpdateCssClip() {
     context_.current.clip = properties_->CssClip();
 }
 
-static std::optional<FloatRoundedRect> PathToRRect(const Path& path) {
-  const SkPath sk_path = path.GetSkPath();
-  if (sk_path.isInverseFillType()) {
-    return std::nullopt;
-  }
-  SkRect rect;
-  if (sk_path.isRect(&rect)) {
-    return FloatRoundedRect(gfx::SkRectToRectF(rect));
-  }
-  SkRRect rrect;
-  if (sk_path.isRRect(&rrect)) {
-    return FloatRoundedRect(rrect);
-  }
-  if (sk_path.isOval(&rect)) {
-    return FloatRoundedRect(SkRRect::MakeOval(rect));
-  }
-  return std::nullopt;
-}
-
 void FragmentPaintPropertyTreeBuilder::UpdateClipPathClip() {
   if (NeedsPaintPropertyUpdate()) {
     DCHECK(!precise_clip_path_rect_.has_value());
@@ -2941,7 +2946,7 @@ void FragmentPaintPropertyTreeBuilder::UpdateClipPathClip() {
               CompositingReason::kViewTransitionElementDescendantWithClipPath};
           if (!full_context_.direct_compositing_reasons.HasAny(
                   view_transition_reasons)) {
-            rrect = PathToRRect(*path);
+            rrect = path->MaybeConvertToFloatRoundedRect();
           }
           ClipPaintPropertyNode::State state(
               *context_.current.transform, *precise_clip_path_rect_,
@@ -3439,17 +3444,21 @@ void FragmentPaintPropertyTreeBuilder::UpdateOverflowClip() {
       }
       OnUpdateClip(properties_->UpdateOverflowClip(*context_.current.clip,
                                                    std::move(state)));
-      if (PseudoElement* pseudo_element =
-              DynamicTo<PseudoElement>(object_.GetNode());
-          pseudo_element &&
-          pseudo_element->GetPseudoId() == kPseudoIdOverscrollAreaParent) {
-        context_.current.SetOverscrollClipParent(
-            *properties_->OverflowClip(),
-            pseudo_element->UltimateOriginatingElement()
-                    .GetOverscrollContainer()
-                    ->GetComputedStyle()
-                    ->EffectiveOverscrollContainerType() ==
-                EOverscrollContainerType::kOverlay);
+      if (object_.IsOverscrollAreaParent()) {
+        Element* overscroll_container = To<PseudoElement>(object_.GetNode())
+                                            ->UltimateOriginatingElement()
+                                            .GetOverscrollContainer();
+        CHECK(overscroll_container);
+        // Overscroll area parents that aren't contained by their overscroll
+        // container (e.g. body's, see overscroll.css) inherit an ancestor's
+        // clip rather than the container's, so don't reparent it.
+        if (object_.Container() == overscroll_container->GetLayoutObject()) {
+          context_.current.SetOverscrollClipParent(
+              *properties_->OverflowClip(),
+              overscroll_container->GetComputedStyle()
+                      ->EffectiveOverscrollContainerType() ==
+                  EOverscrollContainerType::kOverlay);
+        }
       }
     } else {
       OnClearClip(properties_->ClearOverflowClip());
@@ -3645,40 +3654,63 @@ void FragmentPaintPropertyTreeBuilder::UpdateScrollAndScrollTranslation() {
       UpdateScrollNode();
       UpdateOverflowControlEffects();
       UpdateScrollTranslation();
-      if (PseudoElement* pseudo_element =
-              DynamicTo<PseudoElement>(object_.GetNode());
-          pseudo_element &&
-          pseudo_element->GetPseudoId() == kPseudoIdOverscrollAreaParent) {
+      if (object_.IsOverscrollAreaParent()) {
         // The overscroll areas of a document's body element reparent the
         // LayoutView's scroll node (the outer viewport) rather than the body's
         // scroll node: while they are closed, they open only when the document
         // cannot scroll. A scroll container or fixed-positioned body is an
         // exception, because the root scroller does not scroll or move it.
-        Element* overscroll_container =
-            pseudo_element->UltimateOriginatingElement()
-                .GetOverscrollContainer();
+        Element* overscroll_container = To<PseudoElement>(object_.GetNode())
+                                            ->UltimateOriginatingElement()
+                                            .GetOverscrollContainer();
         CHECK(overscroll_container);
+        const bool is_overlay = overscroll_container->GetComputedStyle()
+                                    ->EffectiveOverscrollContainerType() ==
+                                EOverscrollContainerType::kOverlay;
         const LayoutBox* container_box = overscroll_container->GetLayoutBox();
+        const bool reparents_view =
+            container_box && container_box->OverscrollAreasReparentView();
+        const auto* view_properties =
+            object_.View()->FirstFragment().PaintProperties();
+        const auto* container_properties =
+            container_box ? container_box->FirstFragment().PaintProperties()
+                          : nullptr;
         const ScrollPaintPropertyNode* scroll_to_reparent =
-            context_.current.scroll;
-        if (overscroll_container ==
-                overscroll_container->GetDocument().body() &&
-            container_box && !container_box->IsScrollContainer() &&
-            !container_box->IsFixedPositioned()) {
-          if (const auto* view_properties =
-                  object_.View()->FirstFragment().PaintProperties();
-              view_properties && view_properties->Scroll()) {
-            scroll_to_reparent = view_properties->Scroll();
-          }
+            reparents_view
+                ? (view_properties ? view_properties->Scroll() : nullptr)
+                : (container_properties ? container_properties->Scroll()
+                                        : nullptr);
+        const TransformPaintPropertyNode* content_translation = nullptr;
+        if (reparents_view && To<LayoutBox>(object_).IsFixedToView(
+                                  full_context_.container_for_fixed_position)) {
+          // A viewport-fixed ::-internal-overscroll-area-parent of a
+          // root-scrolled <body> (see overscroll.css) sits outside LayoutView's
+          // ScrollTranslation (under LayoutView's PaintOffsetTranslation).
+          // Passing LayoutView's ScrollTranslation as |content_translation|
+          // parents the area's PaintOffsetTranslation under LayoutView's
+          // PaintOffsetTranslation in both modes: in non-overlay mode
+          // SetOverscrollParent() also reparents LayoutView's ScrollTranslation
+          // under the area's ScrollTranslation to shift the whole document,
+          // whereas in overlay mode LayoutView's ScrollTranslation is left
+          // untouched as a sibling so the area overlays the viewport without
+          // moving the document.
+          content_translation =
+              view_properties ? view_properties->ScrollTranslation() : nullptr;
+        } else if (container_properties) {
+          content_translation =
+              is_overlay ? container_properties->ScrollTranslation()
+                         : (container_properties->OverflowClip()
+                                ? &container_properties->OverflowClip()
+                                       ->LocalTransformSpace()
+                                       .Unalias()
+                                : nullptr);
         }
-        CHECK(scroll_to_reparent);
-        context_.current.SetOverscrollParent(
-            *properties_->Scroll(), *properties_->PaintOffsetTranslation(),
-            *properties_->ScrollTranslation(),
-            overscroll_container->GetComputedStyle()
-                    ->EffectiveOverscrollContainerType() ==
-                EOverscrollContainerType::kOverlay,
-            *scroll_to_reparent);
+        if (scroll_to_reparent && content_translation) {
+          context_.current.SetOverscrollParent(
+              *properties_->Scroll(), *properties_->PaintOffsetTranslation(),
+              *properties_->ScrollTranslation(), is_overlay,
+              *scroll_to_reparent, *content_translation);
+        }
       }
       object_.GetFrameView()->AddScrollableAreaWithScrollNode(
           *To<LayoutBox>(object_).GetScrollableArea());
@@ -4299,6 +4331,25 @@ void FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation(
         context_.current.paint_offset + box_model.StickyPositionOffset();
     ResetPaintOffset(total_offset -
                      PhysicalOffset(ToRoundedVector2d(total_offset)));
+    // The remainder tracks the scroll offset, so it moves composited sticky
+    // content within its layer on every scroll frame. As with a directly
+    // composited PaintOffsetTranslation (see crbug.com/833083), ignore the
+    // sub-pixel movement for paint invalidation to avoid re-rastering the
+    // layer on every frame, at the cost of imperfect pixel snapping until
+    // the content repaints for another reason.
+    if (full_context_.direct_compositing_reasons.Has(
+            CompositingReason::kStickyPosition) &&
+        properties_ && properties_->StickyTranslation() &&
+        properties_->PaintOffsetTranslation()) {
+      DCHECK_EQ(gfx::Point(), ToRoundedPoint(fragment_data_.PaintOffset()));
+      context_.current
+          .directly_composited_container_paint_offset_subpixel_delta =
+          context_.current.paint_offset - fragment_data_.PaintOffset();
+    } else {
+      context_.current
+          .directly_composited_container_paint_offset_subpixel_delta =
+          PhysicalOffset();
+    }
   }
 
   PhysicalOffset paint_offset_delta =
@@ -4868,6 +4919,18 @@ void PaintPropertyTreeBuilder::UpdateForSelf() {
   context_.direct_compositing_reasons =
       CompositingReasonFinder::DirectReasonsForPaintProperties(
           object_, context_.container_for_fixed_position);
+  if (object_.Style().HasCurrentTransformAnimation() &&
+      !context_.direct_compositing_reasons.Has(
+          CompositingReason::kActiveTransformAnimation) &&
+      !PrePaintDisableSideEffectsScope::IsDisabled()) {
+    if (const auto* element = DynamicTo<Element>(object_.GetNode())) {
+      if (ElementAnimations* element_animations =
+              element->GetElementAnimations()) {
+        element_animations->DowngradeCompositedAnimationsAffectingProperties(
+            AnimatedSourceBitset({AnimatedSourceProperty::kTransform}));
+      }
+    }
+  }
   if (const auto* box = DynamicTo<LayoutBox>(object_)) {
     box->GetMutableForPainting().UpdateBackgroundPaintLocation(
         NeedsRootElementGroupForViewBackground(object_));

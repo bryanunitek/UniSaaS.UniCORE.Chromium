@@ -151,8 +151,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAudioWorkletThreadRealtimePeriodMac);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAudioWorkletThreadPool);
 
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAutofillKeydownEditableElement);
-
 // https://crbug.com/1472970
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kAutoSpeculationRules);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
@@ -276,6 +274,12 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kContentCaptureConstantStreaming);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kContentSchemeIsLocal);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCreateImageBitmapOrientationNone);
+
+// Killswitch for updating browser-side worker hosts (and syncing renderer
+// worker state) to use an opaque origin, StorageKey, and isolation info when a
+// worker is sandboxed by CSP without `allow-same-origin`.
+// See https://crbug.com/576714376.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kCSPSandboxedWorkerOpaqueOrigin);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kDeclarativeCSSModulesUseDataURI);
 
@@ -591,19 +595,8 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(size_t,
 // be reclaimed by garbage collection.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kHeapVectorPromptlyFree);
 
-// If enabled, a fix for image loading prioritization based on visibility is
-// applied. See https://crbug.com/1369823.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kImageLoadingPrioritizationFix);
-
 // If enabled, allows the browser to render new content in place of an image.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kImageReplacement);
-
-#if !BUILDFLAG(IS_ANDROID)
-// If enabled, the initial WebUI will not interact with extensions. This feature
-// intends to optimize performance by reducting extension related tasks.
-// See crbug.com/450192387.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kInitialWebUIWithoutExtensions);
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 // If enabled, the initial WebUI surface will sync with the browser without
 // deferring the browser view show.
@@ -1142,65 +1135,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kLoadingTasksUnfreezable);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kLowLatencyUsageSupportedForCanvas);
 #endif
 
-// If enabled, async scripts will be run on a lower priority task queue.
-// See https://crbug.com/1348467.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kLowPriorityAsyncScriptExecution);
-// The minimum amount of the physical memory (GB) to use
-// kLowPriorityAsyncScriptExecution.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    double,
-    kMinimumPhysicalMemoryForLowPriorityAsyncScriptExecution);
-// The timeout value for kLowPriorityAsyncScriptExecution. Async scripts run on
-// lower priority queue until this timeout elapsed.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    base::TimeDelta,
-    kTimeoutForLowPriorityAsyncScriptExecution);
-// kLowPriorityAsyncScriptExecution will be disabled after document elapsed more
-// than |low_pri_async_exec_feature_limit|. Zero value means no limit.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    base::TimeDelta,
-    kLowPriorityAsyncScriptExecutionFeatureLimitParam);
-// kLowPriorityAsyncScriptExecution will be applied only for cross site scripts.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionCrossSiteOnlyParam);
-// kLowPriorityAsyncScriptExecution will be applied only for main frame's
-// scripts.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionMainFrameOnlyParam);
-// kLowPriorityAsyncScriptExecution will be excluded for async scripts that
-// influence LCP element. Requires the following features enabled as a
-// pre-requisite: kLCPCriticalPathPredictor, kLCPScriptObserver and
-// kLowPriorityAsyncScriptExecution.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionExcludeLcpInfluencersParam);
-// kLowPriorityAsyncScriptExecution will be disabled when LCP element is
-// not detected in Html. Requires kLCPCriticalPathPredictor experiment to be
-// enabled for this to work.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionDisableWhenLcpNotInHtmlParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    AsyncScriptExperimentalSchedulingTarget,
-    kLowPriorityAsyncScriptExecutionTargetParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionExcludeNonParserInsertedParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionExcludeDocumentWriteParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutLowFetchPriorityHintParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutAutoFetchPriorityHintParam);
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutHighFetchPriorityHintParam);
-
 // A feature to enable the new value-based, multi-tiered pruning strategy
 // for the MemoryCache's strong references.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kMemoryCacheIntelligentPruning);
@@ -1317,9 +1251,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kNavigationPredictorNewViewportFeatures);
 
-// Disables forced frame updates for web tests. Used by web test runner only.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kNoForcedFrameUpdatesForWebTests);
-
 // Don't throttle frames that are same-agent with with a visible frame.
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kNoThrottlingVisibleAgent);
 
@@ -1344,11 +1275,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kPath2DPaintCache);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kPaintHolding);
 
-// When enabled, paint timing ignores all out-of-lifecycle paints, e.g. printing
-// paint preview, etc.
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
-    kPaintTimingIngnoreOutOfLifecyclePaints);
-
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     bool,
@@ -1360,8 +1286,6 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(int,
                                                kDedicatedWorkerStartDelayInMs);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUseAncestorRenderFrameForWorker);
-
-BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kUseSandboxTokenForOriginDerivation);
 
 // Whether first-party to third-party different-bucket same-origin post messages
 // are blocked.
@@ -1626,6 +1550,17 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kSetIntervalWithoutClamp);
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kSetSelectionForAccessibilityHandlingInputEvent);
 
+// Enables single-allocation SIMD UTF-8 decoding in TextCodecUtf8::Decode via
+// simdutf.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kSimdutfTextCodecUtf8Decode);
+
+// When enabled, RemoteFrame::DidStopLoading() skips sending a redundant
+// RemoteFrameHost::CheckCompleted() IPC when the parent in the current renderer
+// process is also a RemoteFrame, walking ancestors in-process instead to notify
+// the nearest LocalFrame ancestor if one exists.
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kSkipRedundantRemoteFrameCheckCompleted);
+
 // Parameters for blink::features::kSkipTouchEventFilter.
 // Which event types will be always forwarded is controlled by the "type"
 // FeatureParam, which can be either "discrete" (default) or "all".
@@ -1663,6 +1598,9 @@ BLINK_COMMON_EXPORT extern const base::FeatureParam<bool>
     kSpeculativeServiceWorkerWarmUpOnPointerover;
 BLINK_COMMON_EXPORT extern const base::FeatureParam<bool>
     kSpeculativeServiceWorkerWarmUpOnPointerdown;
+
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
+    kServiceWorkerRaceNetworkRequestAbortedErrorMessage);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(
     kServiceWorkerRaceNetworkRequestFallbackOnDisconnect);
@@ -1705,6 +1643,14 @@ BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
     bool,
     kServiceWorkerSyntheticResponseBypassSubresource);
+
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    bool,
+    kServiceWorkerSyntheticResponseRefreshHeaderOnMismatch);
+
+BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE_PARAM(
+    bool,
+    kServiceWorkerSyntheticResponseCaptureInterceptedHeaders);
 
 BLINK_COMMON_EXPORT BASE_DECLARE_FEATURE(kBoostRenderProcessForLoading);
 

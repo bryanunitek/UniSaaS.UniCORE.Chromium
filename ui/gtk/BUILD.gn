@@ -86,6 +86,7 @@ component("gtk") {
     "nav_button_provider_gtk.h",
     "os_settings_provider_gtk.h",
     "select_file_dialog_linux_gtk.h",
+    "window_frame_provider_gtk.h",
   ]
 
   sources = [
@@ -93,8 +94,6 @@ component("gtk") {
     "gtk_color_mixers.h",
     "gtk_compat.cc",
     "gtk_compat.h",
-    "gtk_key_bindings_handler.cc",
-    "gtk_key_bindings_handler.h",
     "gtk_ui.cc",
     "gtk_ui.h",
     "gtk_ui_factory.cc",
@@ -115,7 +114,6 @@ component("gtk") {
     "settings_provider_gtk.cc",
     "settings_provider_gtk.h",
     "window_frame_provider_gtk.cc",
-    "window_frame_provider_gtk.h",
   ]
 
   if (enable_printing) {
@@ -161,6 +159,7 @@ component("gtk") {
     "//ui/gfx",
     "//ui/gfx:native_ui_types",
     "//ui/gfx/geometry",
+    "//ui/linux:linux_key_bindings_handler",
     "//ui/linux:linux_ui",
     "//ui/native_theme",
     "//ui/shell_dialogs",
@@ -208,11 +207,13 @@ if (use_gtk) {
 
     sources = [
       "gtk_color_mixers_unittest.cc",
+      "gtk_ui_unittest.cc",
       "gtk_util_unittest.cc",
       "native_theme_gtk_unittest.cc",
       "nav_button_provider_gtk_unittest.cc",
       "run_all_unittests.cc",
       "select_file_dialog_linux_gtk_unittest.cc",
+      "window_frame_provider_gtk_unittest.cc",
     ]
 
     deps = [

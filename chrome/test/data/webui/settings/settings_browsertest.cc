@@ -199,6 +199,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DefaultBrowser) {
 }
 #endif
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, DeviceTabVisibilityPage) {
+  RunTest("settings/device_tab_visibility_page_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, DoNotTrackToggle) {
   RunTest("settings/do_not_track_toggle_test.js", "mocha.run()");
 }
@@ -294,6 +298,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, GeneralPageIndex) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, HelpPage) {
   RunTest("settings/help_page_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, HomePageIndex) {
+  RunTest("settings/home_page_index_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, HomeUrlInput) {
@@ -432,7 +440,13 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, PeoplePageSyncControls) {
   RunTest("settings/people_page_sync_controls_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(SettingsTest, PrivacyPageIndex) {
+// TODO(crbug.com/587329696): Flaky on Linux Debug and ChromeOS builds.
+#if (BUILDFLAG(IS_LINUX) && !defined(NDEBUG)) || BUILDFLAG(IS_CHROMEOS)
+#define MAYBE_PrivacyPageIndex DISABLED_PrivacyPageIndex
+#else
+#define MAYBE_PrivacyPageIndex PrivacyPageIndex
+#endif
+IN_PROC_BROWSER_TEST_F(SettingsTest, MAYBE_PrivacyPageIndex) {
   RunTest("settings/privacy_page_index_test.js",
           "runMochaSuite('PrivacyPageIndex Main')");
 }
@@ -539,6 +553,11 @@ IN_PROC_BROWSER_TEST_F(SettingsGlicHotkeyLocalScopeEnabledTest,
 IN_PROC_BROWSER_TEST_F(SettingsTest, GlicSubpageHotkeyLocalScopeDisabled) {
   RunTest("settings/glic_subpage_test.js",
           "runMochaSuite('GlicSubpage HotkeyLocalScopeDisabled')");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, GlicSubpageDevicePolicyToggle) {
+  RunTest("settings/glic_subpage_test.js",
+          "runMochaSuite('GlicSubpage DevicePolicyToggle')");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, GlicLoginPermissionsPage) {
@@ -1112,12 +1131,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, SyncSettings) {
 }
 #endif
 
-IN_PROC_BROWSER_TEST_F(SettingsTest,
-                       SyncSettingsWithReplaceSyncPromosWithSignInPromos) {
-  RunTest("settings/people_page_sync_page_test.js",
-          "runMochaSuite('SyncSettingsWithReplaceSyncPromosWithSignInPromos')");
-}
-
 IN_PROC_BROWSER_TEST_F(SettingsTest, EEAChoiceCountry) {
   RunTest("settings/people_page_sync_page_test.js",
           "runMochaSuite('EEAChoiceCountry')");
@@ -1216,6 +1229,7 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, Section) {
   RunTest("settings/settings_section_test.js", "mocha.run()");
 }
 
+#if !BUILDFLAG(IS_CHROMEOS)
 IN_PROC_BROWSER_TEST_F(SettingsTest, SecureDnsInput) {
   RunTest("settings/security/secure_dns_test.js",
           "runMochaSuite('SettingsSecureDnsInput')");
@@ -1225,6 +1239,7 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, SecureDns) {
   RunTest("settings/security/secure_dns_test.js",
           "runMochaSuite('SettingsSecureDns')");
 }
+#endif
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, SecurityKeysBioEnrollment) {
   RunTest("settings/security/security_keys_bio_enrollment_test.js",
@@ -1433,6 +1448,10 @@ IN_PROC_BROWSER_TEST_F(SettingsAiPageOfficialTest, AiPageOfficial) {
 IN_PROC_BROWSER_TEST_F(SettingsAiPageOfficialTest, OnDeviceAiPage) {
   RunTest("settings/on_device_ai_page_test.js", "mocha.run()");
 }
+
+IN_PROC_BROWSER_TEST_F(SettingsAiPageOfficialTest, OnDeviceAiPageEntry) {
+  RunTest("settings/on_device_ai_page_entry_test.js", "mocha.run()");
+}
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
 using SettingsAboutPageTest = SettingsBrowserTest;
@@ -1449,14 +1468,8 @@ IN_PROC_BROWSER_TEST_F(SettingsAboutPageTest, OfficialBuild) {
 
 using SettingsAllSitesTest = SettingsBrowserTest;
 
-IN_PROC_BROWSER_TEST_F(SettingsAllSitesTest, EnableRelatedWebsiteSets) {
-  RunTest("settings/all_sites_test.js",
-          "runMochaSuite('EnableRelatedWebsiteSets')");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsAllSitesTest, WithoutRelatedWebsiteSetsData) {
-  RunTest("settings/all_sites_test.js",
-          "runMochaSuite('WithoutRelatedWebsiteSetsData')");
+IN_PROC_BROWSER_TEST_F(SettingsAllSitesTest, AllSites) {
+  RunTest("settings/all_sites_test.js", "runMochaSuite('AllSites')");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, PrivacyGuidePromoVisibility) {
@@ -1502,12 +1515,6 @@ IN_PROC_BROWSER_TEST_F(SettingsCookiesPageTest, ExceptionsList) {
 
 IN_PROC_BROWSER_TEST_F(SettingsCookiesPageTest, UniversalOptOut) {
   RunTest("settings/cookies_page_test.js", "runMochaSuite('UniversalOptOut')");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsCookiesPageTest,
-                       CookiesPageSettingsRefresh2026Test) {
-  RunTest("settings/cookies_page_test.js",
-          "runMochaSuite('CookiesPageSettingsRefresh2026Test')");
 }
 
 // Test with --enable-pixel-output-in-tests enabled, required by fingerprint
@@ -1740,10 +1747,27 @@ IN_PROC_BROWSER_TEST_F(SettingsGeolocationPageTest, GeolocationPage) {
           "runMochaSuite('GeolocationPage')");
 }
 
-class JavascriptOptimizerPageTest : public SettingsBrowserTest {};
+class JavascriptOptimizerPageTest : public SettingsBrowserTest {
+ public:
+  JavascriptOptimizerPageTest() {
+    scoped_feature_list_.InitAndDisableFeature(
+        content_settings::features::kBlockV8OptimizerOnUnfamiliarSites);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
 
 IN_PROC_BROWSER_TEST_F(JavascriptOptimizerPageTest, JavascriptOptimizerPage) {
   RunTest("settings/v8_page_test.js", "runMochaSuite('V8Page')");
+}
+
+// TODO(crbug.com/570186404): Remove once kBlockV8OptimizerOnUnfamiliarSites is
+// removed.
+IN_PROC_BROWSER_TEST_F(JavascriptOptimizerPageTest,
+                       BlockOnUnfamiliarSitesFeatureEnabled) {
+  RunTest("settings/v8_page_test.js",
+          "runMochaSuite('V8Page_BlockOnUnfamiliarSitesFeatureEnabled')");
 }
 
 using SettingsRouteTest = SettingsBrowserTest;
@@ -2022,6 +2046,10 @@ IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, AutofillPage) {
   RunTest("settings/autofill_page_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, AutofillPageV2) {
+  RunTest("settings/autofill_page_v2_test.js", "mocha.run()");
+}
+
 // TODO(crbug.com/545478765): Flaky on Windows.
 #if BUILDFLAG(IS_WIN)
 #define MAYBE_AutofillPageIndex DISABLED_AutofillPageIndex
@@ -2034,6 +2062,10 @@ IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, MAYBE_AutofillPageIndex) {
 
 IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, IdentityDocsPageTest) {
   RunTest("settings/identity_docs_page_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, OffersAndLoyaltyCardsPage) {
+  RunTest("settings/offers_and_loyalty_cards_page_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(YourSavedInfoTest, ShoppingPageTest) {

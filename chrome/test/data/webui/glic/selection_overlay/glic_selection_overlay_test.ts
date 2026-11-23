@@ -33,6 +33,7 @@ suite('GlicSelectionOverlay', () => {
     loadTimeData.overrideValues({
       enableSelectionOverlayPromptBox: true,
       enableShimmer: false,
+      pageScrollbarWidth: 0,
     });
 
     handler = TestMock.fromClass(SelectionOverlayPageHandlerRemote);
@@ -51,7 +52,8 @@ suite('GlicSelectionOverlay', () => {
   // Input before the screenshot is shown is ignored, so a click can't draw a
   // region or, as here, dismiss the overlay.
   test('IgnoresClicksUntilScreenshotIsRendered', async () => {
-    overlay.disableMultiSelect = true;
+    overlay.enableSelectionOverlayPromptBox = false;
+    overlay.activeRegionId = REGION_ID;
     await overlay.updateComplete;
     function click() {
       const init = {
@@ -363,6 +365,7 @@ suite('GlicSelectionOverlayClick', () => {
     loadTimeData.overrideValues({
       enableSelectionOverlayPromptBox: enablePromptBox,
       enableShimmer: false,
+      pageScrollbarWidth: 0,
     });
     overlay = document.createElement('glic-selection-overlay');
     // The overlay fills its parent. Give it the viewport, as in the browser,
@@ -376,6 +379,7 @@ suite('GlicSelectionOverlayClick', () => {
            overlay.getBoundingRect().height === 0) {
       await waitAfterNextRender(overlay);
     }
+    await waitAfterNextRender(overlay);
   }
 
   setup(() => {
@@ -399,23 +403,40 @@ suite('GlicSelectionOverlayClick', () => {
     assertEquals(0, handler.getCallCount('dismissOverlay'));
   });
 
-  test('ClickWithRegionDismisses', async () => {
+  test('ClickWithRegionDoesNotDismiss', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
     await setRegion(REGION_ID);
+    assertTrue(overlay.showFloatingPrompt);
 
     await click(0.8, 0.8);
 
     assertEquals(0, handler.getCallCount('adjustRegion'));
-    assertEquals(1, handler.getCallCount('dismissOverlay'));
+    assertEquals(0, handler.getCallCount('dismissOverlay'));
+    assertTrue(overlay.showFloatingPrompt);
+
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+    await click(0.8, 0.8);
+
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+    assertEquals(0, handler.getCallCount('dismissOverlay'));
+    assertTrue(overlay.showFloatingPrompt);
   });
 
   test('LeftDragReplacesRegion', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
     page.setSidePanelOpen(true);
+    page.setInteractionOptions({
+      hideHandles: true,
+      skipIntroAnimation: true,
+    });
     await setRegion(REGION_ID);
+    assertTrue(overlay.hideHandles);
 
     await drag(0.5, 0.5, 0.7, 0.7);
 
+    assertFalse(overlay.hideHandles);
     assertEquals(1, handler.getCallCount('adjustRegion'));
     assertEquals(REGION_ID, handler.getArgs('adjustRegion')[0][0].id);
     assertEquals(0, handler.getCallCount('dismissOverlay'));
@@ -433,19 +454,23 @@ suite('GlicSelectionOverlayClick', () => {
     assertEquals(0, handler.getCallCount('dismissOverlay'));
   });
 
-  test('RightDragReplacesRegionWithSidePanelClosed', async () => {
+  test('RightDragIgnoredWithSidePanelClosed', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
-    await setRegion(REGION_ID);
 
+    await drag(0.1, 0.1, 0.3, 0.3, RIGHT_BUTTON);
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+    assertEquals(0, handler.getCallCount('dismissOverlay'));
+
+    await setRegion(REGION_ID);
     await drag(0.5, 0.5, 0.7, 0.7, RIGHT_BUTTON);
 
-    assertEquals(1, handler.getCallCount('adjustRegion'));
-    assertEquals(REGION_ID, handler.getArgs('adjustRegion')[0][0].id);
+    assertEquals(0, handler.getCallCount('adjustRegion'));
     assertEquals(0, handler.getCallCount('dismissOverlay'));
   });
 
   test('RightClickWithRegionDoesNothing', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
+    page.setSidePanelOpen(true);
     await setRegion(REGION_ID);
 
     await click(0.8, 0.8, RIGHT_BUTTON);
@@ -464,19 +489,74 @@ suite('GlicSelectionOverlayClick', () => {
     assertTrue(event.defaultPrevented);
   });
 
-  test('DragReplacesRegionWithSidePanelClosed', async () => {
+  test('DragWithRegionAndSidePanelClosedDoesNotDismiss', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
     await setRegion(REGION_ID);
 
     await drag(0.5, 0.5, 0.7, 0.7);
 
-    assertEquals(1, handler.getCallCount('adjustRegion'));
-    assertEquals(REGION_ID, handler.getArgs('adjustRegion')[0][0].id);
+    assertEquals(0, handler.getCallCount('adjustRegion'));
     assertEquals(0, handler.getCallCount('dismissOverlay'));
+    assertTrue(overlay.showFloatingPrompt);
+  });
+
+  test('ClickWithRegionWithoutPromptBoxDismisses', async () => {
+    await showOverlay(/*enablePromptBox=*/ false);
+    await setRegion(REGION_ID);
+
+    await click(0.8, 0.8);
+
+    assertEquals(0, handler.getCallCount('adjustRegion'));
+    assertEquals(1, handler.getCallCount('dismissOverlay'));
+  });
+
+  test(
+      'DragWithRegionAndSidePanelClosedWithoutPromptBoxDismisses', async () => {
+        await showOverlay(/*enablePromptBox=*/ false);
+        await setRegion(REGION_ID);
+
+        await drag(0.5, 0.5, 0.7, 0.7);
+
+        assertEquals(0, handler.getCallCount('adjustRegion'));
+        assertEquals(1, handler.getCallCount('dismissOverlay'));
+      });
+
+  test('CursorDefaultWithRegionAndSidePanelClosed', async () => {
+    await showOverlay(/*enablePromptBox=*/ true);
+    overlay.$.selectionOverlay.dispatchEvent(new PointerEvent('pointerenter'));
+    await overlay.updateComplete;
+
+    assertEquals(
+        'crosshair', getComputedStyle(overlay.$.selectionOverlay).cursor);
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    await drag(0.1, 0.1, 0.3, 0.3);
+    await waitAfterNextRender(overlay);
+    overlay.$.selectionOverlay.dispatchEvent(new PointerEvent('pointerenter'));
+    await overlay.updateComplete;
+    assertEquals(1, handler.getCallCount('adjustRegion'));
+    assertEquals(
+        'default', getComputedStyle(overlay.$.selectionOverlay).cursor);
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
+
+    page.setSidePanelOpen(true);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+    assertEquals(
+        'crosshair', getComputedStyle(overlay.$.selectionOverlay).cursor);
+    assertEquals('visible', getComputedStyle(overlay.$.cursor).visibility);
+
+    page.setSidePanelOpen(false);
+    await page.$.flushForTesting();
+    await overlay.updateComplete;
+    assertEquals(
+        'default', getComputedStyle(overlay.$.selectionOverlay).cursor);
+    assertEquals('hidden', getComputedStyle(overlay.$.cursor).visibility);
   });
 
   test('DragAddsRegionWithoutPromptBox', async () => {
     await showOverlay(/*enablePromptBox=*/ false);
+    page.setSidePanelOpen(true);
     await setRegion(REGION_ID);
 
     await drag(0.5, 0.5, 0.7, 0.7);
@@ -508,6 +588,7 @@ suite('GlicSelectionOverlayClick', () => {
 
   test('NoSuggestionsFetchedWithMultipleRegions', async () => {
     await showOverlay(/*enablePromptBox=*/ true);
+    page.setSidePanelOpen(true);
     await setRegions([REGION_ID, REGION_ID_2]);
     const fetches = handler.getCallCount('getSuggestedActions');
 
@@ -553,13 +634,18 @@ suite('GlicSelectionOverlayLayout', () => {
   });
 
   // Creates the overlay with the given flags and sends it a screenshot.
-  async function showOverlay(
-      {prompt = false, promptBox = false, dogfoodFeedback = false}) {
+  async function showOverlay({
+    prompt = false,
+    promptBox = false,
+    dogfoodFeedback = false,
+    scrollbarWidth = 0,
+  }) {
     loadTimeData.overrideValues({
       enableSelectionOverlayPrompt: prompt,
       enableSelectionOverlayPromptBox: promptBox,
       enableSelectionOverlayDogfoodFeedback: dogfoodFeedback,
       enableShimmer: false,
+      pageScrollbarWidth: scrollbarWidth,
     });
     overlay = document.createElement('glic-selection-overlay');
     // Covers the viewport, as in `selection-overlay-app`.
@@ -905,6 +991,44 @@ suite('GlicSelectionOverlayLayout', () => {
     assertTrue(buttonRect.left >= pillRect.right);
   });
 
+  test('ChipsAlignWithPillWhenPromptIsEndAligned', async () => {
+    await showOverlay({promptBox: true, dogfoodFeedback: true});
+    const chipActions = [chip('Summarize'), chip('Ask Gemini')];
+
+    // Each prompt is placed by its trailing edge, so the dogfood button (not
+    // the pill) sits at the edge. The chips still start where the pill starts.
+    const assertChipsAtPillStart = (message: string) => {
+      const pillRect = query('.searchbox-pill').getBoundingClientRect();
+      for (const chipRect of chips().map(c => c.getBoundingClientRect())) {
+        if (overlay.dir === 'rtl') {
+          assertNear(pillRect.right, chipRect.right, message);
+        } else {
+          assertNear(pillRect.left, chipRect.left, message);
+        }
+      }
+    };
+
+    // 2. Below the selection, right edges aligned.
+    let region = regionFromPx(window.innerWidth - 120, 100, 80, 60);
+    await select(region, chipActions);
+    assertNear(toViewport(region).right, promptRect().right, 'below right');
+    assertChipsAtPillStart('below right');
+
+    // 6. To the left of a tall selection near the right edge.
+    region = regionFromPx(
+        window.innerWidth - 140, 100, 80, window.innerHeight - 200);
+    await select(region, chipActions);
+    assertNear(toViewport(region).left - MARGIN, promptRect().right, 'left of');
+    assertChipsAtPillStart('left of');
+
+    // 2 in RTL: below the selection, left edges aligned.
+    overlay.dir = 'rtl';
+    region = regionFromPx(40, 100, 80, 60);
+    await select(region, chipActions);
+    assertNear(toViewport(region).left, promptRect().left, 'rtl below left');
+    assertChipsAtPillStart('rtl below left');
+  });
+
   test('ChipsRowAtSelectionTopRight', async () => {
     const region = {x: 0.3, y: 0.3, width: 0.1, height: 0.1};
     await showOverlay({prompt: true});
@@ -941,6 +1065,25 @@ suite('GlicSelectionOverlayLayout', () => {
     const rect = promptRect();
     assertNear(window.innerWidth - MARGIN, rect.right, 'right');
     assertTrue(rect.left < toViewport(region).right - 2);
+  });
+
+  test('ChipsRowKeepsMarginFromPageScrollbar', async () => {
+    const region = {x: 0.95, y: 0.4, width: 0.06, height: 0.1};
+    await showOverlay({prompt: true, scrollbarWidth: 20});
+    await select(region, [chip('Summarize'), chip('Ask Gemini')]);
+
+    assertNear(window.innerWidth - 20 - MARGIN, promptRect().right, 'right');
+  });
+
+  test('WideChipsRowKeepsMarginFromPageScrollbar', async () => {
+    const region = {x: 0.5, y: 0.4, width: 0.1, height: 0.1};
+    await showOverlay({prompt: true, scrollbarWidth: 20});
+    // A row wider than the page is capped, not pushed under the scrollbar.
+    await select(region, [chip('x'.repeat(500))]);
+
+    const rect = promptRect();
+    assertNear(MARGIN, rect.left, 'left');
+    assertNear(window.innerWidth - 20 - MARGIN, rect.right, 'right');
   });
 
   // A card such as Explain replaces the chips row.
@@ -1033,25 +1176,75 @@ suite('GlicSelectionOverlayLayout', () => {
     assertNear(selection.left, promptRect().left, 'left stays aligned');
     assertNear(window.innerWidth - MARGIN, promptRect().right, 'right margin');
 
-    // When right-aligned below the selection near the right edge, both the
-    // pill and the 380px inline fulfillment host stay aligned to
-    // selection.right.
+    // When right-aligned below the selection near the right edge, the 380px
+    // inline fulfillment host stays aligned to selection.right and the prompt
+    // box is hidden.
     region = regionFromPx(window.innerWidth - 120, 100, 80, 60);
     await select(region, [cardChip()]);
     await clickCardChip(fakeCard(100));
     hostRect = query('#inlineFulfillmentHost').getBoundingClientRect();
-    const pillRect = query('.searchbox-pill').getBoundingClientRect();
     selection = toViewport(region);
     assertNear(380, hostRect.width, 'right-aligned preferred width');
     assertNear(selection.right, hostRect.right, 'host right-aligned');
-    assertNear(selection.right, pillRect.right, 'pill right-aligned');
+    assertEquals('none', getComputedStyle(query('.searchbox-row')).display);
+  });
+
+  test('PromptBoxHiddenWhenInlineFulfillmentShows', async () => {
+    await showOverlay({promptBox: true, dogfoodFeedback: true});
+    const region = regionFromPx(100, 100, 80, 60);
+    await select(region, [cardChip()]);
+
+    const searchboxRow = query('.searchbox-row');
+    const chipsRow = query('.action-chips-row');
+    const host =
+        query('#inlineFulfillmentHost') as InlineFulfillmentHostElement;
+    assertNotEquals('none', getComputedStyle(searchboxRow).display);
+    assertNotEquals('none', getComputedStyle(chipsRow).display);
+    assertEquals('none', getComputedStyle(host).display);
+
+    // If consent is declined, the card does not show and the prompt box stays
+    // visible.
+    host.loaders = new Map([[
+      FAKE_CARD,
+      () => Promise.resolve({
+        create: () => ({
+          element: fakeCard(100),
+          interfaceName: GenericAssociatedInterface.$interfaceName,
+          remote: new GenericAssociatedInterfaceRemote(),
+          consent: () => Promise.resolve(false),
+        }),
+      }),
+    ]]);
+    handler.resetResolver('executeSuggestedAction');
+    chips()[0]!.click();
+    await handler.whenCalled('executeSuggestedAction');
+    await flushTasks();
+    assertEquals(null, host.firstElementChild);
+    assertNotEquals('none', getComputedStyle(searchboxRow).display);
+    assertNotEquals('none', getComputedStyle(chipsRow).display);
+
+    // Once the inline fulfillment card shows, the prompt box and chips are
+    // hidden and the card takes their place.
+    await clickCardChip(fakeCard(100));
+    assertEquals('none', getComputedStyle(searchboxRow).display);
+    assertEquals('none', getComputedStyle(chipsRow).display);
+    assertNotEquals('none', getComputedStyle(host).display);
+    const hostRect = host.getBoundingClientRect();
+    const selection = toViewport(region);
+    assertNear(selection.left, hostRect.left, 'card left');
+    assertNear(selection.bottom + MARGIN, hostRect.top, 'card top');
+
+    // Selecting a new region clears the card and shows the prompt box again.
+    await select(regionFromPx(200, 100, 80, 60), [cardChip()]);
+    assertNotEquals('none', getComputedStyle(searchboxRow).display);
+    assertNotEquals('none', getComputedStyle(chipsRow).display);
+    assertEquals('none', getComputedStyle(host).display);
   });
 
   test('HandlesStayHiddenWithCard', async () => {
     await showOverlay({prompt: true});
     page.setInteractionOptions({
       hideHandles: true,
-      disableMultiSelect: true,
       skipIntroAnimation: true,
     });
     await select({x: 0.5, y: 0.5, width: 0.1, height: 0.1}, [cardChip()]);

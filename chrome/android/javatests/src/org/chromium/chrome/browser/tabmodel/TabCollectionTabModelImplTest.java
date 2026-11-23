@@ -38,12 +38,10 @@ import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Features.DisableFeatures;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.RequiresRestart;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.layouts.LayoutTestUtils;
 import org.chromium.chrome.browser.tab.Tab;
@@ -51,12 +49,13 @@ import org.chromium.chrome.browser.tab.TabGroupCollectionData;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tab.TabTestUtils;
+import org.chromium.chrome.browser.tab_ui.undo_tab_close_snackbar.UndoGroupSnackbarController;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiTestHelper;
-import org.chromium.chrome.browser.tasks.tab_management.UndoGroupSnackbarController;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.components.tab_groups.TabGroupsFeatureMap;
 import org.chromium.content_public.browser.LoadUrlParams;
 
@@ -350,100 +349,7 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testCloseTab_Single() throws Exception {
-        Tab tab0 = getTabAt(0);
-        Tab tab1 = createTab();
-        Tab tab2 = createTab();
-        assertTabsInOrderAre(List.of(tab0, tab1, tab2));
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> mCollectionModel.setIndex(1, TabSelectionType.FROM_USER));
-        assertEquals(tab1, getCurrentTab());
-
-        CallbackHelper willCloseTabHelper = new CallbackHelper();
-        CallbackHelper didRemoveTabForClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingMultipleTabClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingTabClosureHelper = new CallbackHelper();
-        CallbackHelper didSelectTabHelper = new CallbackHelper();
-
-        AtomicReference<Tab> tabInWillClose = new AtomicReference<>();
-        AtomicReference<Boolean> isSingleInWillClose = new AtomicReference<>();
-        AtomicReference<Tab> tabInDidRemove = new AtomicReference<>();
-        AtomicReference<List<Tab>> tabsInFinishingMultiple = new AtomicReference<>();
-        AtomicReference<Tab> tabInFinishing = new AtomicReference<>();
-        AtomicReference<Tab> tabInDidSelect = new AtomicReference<>();
-
-        TabModelObserver observer =
-                new TabModelObserver() {
-                    @Override
-                    public void willCloseTab(Tab tab, boolean isSingle) {
-                        tabInWillClose.set(tab);
-                        isSingleInWillClose.set(isSingle);
-                        willCloseTabHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didRemoveTabForClosure(Tab tab) {
-                        tabInDidRemove.set(tab);
-                        didRemoveTabForClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void onFinishingMultipleTabClosure(
-                            List<Tab> tabs, boolean saveToTabRestoreService) {
-                        tabsInFinishingMultiple.set(tabs);
-                        onFinishingMultipleTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void onFinishingTabClosure(Tab tab, @TabClosingSource int source) {
-                        tabInFinishing.set(tab);
-                        onFinishingTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
-                        tabInDidSelect.set(tab);
-                        assertEquals(TabSelectionType.FROM_CLOSE, type);
-                        assertEquals(tab1.getId(), lastId);
-                        didSelectTabHelper.notifyCalled();
-                    }
-                };
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mCollectionModel.addObserver(observer);
-                    mCollectionModel.closeTabs(
-                            TabClosureParams.closeTab(tab1).allowUndo(false).build());
-                });
-
-        willCloseTabHelper.waitForOnly();
-        didRemoveTabForClosureHelper.waitForOnly();
-        onFinishingMultipleTabClosureHelper.waitForOnly();
-        onFinishingTabClosureHelper.waitForOnly();
-        didSelectTabHelper.waitForOnly();
-
-        assertEquals("Incorrect tab in willCloseTab.", tab1, tabInWillClose.get());
-        assertTrue("isSingle should be true.", isSingleInWillClose.get());
-        assertEquals("Incorrect tab in didRemoveTabForClosure.", tab1, tabInDidRemove.get());
-        assertEquals(
-                "Incorrect tabs in onFinishingMultipleTabClosure.",
-                List.of(tab1),
-                tabsInFinishingMultiple.get());
-        assertEquals("Incorrect tab in onFinishingTabClosure.", tab1, tabInFinishing.get());
-        assertEquals("Incorrect tab selected.", tab2, tabInDidSelect.get());
-
-        assertEquals("Tab count is wrong.", 2, getCount());
-        assertTabsInOrderAre(List.of(tab0, tab2));
-        assertEquals("Incorrect tab is selected after removal.", tab2, getCurrentTab());
-
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.removeObserver(observer));
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    public void testCloseTab_Single_WithRefactor() throws Exception {
         Tab tab0 = getTabAt(0);
         Tab tab1 = createTab();
         Tab tab2 = createTab();
@@ -538,121 +444,7 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testCloseTabs_Multiple() throws Exception {
-        Tab tab0 = getTabAt(0);
-        Tab tab1 = createTab();
-        Tab tab2 = createTab();
-        Tab tab3 = createTab();
-        assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> mCollectionModel.setIndex(2, TabSelectionType.FROM_USER));
-        assertEquals(tab2, getCurrentTab());
-
-        CallbackHelper willCloseMultipleTabsHelper = new CallbackHelper();
-        CallbackHelper willCloseTabHelper = new CallbackHelper();
-        CallbackHelper didRemoveTabForClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingMultipleTabClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingTabClosureHelper = new CallbackHelper();
-        CallbackHelper didSelectTabHelper = new CallbackHelper();
-
-        List<Tab> tabsToClose = List.of(tab1, tab2);
-        AtomicReference<List<Tab>> tabsInWillCloseMultiple = new AtomicReference<>();
-        List<Tab> tabsInWillCloseTab = Collections.synchronizedList(new ArrayList<>());
-        List<Tab> tabsInDidRemove = Collections.synchronizedList(new ArrayList<>());
-        AtomicReference<List<Tab>> tabsInFinishingMultiple = new AtomicReference<>();
-        List<Tab> tabsInFinishing = Collections.synchronizedList(new ArrayList<>());
-        AtomicReference<Tab> tabInDidSelect = new AtomicReference<>();
-
-        TabModelObserver observer =
-                new TabModelObserver() {
-                    @Override
-                    public void willCloseMultipleTabs(boolean allowUndo, List<Tab> tabs) {
-                        tabsInWillCloseMultiple.set(tabs);
-                        willCloseMultipleTabsHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void willCloseTab(Tab tab, boolean isSingle) {
-                        tabsInWillCloseTab.add(tab);
-                        assertFalse("isSingle should be false.", isSingle);
-                        willCloseTabHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didRemoveTabForClosure(Tab tab) {
-                        tabsInDidRemove.add(tab);
-                        didRemoveTabForClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void onFinishingMultipleTabClosure(
-                            List<Tab> tabs, boolean saveToTabRestoreService) {
-                        tabsInFinishingMultiple.set(tabs);
-                        onFinishingMultipleTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void onFinishingTabClosure(Tab tab, @TabClosingSource int source) {
-                        tabsInFinishing.add(tab);
-                        onFinishingTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
-                        tabInDidSelect.set(tab);
-                        assertEquals(TabSelectionType.FROM_CLOSE, type);
-                        assertEquals(tab2.getId(), lastId);
-                        didSelectTabHelper.notifyCalled();
-                    }
-                };
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mCollectionModel.addObserver(observer);
-                    mCollectionModel.closeTabs(
-                            TabClosureParams.closeTabs(tabsToClose).allowUndo(false).build());
-                });
-
-        willCloseMultipleTabsHelper.waitForOnly();
-        willCloseTabHelper.waitForCallback(0, 2);
-        didRemoveTabForClosureHelper.waitForCallback(0, 2);
-        onFinishingMultipleTabClosureHelper.waitForOnly();
-        onFinishingTabClosureHelper.waitForCallback(0, 2);
-        didSelectTabHelper.waitForOnly();
-
-        assertEquals(
-                "Incorrect tabs in willCloseMultipleTabs.",
-                tabsToClose,
-                tabsInWillCloseMultiple.get());
-        assertEquals("Incorrect number of willCloseTab calls.", 2, tabsInWillCloseTab.size());
-        assertTrue("Incorrect tabs in willCloseTab.", tabsInWillCloseTab.containsAll(tabsToClose));
-        assertEquals(
-                "Incorrect number of didRemoveTabForClosure calls.", 2, tabsInDidRemove.size());
-        assertTrue(
-                "Incorrect tabs in didRemoveTabForClosure.",
-                tabsInDidRemove.containsAll(tabsToClose));
-        assertEquals(
-                "Incorrect tabs in onFinishingMultipleTabClosure.",
-                tabsToClose,
-                tabsInFinishingMultiple.get());
-        assertEquals("Incorrect number of onFinishingTabClosure calls.", 2, tabsInFinishing.size());
-        assertTrue(
-                "Incorrect tabs in onFinishingTabClosure.",
-                tabsInFinishing.containsAll(tabsToClose));
-        assertEquals("Incorrect tab selected.", tab3, tabInDidSelect.get());
-
-        assertEquals("Tab count is wrong.", 2, getCount());
-        assertTabsInOrderAre(List.of(tab0, tab3));
-        assertEquals("Incorrect tab is selected after removal.", tab3, getCurrentTab());
-
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.removeObserver(observer));
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    public void testCloseTabs_Multiple_WithRefactor() throws Exception {
         Tab tab0 = getTabAt(0);
         Tab tab1 = createTab();
         Tab tab2 = createTab();
@@ -756,118 +548,8 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     @RequiresRestart("Removing the last tab has divergent behavior on tablet and phone.")
     public void testCloseTabs_All() throws Exception {
-        Tab tab0 = getTabAt(0);
-        Tab tab1 = createTab();
-        Tab tab2 = createTab();
-        List<Tab> allTabs = List.of(tab0, tab1, tab2);
-        assertTabsInOrderAre(allTabs);
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> mCollectionModel.setIndex(1, TabSelectionType.FROM_USER));
-        assertEquals(tab1, getCurrentTab());
-
-        CallbackHelper willCloseAllTabsHelper = new CallbackHelper();
-        CallbackHelper allTabsAreClosingHelper = new CallbackHelper();
-        CallbackHelper willCloseTabHelper = new CallbackHelper();
-        CallbackHelper didRemoveTabForClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingMultipleTabClosureHelper = new CallbackHelper();
-        CallbackHelper onFinishingTabClosureHelper = new CallbackHelper();
-
-        List<Tab> tabsInWillCloseTab = Collections.synchronizedList(new ArrayList<>());
-        List<Tab> tabsInDidRemove = Collections.synchronizedList(new ArrayList<>());
-        AtomicReference<List<Tab>> tabsInFinishingMultiple = new AtomicReference<>();
-        List<Tab> tabsInFinishing = Collections.synchronizedList(new ArrayList<>());
-
-        TabModelObserver observer =
-                new TabModelObserver() {
-                    @Override
-                    public void willCloseAllTabs(boolean isIncognito) {
-                        willCloseAllTabsHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void allTabsAreClosing() {
-                        allTabsAreClosingHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void willCloseTab(Tab tab, boolean isSingle) {
-                        tabsInWillCloseTab.add(tab);
-                        assertFalse("isSingle should be false.", isSingle);
-                        willCloseTabHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didRemoveTabForClosure(Tab tab) {
-                        tabsInDidRemove.add(tab);
-                        didRemoveTabForClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void willCloseMultipleTabs(boolean allowUndo, List<Tab> tabs) {
-                        fail("should not be called for close all tabs operation");
-                    }
-
-                    @Override
-                    public void onFinishingMultipleTabClosure(
-                            List<Tab> tabs, boolean saveToTabRestoreService) {
-                        tabsInFinishingMultiple.set(tabs);
-                        onFinishingMultipleTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void onFinishingTabClosure(Tab tab, @TabClosingSource int source) {
-                        tabsInFinishing.add(tab);
-                        onFinishingTabClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void didSelectTab(Tab tab, @TabSelectionType int type, int lastId) {
-                        fail("didSelectTab should not be called when closing all tabs.");
-                    }
-                };
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mCollectionModel.addObserver(observer);
-                    mCollectionModel.closeTabs(
-                            TabClosureParams.closeAllTabs().allowUndo(false).build());
-                });
-
-        willCloseAllTabsHelper.waitForOnly();
-        allTabsAreClosingHelper.waitForOnly();
-        willCloseTabHelper.waitForCallback(0, 3);
-        didRemoveTabForClosureHelper.waitForCallback(0, 3);
-        onFinishingMultipleTabClosureHelper.waitForOnly();
-        onFinishingTabClosureHelper.waitForCallback(0, 3);
-
-        assertEquals("Incorrect number of willCloseTab calls.", 3, tabsInWillCloseTab.size());
-        assertTrue("Incorrect tabs in willCloseTab.", tabsInWillCloseTab.containsAll(allTabs));
-        assertEquals(
-                "Incorrect number of didRemoveTabForClosure calls.", 3, tabsInDidRemove.size());
-        assertTrue(
-                "Incorrect tabs in didRemoveTabForClosure.", tabsInDidRemove.containsAll(allTabs));
-        assertEquals(
-                "Incorrect tabs in onFinishingMultipleTabClosure.",
-                allTabs,
-                tabsInFinishingMultiple.get());
-        assertEquals("Incorrect number of onFinishingTabClosure calls.", 3, tabsInFinishing.size());
-        assertTrue(
-                "Incorrect tabs in onFinishingTabClosure.", tabsInFinishing.containsAll(allTabs));
-
-        assertEquals("Tab count should be 0.", 0, getCount());
-        assertNull("Current tab should be null.", getCurrentTab());
-
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.removeObserver(observer));
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    @RequiresRestart("Removing the last tab has divergent behavior on tablet and phone.")
-    public void testCloseTabs_All_WithRefactor() throws Exception {
         Tab tab0 = getTabAt(0);
         Tab tab1 = createTab();
         Tab tab2 = createTab();
@@ -904,11 +586,6 @@ public class TabCollectionTabModelImplTest {
                     public void didRemoveTabForClosure(Tab tab) {
                         tabsInDidRemove.add(tab);
                         didRemoveTabForClosureHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void willCloseMultipleTabs(boolean allowUndo, List<Tab> tabs) {
-                        fail("should not be called for close all tabs operation");
                     }
 
                     @Override
@@ -1014,7 +691,8 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     List<Tab> tabsInGroup =
-                            mCollectionModel.getTabsInGroup(parentTab.getTabGroupId());
+                            mCollectionModel.getTabsInGroup(
+                                    TabGroupId.fromOptionalToken(parentTab.getTabGroupId()));
                     assertEquals(2, tabsInGroup.size());
                     assertTrue(tabsInGroup.contains(parentTab));
                     assertTrue(tabsInGroup.contains(childTab));
@@ -1035,7 +713,8 @@ public class TabCollectionTabModelImplTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    List<Tab> tabsInGroup = mCollectionModel.getTabsInGroup(groupId);
+                    List<Tab> tabsInGroup =
+                            mCollectionModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId));
                     assertEquals(3, tabsInGroup.size());
                     assertTrue(tabsInGroup.contains(childTab));
                     assertTabsInOrderAre(List.of(tab0, childTab, tab1));
@@ -1074,7 +753,9 @@ public class TabCollectionTabModelImplTest {
                     mCollectionModel.addTabGroupObserver(observer);
                     mCollectionModel.createSingleTabGroup(tab0);
                     assertNotNull(tab0.getTabGroupId());
-                    List<Tab> tabsInGroup = mCollectionModel.getTabsInGroup(tab0.getTabGroupId());
+                    List<Tab> tabsInGroup =
+                            mCollectionModel.getTabsInGroup(
+                                    TabGroupId.fromOptionalToken(tab0.getTabGroupId()));
                     assertEquals(1, tabsInGroup.size());
                     assertEquals(tab0, tabsInGroup.get(0));
                     mCollectionModel.removeTabGroupObserver(observer);
@@ -1109,9 +790,11 @@ public class TabCollectionTabModelImplTest {
                     Token groupId0 = tab0.getTabGroupId();
                     assertNotNull(groupId0);
 
-                    Set<Token> groupIds = mCollectionModel.getAllTabGroupIds();
+                    Set<TabGroupId> groupIds = mCollectionModel.getAllTabGroupIds();
                     assertEquals("Should be 1 group.", 1, groupIds.size());
-                    assertTrue("Set should contain group 0 id.", groupIds.contains(groupId0));
+                    assertTrue(
+                            "Set should contain group 0 id.",
+                            groupIds.contains(TabGroupId.fromRawToken(groupId0)));
                     assertEquals(
                             "getTabGroupCount should be 1.",
                             1,
@@ -1123,8 +806,12 @@ public class TabCollectionTabModelImplTest {
 
                     groupIds = mCollectionModel.getAllTabGroupIds();
                     assertEquals("Should be 2 groups.", 2, groupIds.size());
-                    assertTrue("Set should contain group 0 id.", groupIds.contains(groupId0));
-                    assertTrue("Set should contain group 1 id.", groupIds.contains(groupId1));
+                    assertTrue(
+                            "Set should contain group 0 id.",
+                            groupIds.contains(TabGroupId.fromRawToken(groupId0)));
+                    assertTrue(
+                            "Set should contain group 1 id.",
+                            groupIds.contains(TabGroupId.fromRawToken(groupId1)));
                     assertEquals(
                             "getTabGroupCount should be 2.",
                             2,
@@ -1137,8 +824,12 @@ public class TabCollectionTabModelImplTest {
 
                     groupIds = mCollectionModel.getAllTabGroupIds();
                     assertEquals("Should be 1 group left.", 1, groupIds.size());
-                    assertFalse("Set should not contain group 0 id.", groupIds.contains(groupId0));
-                    assertTrue("Set should still contain group 1 id.", groupIds.contains(groupId1));
+                    assertFalse(
+                            "Set should not contain group 0 id.",
+                            groupIds.contains(TabGroupId.fromRawToken(groupId0)));
+                    assertTrue(
+                            "Set should still contain group 1 id.",
+                            groupIds.contains(TabGroupId.fromRawToken(groupId1)));
                     assertEquals(
                             "getTabGroupCount should be 1.",
                             1,
@@ -1269,7 +960,7 @@ public class TabCollectionTabModelImplTest {
                     mCollectionModel.addTabGroupObserver(groupObserver);
                     mCollectionModel.addObserver(modelObserver);
                     // Move group to the end.
-                    mCollectionModel.moveGroupToIndex(groupId, 4);
+                    mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), 4);
                     mCollectionModel.removeTabGroupObserver(groupObserver);
                     mCollectionModel.removeObserver(modelObserver);
                 });
@@ -1441,8 +1132,14 @@ public class TabCollectionTabModelImplTest {
                     assertNull(tab0.getTabGroupId());
                     assertNotNull(tab1.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
-                    assertTrue(mCollectionModel.containsTabGroup(groupId));
-                    assertEquals(1, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId)));
+                    assertEquals(
+                            1,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
         willMoveOutOfGroup.waitForOnly();
@@ -1597,8 +1294,14 @@ public class TabCollectionTabModelImplTest {
                     assertNull(tab0.getTabGroupId());
                     assertNotNull(tab1.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
-                    assertTrue(mCollectionModel.containsTabGroup(groupId));
-                    assertEquals(1, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId)));
+                    assertEquals(
+                            1,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
         willMoveOutOfGroup.waitForOnly();
@@ -1632,8 +1335,11 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mCollectionModel.addTabGroupObserver(titleObserver);
-                    mCollectionModel.setTabGroupTitle(tabGroupId, testTitle);
-                    assertEquals(testTitle, mCollectionModel.getTabGroupTitle(tabGroupId));
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(tabGroupId), testTitle);
+                    assertEquals(
+                            testTitle,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
                     mCollectionModel.removeTabGroupObserver(titleObserver);
                 });
         titleChangedHelper.waitForOnly("setTabGroupTitle failed");
@@ -1651,9 +1357,10 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mCollectionModel.addTabGroupObserver(titleDeleteObserver);
-                    mCollectionModel.deleteTabGroupTitle(tabGroupId);
+                    mCollectionModel.deleteTabGroupTitle(TabGroupId.fromRawToken(tabGroupId));
                     assertEquals(
-                            UNSET_TAB_GROUP_TITLE, mCollectionModel.getTabGroupTitle(tabGroupId));
+                            UNSET_TAB_GROUP_TITLE,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
                     mCollectionModel.removeTabGroupObserver(titleDeleteObserver);
                 });
         titleDeletedHelper.waitForOnly("deleteTabGroupTitle failed");
@@ -1673,10 +1380,15 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mCollectionModel.addTabGroupObserver(colorObserver);
-                    mCollectionModel.setTabGroupColor(tabGroupId, testColor);
-                    assertEquals(testColor, mCollectionModel.getTabGroupColor(tabGroupId));
+                    mCollectionModel.setTabGroupColor(
+                            TabGroupId.fromRawToken(tabGroupId), testColor);
                     assertEquals(
-                            testColor, mCollectionModel.getTabGroupColorWithFallback(tabGroupId));
+                            testColor,
+                            mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(tabGroupId)));
+                    assertEquals(
+                            testColor,
+                            mCollectionModel.getTabGroupColorWithFallback(
+                                    TabGroupId.fromRawToken(tabGroupId)));
                     mCollectionModel.removeTabGroupObserver(colorObserver);
                 });
         colorChangedHelper.waitForOnly("setTabGroupColor failed");
@@ -1698,8 +1410,12 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     mCollectionModel.addTabGroupObserver(collapsedObserver);
                     mCollectionModel.setTabGroupCollapsed(
-                            tabGroupId, /* isCollapsed= */ true, /* animate= */ false);
-                    assertTrue(mCollectionModel.getTabGroupCollapsed(tabGroupId));
+                            TabGroupId.fromRawToken(tabGroupId),
+                            /* isCollapsed= */ true,
+                            /* animate= */ false);
+                    assertTrue(
+                            mCollectionModel.getTabGroupCollapsed(
+                                    TabGroupId.fromRawToken(tabGroupId)));
                     mCollectionModel.removeTabGroupObserver(collapsedObserver);
                 });
         collapsedChangedHelper.waitForOnly("setTabGroupCollapsed true failed");
@@ -1719,8 +1435,11 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mCollectionModel.addTabGroupObserver(collapsedDeleteObserver);
-                    mCollectionModel.setTabGroupCollapsed(tabGroupId, /* isCollapsed= */ false);
-                    assertFalse(mCollectionModel.getTabGroupCollapsed(tabGroupId));
+                    mCollectionModel.setTabGroupCollapsed(
+                            TabGroupId.fromRawToken(tabGroupId), /* isCollapsed= */ false);
+                    assertFalse(
+                            mCollectionModel.getTabGroupCollapsed(
+                                    TabGroupId.fromRawToken(tabGroupId)));
                     mCollectionModel.removeTabGroupObserver(collapsedDeleteObserver);
                 });
         collapsedDeletedHelper.waitForOnly("setTabGroupCollapsed failed");
@@ -1740,15 +1459,19 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(tabGroupId);
                     mCollectionModel.setIndex(
                             mCollectionModel.indexOf(tab0), TabSelectionType.FROM_USER);
-                    mCollectionModel.setTabGroupCollapsed(tabGroupId, /* isCollapsed= */ true);
-                    assertTrue(mCollectionModel.getTabGroupCollapsed(tabGroupId));
+                    mCollectionModel.setTabGroupCollapsed(
+                            TabGroupId.fromRawToken(tabGroupId), /* isCollapsed= */ true);
+                    assertTrue(
+                            mCollectionModel.getTabGroupCollapsed(
+                                    TabGroupId.fromRawToken(tabGroupId)));
 
                     mCollectionModel.setIndex(
                             mCollectionModel.indexOf(tab2), TabSelectionType.FROM_USER);
                     assertEquals(tab2, mCollectionModel.getCurrentTabSupplier().get());
                     assertFalse(
                             "Selecting a tab should expand its collapsed group.",
-                            mCollectionModel.getTabGroupCollapsed(tabGroupId));
+                            mCollectionModel.getTabGroupCollapsed(
+                                    TabGroupId.fromRawToken(tabGroupId)));
                 });
     }
 
@@ -1770,7 +1493,8 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(groupB);
                     mCollectionModel.setIndex(
                             mCollectionModel.indexOf(tab0), TabSelectionType.FROM_USER);
-                    mCollectionModel.setTabGroupCollapsed(groupA, /* isCollapsed= */ true);
+                    mCollectionModel.setTabGroupCollapsed(
+                            TabGroupId.fromRawToken(groupA), /* isCollapsed= */ true);
 
                     // Select the last tab in the collapsed group, then close it.
                     mCollectionModel.setIndex(
@@ -1840,9 +1564,15 @@ public class TabCollectionTabModelImplTest {
             assertEquals(newColor, TabGroupVisualDataStore.getTabGroupColor(tabGroupId));
             assertEquals(newCollapsed, TabGroupVisualDataStore.getTabGroupCollapsed(tabGroupId));
 
-            assertEquals(newTitle, mCollectionModel.getTabGroupTitle(tabGroupId));
-            assertEquals(newColor, mCollectionModel.getTabGroupColor(tabGroupId));
-            assertEquals(newCollapsed, mCollectionModel.getTabGroupCollapsed(tabGroupId));
+            assertEquals(
+                    newTitle,
+                    mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
+            assertEquals(
+                    newColor,
+                    mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(tabGroupId)));
+            assertEquals(
+                    newCollapsed,
+                    mCollectionModel.getTabGroupCollapsed(TabGroupId.fromRawToken(tabGroupId)));
 
             assertEquals(1, titleCallback.getCallCount());
             assertEquals(1, colorCallback.getCallCount());
@@ -1895,16 +1625,17 @@ public class TabCollectionTabModelImplTest {
                     0,
                     callbackHelper.getCallCount());
 
-            mCollectionModel.setTabGroupTitle(tabGroupId, title);
+            mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), title);
             assertEquals(0, callbackHelper.getCallCount());
 
-            mCollectionModel.setTabGroupColor(tabGroupId, color);
+            mCollectionModel.setTabGroupColor(TabGroupId.fromRawToken(tabGroupId), color);
             assertEquals(0, callbackHelper.getCallCount());
 
-            mCollectionModel.setTabGroupCollapsed(tabGroupId, collapsed, /* animate= */ false);
+            mCollectionModel.setTabGroupCollapsed(
+                    TabGroupId.fromRawToken(tabGroupId), collapsed, /* animate= */ false);
             assertEquals(0, callbackHelper.getCallCount());
 
-            mCollectionModel.setTabGroupTitle(tabGroupId, "New Title");
+            mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), "New Title");
             assertEquals(
                     "Observer should be called exactly once for the changed title",
                     1,
@@ -1923,7 +1654,7 @@ public class TabCollectionTabModelImplTest {
         Token tabGroupId = tab0.getTabGroupId();
 
         String staleTitle = "Stale Title";
-        mCollectionModel.setTabGroupTitle(tabGroupId, staleTitle);
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), staleTitle);
 
         String freshTitle = "Fresh Title";
         when(mTabGroupCollectionData.getTabGroupId()).thenReturn(tabGroupId);
@@ -1935,7 +1666,7 @@ public class TabCollectionTabModelImplTest {
 
         assertEquals(freshTitle, TabGroupVisualDataStore.getTabGroupTitle(tabGroupId));
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, freshTitle);
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), freshTitle);
 
         TabGroupVisualDataStore.removeCachedGroups(
                 new TabGroupCollectionData[] {mTabGroupCollectionData});
@@ -1956,20 +1687,23 @@ public class TabCollectionTabModelImplTest {
         assertNotNull(tabGroupId);
 
         String title = "My Title";
-        mCollectionModel.setTabGroupTitle(tabGroupId, title);
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), title);
         assertEquals(
-                "Native title should be set", title, mCollectionModel.getTabGroupTitle(tabGroupId));
+                "Native title should be set",
+                title,
+                mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
         assertEquals(
                 "Store title should be set",
                 title,
                 TabGroupVisualDataStore.getTabGroupTitle(tabGroupId));
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, UNSET_TAB_GROUP_TITLE);
+        mCollectionModel.setTabGroupTitle(
+                TabGroupId.fromRawToken(tabGroupId), UNSET_TAB_GROUP_TITLE);
 
         assertEquals(
                 "Native title should be cleared (unset)",
                 UNSET_TAB_GROUP_TITLE,
-                mCollectionModel.getTabGroupTitle(tabGroupId));
+                mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
         assertEquals(
                 "Store title should be deleted (unset)",
@@ -1989,18 +1723,20 @@ public class TabCollectionTabModelImplTest {
         final String titleA = "Title A";
         final String titleB = "Title B";
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, titleA);
-        assertEquals(titleA, mCollectionModel.getTabGroupTitle(tabGroupId));
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleA);
+        assertEquals(
+                titleA, mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, titleB);
-        assertEquals(titleB, mCollectionModel.getTabGroupTitle(tabGroupId));
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleB);
+        assertEquals(
+                titleB, mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, titleA);
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleA);
 
         assertEquals(
                 "Title should be reverted to A",
                 titleA,
-                mCollectionModel.getTabGroupTitle(tabGroupId));
+                mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
     }
 
     @Test
@@ -2015,8 +1751,9 @@ public class TabCollectionTabModelImplTest {
         final String titleA = "Title A";
         final String titleB = "Title B";
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, titleA);
-        assertEquals(titleA, mCollectionModel.getTabGroupTitle(tabGroupId));
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleA);
+        assertEquals(
+                titleA, mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
         when(mTabGroupCollectionData.getTabGroupId()).thenReturn(tabGroupId);
         when(mTabGroupCollectionData.getTitle()).thenReturn(titleA);
@@ -2026,19 +1763,19 @@ public class TabCollectionTabModelImplTest {
         TabGroupVisualDataStore.cacheGroups(new TabGroupCollectionData[] {mTabGroupCollectionData});
 
         try {
-            mCollectionModel.setTabGroupTitle(tabGroupId, titleB);
+            mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleB);
 
             assertEquals(
                     "Native should be updated to B",
                     titleB,
-                    mCollectionModel.getTabGroupTitle(tabGroupId));
+                    mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
-            mCollectionModel.setTabGroupTitle(tabGroupId, titleA);
+            mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), titleA);
 
             assertEquals(
                     "Native should be reverted to A",
                     titleA,
-                    mCollectionModel.getTabGroupTitle(tabGroupId));
+                    mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
         } finally {
             TabGroupVisualDataStore.removeCachedGroups(
@@ -2081,7 +1818,9 @@ public class TabCollectionTabModelImplTest {
                     TabGroupColorUtils.INVALID_COLOR_ID,
                     TabGroupVisualDataStore.getTabGroupColor(tabGroupId));
 
-            assertEquals(TabGroupColorId.GREY, mCollectionModel.getTabGroupColor(tabGroupId));
+            assertEquals(
+                    TabGroupColorId.GREY,
+                    mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(tabGroupId)));
 
             assertEquals(1, colorCallback.getCallCount());
         } finally {
@@ -2098,7 +1837,7 @@ public class TabCollectionTabModelImplTest {
         Token tabGroupId = tab0.getTabGroupId();
         assertNotNull(tabGroupId);
 
-        mCollectionModel.setTabGroupTitle(tabGroupId, "Some Title");
+        mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), "Some Title");
 
         final String newTitle = "";
         final int newColor = TabGroupColorId.RED;
@@ -2125,7 +1864,9 @@ public class TabCollectionTabModelImplTest {
             assertEquals(
                     UNSET_TAB_GROUP_TITLE, TabGroupVisualDataStore.getTabGroupTitle(tabGroupId));
 
-            assertEquals(UNSET_TAB_GROUP_TITLE, mCollectionModel.getTabGroupTitle(tabGroupId));
+            assertEquals(
+                    UNSET_TAB_GROUP_TITLE,
+                    mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
             assertEquals(1, titleCallback.getCallCount());
         } finally {
@@ -2202,10 +1943,13 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     String title = "Test title";
-                    mCollectionModel.setTabGroupTitle(groupId, title);
-                    mCollectionModel.setTabGroupColor(groupId, TabGroupColorId.BLUE);
+                    mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(groupId), title);
+                    mCollectionModel.setTabGroupColor(
+                            TabGroupId.fromRawToken(groupId), TabGroupColorId.BLUE);
                     mCollectionModel.setTabGroupCollapsed(
-                            groupId, /* isCollapsed= */ true, /* animate= */ false);
+                            TabGroupId.fromRawToken(groupId),
+                            /* isCollapsed= */ true,
+                            /* animate= */ false);
 
                     assertEquals(title, TabGroupVisualDataStore.getTabGroupTitle(groupId));
                     assertEquals(
@@ -2218,7 +1962,9 @@ public class TabCollectionTabModelImplTest {
                                     .allowUndo(false)
                                     .build());
 
-                    assertFalse(mCollectionModel.containsTabGroup(groupId));
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId)));
                     assertEquals(
                             UNSET_TAB_GROUP_TITLE,
                             TabGroupVisualDataStore.getTabGroupTitle(groupId));
@@ -2292,17 +2038,22 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(tab0GroupId);
 
                     assertEquals(
-                            tab0.getId(), mCollectionModel.getGroupLastShownTabId(tab0GroupId));
+                            tab0.getId(),
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromOptionalToken(tab0GroupId)));
 
                     mCollectionModel.setIndex(1, TabSelectionType.FROM_USER);
                     assertEquals(tab1, mCollectionModel.getCurrentTabSupplier().get());
                     assertEquals(
-                            tab0.getId(), mCollectionModel.getGroupLastShownTabId(tab0GroupId));
+                            tab0.getId(),
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromOptionalToken(tab0GroupId)));
 
                     assertEquals(Tab.INVALID_TAB_ID, mCollectionModel.getGroupLastShownTabId(null));
                     assertEquals(
                             Tab.INVALID_TAB_ID,
-                            mCollectionModel.getGroupLastShownTabId(Token.createRandom()));
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromRawToken(Token.createRandom())));
                 });
     }
 
@@ -2335,15 +2086,15 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(groupId2);
 
                     // Case 1: No exclusions, no pending closures. (Fast path)
-                    Set<Token> allGroupIds =
+                    Set<TabGroupId> allGroupIds =
                             mCollectionModel
                                     .getLazyAllTabGroupIds(
                                             Collections.emptyList(),
                                             /* includePendingClosures= */ false)
                                     .get();
                     assertEquals(2, allGroupIds.size());
-                    assertTrue(allGroupIds.contains(groupId1));
-                    assertTrue(allGroupIds.contains(groupId2));
+                    assertTrue(allGroupIds.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(allGroupIds.contains(TabGroupId.fromRawToken(groupId2)));
 
                     // Case 2: No exclusions, with pending closures. (Slow path, but same result)
                     allGroupIds =
@@ -2353,18 +2104,18 @@ public class TabCollectionTabModelImplTest {
                                             /* includePendingClosures= */ true)
                                     .get();
                     assertEquals(2, allGroupIds.size());
-                    assertTrue(allGroupIds.contains(groupId1));
-                    assertTrue(allGroupIds.contains(groupId2));
+                    assertTrue(allGroupIds.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(allGroupIds.contains(TabGroupId.fromRawToken(groupId2)));
 
                     // Case 3: Exclude one tab from a group.
-                    Set<Token> groupIdsWithExclusion =
+                    Set<TabGroupId> groupIdsWithExclusion =
                             mCollectionModel
                                     .getLazyAllTabGroupIds(
                                             List.of(tab0), /* includePendingClosures= */ false)
                                     .get();
                     assertEquals(2, groupIdsWithExclusion.size());
-                    assertTrue(groupIdsWithExclusion.contains(groupId1));
-                    assertTrue(groupIdsWithExclusion.contains(groupId2));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId2)));
 
                     // Case 4: Exclude all tabs from a group.
                     groupIdsWithExclusion =
@@ -2374,8 +2125,8 @@ public class TabCollectionTabModelImplTest {
                                             /* includePendingClosures= */ false)
                                     .get();
                     assertEquals(1, groupIdsWithExclusion.size());
-                    assertFalse(groupIdsWithExclusion.contains(groupId1));
-                    assertTrue(groupIdsWithExclusion.contains(groupId2));
+                    assertFalse(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId2)));
 
                     // Case 5: Exclude all tabs from a group, with pending closures.
                     groupIdsWithExclusion =
@@ -2384,8 +2135,8 @@ public class TabCollectionTabModelImplTest {
                                             List.of(tab0, tab1), /* includePendingClosures= */ true)
                                     .get();
                     assertEquals(1, groupIdsWithExclusion.size());
-                    assertFalse(groupIdsWithExclusion.contains(groupId1));
-                    assertTrue(groupIdsWithExclusion.contains(groupId2));
+                    assertFalse(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId2)));
 
                     // Case 6: Exclude an ungrouped tab.
                     groupIdsWithExclusion =
@@ -2394,8 +2145,8 @@ public class TabCollectionTabModelImplTest {
                                             List.of(tab4), /* includePendingClosures= */ false)
                                     .get();
                     assertEquals(2, groupIdsWithExclusion.size());
-                    assertTrue(groupIdsWithExclusion.contains(groupId1));
-                    assertTrue(groupIdsWithExclusion.contains(groupId2));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId1)));
+                    assertTrue(groupIdsWithExclusion.contains(TabGroupId.fromRawToken(groupId2)));
                 });
     }
 
@@ -2428,7 +2179,12 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(tab0.getTabGroupId());
                     assertEquals(tab0.getTabGroupId(), tab1.getTabGroupId());
                     assertTabsInOrderAre(List.of(tab0, tab1));
-                    assertEquals(2, mCollectionModel.getTabsInGroup(tab0.getTabGroupId()).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(
+                                            TabGroupId.fromOptionalToken(tab0.getTabGroupId()))
+                                    .size());
                 });
 
         onTabGroupCreatedHelper.waitForOnly();
@@ -2460,7 +2216,11 @@ public class TabCollectionTabModelImplTest {
 
                     assertEquals(groupId, tab2.getTabGroupId());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                 });
     }
 
@@ -2515,8 +2275,14 @@ public class TabCollectionTabModelImplTest {
 
                     assertEquals(groupId2, tab0.getTabGroupId());
                     assertEquals(groupId2, tab1.getTabGroupId());
-                    assertEquals(4, mCollectionModel.getTabsInGroup(groupId2).size());
-                    assertFalse(mCollectionModel.containsTabGroup(groupId1));
+                    assertEquals(
+                            4,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId2))
+                                    .size());
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId1)));
                     assertTabsInOrderAre(List.of(tab2, tab3, tab0, tab1));
                 });
 
@@ -2547,7 +2313,11 @@ public class TabCollectionTabModelImplTest {
 
                     assertEquals(groupId, tab0.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -2562,11 +2332,14 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     Token newGroupId = Token.createRandom();
-                    mCollectionModel.createTabGroupForTabGroupSync(List.of(tab0, tab1), newGroupId);
+                    mCollectionModel.createTabGroupForTabGroupSync(
+                            List.of(tab0, tab1), TabGroupId.fromRawToken(newGroupId));
 
                     assertEquals(newGroupId, tab0.getTabGroupId());
                     assertEquals(newGroupId, tab1.getTabGroupId());
-                    List<Tab> tabsInGroup = mCollectionModel.getTabsInGroup(newGroupId);
+                    List<Tab> tabsInGroup =
+                            mCollectionModel.getTabsInGroup(
+                                    TabGroupId.fromOptionalToken(newGroupId));
                     assertEquals(2, tabsInGroup.size());
                     assertTrue(tabsInGroup.containsAll(List.of(tab0, tab1)));
                 });
@@ -2582,13 +2355,17 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     Token newGroupId = Token.createRandom();
-                    mCollectionModel.createTabGroupForTabGroupSync(List.of(tab1), newGroupId);
+                    mCollectionModel.createTabGroupForTabGroupSync(
+                            List.of(tab1), TabGroupId.fromRawToken(newGroupId));
 
-                    mCollectionModel.createTabGroupForTabGroupSync(List.of(tab0, tab1), newGroupId);
+                    mCollectionModel.createTabGroupForTabGroupSync(
+                            List.of(tab0, tab1), TabGroupId.fromRawToken(newGroupId));
 
                     assertEquals(newGroupId, tab0.getTabGroupId());
                     assertEquals(newGroupId, tab1.getTabGroupId());
-                    List<Tab> tabsInGroup = mCollectionModel.getTabsInGroup(newGroupId);
+                    List<Tab> tabsInGroup =
+                            mCollectionModel.getTabsInGroup(
+                                    TabGroupId.fromOptionalToken(newGroupId));
                     assertEquals(2, tabsInGroup.size());
                     assertTrue(tabsInGroup.containsAll(List.of(tab0, tab1)));
                 });
@@ -2610,7 +2387,12 @@ public class TabCollectionTabModelImplTest {
 
                     assertNotNull(tab1.getTabGroupId());
                     assertEquals(tab1.getTabGroupId(), tab0.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(tab1.getTabGroupId()).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(
+                                            TabGroupId.fromOptionalToken(tab1.getTabGroupId()))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab1, tab0));
                 });
     }
@@ -2636,7 +2418,11 @@ public class TabCollectionTabModelImplTest {
                             TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP);
 
                     assertEquals(groupId, tab0.getTabGroupId());
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab1, tab2, tab0));
                 });
     }
@@ -2662,7 +2448,11 @@ public class TabCollectionTabModelImplTest {
                             TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP);
 
                     assertEquals(groupId, tab2.getTabGroupId());
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab2, tab0, tab1));
                 });
     }
@@ -2764,7 +2554,7 @@ public class TabCollectionTabModelImplTest {
                     // Merging into a non-existent group should no-op.
                     mCollectionModel.mergeListOfTabsToExistingGroup(
                             List.of(tab1),
-                            Token.createRandom(),
+                            TabGroupId.fromRawToken(Token.createRandom()),
                             /* indexInGroup= */ null,
                             TabGroupMergeNotificationType.DONT_NOTIFY);
                     assertNull(tab1.getTabGroupId());
@@ -2773,7 +2563,7 @@ public class TabCollectionTabModelImplTest {
                     // Append tab5 to the end of the existing group.
                     mCollectionModel.mergeListOfTabsToExistingGroup(
                             List.of(tab5),
-                            groupId,
+                            TabGroupId.fromRawToken(groupId),
                             /* indexInGroup= */ null,
                             TabGroupMergeNotificationType.DONT_NOTIFY);
                     assertEquals(groupId, tab5.getTabGroupId());
@@ -2782,7 +2572,7 @@ public class TabCollectionTabModelImplTest {
                     // Insert tab1 at index 1 in the existing group.
                     mCollectionModel.mergeListOfTabsToExistingGroup(
                             List.of(tab1),
-                            groupId,
+                            TabGroupId.fromRawToken(groupId),
                             /* indexInGroup= */ 1,
                             TabGroupMergeNotificationType.DONT_NOTIFY);
                     assertEquals(groupId, tab1.getTabGroupId());
@@ -2892,8 +2682,10 @@ public class TabCollectionTabModelImplTest {
                             /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
                     Token groupId1 = tab0.getTabGroupId();
                     assertNotNull(groupId1);
-                    mCollectionModel.setTabGroupTitle(groupId1, group1Title);
-                    mCollectionModel.setTabGroupColor(groupId1, group1Color);
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(groupId1), group1Title);
+                    mCollectionModel.setTabGroupColor(
+                            TabGroupId.fromRawToken(groupId1), group1Color);
 
                     // Create group 2 with tab2, tab3.
                     mCollectionModel.mergeListOfTabsToGroup(
@@ -2902,8 +2694,10 @@ public class TabCollectionTabModelImplTest {
                             /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
                     Token groupId2 = tab2.getTabGroupId();
                     assertNotNull(groupId2);
-                    mCollectionModel.setTabGroupTitle(groupId2, group2Title);
-                    mCollectionModel.setTabGroupColor(groupId2, group2Color);
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(groupId2), group2Title);
+                    mCollectionModel.setTabGroupColor(
+                            TabGroupId.fromRawToken(groupId2), group2Color);
 
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
 
@@ -2928,11 +2722,17 @@ public class TabCollectionTabModelImplTest {
 
                     assertEquals(groupId2, tab0.getTabGroupId());
                     assertEquals(groupId2, tab1.getTabGroupId());
-                    assertEquals(4, mCollectionModel.getTabsInGroup(groupId2).size());
+                    assertEquals(
+                            4,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId2))
+                                    .size());
                     assertTrue(mCollectionModel.detachedTabGroupExists(groupId1));
                     // The group is detached, but not closed yet. The containsTabGroup check is
                     // based on number of tabs so it will be false.
-                    assertFalse(mCollectionModel.containsTabGroup(groupId1));
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId1)));
                     assertTabsInOrderAre(List.of(tab2, tab3, tab0, tab1));
                 });
 
@@ -2951,15 +2751,31 @@ public class TabCollectionTabModelImplTest {
                     assertNotEquals(groupId1, groupId2);
                     assertEquals(groupId1, tab1.getTabGroupId());
                     assertEquals(groupId2, tab3.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId1).size());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId2).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId1))
+                                    .size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId2))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
 
                     // Visual data should be restored.
-                    assertEquals(group1Title, mCollectionModel.getTabGroupTitle(groupId1));
-                    assertEquals(group1Color, mCollectionModel.getTabGroupColor(groupId1));
-                    assertEquals(group2Title, mCollectionModel.getTabGroupTitle(groupId2));
-                    assertEquals(group2Color, mCollectionModel.getTabGroupColor(groupId2));
+                    assertEquals(
+                            group1Title,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(groupId1)));
+                    assertEquals(
+                            group1Color,
+                            mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(groupId1)));
+                    assertEquals(
+                            group2Title,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(groupId2)));
+                    assertEquals(
+                            group2Color,
+                            mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(groupId2)));
                 });
     }
 
@@ -3008,7 +2824,11 @@ public class TabCollectionTabModelImplTest {
                     mCollectionModel.removeTabGroupObserver(observer);
 
                     assertEquals(groupId, tab0.getTabGroupId());
-                    assertEquals(4, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            4,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab2, tab3, tab4, tab1, tab5));
                 });
 
@@ -3027,7 +2847,11 @@ public class TabCollectionTabModelImplTest {
                     assertNotNull(groupId);
                     assertEquals(groupId, tab3.getTabGroupId());
                     assertEquals(groupId, tab4.getTabGroupId());
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3, tab4, tab5));
                 });
     }
@@ -3074,7 +2898,11 @@ public class TabCollectionTabModelImplTest {
                     mCollectionModel.removeTabGroupObserver(observer);
 
                     assertEquals(groupId, tab0.getTabGroupId());
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab1, tab2, tab0));
                 });
 
@@ -3090,7 +2918,11 @@ public class TabCollectionTabModelImplTest {
                     assertNull(tab0.getTabGroupId());
                     assertNotNull(groupId);
                     assertEquals(groupId, tab2.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -3134,7 +2966,7 @@ public class TabCollectionTabModelImplTest {
                     // Merge tab1 and tab4 into the existing group at index 1.
                     mCollectionModel.mergeListOfTabsToExistingGroup(
                             List.of(tab1, tab4),
-                            groupId,
+                            TabGroupId.fromRawToken(groupId),
                             /* indexInGroup= */ 1,
                             /* notify= */ TabGroupMergeNotificationType.NOTIFY_IF_NOT_NEW_GROUP);
 
@@ -3142,7 +2974,11 @@ public class TabCollectionTabModelImplTest {
 
                     assertEquals(groupId, tab1.getTabGroupId());
                     assertEquals(groupId, tab4.getTabGroupId());
-                    assertEquals(4, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            4,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab2, tab1, tab4, tab3, tab5));
                 });
 
@@ -3162,7 +2998,11 @@ public class TabCollectionTabModelImplTest {
                     assertEquals(groupId, tab3.getTabGroupId());
                     assertNull(tab4.getTabGroupId());
                     assertNull(tab5.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3, tab4, tab5));
                 });
     }
@@ -3186,7 +3026,8 @@ public class TabCollectionTabModelImplTest {
                     Token groupId1 = tab0.getTabGroupId();
                     groupId1Ref.set(groupId1);
                     assertNotNull(groupId1);
-                    mCollectionModel.setTabGroupTitle(groupId1, GROUP_1_TITLE);
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(groupId1), GROUP_1_TITLE);
 
                     // Create group 2 with tab1.
                     mCollectionModel.createSingleTabGroup(tab1);
@@ -3212,7 +3053,9 @@ public class TabCollectionTabModelImplTest {
                     mCollectionModel.removeTabGroupObserver(observer);
 
                     // Group 1 is now detached. Its title should still be available.
-                    assertEquals(GROUP_1_TITLE, mCollectionModel.getTabGroupTitle(groupId1));
+                    assertEquals(
+                            GROUP_1_TITLE,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(groupId1)));
                 });
 
         showUndoSnackbarHelper.waitForOnly();
@@ -3388,7 +3231,11 @@ public class TabCollectionTabModelImplTest {
                     assertEquals(newGroupId, tab0.getTabGroupId());
                     assertEquals(newGroupId, tab1.getTabGroupId());
                     assertNull(tab2.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(newGroupId).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(newGroupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -3413,7 +3260,11 @@ public class TabCollectionTabModelImplTest {
                     assertEquals(groupId, tab0.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
                     assertEquals(groupId, tab2.getTabGroupId());
-                    assertEquals(3, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            3,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -3443,8 +3294,14 @@ public class TabCollectionTabModelImplTest {
                     assertEquals(groupId1, tab0.getTabGroupId());
                     assertEquals(groupId1, tab1.getTabGroupId());
                     assertNull(tab2.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId1).size());
-                    assertFalse(mCollectionModel.containsTabGroup(groupId2));
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId1))
+                                    .size());
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId2)));
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -3469,7 +3326,11 @@ public class TabCollectionTabModelImplTest {
                     Token returnedGroupId =
                             mCollectionModel.addTabsToGroup(groupId, Collections.emptyList());
                     assertNull(returnedGroupId);
-                    assertEquals(1, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            1,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                 });
     }
 
@@ -3493,7 +3354,11 @@ public class TabCollectionTabModelImplTest {
                     assertEquals(groupId, tab0.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
                     assertNull(tab2.getTabGroupId());
-                    assertEquals(2, mCollectionModel.getTabsInGroup(groupId).size());
+                    assertEquals(
+                            2,
+                            mCollectionModel
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(groupId))
+                                    .size());
                     assertTabsInOrderAre(List.of(tab0, tab1, tab2));
                 });
     }
@@ -3548,7 +3413,8 @@ public class TabCollectionTabModelImplTest {
     }
 
     private void moveGroupToIndex(Token groupId, int index) {
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.moveGroupToIndex(groupId, index));
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), index));
     }
 
     private void moveTab(Tab tab, int index) {
@@ -3602,14 +3468,20 @@ public class TabCollectionTabModelImplTest {
                     Token groupId = tab0.getTabGroupId();
                     assertNotNull(groupId);
 
-                    assertEquals(tab0.getId(), mCollectionModel.getGroupLastShownTabId(groupId));
+                    assertEquals(
+                            tab0.getId(),
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromOptionalToken(groupId)));
 
                     mCollectionModel.mergeListOfTabsToGroup(
                             List.of(tab2),
                             tab0,
                             /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
 
-                    assertEquals(tab2.getId(), mCollectionModel.getGroupLastShownTabId(groupId));
+                    assertEquals(
+                            tab2.getId(),
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromOptionalToken(groupId)));
                 });
     }
 
@@ -3631,7 +3503,7 @@ public class TabCollectionTabModelImplTest {
         Token groupId = tab.getTabGroupId();
         assertNotNull("Tab group ID must not be null after creation.", groupId);
         if (title != null) {
-            mCollectionModel.setTabGroupTitle(groupId, title);
+            mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(groupId), title);
         }
         if (groupIdRef != null) {
             groupIdRef.set(groupId);
@@ -3682,7 +3554,6 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testCloseTab_Undo() throws Exception {
         Tab tab0 = getTabAt(0);
         Tab tab1 = createTab();
@@ -3832,8 +3703,8 @@ public class TabCollectionTabModelImplTest {
         final int color = TabGroupColorId.BLUE;
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    mCollectionModel.setTabGroupTitle(tabGroupId, title);
-                    mCollectionModel.setTabGroupColor(tabGroupId, color);
+                    mCollectionModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), title);
+                    mCollectionModel.setTabGroupColor(TabGroupId.fromRawToken(tabGroupId), color);
 
                     mCollectionModel.closeTabs(
                             TabClosureParams.closeTabs(List.of(tab0, tab1))
@@ -3846,8 +3717,12 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     mCollectionModel.cancelTabClosure(tab0.getId());
                     mCollectionModel.cancelTabClosure(tab1.getId());
-                    assertEquals(title, mCollectionModel.getTabGroupTitle(tabGroupId));
-                    assertEquals(color, mCollectionModel.getTabGroupColor(tabGroupId));
+                    assertEquals(
+                            title,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
+                    assertEquals(
+                            color,
+                            mCollectionModel.getTabGroupColor(TabGroupId.fromRawToken(tabGroupId)));
                 });
         assertEquals(3, getCount());
         assertTabsInOrderAre(List.of(tab0, tab1, tab2));
@@ -3857,7 +3732,6 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     @RequiresRestart("Removing the last tab has divergent behavior on tablet and phone.")
     public void testCloseTab_UndoLastTab() throws Exception {
         assertEquals(1, getCount());
@@ -4052,7 +3926,6 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testCloseTabs_UndoMultiple() throws Exception {
         Tab tab0 = getTabAt(0);
         Tab tab1 = createTab();
@@ -4184,7 +4057,6 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     @RequiresRestart("Removing the last tab has divergent behavior on tablet and phone.")
     public void testCloseAllTabs_Undo() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
@@ -4196,19 +4068,18 @@ public class TabCollectionTabModelImplTest {
         assertTabsInOrderAre(allTabs);
         assertEquals(3, getCount());
 
-        CallbackHelper willCloseAllTabsHelper = new CallbackHelper();
+        CallbackHelper willCloseTabsHelper = new CallbackHelper();
         CallbackHelper willUndoTabClosure = new CallbackHelper();
         CallbackHelper tabClosureUndoneHelper = new CallbackHelper();
         TabModelObserver observer =
                 new TabModelObserver() {
                     @Override
-                    public void willCloseAllTabs(boolean isIncognito) {
-                        willCloseAllTabsHelper.notifyCalled();
-                    }
-
-                    @Override
-                    public void willCloseMultipleTabs(boolean allowUndo, List<Tab> tabs) {
-                        fail("should not be called for close all tabs operation");
+                    public void willCloseTabs(
+                            List<Tab> tabs, boolean isAllTabs, boolean allowUndo) {
+                        assertEquals(allTabs, tabs);
+                        assertTrue(isAllTabs);
+                        assertTrue(allowUndo);
+                        willCloseTabsHelper.notifyCalled();
                     }
 
                     @Override
@@ -4241,7 +4112,7 @@ public class TabCollectionTabModelImplTest {
                                     .build());
                 });
 
-        willCloseAllTabsHelper.waitForOnly();
+        willCloseTabsHelper.waitForOnly();
 
         assertEquals(0, getCount());
         assertNull(getCurrentTab());
@@ -4323,7 +4194,8 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     mCollectionModel.addTabGroupObserver(groupObserver);
                     mCollectionModel.addObserver(modelObserver);
-                    mCollectionModel.setTabGroupTitle(tabGroupId, groupTitle);
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(tabGroupId), groupTitle);
                     mCollectionModel.closeTabs(
                             TabClosureParams.closeTabs(groupTabs)
                                     .allowUndo(true)
@@ -4337,9 +4209,13 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     assertTrue(hidingInWillClose.get());
-                    assertTrue(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertTrue(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertTrue(mCollectionModel.detachedTabGroupExists(tabGroupId));
-                    assertFalse(mCollectionModel.containsTabGroup(tabGroupId));
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertTrue(mCollectionModel.isClosurePending(tab0.getId()));
                     assertTrue(mCollectionModel.isClosurePending(tab1.getId()));
                 });
@@ -4353,15 +4229,24 @@ public class TabCollectionTabModelImplTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    assertTrue(mCollectionModel.containsTabGroup(tabGroupId));
-                    assertEquals(tab1.getId(), mCollectionModel.getGroupLastShownTabId(tabGroupId));
-                    assertFalse(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
+                    assertEquals(
+                            tab1.getId(),
+                            mCollectionModel.getGroupLastShownTabId(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
+                    assertFalse(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertFalse(mCollectionModel.detachedTabGroupExists(tabGroupId));
                     assertFalse(mCollectionModel.isClosurePending(tab0.getId()));
                     assertFalse(mCollectionModel.isClosurePending(tab1.getId()));
                     assertEquals(tabGroupId, tab0.getTabGroupId());
                     assertEquals(tabGroupId, tab1.getTabGroupId());
-                    assertEquals(groupTitle, mCollectionModel.getTabGroupTitle(tabGroupId));
+                    assertEquals(
+                            groupTitle,
+                            mCollectionModel.getTabGroupTitle(TabGroupId.fromRawToken(tabGroupId)));
 
                     mCollectionModel.removeTabGroupObserver(groupObserver);
                     mCollectionModel.removeObserver(modelObserver);
@@ -4409,7 +4294,9 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     assertTrue(hidingInWillClose.get());
-                    assertTrue(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertTrue(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertTrue(mCollectionModel.detachedTabGroupExists(tabGroupId));
                 });
 
@@ -4422,7 +4309,9 @@ public class TabCollectionTabModelImplTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    assertFalse(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertFalse(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertFalse(mCollectionModel.detachedTabGroupExists(tabGroupId));
                     assertFalse(mCollectionModel.isClosurePending(tab0.getId()));
                     assertFalse(mCollectionModel.isClosurePending(tab1.getId()));
@@ -4475,7 +4364,9 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     assertTrue(hidingInWillClose.get());
-                    assertFalse(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertFalse(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertFalse(mCollectionModel.detachedTabGroupExists(tabGroupId));
                     assertTrue(tab0.isDestroyed());
                     assertTrue(tab1.isDestroyed());
@@ -4520,8 +4411,12 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     assertTrue(mCollectionModel.isClosurePending(tab0.getId()));
                     assertTrue(mCollectionModel.isClosurePending(tab1.getId()));
-                    assertFalse(mCollectionModel.isTabGroupHiding(tabGroupId));
-                    assertTrue(mCollectionModel.containsTabGroup(tabGroupId));
+                    assertFalse(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     assertFalse(mCollectionModel.detachedTabGroupExists(tabGroupId));
 
                     mCollectionModel.removeTabGroupObserver(groupObserver);
@@ -4575,7 +4470,9 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     assertFalse(hidingInWillClose.get());
-                    assertFalse(mCollectionModel.isTabGroupHiding(tabGroupId));
+                    assertFalse(
+                            mCollectionModel.isTabGroupHiding(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                     // A detached group is still created for undo.
                     assertTrue(mCollectionModel.detachedTabGroupExists(tabGroupId));
 
@@ -4604,10 +4501,14 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     // Invalid group id returns false.
                     Token invalidToken = new Token(-1L, -1L);
-                    assertFalse(mCollectionModel.containsTabGroup(invalidToken));
+                    assertFalse(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(invalidToken)));
 
                     // Valid group id returns true.
-                    assertTrue(mCollectionModel.containsTabGroup(tabGroupId));
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(tabGroupId)));
                 });
     }
 
@@ -4654,7 +4555,9 @@ public class TabCollectionTabModelImplTest {
                     Token groupId = mCollectionModel.createTabGroup(tabs);
                     assertNotNull(groupId);
 
-                    assertTrue(mCollectionModel.containsTabGroup(groupId));
+                    assertTrue(
+                            mCollectionModel.containsTabGroup(
+                                    TabGroupId.fromOptionalToken(groupId)));
                     assertEquals(groupId, tab0.getTabGroupId());
                     assertEquals(groupId, tab1.getTabGroupId());
 
@@ -4742,7 +4645,8 @@ public class TabCollectionTabModelImplTest {
                 () -> {
                     mCollectionModel.addTabGroupObserver(observer);
                     tabGroupId.set(mCollectionModel.createTabGroup(tabs));
-                    mCollectionModel.setTabGroupTitle(tabGroupId.get(), "New Title");
+                    mCollectionModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(tabGroupId.get()), "New Title");
                 });
 
         // The callback is called.
@@ -4750,7 +4654,9 @@ public class TabCollectionTabModelImplTest {
 
         // Set the tab group color.
         ThreadUtils.runOnUiThreadBlocking(
-                () -> mCollectionModel.setTabGroupColor(tabGroupId.get(), TabGroupColorId.BLUE));
+                () ->
+                        mCollectionModel.setTabGroupColor(
+                                TabGroupId.fromRawToken(tabGroupId.get()), TabGroupColorId.BLUE));
 
         // The callback is called.
         onTabGroupVisualsChanged.waitForNext();
@@ -4759,7 +4665,8 @@ public class TabCollectionTabModelImplTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         mCollectionModel.setTabGroupCollapsed(
-                                tabGroupId.get(), /* isCollapsed= */ true));
+                                TabGroupId.fromRawToken(tabGroupId.get()),
+                                /* isCollapsed= */ true));
 
         // The callback is called.
         onTabGroupVisualsChanged.waitForNext();
@@ -4781,44 +4688,7 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testIsClosingAllTabs() throws Exception {
-        createTab();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    assertFalse(mCollectionModel.isClosingAllTabs());
-                });
-
-        CallbackHelper allTabsAreClosingHelper = new CallbackHelper();
-        TabModelObserver allTabsObserver =
-                new TabModelObserver() {
-                    @Override
-                    public void allTabsAreClosing() {
-                        assertTrue(mCollectionModel.isClosingAllTabs());
-                        allTabsAreClosingHelper.notifyCalled();
-                    }
-                };
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mCollectionModel.addObserver(allTabsObserver);
-                    mCollectionModel.closeTabs(
-                            TabClosureParams.closeAllTabs().allowUndo(false).build());
-                });
-
-        allTabsAreClosingHelper.waitForOnly();
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    assertTrue(mCollectionModel.isClosingAllTabs());
-                    mCollectionModel.removeObserver(allTabsObserver);
-                });
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    public void testIsClosingAllTabs_WithRefactor() throws Exception {
         createTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -4855,45 +4725,7 @@ public class TabCollectionTabModelImplTest {
 
     @Test
     @MediumTest
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testIsClosingAllTabsIsFalse() throws Exception {
-        Tab tab0 = getTabAt(0);
-        createTab();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    assertFalse(mCollectionModel.isClosingAllTabs());
-                });
-
-        CallbackHelper willCloseTabHelper = new CallbackHelper();
-        TabModelObserver observer =
-                new TabModelObserver() {
-                    @Override
-                    public void willCloseTab(Tab tab, boolean isSingle) {
-                        assertFalse(mCollectionModel.isClosingAllTabs());
-                        willCloseTabHelper.notifyCalled();
-                    }
-                };
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mCollectionModel.addObserver(observer);
-                    mCollectionModel.closeTabs(
-                            TabClosureParams.closeTab(tab0).allowUndo(false).build());
-                });
-
-        willCloseTabHelper.waitForOnly();
-
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    assertFalse(mCollectionModel.isClosingAllTabs());
-                    mCollectionModel.removeObserver(observer);
-                });
-    }
-
-    @Test
-    @MediumTest
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    public void testIsClosingAllTabsIsFalse_WithRefactor() throws Exception {
         Tab tab0 = getTabAt(0);
         createTab();
         ThreadUtils.runOnUiThreadBlocking(
@@ -4959,22 +4791,26 @@ public class TabCollectionTabModelImplTest {
         // 4. Move a tab group (triggers optimized moveTabGroup)
         // Current state: tab0, [tab2, tab3], tab1
         // Move group to after tab1 (tab1 is at tab index 3) -> tab0, tab1, [tab2, tab3]
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.moveGroupToIndex(groupId, 3));
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), 3));
         verifyCacheInSync();
         assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
 
         // Edge Case: Move group to its own current index (2) -> no-op
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.moveGroupToIndex(groupId, 2));
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), 2));
         verifyCacheInSync();
         assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
 
         // Edge Case: Move group to an index inside its own range (3) -> no-op
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.moveGroupToIndex(groupId, 3));
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), 3));
         verifyCacheInSync();
         assertTabsInOrderAre(List.of(tab0, tab1, tab2, tab3));
 
         // Move group back to index 0 -> [tab2, tab3], tab0, tab1
-        ThreadUtils.runOnUiThreadBlocking(() -> mCollectionModel.moveGroupToIndex(groupId, 0));
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> mCollectionModel.moveGroupToIndex(TabGroupId.fromRawToken(groupId), 0));
         verifyCacheInSync();
         assertTabsInOrderAre(List.of(tab2, tab3, tab0, tab1));
 

@@ -69,6 +69,10 @@ AX_BASE_EXPORT bool IsAccessibilityHandleOccludingViewsEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityLabeledBy);
 AX_BASE_EXPORT bool IsAccessibilityLabeledByEnabled();
 
+// When enabled, uses new Android API className mappings for roles.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityMapToNewClassNames);
+AX_BASE_EXPORT bool IsAccessibilityMapToNewClassNamesEnabled();
+
 // Expose the accessibility tree for views via an AXTree of AXNodes.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityTreeForViews);
 AX_BASE_EXPORT bool IsAccessibilityTreeForViewsEnabled();
@@ -242,6 +246,12 @@ AX_BASE_EXPORT bool IsAccessibilityAndroidMathEnabled();
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilityAndroidBackgroundThread);
 AX_BASE_EXPORT bool IsAccessibilityAndroidBackgroundThreadEnabled();
 
+// Propagates and consumes explicit selection endpoint offset types
+// (`ax::mojom::OffsetType::kText` vs `kChild`) on Android instead of inferring
+// them from `AXNodePosition::IsTextPositionAnchor()`.
+AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAccessibilitySelectionOffsetTypes);
+AX_BASE_EXPORT bool IsAccessibilitySelectionOffsetTypesEnabled();
+
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Controls the new native C++ implementation for Read Aloud,
@@ -257,11 +267,6 @@ using ax::mojom::features::kReadAloudServerSynthesizer;
 AX_BASE_EXPORT bool IsReadAloudServerSynthesizerEnabled();
 
 #if !BUILDFLAG(IS_ANDROID)
-// Use the AXTree fixing code, which may be an assortment of different
-// tools/methods to fix the AXTree. This is not available on Android.
-AX_BASE_EXPORT BASE_DECLARE_FEATURE(kAXTreeFixing);
-AX_BASE_EXPORT bool IsAXTreeFixingEnabled();
-
 #if !BUILDFLAG(IS_CHROMEOS)
 // Shows the Page Colors control in chrome://settings/accessibility, which lets
 // users override the web theme's forced colors independently of the operating
@@ -324,10 +329,6 @@ AX_BASE_EXPORT bool IsReadAnythingTranslateEntryPointEnabled();
 // Enable improved UI layouts and controls in Read Anything.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kReadAnythingImprovedUi);
 AX_BASE_EXPORT bool IsReadAnythingImprovedUiEnabled();
-
-// Enable the line focus feature for Read Anything.
-AX_BASE_EXPORT BASE_DECLARE_FEATURE(kReadAnythingLineFocus);
-AX_BASE_EXPORT bool IsReadAnythingLineFocusEnabled();
 
 // Enable HaTS survey for Reading Mode.
 AX_BASE_EXPORT BASE_DECLARE_FEATURE(kHatsReadingModeSurvey);

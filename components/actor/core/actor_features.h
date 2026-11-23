@@ -53,11 +53,6 @@ BASE_DECLARE_FEATURE_PARAM(bool, kGlicConfirmNavigationToNewOrigins);
 // relying on the web client making a server call.
 // kGlicConfirmNavigationToNewOrigins must be enabled for this feature to work.
 BASE_DECLARE_FEATURE_PARAM(bool, kGlicPromptUserForNavigationToNewOrigins);
-// Toggles whether we are in "dark launch" mode where we ask the server for
-// validation in the background but only log the response.
-// If kGlicConfirmNavigationToNewOrigins is enabled, it overrides this parameter
-// and performs active gating (blocking the navigation).
-BASE_DECLARE_FEATURE_PARAM(bool, kGlicConfirmNavigationToNewOriginsDarkLaunch);
 // Toggles whether novel origin gating is based on site (true) or origin
 // (false).
 BASE_DECLARE_FEATURE_PARAM(bool, kGlicNavigationGatingUseSiteNotOrigin);
@@ -134,8 +129,7 @@ extern const base::FeatureParam<base::TimeDelta>
 // chooser request with files downloaded from model-provided URLs instead of
 // showing the native file picker.
 BASE_DECLARE_FEATURE(kGlicActorFileUploadTool);
-// Maximum size, in bytes, of a single downloaded file. Capped by
-// network::SimpleURLLoader::kMaxBoundedStringDownloadSize.
+// Maximum size, in bytes, of a single downloaded file.
 extern const base::FeatureParam<int> kGlicActorFileUploadToolMaxFileSizeBytes;
 // How long the tool waits for the page to open a file chooser after the target
 // element is clicked before giving up and tearing down the staged files.
@@ -170,6 +164,13 @@ BASE_DECLARE_FEATURE(kActorScriptToolTransientUserActivation);
 // name since the observation.
 BASE_DECLARE_FEATURE(kActorScriptToolIdValidation);
 
+BASE_DECLARE_FEATURE(kActorExecuteJsTool);
+// When enabled, JavaScript dialogs (`alert`, `confirm`, `prompt`) triggered on
+// WebContents controlled by an active actor task are intercepted and
+// auto-dismissed at the browser layer, and their type and message are recorded
+// on the action result.
+BASE_DECLARE_FEATURE(kActorInterceptJavaScriptDialogs);
+
 // Guards the new Actor Task invocation source completion metrics.
 BASE_DECLARE_FEATURE(kActorRecordInvocationSourceCompletionMetrics);
 
@@ -189,6 +190,13 @@ extern const base::FeatureParam<base::TimeDelta> kActorObservationDelayLcp;
 extern const base::FeatureParam<base::TimeDelta>
     kActorObservationDelayAutofillPredictionsTimeout;
 
+// When enabled, defers page stabilization across consecutive same-tab,
+// same-local-root page actions in a bundle and waits once at the end of the
+// bundle (or at a bundle boundary).
+BASE_DECLARE_FEATURE(kActorStabilizeOncePerBundle);
+extern const base::FeatureParam<bool>
+    kActorBundleSameDocumentNavigationIsBoundary;
+
 // Tool execution delay and timeout parameters for Actor.
 BASE_DECLARE_FEATURE(kActorPageToolTimeout);
 extern const base::FeatureParam<base::TimeDelta> kActorPageToolTimeoutParam;
@@ -198,6 +206,11 @@ extern const base::FeatureParam<base::TimeDelta> kActorClickDelayParam;
 
 BASE_DECLARE_FEATURE(kActorTypeToolEnterDelay);
 extern const base::FeatureParam<base::TimeDelta> kActorTypeToolEnterDelayParam;
+
+// Throttles frame delivery for offscreen-rendered pages on Android to
+// `kActorOffscreenFrameInterval`.
+BASE_DECLARE_FEATURE(kActorThrottleOffscreenFrameRate);
+BASE_DECLARE_FEATURE_PARAM(base::TimeDelta, kActorOffscreenFrameInterval);
 
 }  // namespace actor
 

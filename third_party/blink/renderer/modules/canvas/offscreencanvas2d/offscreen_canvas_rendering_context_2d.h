@@ -15,8 +15,6 @@
 #include "third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/graphics/canvas_2d_color_params.h"
-#include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
-#include "third_party/blink/renderer/platform/graphics/flush_for_image_listener.h"
 #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
 
 namespace blink {
@@ -76,9 +74,6 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
   }
 
   // BaseRenderingContext2D implementation
-  int Width() const final;
-  int Height() const final;
-
   bool CanCreateBacking() final;
 
   // Offscreen canvas doesn't have any notion of image orientation.
@@ -95,11 +90,6 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
 
   sk_sp<PaintFilter> StateGetFilter() final;
 
-  bool HasAlpha() const final { return CreationAttributes().alpha; }
-  bool IsDesynchronized() const final {
-    return CreationAttributes().desynchronized;
-  }
-  void Dispose() override;
   void LoseContext(LostContextMode) override;
 
   ImageBitmap* TransferToImageBitmap(ScriptState* script_state,
@@ -110,14 +100,10 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
   scoped_refptr<ExportedCanvasResource> GetResourceForPushFrame(
       bool& should_call_push_frame) override;
 
-  CanvasRenderingContextHost* GetCanvasRenderingContextHost() const override;
-  ExecutionContext* GetTopExecutionContext() const override;
-
   std::optional<cc::PaintRecord> FlushCanvas(FlushReason) override;
 
  protected:
   OffscreenCanvas* HostAsOffscreenCanvas() const final;
-  UniqueFontSelector* GetFontSelector() const final;
 
   bool WritePixels(const SkImageInfo& orig_info,
                    const void* pixels,

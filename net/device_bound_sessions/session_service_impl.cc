@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/barrier_callback.h"
+#include "base/check.h"
 #include "base/check_deref.h"
 #include "base/containers/map_util.h"
 #include "base/containers/span.h"
@@ -36,26 +37,35 @@
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/cookies/cookie_store.h"
 #include "net/device_bound_sessions/challenge_result.h"
+#include "net/device_bound_sessions/dbsc_request.h"
+#include "net/device_bound_sessions/generate_key_param.h"
 #include "net/device_bound_sessions/jwk_utils.h"
+#include "net/device_bound_sessions/registration_fetcher.h"
 #include "net/device_bound_sessions/registration_request_param.h"
 #include "net/device_bound_sessions/session_binding_utils.h"
 #include "net/device_bound_sessions/session_display.h"
 #include "net/device_bound_sessions/session_error.h"
+#include "net/device_bound_sessions/session_key.h"
+#include "net/device_bound_sessions/session_service.h"
 #include "net/device_bound_sessions/session_store.h"
+#include "net/http/http_response_headers.h"
 #include "net/ssl/ssl_cert_request_info.h"
 #include "net/ssl/ssl_private_key.h"
+#include "net/url_request/device_bound_session_mode.h"
 #include "net/url_request/url_request.h"
 #include "net/url_request/url_request_context.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
+#include "url/origin.h"
 
 namespace net::device_bound_sessions {
 
 namespace {
 
-// Parameters for the signing quota. We currently allow 6 signings in 9
-// minutes per site. Reasoning:
+// Parameters for the signing quota. We currently allow 6 units in 9 minutes
+// per site, where a unit is one hardware operation (see
+// `GetSigningQuotaCost()`). Reasoning:
 // 1. This allows sites to refresh on average every 5 minutes, accounting for
 //    proactive refreshes 2 minutes before expiry, and with some error tolerance
 //    (e.g. a failed refresh or user cookie clearing) and tolerance for new
@@ -64,8 +74,42 @@ namespace {
 //    registrations.
 // 3. The spec notes that user agents should include quotas on registration
 //    attempts to prevent identity linking for federated sessions.
+// An attested registration takes half the quota, which leaves little room:
+// after one, refreshes every ~3 minutes leave about one unit of headroom, and
+// two failed attested registrations block refreshes for every session on the
+// site for up to 9 minutes. We accept this until
+// `Net.DeviceBoundSessions.SigningQuotaUnitsNeeded.{Operation}` shows that
+// legitimate sites hit the limit.
+// If these values or `GetSigningQuotaCost()` change, rename
+// `Net.DeviceBoundSessions.SigningQuotaUnitsNeeded.{Operation}`, since its
+// buckets change meaning.
 constexpr size_t kSigningQuota = 6;
 constexpr base::TimeDelta kSigningQuotaInterval = base::Minutes(9);
+
+constexpr size_t GetSigningQuotaCost(SigningQuotaOperation operation) {
+  switch (operation) {
+    case SigningQuotaOperation::kRegistration:
+    case SigningQuotaOperation::kRefresh:
+    case SigningQuotaOperation::kGenerateKey:
+      return 1;
+    case SigningQuotaOperation::kAttestedRegistration:
+      // Inner JWT sign, AIK certification, and outer JWT sign.
+      return 3;
+  }
+  NOTREACHED();
+}
+
+// The highest `GetSigningQuotaCost()` of any operation, which bounds
+// `Net.DeviceBoundSessions.SigningQuotaUnitsNeeded.{Operation}`. Keep it in
+// sync when costs change.
+constexpr size_t kMaxSigningQuotaCost =
+    GetSigningQuotaCost(SigningQuotaOperation::kAttestedRegistration);
+
+// Returns whether `operation` fits in the signing quota when `units_in_use`
+// units of it are already in use.
+bool FitsInSigningQuota(size_t units_in_use, SigningQuotaOperation operation) {
+  return units_in_use + GetSigningQuotaCost(operation) <= kSigningQuota;
+}
 
 constexpr base::TimeDelta kProactiveRefreshThreshold = base::Seconds(120);
 
@@ -298,11 +342,6 @@ void SessionServiceImpl::OnGetCookiesForPrewarm(
       continue;
     }
 
-    if (SigningQuotaExceeded(session_key.site)) {
-      barrier.Run({.result = RefreshResult::kSigningQuotaExceeded});
-      continue;
-    }
-
     if (std::optional<base::Time> refresh_time = GetFutureRefreshTime(
             session->MinimumBoundCookieLifetime(cookies))) {
       barrier.Run({.result = RefreshResult::kInScopeRefreshNotYetNeeded,
@@ -311,7 +350,20 @@ void SessionServiceImpl::OnGetCookiesForPrewarm(
     }
 
     // Refresh needed (either missing cookie or expiring cookie below
-    // threshold).
+    // threshold). If no refresh is in flight to join, don't start one when the
+    // site has no quota left: `RegistrationFetcher` would refuse to sign it,
+    // and the failed proactive refresh would block later proactive refreshes.
+    // A refresh that could reuse a cached signed challenge is rare enough to
+    // be refused conservatively here. This is best effort: nothing is
+    // reserved, so the quota can still run out before the refresh signs.
+    const bool refresh_in_flight = proactive_requests_.contains(session_key) ||
+                                   deferred_requests_.contains(session_key);
+    if (!refresh_in_flight &&
+        !HasSigningQuota(session_key.site, SigningQuotaOperation::kRefresh)) {
+      barrier.Run({.result = RefreshResult::kSigningQuotaExceeded});
+      continue;
+    }
+
     auto [it, inserted] = proactive_requests_.try_emplace(session_key);
     it->second.completion_callbacks.push_back(barrier);
     if (inserted && !deferred_requests_.contains(session_key)) {
@@ -542,10 +594,9 @@ void SessionServiceImpl::RegisterFederatedBoundSession(
           std::move(key_id), std::move(provider_url)));
 }
 
-void SessionServiceImpl::StartRegistration(
-    RegistrationParams params,
-    RegistrationType registration_type_for_histograms,
-    FetchStarter fetch_starter) {
+void SessionServiceImpl::StartRegistration(RegistrationParams params,
+                                           RegistrationType registration_type,
+                                           FetchStarter fetch_starter) {
   net::NetLogSource net_log_source_for_registration = net::NetLogSource(
       net::NetLogSourceType::URL_REQUEST, net::NetLog::Get()->NextID());
   params.net_log.AddEventReferencingSource(
@@ -570,8 +621,8 @@ void SessionServiceImpl::StartRegistration(
 
   auto callback = base::BindOnce(
       &SessionServiceImpl::OnRegistrationComplete, weak_factory_.GetWeakPtr(),
-      std::move(params.access_callback), endpoint,
-      registration_type_for_histograms, std::move(params.timer_since_start));
+      std::move(params.access_callback), endpoint, registration_type,
+      std::move(params.timer_since_start));
 
   std::move(fetch_starter)
       .Run(fetcher_raw, std::move(request_params), std::move(callback));
@@ -676,7 +727,7 @@ void SessionServiceImpl::OnLoadSessionsComplete(
 void SessionServiceImpl::OnRegistrationComplete(
     OnAccessCallback on_access_callback,
     GURL endpoint,
-    RegistrationType registration_type_for_histograms,
+    RegistrationType registration_type,
     base::ElapsedTimer timer,
     RegistrationFetcher* fetcher,
     RegistrationResult registration_result) {
@@ -688,12 +739,12 @@ void SessionServiceImpl::OnRegistrationComplete(
   }
   SessionError::ErrorType result = OnRegistrationCompleteInternal(
       std::move(on_access_callback), fetcher, std::move(registration_result),
-      SchemefulSite(endpoint));
+      SchemefulSite(endpoint), registration_type);
   base::UmaHistogramEnumeration("Net.DeviceBoundSessions.RegistrationResult",
                                 result);
   base::UmaHistogramEnumeration(
       absl::StrFormat("Net.DeviceBoundSessions.RegistrationResult.%v",
-                      registration_type_for_histograms),
+                      registration_type),
       result);
 
   std::string_view outcome =
@@ -702,7 +753,7 @@ void SessionServiceImpl::OnRegistrationComplete(
                                 duration);
   base::UmaHistogramMediumTimes(
       absl::StrFormat("Net.DeviceBoundSessions.RegistrationDuration.%v.%s",
-                      registration_type_for_histograms, outcome),
+                      registration_type, outcome),
       duration);
 }
 
@@ -1438,38 +1489,47 @@ SessionError::ErrorType SessionServiceImpl::OnRegistrationCompleteInternal(
     OnAccessCallback on_access_callback,
     RegistrationFetcher* fetcher,
     RegistrationResult registration_result,
-    SchemefulSite session_site) {
+    SchemefulSite session_site,
+    RegistrationType registration_type) {
   RemoveFetcher(fetcher);
 
-  SessionError::ErrorType result =
-      std::move(registration_result)
-          .Visit(absl::Overload(
-              [&](std::unique_ptr<Session> session) {
-                CHECK(session);
-                const SchemefulSite site(session->origin());
-                sso_key_manager_.ConsumeKeyForSession(*session);
-                AddSessionAndNotify(site, std::move(session),
-                                    on_access_callback);
-                return SessionError::kSuccess;
-              },
-              [](RegistrationResult::NoSessionConfigChange)
-                  -> SessionError::ErrorType {
-                // This should not be returned for registrations.
-                NOTREACHED();
-              },
-              [&](SessionError error) {
-                // We failed to create a new session, so there's nothing to
-                // clean up.
-                SessionError::ErrorType error_type = error.type;
-                NotifyIfEventCallbackListeners([&] {
-                  return SessionEvent::MakeCreationEvent(
-                      session_site, /*session_id=*/std::nullopt,
-                      /*succeeded=*/false, std::move(error),
-                      /*new_session_display=*/std::nullopt);
-                });
-                return error_type;
-              }));
-  return result;
+  auto notify_failure = [&](SessionError error) {
+    SessionError::ErrorType error_type = error.type;
+    NotifyIfEventCallbackListeners([&] {
+      return SessionEvent::MakeCreationEvent(
+          session_site, /*session_id=*/std::nullopt,
+          /*succeeded=*/false, std::move(error),
+          /*new_session_display=*/std::nullopt);
+    });
+    return error_type;
+  };
+
+  return std::move(registration_result)
+      .Visit(absl::Overload(
+          [&](std::unique_ptr<Session> session) {
+            CHECK(session);
+            if (registration_type == RegistrationType::kSingleSignOn) {
+              CHECK(session->unexportable_key_id().has_value());
+              if (!sso_key_manager_.ConsumePreProvisionedKey(
+                      *session->unexportable_key_id())) {
+                return notify_failure(
+                    SessionError(SessionError::kPreProvisionedKeyNotFound));
+              }
+            }
+            const SchemefulSite site(session->origin());
+            AddSessionAndNotify(site, std::move(session), on_access_callback);
+            return SessionError::kSuccess;
+          },
+          [](RegistrationResult::NoSessionConfigChange)
+              -> SessionError::ErrorType {
+            // This should not be returned for registrations.
+            NOTREACHED();
+          },
+          [&](SessionError error) {
+            // We failed to create a new session, so there's nothing to
+            // clean up.
+            return notify_failure(std::move(error));
+          }));
 }
 
 SessionError::ErrorType SessionServiceImpl::OnRefreshRequestCompletionInternal(
@@ -1518,6 +1578,9 @@ SessionError::ErrorType SessionServiceImpl::OnRefreshRequestCompletionInternal(
                 new_session->set_unexportable_attestation_key_id(
                     existing_session->maybe_unexportable_attestation_key_id());
                 SchemefulSite new_site(new_session->origin());
+                CHECK(new_site == session_key.site ||
+                      !base::FeatureList::IsEnabled(
+                          kDeviceBoundSessionsRequireSameSiteRefresh));
                 // Don't bother creating the SessionDisplay if there are no
                 // observers that want to know about it.
                 std::optional<SessionDisplay> new_session_display =
@@ -1629,17 +1692,17 @@ void SessionServiceImpl::OnSessionKeyRestored(
       // then.
       DeleteSessionAndNotify(DeletionReason::kFailedToUnwrapKey, session_key,
                              on_access_callback);
-    } else {
-      UnblockWaitingRequests(session_key,
-                             RefreshResult::kTransientSigningError);
     }
+    // This method doesn't call `UnblockWaitingRequests()` on a transient
+    // error, because that's `callback`'s responsibility.
     std::move(callback).Run(std::nullopt);
     return;
   }
 
   auto* session = GetSession(session_key);
   if (!session) {
-    UnblockWaitingRequests(session_key, RefreshResult::kFatalError);
+    // The session was deleted while the key was being restored, which
+    // unblocked its waiting requests.
     std::move(callback).Run(std::nullopt);
     return;
   }
@@ -1683,9 +1746,12 @@ void SessionServiceImpl::OnSessionKeyRestoredForRefresh(
     const SessionKey& session_key,
     std::optional<unexportable_keys::UnexportableSigningKeyId> key_id) {
   if (!key_id) {
-    // `OnSessionKeyRestored()` already unblocked the waiting requests.
-    // Unblocking again would fail requests that were deferred re-entrantly
-    // while it ran.
+    // If the session still exists, the restore failed with a transient error.
+    // Otherwise, deleting the session already unblocked the waiting requests.
+    if (GetSession(session_key)) {
+      UnblockWaitingRequests(session_key,
+                             RefreshResult::kTransientSigningError);
+    }
     return;
   }
 
@@ -1769,40 +1835,72 @@ void SessionServiceImpl::RefreshSessionInternal(
   // `fetcher_raw` may be deleted.
 }
 
-bool SessionServiceImpl::SigningQuotaExceeded(const SchemefulSite& site) {
+bool SessionServiceImpl::TryConsumeSigningQuota(
+    const SchemefulSite& site,
+    SigningQuotaOperation operation) {
   if (ignore_signing_quota_) {
+    return true;
+  }
+
+  const size_t units_in_use = PruneAndGetSigningCount(site);
+  const bool fits = FitsInSigningQuota(units_in_use, operation);
+  SiteSigningQuota& quota = signing_quota_[site];
+  // Record every allowed operation, but only the first refusal until one of
+  // the site's signings ages out, so refusals don't scale with the site's
+  // traffic.
+  const bool first_refusal =
+      !fits && !std::exchange(quota.refusal_recorded, true);
+  if (fits || first_refusal) {
+    base::UmaHistogramExactLinear(
+        absl::StrFormat("Net.DeviceBoundSessions.SigningQuotaUnitsNeeded.%v",
+                        operation),
+        units_in_use + GetSigningQuotaCost(operation),
+        kSigningQuota + kMaxSigningQuotaCost + 1);
+  }
+  if (first_refusal) {
+    if (const SessionError* last_result =
+            base::FindOrNull(refresh_last_result_, site)) {
+      base::UmaHistogramEnumeration(
+          "Net.DeviceBoundSessions.SigningQuotaExceededLastResult2",
+          last_result->type);
+    }
+  }
+  if (!fits) {
     return false;
   }
 
-  auto it = signing_times_.find(site);
-  if (it == signing_times_.end()) {
-    return false;
+  // Add one timestamp per unit, e.g. 3 for an attested registration.
+  quota.signing_times.append_range(
+      std::vector(GetSigningQuotaCost(operation), base::Time::Now()));
+  return true;
+}
+
+bool SessionServiceImpl::HasSigningQuota(const SchemefulSite& site,
+                                         SigningQuotaOperation operation) {
+  return ignore_signing_quota_ ||
+         FitsInSigningQuota(PruneAndGetSigningCount(site), operation);
+}
+
+size_t SessionServiceImpl::PruneAndGetSigningCount(const SchemefulSite& site) {
+  auto it = signing_quota_.find(site);
+  if (it == signing_quota_.end()) {
+    return 0;
   }
+  SiteSigningQuota& quota = it->second;
 
   // This also discards "future" signings since `base::Time` can decrease.
   const base::Time now = base::Time::Now();
-  std::erase_if(it->second, [now](base::Time time) {
-    return time > now || now - time >= kSigningQuotaInterval;
-  });
+  if (std::erase_if(quota.signing_times, [now](base::Time time) {
+        return time > now || now - time >= kSigningQuotaInterval;
+      }) > 0) {
+    quota.refusal_recorded = false;
+  }
 
-  size_t sign_count = it->second.size();
+  size_t sign_count = quota.signing_times.size();
   if (sign_count == 0) {
-    signing_times_.erase(it);
+    signing_quota_.erase(it);
   }
-
-  bool is_exceeded = sign_count >= kSigningQuota;
-  if (auto result_it = refresh_last_result_.find(site);
-      is_exceeded && result_it != refresh_last_result_.end()) {
-    base::UmaHistogramEnumeration(
-        "Net.DeviceBoundSessions.SigningQuotaExceededLastResult",
-        result_it->second.type);
-  }
-
-  return is_exceeded;
-}
-
-void SessionServiceImpl::AddSigningOccurrence(const SchemefulSite& site) {
-  signing_times_[site].push_back(base::Time::Now());
+  return sign_count;
 }
 
 void SessionServiceImpl::RemoveFetcher(RegistrationFetcher* fetcher) {
@@ -1924,4 +2022,65 @@ void SessionServiceImpl::HandleResponseHeaders(DbscRequest& request,
   }
 }
 
+bool SessionServiceImpl::HandleGenerateKeyHeader(
+    DbscRequest& request,
+    const HttpResponseHeaders& headers,
+    KeyBindingCallback callback) {
+  // Like `ShouldDefer()`, this also skips requests that bypass deferral
+  // (internal refresh requests), so they aren't held for key generation.
+  if (request.device_bound_session_mode() != DeviceBoundSessionMode::kAllowed) {
+    return false;
+  }
+
+  if (!base::FeatureList::IsEnabled(
+          features::kDeviceBoundSessionsForSingleSignOn)) {
+    return false;
+  }
+
+  ASSIGN_OR_RETURN(GenerateKeyParam param,
+                   headers.GetNormalizedHeader("Secure-Session-GenerateKey")
+                       .and_then(&GenerateKeyParam::Parse),
+                   [] { return false; });
+
+  url::Origin provider_origin = url::Origin::Create(request.url());
+  if (!sso_key_manager_.CanGenerateKey(provider_origin, param.target_origin)) {
+    return false;
+  }
+
+  SessionKey idp_session_key(SchemefulSite(request.url()),
+                             param.provider_session_id);
+  Session* idp_session = GetSession(idp_session_key);
+  // Like for Secure-Session-Challenge, also require that the request can set
+  // one of the session's bound cookies, which `CanGenerateKey()` doesn't check.
+  // https://github.com/WICG/dbsc-sso/pull/31 proposes this for the explainer.
+  // TODO(crbug.com/481629977): Drop the reference once that PR is merged.
+  if (!idp_session || !idp_session->IncludesUrl(request.url()) ||
+      !idp_session->CanSetBoundCookie(request)) {
+    return false;
+  }
+
+  ASSIGN_OR_RETURN(
+      std::optional<unexportable_keys::UnexportableAttestationKeyId> idp_aik,
+      idp_session->maybe_unexportable_attestation_key_id(),
+      [](unexportable_keys::ServiceError) { return false; });
+  if (!idp_aik) {
+    return false;
+  }
+
+  // Ignore the header silently when the IdP site is out of quota. The unit is
+  // deliberately not refunded when `callback` is cancelled and certification
+  // is skipped. The page controls cancellation, so a refund would let it
+  // trigger TPM key generation for free in a loop.
+  if (!TryConsumeSigningQuota(idp_session_key.site,
+                              SigningQuotaOperation::kGenerateKey)) {
+    return false;
+  }
+
+  NotifySessionAccess(request.device_bound_session_access_callback(),
+                      SessionAccess::AccessType::kUpdate, idp_session_key,
+                      *idp_session);
+  sso_key_manager_.GenerateKey(*idp_aik, std::move(param),
+                               std::move(provider_origin), std::move(callback));
+  return true;
+}
 }  // namespace net::device_bound_sessions

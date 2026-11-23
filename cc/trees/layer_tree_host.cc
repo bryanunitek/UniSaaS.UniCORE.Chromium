@@ -460,6 +460,8 @@ std::unique_ptr<CommitState> LayerTreeHost::WillCommit(
   mutator_host()->RemoveStaleTimelines();
   mutator_host()->RemoveStaleTriggers();
 
+  client_->WillSnapshotCommitState();
+
   // TODO(paint-dev): We can avoid the churn of this call when (!has_updates) if
   // we know there are no paint event handlers registered.
   std::unique_ptr<CommitState> activated_commit_state = ActivateCommitState();
@@ -872,6 +874,12 @@ void LayerTreeHost::SetNeedsAnimateIfNotInsideMainFrame() {
     SetNeedsAnimate();
 }
 
+void LayerTreeHost::NotifyOutOfBandFrame() {
+  DCHECK(IsMainThread());
+  has_out_of_band_frame_for_testing_ = true;
+  proxy_->NotifyOutOfBandFrame();
+}
+
 DISABLE_CFI_PERF
 void LayerTreeHost::SetNeedsUpdateLayers() {
   DCHECK(IsMainThread());
@@ -925,6 +933,12 @@ void LayerTreeHost::SetNeedsCommitWithForcedRedraw() {
   // This method is used by tests to ensure a commit before grabbing a screen
   // shot or processing input, so do not defer the commit.
   StopDeferringCommits();
+  proxy_->SetNeedsCommit();
+}
+
+void LayerTreeHost::SetNeedsCommitWithMinimalDamage() {
+  DCHECK(IsMainThread());
+  pending_commit_state()->next_commit_forces_minimal_damage = true;
   proxy_->SetNeedsCommit();
 }
 
@@ -2129,6 +2143,10 @@ void LayerTreeHost::MaximumScaleChanged(ElementId element_id,
 
 bool LayerTreeHost::RunsOnCurrentThread() const {
   return !task_runner_provider_ || task_runner_provider_->IsMainThread();
+}
+
+bool LayerTreeHost::InWillCommit() const {
+  return in_will_commit();
 }
 
 void LayerTreeHost::QueueImageDecode(const DrawImage& image,

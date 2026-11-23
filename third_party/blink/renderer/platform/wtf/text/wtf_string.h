@@ -62,6 +62,14 @@ class WTF_EXPORT String {
 
   // Factories ------------------------------------------------------
 
+  // Compile-time ASCII string literal backed directly by a read-only .rodata
+  // StringImpl with precomputed hash and ASCII flags, requiring zero heap
+  // allocation and zero reference counting.
+  template <StaticStringLiteral Str>
+  [[nodiscard]] static constexpr String FromLiteral() {
+    return String(StaticAsciiLiteral<Str>::Impl(), StaticImplTag{});
+  }
+
   // Returns an uninitialized string. The characters needs to be written
   // into the buffer returned in `data` before the returned string is used.
   // Failure to do this will have unpredictable results.
@@ -109,7 +117,7 @@ class WTF_EXPORT String {
     return String(buffer.Release());
   }
 
-  static String Boolean(bool value) { return String(value ? "true" : "false"); }
+  static String Boolean(bool value);
   // Serialize an integer value.
   [[nodiscard]] static String Number(int value);
   // Serialize an integer value.
@@ -179,6 +187,11 @@ class WTF_EXPORT String {
   // Construct a string referencing an existing StringImpl.
   String(StringImpl* impl) : impl_(impl) {}
   String(scoped_refptr<StringImpl> impl) : impl_(std::move(impl)) {}
+  struct StaticImplTag {};
+  constexpr String(const StringImpl* static_impl, StaticImplTag)
+      : impl_(static_impl, StringImplRef::StaticImplTag{}) {
+    CHECK(static_impl->IsStatic());
+  }
 
   // Copying a String is a relatively inexpensive, since the underlying data is
   // immutable and refcounted.
@@ -356,9 +369,18 @@ class WTF_EXPORT String {
     return impl_->SpanUint16();
   }
 
+  // Returns the address of the underlying character buffer without reading
+  // `Is8Bit()`, or `nullptr` if `IsNull()`. Prefer `Span8()`, `Span16()`, or
+  // `RawByteSpan()` when accessing the buffer contents.
+  ALWAYS_INLINE constexpr const void* Bytes() const {
+    return impl_ ? impl_.get()->Bytes() : nullptr;
+  }
+
   // This exposes the underlying representation of the string. Use with
   // care. When interpreting the string as a sequence of code units
-  // Span8()/Span16() should be used.
+  // Span8()/Span16() should be used. If only the buffer address is needed
+  // (i.e., `RawByteSpan().data()`), use `Bytes()` instead to avoid an
+  // unnecessary atomic load in `Is8Bit()`.
   base::span<const uint8_t> RawByteSpan() const {
     if (!impl_) {
       return {};
@@ -669,13 +691,19 @@ class WTF_EXPORT String {
     using scoped_refptr<StringImpl>::scoped_refptr;
     using scoped_refptr<StringImpl>::operator=;
     constexpr StringImplRef() = default;
-    StringImplRef(scoped_refptr<StringImpl>&& other) noexcept
+    explicit StringImplRef(const scoped_refptr<StringImpl>& other)
+        : scoped_refptr<StringImpl>(other) {}
+    explicit StringImplRef(scoped_refptr<StringImpl>&& other) noexcept
         : scoped_refptr<StringImpl>(std::move(other)) {}
     StringImplRef(const StringImplRef&) = default;
     StringImplRef& operator=(const StringImplRef&) = default;
     StringImplRef(StringImplRef&&) noexcept = default;
     StringImplRef& operator=(StringImplRef&&) = default;
 
+    struct StaticImplTag {};
+    constexpr StringImplRef(const StringImpl* static_impl, StaticImplTag) {
+      this->ptr_ = const_cast<StringImpl*>(static_impl);
+    }
     constexpr StringImpl* get() const { return this->ptr_; }
     constexpr explicit operator bool() const { return this->ptr_ != nullptr; }
   };
@@ -707,6 +735,10 @@ inline void swap(String& a, String& b) {
 
 // Definitions of string operations
 
+inline String String::Boolean(bool value) {
+  return value ? String::FromLiteral<"true">() : String::FromLiteral<"false">();
+}
+
 template <wtf_size_t kInlineCapacity>
 String::String(const Vector<UChar, kInlineCapacity>& vector)
     : impl_(vector.size() ? StringImpl::Create(vector) : StringImpl::empty_) {}
@@ -734,9 +766,9 @@ void String::AppendTo(BufferType& result,
 }
 
 // Shared global empty string.
-WTF_EXPORT extern const String& g_empty_string;
-WTF_EXPORT extern const String& g_empty_string16_bit;
-WTF_EXPORT extern const String& g_xmlns_with_colon;
+WTF_EXPORT extern const String g_empty_string;
+WTF_EXPORT extern const String g_empty_string16_bit;
+WTF_EXPORT extern const String g_xmlns_with_colon;
 
 // Table representing common HTML strings of type '\n<space>*'.
 class WTF_EXPORT NewlineThenWhitespaceStringsTable {
@@ -755,7 +787,7 @@ class WTF_EXPORT NewlineThenWhitespaceStringsTable {
   static bool IsNewlineThenWhitespaces(const StringView& view);
 
  private:
-  static const TableType& g_table_;
+  static const TableType g_table_;
 };
 
 // Pretty printer for gtest and base/logging.*.  It prepends and appends

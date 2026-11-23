@@ -8,6 +8,7 @@
 #include "build/build_config.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/autoplay/autoplay.mojom-blink.h"
 #include "third_party/blink/public/mojom/confidence_level.mojom-blink.h"
 #include "third_party/blink/public/mojom/device_posture/device_posture_provider.mojom-blink.h"
 #include "third_party/blink/public/mojom/frame/back_forward_cache_controller.mojom-blink.h"
@@ -17,6 +18,7 @@
 #include "third_party/blink/public/mojom/media/fullscreen_video_element.mojom-blink.h"
 #include "third_party/blink/public/mojom/reporting/reporting.mojom-blink.h"
 #include "third_party/blink/public/mojom/timing/resource_timing.mojom-blink-forward.h"
+#include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/frame/csp/outside_context_csp_violation_reporter_base.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/heap/persistent.h"
@@ -51,12 +53,13 @@ class Page;
 //  - Data members of which types are defined by mojom.
 //
 // A single LocalFrame instance owns a single LocalFrameMojoHandler instance.
-class LocalFrameMojoHandler
+class CORE_EXPORT LocalFrameMojoHandler
     : public GarbageCollected<LocalFrameMojoHandler>,
       public mojom::blink::LocalFrame,
       public mojom::blink::LocalMainFrame,
       public mojom::blink::FullscreenVideoElementHandler,
       public mojom::blink::DevicePostureClient,
+      public mojom::blink::AutoplayConfigurationClient,
       public OutsideContextCSPViolationReporterBase {
  public:
   explicit LocalFrameMojoHandler(blink::LocalFrame& frame);
@@ -99,6 +102,9 @@ class LocalFrameMojoHandler
   void BindOutsideContextCSPViolationReporterReceiver(
       mojo::PendingAssociatedReceiver<
           mojom::blink::OutsideContextCSPViolationReporter> receiver);
+  void BindAutoplayConfigurationReceiver(
+      mojo::PendingAssociatedReceiver<mojom::blink::AutoplayConfigurationClient>
+          receiver);
 
   // blink::mojom::LocalFrame overrides:
   void GetTextSurroundingSelection(
@@ -178,7 +184,7 @@ class LocalFrameMojoHandler
       JavaScriptExecuteRequestInIsolatedWorldCallback callback) final;
   void InvokeScriptToolForInspector(
       const ToolInvocationToken& invocation_id,
-      const String& tool_name,
+      mojom::blink::ScriptToolSelectorPtr tool,
       const String& input_arguments,
       InvokeScriptToolForInspectorCallback callback) final;
   void NotifyInspectorOfCrossDocumentScriptToolResult(
@@ -254,6 +260,10 @@ class LocalFrameMojoHandler
       const String& normalized_server_timing,
       mojom::blink::SubframeResourceLengthsPtr resource_lengths) final;
   void GetScrollPosition(GetScrollPositionCallback callback) final;
+  void SetWantErrorMessageStackTrace() final;
+  void SnapshotAccessibilityTree(
+      mojom::blink::SnapshotAccessibilityTreeParamsPtr params,
+      SnapshotAccessibilityTreeCallback callback) final;
 
   // blink::mojom::LocalMainFrame overrides:
   void AnimateDoubleTapZoom(const gfx::Point& point,
@@ -291,6 +301,10 @@ class LocalFrameMojoHandler
 
   // DevicePostureClient implementation:
   void OnPostureChanged(mojom::blink::DevicePostureType posture) final;
+
+  // mojom::blink::AutoplayConfigurationClient implementation:
+  void AddAutoplayFlags(const scoped_refptr<const SecurityOrigin>& origin,
+                        int32_t flags) final;
 
   // OutsideContextCSPViolationReporterBase overrides, for the violations
   // checked in the frame host (e.g. form-action, frame-ancestors, and
@@ -347,6 +361,10 @@ class LocalFrameMojoHandler
   HeapMojoAssociatedReceiver<mojom::blink::OutsideContextCSPViolationReporter,
                              LocalFrameMojoHandler>
       outside_context_csp_violation_reporter_receiver_{this, nullptr};
+  // LocalFrameMojoHandler can be reused by multiple ExecutionContext.
+  HeapMojoAssociatedReceiver<mojom::blink::AutoplayConfigurationClient,
+                             LocalFrameMojoHandler>
+      autoplay_configuration_receiver_{this, nullptr};
 };
 
 class ActiveURLMessageFilter : public mojo::MessageFilter {

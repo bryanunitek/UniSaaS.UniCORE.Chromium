@@ -203,8 +203,8 @@ inspector_protocol_generate("protocol_sources") {
 }
 
 static_library("backend_cdp_bindings") {
+  public_deps = [ ":protocol_sources" ]
   deps = [
-    ":protocol_sources",
     "//base",
     "//third_party/inspector_protocol:crdtp",
   ]
@@ -815,6 +815,8 @@ component("headless_shell_lib") {
   }
 
   public_deps = [
+    ":embedded_resource_pack_data",
+    ":embedded_resource_pack_strings",
     ":headless_browser",
     ":headless_renderer",
     ":headless_utility",
@@ -837,7 +839,7 @@ component("headless_shell_lib") {
 
   if (headless_use_embedded_resources) {
     defines += [ "HEADLESS_USE_EMBEDDED_RESOURCES" ]
-    deps += [
+    public_deps += [
       ":embedded_resource_pack_data",
       ":embedded_resource_pack_strings",
     ]

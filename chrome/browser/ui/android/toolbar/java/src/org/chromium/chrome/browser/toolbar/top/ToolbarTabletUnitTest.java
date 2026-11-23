@@ -113,15 +113,18 @@ import org.chromium.chrome.browser.toolbar.top.CaptureReadinessResult.TopToolbar
 import org.chromium.chrome.browser.toolbar.top.ToolbarUtils.ToolbarComponentId;
 import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator.ToolbarColorObserver;
 import org.chromium.chrome.browser.toolbar.top.tab_strip.TabStripTransitionCoordinator;
+import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.widget.ChromeImageButton;
 import org.chromium.ui.widget.ToastManager;
+import org.chromium.url.JUnitTestGURLs;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -383,6 +386,20 @@ public final class ToolbarTabletUnitTest {
     }
 
     @Test
+    public void testTtcShortcutDoesNotTakeOptionalButton() {
+        updateOptionalButton(
+                /* buttonVariant= */ AdaptiveToolbarButtonVariant.SHARE,
+                R.string.adaptive_toolbar_button_preference_share);
+        assertEquals(
+                View.VISIBLE, mToolbarTablet.getOptionalButtonViewForTesting().getVisibility());
+
+        // The dedicated TTC button shows the TTC shortcut on large screens.
+        updateOptionalButton(
+                /* buttonVariant= */ AdaptiveToolbarButtonVariant.TTC, /* tooltipTextResId= */ 0);
+        assertEquals(View.GONE, mToolbarTablet.getOptionalButtonViewForTesting().getVisibility());
+    }
+
+    @Test
     public void testTtcButtonActiveState() {
         View ttcButton = mToolbarTablet.findViewById(R.id.ttc_toolbar_button);
         Drawable defaultBackground = ttcButton.getBackground();
@@ -408,6 +425,46 @@ public final class ToolbarTabletUnitTest {
 
         ttcButton.performClick();
         assertEquals(1, clicks[0]);
+    }
+
+    @Test
+    public void testIsShowingNtp_usesTabUrl() {
+        mToolbarTablet.initialize(
+                mToolbarDataProvider,
+                null,
+                mMenuButtonCoordinator,
+                mTabSwitcherButtonCoordinator,
+                null,
+                mUserEducationHelper,
+                mTrackerSupplier,
+                mProgressBar,
+                mReloadButtonCoordinator,
+                mBackButtonCoordinator,
+                mForwardButtonCoordinator,
+                mHomeButtonCoordinator,
+                mSigninButtonCoordinator,
+                mDownloadButtonCoordinator,
+                mThemeColorProvider,
+                mIncognitoStateProvider,
+                /* incognitoWindowCountSupplier= */ () -> 1,
+                mWindowAndroid,
+                mOmniboxResourceProvider);
+        assertFalse(mToolbarTablet.isShowingNtp());
+
+        Tab tab = mock(Tab.class);
+        when(mToolbarDataProvider.getTab()).thenReturn(tab);
+        when(tab.getUrl()).thenReturn(JUnitTestGURLs.NTP_URL);
+        assertTrue(mToolbarTablet.isShowingNtp());
+
+        when(tab.getUrl()).thenReturn(JUnitTestGURLs.EXAMPLE_URL);
+        assertFalse(mToolbarTablet.isShowingNtp());
+
+        // Native NTP whose URL is not recognized as an NTP URL.
+        NativePage nativePage = mock(NativePage.class);
+        when(nativePage.getHost()).thenReturn(UrlConstants.NTP_HOST);
+        when(tab.isNativePage()).thenReturn(true);
+        when(tab.getNativePage()).thenReturn(nativePage);
+        assertTrue(mToolbarTablet.isShowingNtp());
     }
 
     @EnableFeatures(ChromeFeatureList.ANDROID_OPEN_INCOGNITO_AS_WINDOW)
@@ -779,7 +836,8 @@ public final class ToolbarTabletUnitTest {
                 /* buttonVariant= */ AdaptiveToolbarButtonVariant.NEW_TAB,
                 R.string.adaptive_toolbar_button_preference_new_tab);
         for (TintObserver observer : mTintObservers) {
-            observer.onTintChanged(tint, tint, BrandedColorScheme.APP_DEFAULT);
+            observer.onTintChanged(
+                    tint, tint, /* unfocusedAlpha= */ 1.0f, BrandedColorScheme.APP_DEFAULT);
         }
 
         // Verify the toolbar icon tints, assuming that the activity is initially focused.
@@ -787,9 +845,14 @@ public final class ToolbarTabletUnitTest {
 
         // Simulate a tint change triggered when the activity loses focus.
         for (TintObserver observer : mTintObservers) {
-            observer.onTintChanged(tint, unfocusedTint, BrandedColorScheme.APP_DEFAULT);
+            observer.onTintChanged(
+                    tint,
+                    unfocusedTint,
+                    /* unfocusedAlpha= */ 0.5f,
+                    BrandedColorScheme.APP_DEFAULT);
         }
-        mToolbarTablet.onTintChanged(tint, unfocusedTint, BrandedColorScheme.APP_DEFAULT);
+        mToolbarTablet.onTintChanged(
+                tint, unfocusedTint, /* unfocusedAlpha= */ 0.5f, BrandedColorScheme.APP_DEFAULT);
 
         // Verify the icon tints for the unfocused activity.
         verifyToolbarIconTints(tint, unfocusedTint);
@@ -1423,14 +1486,22 @@ public final class ToolbarTabletUnitTest {
         assertNotNull("Glic icon should be inflated and non-null.", glicChip);
 
         // Apply focused activity tint first.
-        mToolbarTablet.onTintChanged(focusedTint, focusedTint, BrandedColorScheme.APP_DEFAULT);
+        mToolbarTablet.onTintChanged(
+                focusedTint,
+                focusedTint,
+                /* unfocusedAlpha= */ 1.0f,
+                BrandedColorScheme.APP_DEFAULT);
         assertEquals(
                 "Glic action chip should initially have the focused tint.",
                 focusedTint.getDefaultColor(),
                 glicChip.getImageTintList().getDefaultColor());
 
         // 2. Simulate activity losing focus / tint update.
-        mToolbarTablet.onTintChanged(focusedTint, unfocusedTint, BrandedColorScheme.APP_DEFAULT);
+        mToolbarTablet.onTintChanged(
+                focusedTint,
+                unfocusedTint,
+                /* unfocusedAlpha= */ 0.5f,
+                BrandedColorScheme.APP_DEFAULT);
 
         // Verify the Glic action chip receives the unfocused activity tint.
         assertEquals(

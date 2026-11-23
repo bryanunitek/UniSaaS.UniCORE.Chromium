@@ -5,7 +5,7 @@
 import 'chrome://password-manager/password_manager.js';
 
 import type {CrButtonElement, CrDialogElement, PasswordsImporterElement} from 'chrome://password-manager/password_manager.js';
-import {ImportEntryStatus, ImportResultsStatus, Page, PasswordManagerActionableError, PasswordManagerImpl, PluralStringProxyImpl, Router, SyncBrowserProxyImpl} from 'chrome://password-manager/password_manager.js';
+import {ImportEntryStatus, ImportResultsStatus, Page, PasswordManagerActionableError, PasswordManagerImpl, PluralStringProxyImpl, Router, SyncBrowserProxyImpl, TrustedVaultUnlockDialogSource} from 'chrome://password-manager/password_manager.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertArrayEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestPluralStringProxy} from 'chrome://webui-test/test_plural_string_proxy.js';
@@ -42,9 +42,7 @@ async function triggerImportHelper(
   await importer.updateComplete;
 
   // In progress state after the click.
-  const spinner = importer.shadowRoot.querySelector('.spinner');
-  assertTrue(!!spinner);
-  assertTrue(isVisible(spinner));
+  assertTrue(isVisible(importer.$.spinner));
   assertFalse(isVisible(chooseFile));
 
   // Import flow should have been triggered.
@@ -275,8 +273,6 @@ suite('PasswordsImporterTest', function() {
 
     assertTrue(
         isChildVisible(dialog, '#deleteFileOption', /*checkLightDom=*/ true));
-
-    assertFalse(isChildVisible(dialog, '#tipBox', /*checkLightDom=*/ true));
     assertFalse(
         isChildVisible(dialog, '#failuresSummary', /*checkLightDom=*/ true));
 
@@ -392,9 +388,7 @@ suite('PasswordsImporterTest', function() {
     await importer.updateComplete;
 
     // In progress state after the click.
-    const spinner = importer.shadowRoot.querySelector('.spinner');
-    assertTrue(!!spinner);
-    assertTrue(isVisible(spinner));
+    assertTrue(isVisible(importer.$.spinner));
 
     assertFalse(
         !!importer.shadowRoot.querySelector<CrDialogElement>('#dialog'));
@@ -450,9 +444,7 @@ suite('PasswordsImporterTest', function() {
     await importer.updateComplete;
 
     // In progress state after the click.
-    const spinner = importer.shadowRoot.querySelector('.spinner');
-    assertTrue(!!spinner);
-    assertTrue(isVisible(spinner));
+    assertTrue(isVisible(importer.$.spinner));
 
     assertFalse(
         !!importer.shadowRoot.querySelector<CrDialogElement>('#dialog'));
@@ -713,8 +705,6 @@ suite('PasswordsImporterTest', function() {
     assertVisibleTextContent(
         dialog, '#title', importer.i18n('importPasswordsCompleteTitle'));
 
-    // Success tip should not be visible.
-    assertFalse(isChildVisible(dialog, '#tipBox', /*checkLightDom=*/ true));
     assertFalse(
         isChildVisible(dialog, '#deleteFileOption', /*checkLightDom=*/ true));
 
@@ -894,7 +884,9 @@ suite('PasswordsImporterTest', function() {
         const eventPromise =
             eventToPromise('show-trusted-vault-error-dialog', importer);
         importer.$.linkRow.click();
-        await eventPromise;
+        const event = await eventPromise;
+        assertEquals(
+            TrustedVaultUnlockDialogSource.IMPORT, event.detail.source);
       });
 
   test(
@@ -909,7 +901,9 @@ suite('PasswordsImporterTest', function() {
         const eventPromise =
             eventToPromise('show-trusted-vault-error-dialog', importer);
         importer.$.selectFileButtonLinkRow.click();
-        await eventPromise;
+        const event = await eventPromise;
+        assertEquals(
+            TrustedVaultUnlockDialogSource.IMPORT, event.detail.source);
       });
 
   test(
@@ -924,6 +918,8 @@ suite('PasswordsImporterTest', function() {
         const eventPromise =
             eventToPromise('show-trusted-vault-error-dialog', importer);
         importer.launchImport();
-        await eventPromise;
+        const event = await eventPromise;
+        assertEquals(
+            TrustedVaultUnlockDialogSource.IMPORT, event.detail.source);
       });
 });

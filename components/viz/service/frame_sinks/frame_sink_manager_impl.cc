@@ -430,6 +430,15 @@ void FrameSinkManagerImpl::CreateCompositorFrameSink(
         frame_sink_manager_receiver_);
     return;
   }
+  // A CompositorFrameSinkSupport can also be created elsewhere, e.g. by a
+  // LayerContextImpl for an unbounded element, whose FrameSinkId a renderer
+  // chooses. A FrameSinkId can only have one support, so drop the request
+  // rather than crash. This isn't a bad message, since a renderer can cause it.
+  if (support_map_.contains(frame_sink_id)) {
+    VLOG(1) << "Terminating sink for " << frame_sink_id
+            << ", which already has a CompositorFrameSinkSupport";
+    return;
+  }
   if (bundle_id && !GetFrameSinkBundle(*bundle_id)) {
     VLOG(1) << "Terminating sink established with non-existent bundle";
     return;
@@ -978,8 +987,9 @@ bool FrameSinkManagerImpl::IsValidUnboundedFrameSinkId(
     const FrameSinkId& parent_frame_sink_id,
     const FrameSinkId& unbounded_frame_sink_id) const {
   // Unbounded surface FrameSinkIds are allocated by the browser process, so
-  // they must not use the renderer's own client_id namespace.
-  if (unbounded_frame_sink_id.client_id() == parent_frame_sink_id.client_id()) {
+  // they must use the browser's client_id. Otherwise a renderer could name
+  // another client's frame sink in its hierarchy, e.g. an embedded iframe's.
+  if (unbounded_frame_sink_id.client_id() != kBrowserClientId) {
     return false;
   }
   // Check the hierarchy tree to verify unbounded_frame_sink_id belongs to the

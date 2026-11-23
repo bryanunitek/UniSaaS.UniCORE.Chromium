@@ -26,7 +26,7 @@
 #import "components/sync/service/sync_prefs.h"
 #import "ios/chrome/browser/authentication/test/signin_earl_grey.h"
 #import "ios/chrome/browser/authentication/test/signin_earl_grey_ui_test_util.h"
-#import "ios/chrome/browser/autofill/ui_bundled/autofill_app_interface.h"
+#import "ios/chrome/browser/autofill/test/autofill_app_interface.h"
 #import "ios/chrome/browser/badges/ui_bundled/badge_constants.h"
 #import "ios/chrome/browser/infobars/ui_bundled/banners/infobar_banner_constants.h"
 #import "ios/chrome/browser/metrics/model/metrics_app_interface.h"
@@ -221,6 +221,10 @@ void LoginOnUff() {
   // enabled by default.
   [CredentialSuggestionBottomSheetAppInterface setDismissCount:0];
 
+  // Disable the proactive password generation bottom sheet; it is tested in its
+  // own suite in password_suggestion_egtest.mm.
+  [PasswordManagerAppInterface disableProactivePasswordGenerationBottomSheet];
+
   // Clear credentials and autofill profile before starting the test in case
   // there are some left over from a previous test case.
   GREYAssertTrue([PasswordManagerAppInterface clearCredentials],
@@ -246,6 +250,8 @@ void LoginOnUff() {
                  @"Clearing credentials wasn't done.");
   [AutofillAppInterface clearProfilesStore];
   [CredentialSuggestionBottomSheetAppInterface setDismissCount:0];
+  [ChromeEarlGrey clearUserPrefWithName:
+                      prefs::kIosPasswordGenerationBottomSheetDismissCount];
   [super tearDownHelper];
 }
 
@@ -271,15 +277,11 @@ void LoginOnUff() {
     config.relaunch_policy = ForceRelaunchByKilling;
   }
 
-  if ([self isRunningTest:@selector(FLAKY_testPasswordBreachEventReported)]) {
+  if ([self isRunningTest:@selector(testPasswordBreachEventReported)]) {
     config.features_enabled.push_back(
         password_manager::features::kMarkAllCredentialsAsLeaked);
   }
 
-  // The proactive password generation bottom sheet isn't tested here, it
-  // is tested in its own suite in password_suggestion_egtest.mm.
-  config.features_disabled.push_back(
-      password_manager::features::kIOSProactivePasswordGenerationBottomSheet);
   return config;
 }
 
@@ -300,10 +302,9 @@ void LoginOnUff() {
 }
 
 - (std::optional<std::string_view>)enterpriseReportingEventForTest {
-  if ([self isRunningTest:@selector(DISABLED_testLoginEventReported)]) {
+  if ([self isRunningTest:@selector(testLoginEventReported)]) {
     return "loginEvent";
-  } else if ([self isRunningTest:@selector
-                   (FLAKY_testPasswordBreachEventReported)]) {
+  } else if ([self isRunningTest:@selector(testPasswordBreachEventReported)]) {
     return "passwordBreachEvent";
   }
   return std::nullopt;
@@ -583,13 +584,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 }
 
 // Tests password generation flow.
-// TODO(crbug.com/40260214): The test fails on simulator.
-#if TARGET_OS_SIMULATOR
-#define MAYBE_testPasswordGeneration FLAKY_testPasswordGeneration
-#else
-#define MAYBE_testPasswordGeneration testPasswordGeneration
-#endif
-- (void)MAYBE_testPasswordGeneration {
+- (void)testPasswordGeneration {
   [SigninEarlGrey signinWithFakeIdentity:[FakeSystemIdentity fakeIdentity1]];
 
   [ChromeEarlGrey loadURL:self.testServer->GetURL("/simple_signup_form.html")];
@@ -698,15 +693,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 
 // Tests that password generation is not offered for signed in users with
 // passwords toggle disabled.
-// TODO(crbug.com/371189341): Test fails on device.
-#if TARGET_OS_SIMULATOR
-#define MAYBE_testPasswordGenerationWhileSignedInWithPasswordsDisabled \
-  testPasswordGenerationWhileSignedInWithPasswordsDisabled
-#else
-#define MAYBE_testPasswordGenerationWhileSignedInWithPasswordsDisabled \
-  FLAKY_testPasswordGenerationWhileSignedInWithPasswordsDisabled
-#endif
-- (void)MAYBE_testPasswordGenerationWhileSignedInWithPasswordsDisabled {
+- (void)testPasswordGenerationWhileSignedInWithPasswordsDisabled {
   [SigninEarlGrey signinWithFakeIdentity:[FakeSystemIdentity fakeIdentity1]];
 
   // Disable Passwords toggle in account settings.
@@ -740,15 +727,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 
 // Tests that password generation is not offered for signed in users with an
 // encryption error; missing passphrase.
-// TODO(crbug.com/371189341): Test fails on device.
-#if TARGET_OS_SIMULATOR
-#define MAYBE_testPasswordGenerationWhileSignedInWithError \
-  testPasswordGenerationWhileSignedInWithError
-#else
-#define MAYBE_testPasswordGenerationWhileSignedInWithError \
-  FLAKY_testPasswordGenerationWhileSignedInWithError
-#endif
-- (void)MAYBE_testPasswordGenerationWhileSignedInWithError {
+- (void)testPasswordGenerationWhileSignedInWithError {
   // Encrypt synced data with a passphrase to enable passphrase encryption for
   // the signed in account.
   [ChromeEarlGrey addSyncPassphrase:kPassphrase];
@@ -799,11 +778,6 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 
 // Tests that the typed credentials are correctly saved in the sign-in UFF flow.
 - (void)testSaveTypedCredentialInUff {
-  // TODO(crbug.com/453627553): Re-enable the test.
-  if (@available(iOS 18.5, *)) {
-    EARL_GREY_TEST_DISABLED(@"Test disabled on iOS 18.5.");
-  }
-
   NSString* usernameValue = @"test-username";
   NSString* passwordValue = @"test-password";
 
@@ -885,11 +859,6 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 // Tests that the typed credentials are correctly updated in the sign-in UFF
 // flow when there is already a credential stored for the corresponding email.
 - (void)testUpdateTypedCredentialInUff {
-  // TODO(crbug.com/453627553): Re-enable the test.
-  if (@available(iOS 18.5, *)) {
-    EARL_GREY_TEST_DISABLED(@"Test disabled on iOS 18.5.");
-  }
-
   NSString* usernameValue = @"test-username";
   NSString* passwordValue = @"test-password";
   NSString* passwordValueToBeReplaced = @"old-password";
@@ -935,8 +904,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 }
 
 // Tests that a login event is reported to an enterprise connector.
-// TODO(crbug.com/567129485): Flaky on iOS Simulator.
-- (void)DISABLED_testLoginEventReported {
+- (void)testLoginEventReported {
   [self loadLoginPage];
 
   // Simulate login.
@@ -948,7 +916,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
   [self waitForEnterpriseReports:1];
 
   std::vector<UploadEventsRequest> requests =
-      _reportingEnvironment->reporting_server()->GetUploadedReports();
+      _reportingEnvironment->GetUploadedReports();
   GREYAssertEqual(1U, requests.size(), @"Wrong number of reports.");
   GREYAssertEqual(std::string("iOS"), requests[0].device().os_platform(),
                   @"Wrong OS platform in report.");
@@ -966,8 +934,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
 }
 
 // Tests that a password breach event is reported to an enterprise connector.
-// TODO(crbug.com/429140546): flaky on chromium/ci/ios-simulator-noncq.
-- (void)FLAKY_testPasswordBreachEventReported {
+- (void)testPasswordBreachEventReported {
   [self loadLoginPage];
 
   // Simulate login.
@@ -985,7 +952,7 @@ TAG_SMOKE_TEST(PasswordControllerEGTest, testSavePromptAppearsOnFormSubmission);
   // expected because during `-setUp`, the browser fetches a policy from
   // `_reportingEnvironment` that only enables password breach event reporting.
   std::vector<UploadEventsRequest> requests =
-      _reportingEnvironment->reporting_server()->GetUploadedReports();
+      _reportingEnvironment->GetUploadedReports();
   GREYAssertEqual(1U, requests.size(), @"Wrong number of reports.");
   GREYAssertEqual(std::string("iOS"), requests[0].device().os_platform(),
                   @"Wrong OS platform in report.");

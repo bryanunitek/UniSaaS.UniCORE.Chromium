@@ -32,9 +32,9 @@
 #include "base/immediate_crash.h"
 #include "base/location.h"
 #include "base/logging.h"
-#include "base/memory/memory_pressure_listener_registry.h"
 #include "base/memory/post_delayed_memory_reduction_task.h"
 #include "base/memory/raw_ptr_asan_service.h"
+#include "base/memory_coordinator/memory_pressure_source.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/no_destructor.h"
@@ -640,6 +640,15 @@ bool operator==(const debug::TaskTrace& lhs, const debug::TaskTrace& rhs) {
   return addresses_lhs == addresses_rhs;
 }
 
+// See `SetDanglingRawPtrReleaseExemptFn()`.
+std::atomic<DanglingRawPtrReleaseExemptFn*> g_release_exempt_fn = nullptr;
+
+bool IsReleaseExempt() {
+  DanglingRawPtrReleaseExemptFn* fn =
+      g_release_exempt_fn.load(std::memory_order_acquire);
+  return fn && fn();
+}
+
 template <features::DanglingPtrMode dangling_pointer_mode,
           features::DanglingPtrType dangling_pointer_type>
 void DanglingRawPtrReleased(uintptr_t id) {
@@ -647,10 +656,17 @@ void DanglingRawPtrReleased(uintptr_t id) {
   // allowed. In particular, symbolizing and printing the StackTraces may
   // allocate memory.
 
-  debug::StackTrace stack_trace_release(kDanglingPtrStackTraceSize);
-  debug::TaskTrace task_trace_release;
+  // Consume the free record even when skipping the report below, so exempt
+  // releases don't leave stale entries in the free-info buffer.
   std::optional<DanglingPointerFreeInfo> free_info =
       TakeDanglingPointerFreeInfo(id);
+
+  if (IsReleaseExempt()) {
+    return;
+  }
+
+  debug::StackTrace stack_trace_release(kDanglingPtrStackTraceSize);
+  debug::TaskTrace task_trace_release;
 
   if constexpr (dangling_pointer_type ==
                 features::DanglingPtrType::kCrossTask) {
@@ -823,8 +839,21 @@ void InstallDanglingRawPtrChecks() {
 // is a dangling pointer, we should crash at some point. Consider providing an
 // API to periodically check the buffer.
 
+void SetDanglingRawPtrReleaseExemptFn(
+    DanglingRawPtrReleaseExemptFn* is_release_exempt) {
+  g_release_exempt_fn.store(is_release_exempt, std::memory_order_release);
+}
+
+DanglingRawPtrReleaseExemptFn* GetDanglingRawPtrReleaseExemptFn() {
+  return g_release_exempt_fn.load(std::memory_order_acquire);
+}
+
 #else   // PA_BUILDFLAG(ENABLE_DANGLING_RAW_PTR_CHECKS)
 void InstallDanglingRawPtrChecks() {}
+void SetDanglingRawPtrReleaseExemptFn(DanglingRawPtrReleaseExemptFn*) {}
+DanglingRawPtrReleaseExemptFn* GetDanglingRawPtrReleaseExemptFn() {
+  return nullptr;
+}
 #endif  // PA_BUILDFLAG(ENABLE_DANGLING_RAW_PTR_CHECKS)
 
 void UnretainedDanglingRawPtrDetectedDumpWithoutCrashing(uintptr_t id) {
@@ -1329,9 +1358,6 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
   }
 #endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
 
-  bool enable_tighter_aligned_alloc_bound = base::FeatureList::IsEnabled(
-      base::features::kPartitionAllocTighterAlignedAllocBound);
-
   allocator_shim::ConfigurePartitions(
       allocator_shim::EnableBrp(brp_config.enable_brp),
       brp_config.extra_extras_size,
@@ -1340,9 +1366,7 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
       scheduler_loop_quarantine_global_config,
       scheduler_loop_quarantine_thread_local_config,
       scheduler_loop_quarantine_for_sanitized_object_config,
-      allocator_shim::EventuallyZeroFreedMemory(eventually_zero_freed_memory),
-      allocator_shim::EnableTighterAlignedAllocBound(
-          enable_tighter_aligned_alloc_bound));
+      allocator_shim::EventuallyZeroFreedMemory(eventually_zero_freed_memory));
 
   const uint32_t extras_size = allocator_shim::GetMainPartitionRootExtrasSize();
   // As per description, extras are optional and are expected not to
@@ -1732,13 +1756,11 @@ void PartitionAllocMemoryPressureMonitor::
   }
   last_notified_level_ = level;
   if (level == PartitionAllocSupport::MemoryPressureLevel::kCriticalPressure) {
-    base::MemoryPressureListenerRegistry::NotifyMemoryPressure(
-        base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    base::SetMemoryPressureLevel(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
   } else {
     // This is not necessarily the right thing to do, since memory pressure may
     // exist otherwise.
-    base::MemoryPressureListenerRegistry::NotifyMemoryPressure(
-        base::MEMORY_PRESSURE_LEVEL_NONE);
+    base::SetMemoryPressureLevel(base::MEMORY_PRESSURE_LEVEL_NONE);
   }
 }
 

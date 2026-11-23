@@ -35,6 +35,7 @@
 #include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/global_error/global_error.h"
 #include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
@@ -53,12 +54,14 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/autofill/core/common/autofill_payments_features.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/lens/lens_features.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/password_manager/core/browser/password_store/test_password_store.h"
 #include "components/policy/core/common/management/scoped_management_service_override_for_testing.h"
+#include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/search/ntp_features.h"
@@ -81,13 +84,13 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/policy/system_features_disable_list_policy_handler.h"
 #include "chromeos/constants/chromeos_features.h"
-#include "components/policy/core/common/policy_pref_names.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/scheduled_restart_manager.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector_impl.h"
+#include "components/signin/public/base/signin_switches.h"
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 using ::testing::_;
@@ -417,7 +420,7 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, DoNotShowShareSubMenuItem) {
 #if !BUILDFLAG(IS_CHROMEOS)
   prefs->SetBoolean(prefs::kDesktopSharingHubEnabled, false);
 #endif
-  prefs->SetBoolean(prefs::kDisableScreenshots, true);
+  prefs->SetBoolean(policy::policy_prefs::kDisableScreenshots, true);
 
   AppMenuModel model(this, browser());
   model.Init();
@@ -897,6 +900,7 @@ INSTANTIATE_TEST_SUITE_P(
                     IDC_SHOW_CONTACT_INFO,
                     IDC_SHOW_IDENTITY_DOCS,
                     IDC_SHOW_TRAVEL,
+                    IDC_SHOW_OFFERS_AND_LOYALTY_CARDS,
                     AppMenuModel::kMinOtherProfileCommandId));
 
 IN_PROC_BROWSER_TEST_F(AppMenuModelTest, YourSavedInfoSubmenusShown) {
@@ -918,6 +922,47 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, YourSavedInfoSubmenusShown) {
   EXPECT_TRUE(
       your_saved_info_menu->GetIndexOfCommandId(IDC_SHOW_TRAVEL).has_value());
 }
+
+class AppMenuModelOffersAndLoyaltyCardsTest
+    : public base::test::WithFeatureOverride,
+      public AppMenuModelTest {
+ public:
+  AppMenuModelOffersAndLoyaltyCardsTest()
+      : WithFeatureOverride(
+            autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings) {}
+};
+
+// Tests that the Offers and loyalty cards item is shown right after Travel in
+// the Your saved info submenu if the feature is enabled, and hidden otherwise.
+IN_PROC_BROWSER_TEST_P(AppMenuModelOffersAndLoyaltyCardsTest,
+                       OffersAndLoyaltyCardsSubmenuItem) {
+  AppMenuModel model(this, browser());
+  model.Init();
+
+  const size_t your_saved_info_menu_index =
+      model
+          .GetIndexOfCommandId(
+              AppMenuModel::kPasswordsAndAutofillMenuPlaceholder)
+          .value();
+  ui::SimpleMenuModel* your_saved_info_menu = static_cast<ui::SimpleMenuModel*>(
+      model.GetSubmenuModelAt(your_saved_info_menu_index));
+
+  const std::optional<size_t> index = your_saved_info_menu->GetIndexOfCommandId(
+      IDC_SHOW_OFFERS_AND_LOYALTY_CARDS);
+  if (IsParamFeatureEnabled()) {
+    ASSERT_TRUE(index.has_value());
+    EXPECT_TRUE(
+        chrome::IsCommandEnabled(browser(), IDC_SHOW_OFFERS_AND_LOYALTY_CARDS));
+    EXPECT_TRUE(your_saved_info_menu->IsEnabledAt(*index));
+    EXPECT_EQ(
+        *index,
+        your_saved_info_menu->GetIndexOfCommandId(IDC_SHOW_TRAVEL).value() + 1);
+  } else {
+    EXPECT_FALSE(index.has_value());
+  }
+}
+
+INSTANTIATE_FEATURE_OVERRIDE_TEST_SUITE(AppMenuModelOffersAndLoyaltyCardsTest);
 
 IN_PROC_BROWSER_TEST_F(AppMenuModelTest, ProfileSyncOnTest) {
   signin::IdentityManager* identity_manager =
@@ -1572,7 +1617,7 @@ class AppMenuModelSendTabToSelfSigninPromosTest
         {kSendTabToSelfEnhancedDesktopUIv2,
          send_tab_to_self::kSendTabToSelfSubmenuSigninPromos,
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-         send_tab_to_self::kSendTabToSelfNoTargetDeviceQrCode
+         switches::kCrossDeviceSigninFromDesktopFollowup
 #endif
         },
         {});
@@ -1639,9 +1684,9 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Tests that when `kInformNoTargetDevice` is returned and both
-// `kSendTabToSelfSubmenuSigninPromos` and `kSendTabToSelfNoTargetDeviceQrCode`
-// are enabled, the "Send to your device" item in the Save and Share submenu is
-// a submenu model.
+// `kSendTabToSelfSubmenuSigninPromos` and
+// `switches::kCrossDeviceSigninFromDesktopFollowup` are enabled, the "Send to
+// your device" item in the Save and Share submenu is a submenu model.
 IN_PROC_BROWSER_TEST_F(AppMenuModelSendTabToSelfSigninPromosTest,
                        SendTabToSelfSaveAndShareInformNoTargetDevice) {
   auto* sync_service = static_cast<StubSendTabToSelfSyncService*>(

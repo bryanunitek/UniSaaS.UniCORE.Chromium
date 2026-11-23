@@ -32,18 +32,21 @@
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_style.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_unfocus_button.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_tracker.h"
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+#include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab_group_style_views.h"
 #include "chrome/browser/ui/views/tabs/tab_group_underline.h"
 #include "chrome/browser/ui/views/tabs/tab_slot_controller.h"
 #include "chrome/browser/ui/views/tabs/tab_slot_view.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/tabs/tab_strip_controller.h"
+#include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/data_sharing/public/features.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
@@ -63,6 +66,7 @@
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/geometry/skia_conversions.h"
+#include "ui/gfx/range/range.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
 #include "ui/views/border.h"
@@ -220,8 +224,8 @@ TabGroupHeader::TabGroupHeader(TabSlotController& tab_slot_controller,
 
 TabGroupHeader::~TabGroupHeader() {
   if (tab_slot_controller_->HoverCardIsShowing(this)) {
-    tab_slot_controller_->UpdateHoverCard(
-        nullptr, TabSlotController::HoverCardUpdateType::kTabRemoved);
+    tab_slot_controller_->UpdateHoverCard(nullptr,
+                                          HoverCardUpdateType::kTabRemoved);
   }
 }
 
@@ -265,6 +269,16 @@ void TabGroupHeader::Init(const tab_groups::TabGroupId& group) {
   GetViewAccessibility().SetIsEditable(true);
   title_chip_->GetViewAccessibility().SetRole(ax::mojom::Role::kTabList);
   title_chip_->GetViewAccessibility().SetIsEditable(true);
+}
+
+void TabGroupHeader::OnPaint(gfx::Canvas* canvas) {
+  TabSlotView::OnPaint(canvas);
+  // Like a tab, and unlike the unified TabGroupHeaderView, the header's bounds
+  // cover its whole slot including the overlap with its neighbors (see
+  // GetDesiredWidth()), so they can be used to place the separators directly.
+  HorizontalTabStyleViews::PaintSeparators(canvas, this, bounds(),
+                                           GetSeparatorOpacities(),
+                                           /*stroke_thickness=*/0);
 }
 
 bool TabGroupHeader::OnKeyPressed(const ui::KeyEvent& event) {
@@ -313,8 +327,7 @@ bool TabGroupHeader::OnMousePressed(const ui::MouseEvent& event) {
     return false;
   }
 
-  tab_slot_controller_->UpdateHoverCard(
-      nullptr, TabSlotController::HoverCardUpdateType::kEvent);
+  tab_slot_controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
 
   // Allow a right click from touch to drag, which corresponds to a long click.
   if (event.IsOnlyLeftMouseButton() ||
@@ -369,14 +382,12 @@ void TabGroupHeader::OnMouseExited(const ui::MouseEvent& event) {
   is_title_chip_hovered_ = false;
   if (unfocus_chip_->GetVisible() &&
       GetMirroredXInView(event.x()) < title_chip_->x()) {
-    tab_slot_controller_->UpdateHoverCard(
-        nullptr, TabSlotController::HoverCardUpdateType::kHover);
+    tab_slot_controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kHover);
   }
 }
 
 void TabGroupHeader::OnGestureEvent(ui::GestureEvent* event) {
-  tab_slot_controller_->UpdateHoverCard(
-      nullptr, TabSlotController::HoverCardUpdateType::kEvent);
+  tab_slot_controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
   switch (event->type()) {
     case ui::EventType::kGestureTap:
       if (tab_slot_controller_->GetFocusedGroup() != group()) {
@@ -442,6 +453,9 @@ gfx::Rect TabGroupHeader::GetAnchorBoundsInScreen() const {
 }
 
 void TabGroupHeader::ExitFocusMode() {
+  base::RecordAction(base::UserMetricsAction(
+      is_ephemeral_ ? "TabGroups_TabGroupHeader_UnfocusNonGroupTabsButton"
+                    : "TabGroups_TabGroupHeader_UnfocusGroupButton"));
   tab_slot_controller_->ExitFocusMode(
       TabGroupFocusExitReason::kHeaderUnfocusButton);
 }
@@ -523,14 +537,12 @@ void TabGroupHeader::ShowContextMenuForViewImpl(
 }
 
 void TabGroupHeader::OnViewFocused(views::View* observed_view) {
-  tab_slot_controller_->UpdateHoverCard(
-      this, TabSlotController::HoverCardUpdateType::kFocus);
+  tab_slot_controller_->UpdateHoverCard(this, HoverCardUpdateType::kFocus);
 }
 
 void TabGroupHeader::OnViewBlurred(views::View* observed_view) {
   if (!tab_slot_controller_->IsFocusInTabStrip() || unfocus_chip_->HasFocus()) {
-    tab_slot_controller_->UpdateHoverCard(
-        nullptr, TabSlotController::HoverCardUpdateType::kFocus);
+    tab_slot_controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kFocus);
   }
 }
 
@@ -644,6 +656,56 @@ bool TabGroupHeader::ShouldShowAttentionIndicator() const {
   return is_collapsed_ && tab_group->GetTabGroupFeatures()
                               ->attention_indicator()
                               ->GetHasAttention();
+}
+
+TabStyle::SeparatorOpacities TabGroupHeader::GetSeparatorOpacitiesForTesting()
+    const {
+  return GetSeparatorOpacities();
+}
+
+TabStyle::SeparatorOpacities TabGroupHeader::GetSeparatorOpacities() const {
+  if (!group().has_value()) {
+    return {};
+  }
+  const tab_groups::TabGroupId group_id = group().value();
+  // A group in focus mode is always shown expanded.
+  const bool is_focused =
+      is_ephemeral_ || tab_slot_controller_->GetFocusedGroup() == group_id;
+  bool is_collapsed =
+      !is_focused && tab_slot_controller_->IsGroupCollapsed(group_id);
+  const bool is_dragging = !GetVisible() || dragging();
+
+  // Find the tab following this group in the model. It only affects the
+  // separator of a collapsed group, so skip the lookup otherwise.
+  const TabStyleViewDelegate* adjacent_tab = nullptr;
+  if (const TabGroup* tab_group =
+          is_collapsed ? tab_slot_controller_->GetTabGroup(group_id)
+                       : nullptr) {
+    const gfx::Range tabs = tab_group->ListTabs();
+    // While the collapse animation runs, the group's tabs shrink and stay
+    // visible until TabContainer::SetTabSlotVisibility() hides each of them
+    // once it reaches its minimum width. Tabs can reach it at different times
+    // so treat the group as expanded while any of its tabs is visible.
+    for (size_t i = tabs.start(); i < tabs.end(); ++i) {
+      if (const Tab* tab = tab_slot_controller_->tab_at(static_cast<int>(i));
+          tab && tab->GetVisible()) {
+        is_collapsed = false;
+        break;
+      }
+    }
+    const int next_index = static_cast<int>(tabs.end());
+    if (is_collapsed && !tabs.is_empty() &&
+        next_index < tab_slot_controller_->GetTabCount()) {
+      if (const Tab* next_tab = tab_slot_controller_->tab_at(next_index);
+          next_tab && next_tab->tab_style_views()) {
+        adjacent_tab = next_tab->tab_style_views()->delegate();
+      }
+    }
+  }
+
+  return TabGroupStyle::GetSeparatorOpacities(
+      is_collapsed, is_dragging, tab_slot_controller_->GetTabCount(),
+      adjacent_tab);
 }
 
 std::u16string_view TabGroupHeader::GetTitleTextForTesting() const {
@@ -960,8 +1022,7 @@ void TabGroupHeader::MaybeUpdateHoverStatus(const ui::MouseEvent& event) {
   if (unfocus_chip_->GetVisible() &&
       GetMirroredXInView(event.x()) < title_chip_->x()) {
     is_title_chip_hovered_ = false;
-    tab_slot_controller_->UpdateHoverCard(
-        nullptr, TabSlotController::HoverCardUpdateType::kHover);
+    tab_slot_controller_->UpdateHoverCard(nullptr, HoverCardUpdateType::kHover);
     return;
   }
 
@@ -969,8 +1030,7 @@ void TabGroupHeader::MaybeUpdateHoverStatus(const ui::MouseEvent& event) {
     return;
   }
   is_title_chip_hovered_ = true;
-  tab_slot_controller_->UpdateHoverCard(
-      this, TabSlotController::HoverCardUpdateType::kHover);
+  tab_slot_controller_->UpdateHoverCard(this, HoverCardUpdateType::kHover);
 }
 
 BEGIN_METADATA(TabGroupHeader)

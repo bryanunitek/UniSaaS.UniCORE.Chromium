@@ -33,6 +33,7 @@
 #include "base/compiler_specific.h"
 #include "base/functional/callback.h"
 #include "base/i18n/string_search.h"
+#include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "third_party/blink/renderer/platform/wtf/allocator/partitions.h"
@@ -40,7 +41,6 @@
 #include "third_party/blink/renderer/platform/wtf/leak_annotations.h"
 #include "third_party/blink/renderer/platform/wtf/size_assertions.h"
 #include "third_party/blink/renderer/platform/wtf/static_constructors.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string_table.h"
 #include "third_party/blink/renderer/platform/wtf/text/character_names.h"
@@ -179,12 +179,6 @@ uint32_t StringImpl::ComputeAsciiFlags() const {
   return new_flags;
 }
 
-#if DCHECK_IS_ON()
-std::string StringImpl::AsciiForDebugging() const {
-  return String(IsolatedCopy()->Substring(0, 128)).Ascii();
-}
-#endif
-
 scoped_refptr<StringImpl> StringImpl::CreateUninitialized(
     size_t length,
     base::span<LChar>& data) {
@@ -226,8 +220,8 @@ scoped_refptr<StringImpl> StringImpl::CreateUninitialized(
 }
 
 static StaticStringsTable& StaticStrings() {
-  DEFINE_STATIC_LOCAL(StaticStringsTable, static_strings, ());
-  return static_strings;
+  static base::NoDestructor<StaticStringsTable> static_strings;
+  return *static_strings;
 }
 
 #if DCHECK_IS_ON()
@@ -292,12 +286,48 @@ StringImpl* StringImpl::CreateStatic(base::span<const char> string) {
   DCHECK(IsMainThread());
   highest_static_string_length_ =
       std::max(highest_static_string_length_, narrowed_length);
-  StaticStrings().insert(hash, impl);
-  WTF_ANNOTATE_BENIGN_RACE(impl,
+  String added = AtomicStringTable::Instance().AddStaticLiteral(impl);
+  DCHECK(added.Impl()->IsStatic());
+  StaticStrings().insert(hash, added.Impl());
+  WTF_ANNOTATE_BENIGN_RACE(added.Impl(),
                            "Benign race on the reference counter of a static "
                            "string created by StringImpl::createStatic");
 
-  return impl;
+  return added.Impl();
+}
+
+StringImpl* StringImpl::CreateStatic(const StringImpl* static_impl) {
+#if DCHECK_IS_ON()
+  DCHECK(g_allow_creation_of_static_strings);
+#endif
+  DCHECK(static_impl);
+  DCHECK(static_impl->length());
+  DCHECK(static_impl->IsStatic());
+  DCHECK(static_impl->Is8Bit());
+  DCHECK(static_impl->IsAtomic());
+  DCHECK(static_impl->HasHash());
+
+  uint32_t hash = static_impl->ExistingHash();
+
+  StaticStringsTable::const_iterator it = StaticStrings().find(hash);
+  if (it != StaticStrings().end()) {
+    DCHECK_EQ(base::as_string_view(it->value->Span8()),
+              base::as_string_view(static_impl->Span8()));
+    return it->value;
+  }
+
+  StringImpl* impl = const_cast<StringImpl*>(static_impl);
+#if DCHECK_IS_ON()
+  impl->AssertHashIsCorrect();
+#endif
+
+  DCHECK(IsMainThread());
+  highest_static_string_length_ =
+      std::max(highest_static_string_length_, impl->length());
+  String added = AtomicStringTable::Instance().AddStaticLiteral(impl);
+  DCHECK(added.Impl()->IsStatic());
+  StaticStrings().insert(hash, added.Impl());
+  return added.Impl();
 }
 
 void StringImpl::ReserveStaticStringsCapacityForSize(wtf_size_t size) {
@@ -305,6 +335,7 @@ void StringImpl::ReserveStaticStringsCapacityForSize(wtf_size_t size) {
   DCHECK(g_allow_creation_of_static_strings);
 #endif
   StaticStrings().ReserveCapacityForSize(size);
+  AtomicStringTable::Instance().ReserveCapacity(size);
 }
 
 scoped_refptr<StringImpl> StringImpl::Create(

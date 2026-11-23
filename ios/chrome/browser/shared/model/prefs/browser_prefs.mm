@@ -21,7 +21,6 @@
 #import "components/component_updater/component_updater_service.h"
 #import "components/content_settings/core/browser/host_content_settings_map.h"
 #import "components/contextual_search/contextual_search_service.h"
-#import "components/dom_distiller/core/distilled_page_prefs.h"
 #import "components/enterprise/browser/groups/groups_prefs.h"
 #import "components/enterprise/browser/identifiers/identifiers_prefs.h"
 #import "components/enterprise/browser/reporting/prefs.h"
@@ -84,6 +83,7 @@
 #import "components/signin/core/browser/active_primary_accounts_metrics_recorder.h"
 #import "components/signin/public/base/signin_pref_names.h"
 #import "components/signin/public/base/signin_prefs.h"
+#import "components/signin/public/browser/account_switching_promo_prefs.h"
 #import "components/signin/public/identity_manager/identity_manager.h"
 #import "components/strings/grit/components_locale_settings.h"
 #import "components/subscription_eligibility/subscription_eligibility_prefs.h"
@@ -103,12 +103,12 @@
 #import "components/universal_optout/prefs.h"
 #import "components/update_client/update_client.h"
 #import "components/variations/service/variations_service.h"
+#import "components/web_distiller/core/distilled_page_prefs.h"
 #import "components/web_resource/web_resource_pref_names.h"
 #import "components/webui/chrome_urls/pref_names.h"
 #import "components/webui/flags/pref_service_flags_storage.h"
 #import "ios/chrome/app/spotlight/spotlight_util.h"
 #import "ios/chrome/app/variations_app_state_agent.h"
-#import "ios/chrome/browser/authentication/account_switching_promo/model/account_switching_promo_prefs.h"
 #import "ios/chrome/browser/authentication/history_sync/model/history_sync_utils.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signin/signin_coordinator.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signin_promo_view_mediator.h"
@@ -257,6 +257,13 @@ inline constexpr char kHistorySearchSettingState[] =
 // Deprecated 11/2026.
 inline constexpr char kBundledSettingsCheckedMigrateUserToEnhancedBundle[] =
     "safebrowsing.bundled_settings.checked_migrate_user_to_enhanced_bundle";
+
+// Deprecated 11/2026.
+inline constexpr char kPumaRcClientId[] = "private_metrics.puma.client_id.rc";
+
+// Deprecated 11/2026.
+inline constexpr char kPrefsThemesSearchEnginesAccountStorageEnabled[] =
+    "signin.prefs_themes_search_engines_account_storage_enabled";
 
 }  // namespace
 
@@ -485,6 +492,8 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterTimePref(prefs::kIosGeolocationSystemPromptLastShownTime,
                              base::Time());
 
+  registry->RegisterListPref(prefs::kFirstRunDeferredScreens);
+
   // Deprecated 01/2026.
   registry->RegisterListPref(kMagicStackSafetyCheckNotificationsShown);
   registry->RegisterListPref(kBottomOmniboxByDefault);
@@ -502,6 +511,9 @@ void RegisterLocalStatePrefs(PrefRegistrySimple* registry) {
 
   // Deprecated 10/2026.
   registry->RegisterListPref(kWelcomeBackEligibleItems);
+
+  // Deprecated 11/2026.
+  registry->RegisterUint64Pref(kPumaRcClientId, 0u);
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -516,7 +528,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   cross_device::RegisterProfilePrefs(registry);
   CrossPlatformPromosService::RegisterProfilePrefs(registry);
   data_controls::RegisterProfilePrefs(registry);
-  dom_distiller::DistilledPagePrefs::RegisterProfilePrefs(registry);
+  web_distiller::DistilledPagePrefs::RegisterProfilePrefs(registry);
   enterprise::RegisterIdentifiersProfilePrefs(registry);
   enterprise_connectors::RegisterProfilePrefs(registry);
   enterprise_data_protection::RegisterProfilePrefs(registry);
@@ -606,6 +618,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
       prefs::kSearchSuggestEnabled, true,
       user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
   registry->RegisterBooleanPref(prefs::kSavingBrowserHistoryDisabled, false);
+  registry->RegisterBooleanPref(prefs::kAllowDeletingBrowserHistory, true);
 
   // Register pref used to show the link preview.
   registry->RegisterBooleanPref(prefs::kLinkPreviewEnabled, true);
@@ -820,6 +833,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
 
   registry->RegisterBooleanPref(policy::policy_prefs::kForceGoogleSafeSearch,
                                 false);
+  registry->RegisterBooleanPref(policy::policy_prefs::kDisableScreenshots,
+                                false);
 
   // Preferences related to the new Safety Check Manager.
   registry->RegisterStringPref(
@@ -941,6 +956,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   // Deprecated 11/2026.
   registry->RegisterBooleanPref(
       kBundledSettingsCheckedMigrateUserToEnhancedBundle, false);
+
+  // Deprecated 11/2026.
+  registry->RegisterBooleanPref(kPrefsThemesSearchEnginesAccountStorageEnabled,
+                                false);
 }
 
 // This method should be periodically pruned of year+ old migrations.
@@ -975,6 +994,9 @@ void MigrateObsoleteLocalStatePrefs(PrefService* prefs) {
 
   // Added 10/2026.
   prefs->ClearPref(kWelcomeBackEligibleItems);
+
+  // Added 11/2026.
+  prefs->ClearPref(kPumaRcClientId);
 }
 
 // This method should be periodically pruned of year+ old migrations.
@@ -1041,6 +1063,9 @@ void MigrateObsoleteProfilePrefs(PrefService* prefs) {
 
   // Added 11/2026.
   prefs->ClearPref(kBundledSettingsCheckedMigrateUserToEnhancedBundle);
+
+  // Added 11/2026.
+  prefs->ClearPref(kPrefsThemesSearchEnginesAccountStorageEnabled);
 }
 
 void MigrateObsoleteUserDefault() {

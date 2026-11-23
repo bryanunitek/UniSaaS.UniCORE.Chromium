@@ -195,8 +195,7 @@ void LayoutBoxModelObject::StyleDidChange(
     }
   }
 
-  if (RuntimeEnabledFeatures::AnnotationSpaceOnStartEnabled() &&
-      new_style.GetTextEmphasisMark() != TextEmphasisMark::kNone) {
+  if (new_style.GetTextEmphasisMark() != TextEmphasisMark::kNone) {
     View()->SetContainsAnnotations();
   }
 
@@ -315,7 +314,9 @@ void LayoutBoxModelObject::StyleDidChange(
   }
 
   if (old_style &&
-      old_style->BackfaceVisibility() != new_style.BackfaceVisibility()) {
+      (old_style->BackfaceVisibility() != new_style.BackfaceVisibility() ||
+       old_style->HasLayoutContainmentForOverscrollContainer() !=
+           new_style.HasLayoutContainmentForOverscrollContainer())) {
     SetNeedsPaintPropertyUpdate();
   }
 
@@ -436,26 +437,6 @@ void LayoutBoxModelObject::AddOutlineRectsForDescendant(
 
   descendant.AddOutlineRects(collector, nullptr, additional_offset,
                              include_block_overflows);
-}
-
-void LayoutBoxModelObject::RecalcVisualOverflow() {
-  NOT_DESTROYED();
-  // |PaintLayer| calls this function when |HasSelfPaintingLayer|. When |this|
-  // is an inline box or an atomic inline, its ink overflow is stored in
-  // |FragmentItem| in the inline formatting context.
-  if (IsInline() && IsInLayoutNGInlineFormattingContext()) {
-    DCHECK(HasSelfPaintingLayer());
-    InlineCursor cursor;
-    InlinePaintContext inline_context;
-    for (cursor.MoveTo(*this); cursor; cursor.MoveToNextForSameLayoutObject()) {
-      InlinePaintContext::ScopedInlineBoxAncestors scoped_items(
-          cursor, &inline_context);
-      cursor.Current().RecalcInkOverflow(cursor, &inline_context);
-    }
-    return;
-  }
-
-  LayoutObject::RecalcVisualOverflow();
 }
 
 bool LayoutBoxModelObject::ShouldBeHandledAsInline(

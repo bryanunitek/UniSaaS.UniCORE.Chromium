@@ -210,10 +210,12 @@ class UI_ANDROID_EXPORT ViewAndroid {
   // This may return null.
   base::android::ScopedJavaLocalRef<jobject> GetContainerView();
 
-  // Return the location of the container view in physical pixels.
+  // Returns the location of the container view in physical pixels. Must be
+  // called on the UI thread.
   gfx::Point GetLocationOfContainerViewInWindow();
 
-  // Return the location of the point relative to screen coordinate in pixels.
+  // Returns the location of the point relative to screen coordinates in pixels.
+  // Must be called on the UI thread.
   gfx::PointF GetLocationOnScreen(float x, float y);
 
   // ViewAndroid does not own |observer|s.
@@ -371,15 +373,14 @@ class UI_ANDROID_EXPORT ViewAndroid {
 
     raw_ptr<ViewAndroid> view_;
     IterationType type_;
-    std::list<raw_ptr<ViewAndroid, CtnExperimental>>::iterator it_;
+    std::list<raw_ptr<ViewAndroid>>::iterator it_;
   };
 
   // Safely advances any active iterators currently pointing to `child_it`
   // before a mutation (e.g. Remove, MoveToFront) changes the list.
-  void StepIteratorsOver(
-      std::list<raw_ptr<ViewAndroid, CtnExperimental>>::iterator child_it);
+  void StepIteratorsOver(std::list<raw_ptr<ViewAndroid>>::iterator child_it);
 
-  std::list<raw_ptr<ViewAndroid, CtnExperimental>> children_;
+  std::list<raw_ptr<ViewAndroid>> children_;
 
   // Tracks all active iterators traversing the `children_` list, allowing
   // real-time updates when the list structure changes (e.g. RemoveChild).

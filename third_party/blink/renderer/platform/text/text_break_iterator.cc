@@ -31,7 +31,6 @@
 #include "base/numerics/safe_conversions.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/text/break_iterator_data_inline_header.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/blink/renderer/platform/wtf/text/ascii_ctype.h"
 #include "third_party/blink/renderer/platform/wtf/text/character_names.h"
 #include "third_party/blink/renderer/platform/wtf/text/unicode.h"
@@ -177,9 +176,10 @@ struct LazyLineBreakIterator::Context {
 
    public:
     ContextChar() = default;
-    explicit ContextChar(UChar ch) : ch(ch), is_space(IsBreakableSpace(ch)) {}
+    explicit ContextChar(CharacterType ch)
+        : ch(ch), is_space(IsBreakableSpace(ch)) {}
 
-    UChar ch = 0;
+    CharacterType ch = 0;
     bool is_space = false;
   };
 
@@ -215,8 +215,8 @@ struct LazyLineBreakIterator::Context {
   }
 
   FastBreakResult ShouldBreakFast(bool disable_soft_hyphen) const {
-    const UChar last_ch = last.ch;
-    const UChar ch = current.ch;
+    const CharacterType last_ch = last.ch;
+    const CharacterType ch = current.ch;
     if (last_ch < kFastLineBreakMinChar || ch < kFastLineBreakMinChar)
         [[unlikely]] {
       return FastBreakResult::kNoBreak;

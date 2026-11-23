@@ -20,6 +20,8 @@ import android.os.Parcelable;
 import android.provider.Settings;
 import android.view.View;
 
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceCategory;
@@ -55,6 +57,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.safety_hub.SafetyHubMetricUtils;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.settings.search.ChromeBaseSearchIndexProvider;
+import org.chromium.chrome.browser.settings.startup.OnStartupSettingsFragment;
 import org.chromium.chrome.browser.signin.SigninAndHistorySyncActivityLauncherImpl;
 import org.chromium.chrome.browser.signin.services.IdentityServicesProvider;
 import org.chromium.chrome.browser.signin.services.ProfileDataCache;
@@ -74,10 +77,15 @@ import org.chromium.chrome.browser.ui.signin.SignOutCoordinator;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.settings.ChromeBasePreference;
 import org.chromium.components.browser_ui.settings.ManagedPreferenceDelegate;
-import org.chromium.components.browser_ui.settings.SettingsCustomTabLauncher;
 import org.chromium.components.browser_ui.settings.SettingsUtils;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
+import org.chromium.components.browser_ui.styles.NewLabelUtils;
+import org.chromium.components.browser_ui.util.CustomTabLauncher;
 import org.chromium.components.browser_ui.widget.containment.SectionIdProvider;
+import org.chromium.components.feature_engagement.FeatureConstants;
+import org.chromium.components.feature_engagement.FeatureProperties;
+import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.AccountManagerFacade;
@@ -108,7 +116,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
                 SigninManager.SignInStateObserver,
                 HomepageManager.HomepageStateListener,
                 SectionIdProvider,
-                SettingsCustomTabLauncher.SettingsCustomTabLauncherClient {
+                CustomTabLauncher.CustomTabLauncherClient {
     private final CallbackController mCallbackController = new CallbackController();
     public static final String PREF_SEARCH_HEADER = "settings_search_header";
     public static final String PREF_SETTINGS_PROMO_CARD = "settings_promo_card";
@@ -132,7 +140,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
     public static final String PREF_GLIC = "glic";
     public static final String PREF_ON_STARTUP = "on_startup";
     static final String PREF_ACCESSIBILITY = "accessibility";
-    static final String PREF_CONTENT_SETTINGS = "content_settings";
+    public static final String PREF_CONTENT_SETTINGS = "content_settings";
     static final String PREF_LANGUAGES = "languages";
     static final String PREF_ABOUT_CHROME = "about_chrome";
 
@@ -150,6 +158,20 @@ public class MainSettings extends ChromeBaseSettingsFragment
     /** Section of each row once headers are removed (SettingsIaReorganization only). */
     private final Map<String, String> mSectionIdByKey = new HashMap<>();
 
+    private final FragmentManager.FragmentLifecycleCallbacks mDetailFragmentLifecycleCallbacks =
+            new FragmentManager.FragmentLifecycleCallbacks() {
+                @Override
+                public void onFragmentStarted(FragmentManager fm, Fragment f) {
+                    if (f instanceof OnStartupSettingsFragment && isAdded()) {
+                        boolean wasShowingNewLabel = Boolean.TRUE.equals(mShowOnStartupNewLabel);
+                        mShowOnStartupNewLabel = false;
+                        if (wasShowingNewLabel) {
+                            updateOnStartupPreference();
+                        }
+                    }
+                }
+            };
+
     private ManagedPreferenceDelegate mManagedPreferenceDelegate;
     private MonotonicObservableSupplier<ModalDialogManager> mModalDialogManagerSupplier;
     // TODO(crbug.com/354927682): This should be removed when the snackbar issue is addressed.
@@ -158,7 +180,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
     private boolean mShouldShowSnackbar;
     private final SettableMonotonicObservableSupplier<String> mPageTitle =
             ObservableSuppliers.createMonotonic();
-    private SettingsCustomTabLauncher mSettingsCustomTabLauncher;
+    private CustomTabLauncher mCustomTabLauncher;
 
     private @Nullable MultiColumnSettings mMultiColumnSettings;
     private @Nullable SelectionDecoration mSelectionDecoration;
@@ -172,6 +194,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
 
     // Saved state of the ListView to restore the scroll offset.
     private @Nullable Parcelable mSavedListState;
+
+    private @Nullable Boolean mShowOnStartupNewLabel;
+    private boolean mWaitingForTrackerInit;
 
     // Avoids using large numbers of dependencies to simplify testing / mocking.
     private static boolean sSkipPreferencesForTesting;
@@ -215,6 +240,10 @@ public class MainSettings extends ChromeBaseSettingsFragment
         super.onCreate(savedInstanceState);
         mPageTitle.set(getString(R.string.settings));
         if (sSkipPreferencesForTesting) return;
+
+        getParentFragmentManager()
+                .registerFragmentLifecycleCallbacks(
+                        mDetailFragmentLifecycleCallbacks, /* recursive= */ false);
 
         SigninManager signinManager = IdentityServicesProvider.get().getSigninManager(getProfile());
         assumeNonNull(signinManager);
@@ -273,6 +302,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
         mCallbackController.destroy();
         if (sSkipPreferencesForTesting) return;
 
+        getParentFragmentManager()
+                .unregisterFragmentLifecycleCallbacks(mDetailFragmentLifecycleCallbacks);
+
         SigninManager signinManager = IdentityServicesProvider.get().getSigninManager(getProfile());
         assumeNonNull(signinManager);
         if (signinManager.isSigninSupported(/* requireUpdatedPlayServices= */ false)) {
@@ -323,6 +355,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
     public void onStop() {
         super.onStop();
         if (sSkipPreferencesForTesting) return;
+
+        mShowOnStartupNewLabel = null;
 
         HomepageManager.getInstance().removeListener(this);
 
@@ -381,8 +415,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
     }
 
     @Override
-    public void setCustomTabLauncher(SettingsCustomTabLauncher customTabLauncher) {
-        mSettingsCustomTabLauncher = customTabLauncher;
+    public void setCustomTabLauncher(CustomTabLauncher customTabLauncher) {
+        mCustomTabLauncher = customTabLauncher;
     }
 
     @Initializer
@@ -413,12 +447,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
         }
         AccountManagerFacade accountManagerFacade = AccountManagerFacadeProvider.getInstance();
 
-        if (ChromeFeatureList.isEnabled(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ANDROID2)) {
-            SettingsPromoCardPreference settingsPromoCardPreference =
-                    findPreference(PREF_SETTINGS_PROMO_CARD);
-            settingsPromoCardPreference.initialize(
-                    TrackerFactory.getTrackerForProfile(getProfile()));
-        }
+        SettingsPromoCardPreference settingsPromoCardPreference =
+                findPreference(PREF_SETTINGS_PROMO_CARD);
+        settingsPromoCardPreference.initialize(TrackerFactory.getTrackerForProfile(getProfile()));
 
         OneshotSupplierImpl<BottomSheetSigninAndHistorySyncCoordinator> signinCoordinatorSupplier =
                 new OneshotSupplierImpl<>();
@@ -490,16 +521,17 @@ public class MainSettings extends ChromeBaseSettingsFragment
         }
 
         if (!shouldShowSafetyHubPref()) {
-            getPreferenceScreen().removePreference(findPreference(PREF_SAFETY_HUB));
+            removePreferenceIfPresent(PREF_SAFETY_HUB);
         } else {
-            findPreference(PREF_SAFETY_HUB)
-                    .setOnPreferenceClickListener(
-                            preference -> {
-                                SafetyHubMetricUtils.recordExternalInteractions(
-                                        SafetyHubMetricUtils.ExternalInteractions
-                                                .OPEN_FROM_SETTINGS_PAGE);
-                                return false;
-                            });
+            // Set on the cached row, which isn't on the screen when the arm nests it in privacy.
+            Preference safetyHub = mAllPreferences.get(PREF_SAFETY_HUB);
+            assumeNonNull(safetyHub);
+            safetyHub.setOnPreferenceClickListener(
+                    preference -> {
+                        SafetyHubMetricUtils.recordExternalInteractions(
+                                SafetyHubMetricUtils.ExternalInteractions.OPEN_FROM_SETTINGS_PAGE);
+                        return false;
+                    });
         }
         maybeAddSearchHeaderPreference();
     }
@@ -523,7 +555,8 @@ public class MainSettings extends ChromeBaseSettingsFragment
         notifyPreferencesUpdated();
     }
 
-    private static boolean shouldShowSafetyHubPref() {
+    /** Returns whether safety check is shown, on the top level or in privacy and security. */
+    public static boolean shouldShowSafetyHubPref() {
         return !DeviceInfo.isAutomotive();
     }
 
@@ -559,28 +592,39 @@ public class MainSettings extends ChromeBaseSettingsFragment
             mAllPreferences.put(preference.getKey(), preference);
         }
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)) {
-            groupPreferencesBySection();
+            groupPreferences();
             applyRowIcons();
         }
     }
 
     /**
-     * Drops the category headers and records, for every row, the header it used to sit under.
-     * Containment then splits cards on section changes instead of on the headers.
+     * Drops the category headers, orders the rows by the {@link SettingsIaArmHelper} layout and
+     * records each row's group. Containment then splits cards where the group changes. Rows the arm
+     * nests in privacy and security are removed. The promo card stays on top, outside the groups.
+     * The search header is added after this runs.
      */
-    private void groupPreferencesBySection() {
-        List<Preference> byOrder = new ArrayList<>(mAllPreferences.values());
-        byOrder.sort((a, b) -> Integer.compare(a.getOrder(), b.getOrder()));
-        String section = null;
-        for (Preference preference : byOrder) {
+    private void groupPreferences() {
+        for (Preference preference : mAllPreferences.values()) {
             String key = preference.getKey();
-            if (key == null) continue;
-            if (preference instanceof PreferenceCategory) {
-                section = key;
+            if (key != null && preference instanceof PreferenceCategory) {
                 removePreferenceIfPresent(key);
-                continue;
             }
-            if (section != null) mSectionIdByKey.put(key, section);
+        }
+        for (String key : SettingsIaArmHelper.getRowsNestedInPrivacy()) {
+            removePreferenceIfPresent(key);
+        }
+
+        // Groups start right after the promo card, which stays at the top.
+        Preference promoCard = mAllPreferences.get(PREF_SETTINGS_PROMO_CARD);
+        assert promoCard != null;
+        int order = promoCard.getOrder() + 1;
+        for (SettingsIaArmHelper.Group group : SettingsIaArmHelper.getGroups()) {
+            for (String key : group.keys) {
+                Preference preference = mAllPreferences.get(key);
+                if (preference == null) continue;
+                preference.setOrder(order++);
+                mSectionIdByKey.put(key, group.id);
+            }
         }
     }
 
@@ -679,11 +723,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
             return;
         }
 
-        if (ChromeFeatureList.isEnabled(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ANDROID2)) {
-            SettingsPromoCardPreference promoCardPreference =
-                    (SettingsPromoCardPreference) addPreferenceIfAbsent(PREF_SETTINGS_PROMO_CARD);
-            promoCardPreference.updatePreferences();
-        }
+        SettingsPromoCardPreference promoCardPreference =
+                (SettingsPromoCardPreference) addPreferenceIfAbsent(PREF_SETTINGS_PROMO_CARD);
+        promoCardPreference.updatePreferences();
 
         if (shouldShowSignInPref(getProfile())) {
             addPreferenceIfAbsent(PREF_SIGN_IN);
@@ -695,11 +737,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
         updateAutofillPreferences();
         updateAddressBarPreference();
         updateAppearancePreference();
-        if (MultiWindowUtils.isOnStartupSettingsUiEnabled()) {
-            addPreferenceIfAbsent(PREF_ON_STARTUP);
-        } else {
-            removePreferenceIfPresent(PREF_ON_STARTUP);
-        }
+        updateOnStartupPreference();
         addPreferenceIfAbsent(PREF_TABS);
 
         updateHomepagePreference();
@@ -718,6 +756,59 @@ public class MainSettings extends ChromeBaseSettingsFragment
         }
 
         notifyPreferencesUpdated();
+    }
+
+    // Evaluates the "New" label once per onStart()-to-onStop() visibility cycle via Feature
+    // Engagement.
+    private void updateOnStartupPreference() {
+        if (!MultiWindowUtils.isOnStartupSettingsUiDesktopEnabled()) {
+            removePreferenceIfPresent(PREF_ON_STARTUP);
+            return;
+        }
+        Preference onStartupPref = addPreferenceIfAbsent(PREF_ON_STARTUP);
+        Context context = getContext();
+        String title = context.getString(R.string.on_startup_title);
+        if (mShowOnStartupNewLabel == null) {
+            Tracker tracker = TrackerFactory.getTrackerForProfile(getProfile());
+            if (tracker.isInitialized()) {
+                mShowOnStartupNewLabel =
+                        tracker.shouldTriggerHelpUi(
+                                FeatureConstants.ON_STARTUP_SETTINGS_NEW_LABEL,
+                                new FeatureProperties(UiFormat.INLINE_PROMO));
+                if (mShowOnStartupNewLabel) {
+                    tracker.dismissed(FeatureConstants.ON_STARTUP_SETTINGS_NEW_LABEL);
+                }
+            } else if (!mWaitingForTrackerInit) {
+                mWaitingForTrackerInit = true;
+                tracker.addOnInitializedCallback(
+                        mCallbackController.makeCancelable(
+                                success -> {
+                                    mWaitingForTrackerInit = false;
+                                    if (success
+                                            && isAdded()
+                                            && getLifecycle()
+                                                    .getCurrentState()
+                                                    .isAtLeast(Lifecycle.State.STARTED)) {
+                                        updateOnStartupPreference();
+                                    }
+                                }));
+            }
+        }
+        if (Boolean.TRUE.equals(mShowOnStartupNewLabel)) {
+            onStartupPref.setTitle(
+                    NewLabelUtils.withBadge(
+                            context, context.getString(R.string.prefs_new_label, title)));
+            onStartupPref.setOnPreferenceClickListener(
+                    preference -> {
+                        mShowOnStartupNewLabel = false;
+                        preference.setTitle(title);
+                        preference.setOnPreferenceClickListener(null);
+                        return false;
+                    });
+        } else {
+            onStartupPref.setTitle(title);
+            onStartupPref.setOnPreferenceClickListener(null);
+        }
     }
 
     private static boolean showDefaultBrowserSettings(Activity activity) {
@@ -797,11 +888,10 @@ public class MainSettings extends ChromeBaseSettingsFragment
                         && getArguments().containsKey(PasswordExportLauncher.START_PASSWORDS_EXPORT)
                         && getArguments().getBoolean(PasswordExportLauncher.START_PASSWORDS_EXPORT);
         if (startPasswordsExportFlow) {
-            assert mSettingsCustomTabLauncher != null
-                    : "The CSV download flow dialog requires a non-null"
-                            + " SettingsCustomTabLauncher.";
+            assert mCustomTabLauncher != null
+                    : "The CSV download flow dialog requires a non-null CustomTabLauncher.";
             PasswordManagerHelper.getForProfile(getProfile())
-                    .launchDownloadPasswordsCsvFlow(getContext(), mSettingsCustomTabLauncher);
+                    .launchDownloadPasswordsCsvFlow(getContext(), mCustomTabLauncher);
             getArguments().putBoolean(PasswordExportLauncher.START_PASSWORDS_EXPORT, false);
         }
     }
@@ -810,6 +900,11 @@ public class MainSettings extends ChromeBaseSettingsFragment
      * From search results, open a preference that is not handled via {@code android:fragment}
      * specified in the xml resource, therefore needs manual processing.
      *
+     * @param context The context used to launch the target activity.
+     * @param profile The profile for which settings are shown.
+     * @param key The key of the chosen preference.
+     * @param extras Additional arguments for the chosen preference.
+     * @param modalDialogManager The manager for showing modal dialogs.
      * @param shownInTab Whether settings is being shown in a browser tab.
      * @return Whether the flow should proceed and update the fragment state. For some preferences
      *     that open an external activity, the state should remain as is.
@@ -1026,6 +1121,9 @@ public class MainSettings extends ChromeBaseSettingsFragment
                 public void updateDynamicPreferences(
                         Context context, SettingsIndexData indexData, Profile profile) {
                     indexData.removeEntry(getUniqueId(PREF_SETTINGS_PROMO_CARD));
+                    if (ChromeFeatureList.isEnabled(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)) {
+                        SettingsIaArmHelper.updateSearchIndex(context, indexData, this);
+                    }
                     if (!shouldShowAddressBarPref(context)) {
                         indexData.removeEntry(getUniqueId(PREF_ADDRESS_BAR));
                     }
@@ -1054,7 +1152,7 @@ public class MainSettings extends ChromeBaseSettingsFragment
                     if (!shouldShowGlicPreference(profile)) {
                         indexData.removeEntry(getUniqueId(PREF_GLIC));
                     }
-                    if (!MultiWindowUtils.isOnStartupSettingsUiEnabled()) {
+                    if (!MultiWindowUtils.isOnStartupSettingsUiDesktopEnabled()) {
                         indexData.removeEntry(getUniqueId(PREF_ON_STARTUP));
                     }
                     if (!shouldShowHomepagePref(context)) {

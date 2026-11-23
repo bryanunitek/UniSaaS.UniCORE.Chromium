@@ -9,11 +9,19 @@
  * buttons.
  */
 
+// Register every toolbar iconset before any control is defined. Icon names
+// come from icon_table.cc and can be handed to any <icon-from-table>, so a
+// consuming element cannot know in advance which iconset it needs.
+import './icons.js';
+// <if expr="_google_chrome">
+import './internal/icons.js';
+// </if>
 import '/shared/icon_from_table.js';
 import './app_menu_button.js';
 import './avatar_button.js';
 import './battery_saver_button.js';
 import './extensions.js';
+import './glic_actor_task_icon.js';
 import './glic_button.js';
 import './location_bar.js';
 import './media_button.js';
@@ -21,7 +29,6 @@ import './overflow_button.js';
 import './performance_intervention_button.js';
 import './pinned_toolbar_actions.js';
 
-export {SearchboxBrowserProxy} from '//resources/cr_components/searchbox/searchbox_browser_proxy.js';
 export {AnimationTracker} from '/shared/animation_tracker.js';
 export {FlatEdge} from '/shared/extensions_bar_data_model.mojom-webui.js';
 export type {ExtensionActionId, ExtensionActionInfo} from '/shared/extensions_bar_data_model.mojom-webui.js';
@@ -29,9 +36,11 @@ export type {IconFromTableElement} from '/shared/icon_from_table.js';
 export {PermissionChipElement} from '/shared/permission_chip.js';
 export type {PermissionDashboardElement} from '/shared/permission_dashboard.js';
 export {AppMenuButtonElement} from './app_menu_button.js';
+export type {AvatarButtonElement} from './avatar_button.js';
 export {BatterySaverButtonElement} from './battery_saver_button.js';
 export {ContentSettingIconElement} from './content_setting_icon.js';
 export type {ExtensionsElement} from './extensions.js';
+export type {GlicActorTaskIconElement} from './glic_actor_task_icon.js';
 export {GlicButtonElement} from './glic_button.js';
 export {LocationBarElement} from './location_bar.js';
 export {LocationIconElement} from './location_icon.js';

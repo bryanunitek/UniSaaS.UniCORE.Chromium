@@ -85,6 +85,8 @@
 #include "chrome/browser/ui/webui/settings/saved_info_handler.h"
 #include "chrome/browser/ui/webui/settings/search/settings_search_handler.h"
 #include "chrome/browser/ui/webui/settings/search/settings_search_registry.h"
+#include "chrome/browser/ui/webui/settings/search/settings_section.h"
+#include "chrome/browser/ui/webui/settings/search/settings_sections.h"
 #include "chrome/browser/ui/webui/settings/search_engines_handler.h"
 #include "chrome/browser/ui/webui/settings/security_settings_provider.h"
 #include "chrome/browser/ui/webui/settings/settings_clear_browsing_data_handler.h"
@@ -95,10 +97,10 @@
 #include "chrome/browser/ui/webui/settings/settings_security_key_handler.h"
 #include "chrome/browser/ui/webui/settings/settings_startup_pages_handler.h"
 #include "chrome/browser/ui/webui/settings/settings_telemetry_handler.h"
+#include "chrome/browser/ui/webui/settings/settings_utils.h"
 #include "chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.h"
 #include "chrome/browser/ui/webui/settings/site_settings_handler.h"
 #include "chrome/browser/ui/webui/theme_source.h"
-#include "chrome/browser/universal_optout/universal_optout_service_factory.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/pref_names.h"
@@ -108,7 +110,6 @@
 #include "chrome/grit/settings_resources_map.h"
 #include "components/account_manager_core/account_manager_facade.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
-#include "components/autofill/core/browser/at_memory/at_memory_enablement_util.h"
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/integrators/personal_context/personal_context_autofill_util.h"
 #include "components/autofill/core/browser/payments/bnpl_manager.h"
@@ -145,9 +146,6 @@
 #include "components/strings/grit/components_strings.h"
 #include "components/subscription_eligibility/subscription_eligibility_service.h"
 #include "components/sync/base/features.h"
-#include "components/universal_optout/features.h"
-#include "components/universal_optout/prefs.h"
-#include "components/universal_optout/universal_optout_service.h"
 #include "content/public/browser/isolated_web_apps_policy.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
@@ -161,7 +159,6 @@
 #include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/public_buildflags.h"
-#include "ui/accessibility/accessibility_features.h"
 #include "ui/base/interaction/element_identifier.h"
 #include "ui/webui/tracked_element/tracked_element_handler_document_singleton.h"
 #include "ui/webui/webui_util.h"
@@ -269,8 +266,6 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
 #if BUILDFLAG(IS_CHROMEOS)
   AddSettingsPageUIHandler(std::make_unique<LanguagesHandler>(profile));
 #endif  // BUILDFLAG(IS_CHROMEOS)
-  html_source->AddBoolean("axTreeFixingEnabled", base::FeatureList::IsEnabled(
-                                                     features::kAXTreeFixing));
 
   AddSettingsPageUIHandler(std::make_unique<AccessibilityMainHandler>());
   AddSettingsPageUIHandler(std::make_unique<BrowserLifetimeHandler>());
@@ -341,6 +336,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   if (features::IsSettingsSearch2026Enabled()) {
     settings_search_registry_ =
         std::make_unique<settings_search::SettingsSearchRegistry>();
+    settings_sections_ = settings_search::CreateSettingsSections(
+        settings_search_registry_.get(), profile);
   }
 
   html_source->AddBoolean("signinAllowed", !profile->IsGuestSession() &&
@@ -468,6 +465,11 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
           base::FeatureList::IsEnabled(
               autofill::features::kAutofillAiWalletShopping));
 
+  html_source->AddBoolean(
+      "offersAndLoyaltyCardsSettingsEnabled",
+      base::FeatureList::IsEnabled(
+          autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings));
+
   AddSettingsPageUIHandler(std::make_unique<AboutHandler>(profile));
   AddSettingsPageUIHandler(std::make_unique<ResetSettingsHandler>(profile));
 
@@ -481,9 +483,6 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   plural_string_handler->AddLocalizedString(
       "safetyHubUnusedSitePermissionsPrimaryLabel",
       IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_PRIMARY_LABEL);
-  plural_string_handler->AddLocalizedString(
-      "safetyHubUnusedSitePermissionsSecondaryLabel",
-      IDS_SETTINGS_SAFETY_CHECK_UNUSED_SITE_PERMISSIONS_SECONDARY_LABEL);
   plural_string_handler->AddLocalizedString(
       "safetyHubRevokedPermissionsSecondaryLabel",
       IDS_SETTINGS_SAFETY_HUB_REVOKED_PERMISSIONS_SECONDARY_LABEL);
@@ -589,6 +588,12 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean("enableInlineCueMenuContentSetting",
                           glic::GetGlicProviderSpec(profile).SupportsFeature(
                               glic::GlicFeature::kSelectionInlineCue));
+  html_source->AddBoolean("enableQuickAnswersSelectionSuggestions",
+                          base::FeatureList::IsEnabled(
+                              features::kQuickAnswersSelectionSuggestions));
+  html_source->AddBoolean(
+      "enableGlicSelectionOverlayPromptBox",
+      base::FeatureList::IsEnabled(features::kGlicSelectionOverlayPromptBox));
 
   // AI
   auto glic_enablement = glic::GlicEnabling::EnablementForProfile(profile);
@@ -627,7 +632,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   auto* dictation_keyed_service =
       dictation::DictationKeyedService::Get(profile);
   bool show_dictation_control =
-      dictation_keyed_service && dictation_keyed_service->IsEnabledAndReady();
+      dictation_keyed_service &&
+      dictation_keyed_service->ShouldShowSettingsPage();
 
   std::pair<const std::string_view, bool> optimization_guide_features[] = {
       {"showComposeControl", compose_visible},
@@ -691,9 +697,6 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean("showAiPageAiFeatureSection",
                           show_ai_features_section);
 
-  html_source->AddBoolean("replaceSyncPromosWithSignInPromos",
-                          syncer::IsReplaceSyncPromosWithSignInPromosEnabled());
-
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   html_source->AddBoolean("unoPhase2FollowUp", base::FeatureList::IsEnabled(
                                                    syncer::kUnoPhase2FollowUp));
@@ -717,37 +720,14 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean("showSuggestionsFromGeminiSettings",
                           autofill::ShouldShowPersonalContextAutofillSetting(
                               autofill_client, eligibility_service));
-  html_source->AddBoolean(
-      "isAtMemoryEnabled",
-      autofill::MayPerformAtMemoryAction(
-          autofill::AtMemoryAction::kShowAtMemoryInSettings, autofill_client));
-
-  html_source->AddBoolean(
-      "isAtMemoryTriggerCustomizationAllowed",
-      autofill::MayPerformAtMemoryAction(
-          autofill::AtMemoryAction::kAllowCustomizeAtMemoryShortcut,
-          autofill_client));
-
-  html_source->AddBoolean("isAtMemoryDoubleCtrlEnabled",
-                          base::FeatureList::IsEnabled(
-                              autofill::features::kAutofillAtMemoryDoubleCtrl));
 
   html_source->AddString(
       "webuiRefresh2026",
       features::IsWebuiRefresh2026Enabled() ? "webui-refresh-2026" : "");
 
-  universal_optout::UniversalOptOutService* universal_optout_service =
-      universal_optout::UniversalOptOutServiceFactory::GetForProfile(profile);
   html_source->AddBoolean(
       "showUniversalOptOutSettings",
-      base::FeatureList::IsEnabled(
-          universal_optout::features::kUniversalOptOut) &&
-          base::FeatureList::IsEnabled(
-              universal_optout::features::kUniversalOptOutSettings) &&
-          (profile->GetPrefs()->GetBoolean(
-               universal_optout::prefs::kUniversalOptOutEnabled) ||
-           (universal_optout_service &&
-            universal_optout_service->IsEligible())));
+      settings_utils::ShouldShowUniversalOptOutSettings(profile));
 
   ui::TrackedElementHandlerDocumentSingleton::Register(
       this, std::vector<ui::ElementIdentifier>{
@@ -944,8 +924,9 @@ void SettingsUI::BindInterface(
   if (!features::IsSettingsSearch2026Enabled()) {
     return;
   }
-  // Reset only the handler on reconnect; `settings_search_registry_` is kept so
-  // searchable items are registered once per SettingsUI.
+  // Reset only the handler on reconnect; `settings_search_registry_` and
+  // `settings_sections_` are kept so sections are registered once per
+  // SettingsUI.
   settings_search_handler_.reset();
   settings_search_handler_factory_receiver_.reset();
   settings_search_handler_factory_receiver_.Bind(std::move(pending_receiver));

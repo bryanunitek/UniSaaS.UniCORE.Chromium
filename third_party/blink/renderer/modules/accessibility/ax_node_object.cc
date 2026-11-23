@@ -37,10 +37,12 @@
 #include <queue>
 
 #include "base/auto_reset.h"
+#include "base/containers/enum_set.h"
 #include "base/containers/fixed_flat_set.h"
 #include "base/containers/span.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
@@ -925,8 +927,9 @@ bool AXNodeObject::ShouldIncludeCustomElement() const {
   //   kept in tree to pass AutomationApiTest.LocationInWebView).
   //   Custom elements in actual web content always have a hyphenated name,
   //   and therefore <webview> in real web content cannot be a custom element.
-  DEFINE_STATIC_LOCAL(const AtomicString, web_view_tag, ("webview"));
-  if (element->HasLocalName(web_view_tag)) {
+  static const base::NoDestructor<AtomicString> web_view_tag(
+      AtomicString::FromLiteral<"webview">());
+  if (element->HasLocalName(*web_view_tag)) {
     return true;
   }
 
@@ -1641,7 +1644,7 @@ String AXNodeObject::GetCSSContentText(const Element* element) {
 
   StringBuilder builder;
   CollectLayoutTextContentRecursive(builder, element->GetLayoutObject());
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 // The following lists are for deciding whether the tags aside,
@@ -1650,50 +1653,41 @@ String AXNodeObject::GetCSSContentText(const Element* element) {
 // sectionfooter.
 // This function only handles the complementary, banner, and contentInfo roles,
 // which belong to the landmark roles set.
-static HashSet<ax::mojom::blink::Role>& GetLandmarkIsNotAllowedAncestorRoles(
-    ax::mojom::blink::Role landmark) {
-  // clang-format off
-  DEFINE_STATIC_LOCAL(
-      // https://html.spec.whatwg.org/multipage/dom.html#sectioning-content-2
-      // The aside element should not assume the complementary role when nested
-      // within the following sectioning content elements.
-      HashSet<ax::mojom::blink::Role>, complementary_is_not_allowed_roles,
-      ({
-        ax::mojom::blink::Role::kArticle,
-        ax::mojom::blink::Role::kComplementary,
-        ax::mojom::blink::Role::kNavigation,
-        ax::mojom::blink::Role::kSection
-      }));
-      // https://w3c.github.io/html-aam/#el-header-ancestorbody
-      // The header and footer elements should not assume the banner and
-      // contentInfo roles, respectively, when nested within any of the
-      // sectioning content elements or the main element.
-  DEFINE_STATIC_LOCAL(
-      HashSet<ax::mojom::blink::Role>, landmark_is_not_allowed_roles,
-      ({
-        ax::mojom::blink::Role::kArticle,
-        ax::mojom::blink::Role::kComplementary,
-        ax::mojom::blink::Role::kMain,
-        ax::mojom::blink::Role::kNavigation,
-        ax::mojom::blink::Role::kSection
-      }));
-  // clang-format on
-
+static base::EnumSet<ax::mojom::blink::Role>
+GetLandmarkIsNotAllowedAncestorRoles(ax::mojom::blink::Role landmark) {
   if (landmark == ax::mojom::blink::Role::kComplementary) {
-    return complementary_is_not_allowed_roles;
+    // https://html.spec.whatwg.org/multipage/dom.html#sectioning-content-2
+    // The aside element should not assume the complementary role when nested
+    // within the following sectioning content elements.
+    constexpr base::EnumSet<ax::mojom::blink::Role>
+        kComplementaryIsNotAllowedRoles = {
+            ax::mojom::blink::Role::kArticle,
+            ax::mojom::blink::Role::kComplementary,
+            ax::mojom::blink::Role::kNavigation,
+            ax::mojom::blink::Role::kSection};
+    return kComplementaryIsNotAllowedRoles;
   }
-  return landmark_is_not_allowed_roles;
+  // https://w3c.github.io/html-aam/#el-header-ancestorbody
+  // The header and footer elements should not assume the banner and
+  // contentInfo roles, respectively, when nested within any of the
+  // sectioning content elements or the main element.
+  constexpr base::EnumSet<ax::mojom::blink::Role> kLandmarkIsNotAllowedRoles = {
+      ax::mojom::blink::Role::kArticle, ax::mojom::blink::Role::kComplementary,
+      ax::mojom::blink::Role::kMain, ax::mojom::blink::Role::kNavigation,
+      ax::mojom::blink::Role::kSection};
+  return kLandmarkIsNotAllowedRoles;
 }
 
 bool AXNodeObject::IsDescendantOfLandmarkDisallowedElement() const {
   if (!GetNode())
     return false;
 
-  auto role_names = GetLandmarkIsNotAllowedAncestorRoles(RoleValue());
+  const base::EnumSet<ax::mojom::blink::Role> role_names =
+      GetLandmarkIsNotAllowedAncestorRoles(RoleValue());
 
   for (AXObject* parent = ParentObjectUnignored(); parent;
        parent = parent->ParentObjectUnignored()) {
-    if (role_names.Contains(parent->RoleValue())) {
+    if (role_names.Has(parent->RoleValue())) {
       return true;
     }
   }
@@ -3542,6 +3536,23 @@ AccessibilityExpanded AXNodeObject::IsExpanded() const {
     return is_expanded ? kExpandedExpanded : kExpandedCollapsed;
   }
 
+  if (IsA<HTMLSummaryElement>(*element)) {
+    if (element->parentNode() &&
+        IsA<HTMLDetailsElement>(element->parentNode())) {
+      return To<Element>(element->parentNode())
+                     ->FastHasAttribute(html_names::kOpenAttr)
+                 ? kExpandedExpanded
+                 : kExpandedCollapsed;
+    }
+  }
+
+  // An author-provided aria-expanded value takes precedence over the implicit
+  // expanded state of popover, command, submenu, and interest invokers below.
+  bool expanded = false;
+  if (AriaBooleanAttribute(html_names::kAriaExpandedAttr, &expanded)) {
+    return expanded ? kExpandedExpanded : kExpandedCollapsed;
+  }
+
   // For commandFor triggers, aria-expanded may be set depending on the command
   // type. This results in the same mapping as popovertarget, but takes
   // precedence over popovertarget.
@@ -3550,9 +3561,7 @@ AccessibilityExpanded AXNodeObject::IsExpanded() const {
             DynamicTo<HTMLElement>(html_element->commandForElement())) {
       CommandEventType command = command_for_element->GetCommandEventType(
           html_element->command(), html_element->GetExecutionContext());
-      bool is_popover_command =
-          command_for_element->IsValidBuiltinPopoverCommand(command);
-      if (command_for_element && is_popover_command &&
+      if (command_for_element->IsValidBuiltinPopoverCommand(command) &&
           !element->IsDescendantOrShadowDescendantOf(command_for_element)) {
         return command_for_element->popoverOpen() ? kExpandedExpanded
                                                   : kExpandedCollapsed;
@@ -3581,28 +3590,18 @@ AccessibilityExpanded AXNodeObject::IsExpanded() const {
 
   // An interest invoker is expanded while its rich hint is open. As with
   // popovertarget, this is not exposed when the invoker is inside the popover.
-  // See
+  // It is also not exposed on popover invokers, even when inside their popover,
+  // since they only expose the state of the popover they invoke. Nor is it
+  // exposed on links, whose activation navigates rather than expanding
+  // anything. See
   // https://open-ui.org/components/interest-invokers.explainer/#rich-hints-aka-hovercards-or-other
-  if (AXObject* rich_hint = GetRichHintTargetPopover()) {
-    auto* popover = To<HTMLElement>(rich_hint->GetElement());
-    if (!element->IsDescendantOrShadowDescendantOf(popover)) {
-      return popover->popoverOpen() ? kExpandedExpanded : kExpandedCollapsed;
+  if (!IsPopoverInvoker() && !element->IsLink() && !IsLink()) {
+    if (AXObject* rich_hint = GetRichHintTargetPopover()) {
+      auto* popover = To<HTMLElement>(rich_hint->GetElement());
+      if (!element->IsDescendantOrShadowDescendantOf(popover)) {
+        return popover->popoverOpen() ? kExpandedExpanded : kExpandedCollapsed;
+      }
     }
-  }
-
-  if (IsA<HTMLSummaryElement>(*element)) {
-    if (element->parentNode() &&
-        IsA<HTMLDetailsElement>(element->parentNode())) {
-      return To<Element>(element->parentNode())
-                     ->FastHasAttribute(html_names::kOpenAttr)
-                 ? kExpandedExpanded
-                 : kExpandedCollapsed;
-    }
-  }
-
-  bool expanded = false;
-  if (AriaBooleanAttribute(html_names::kAriaExpandedAttr, &expanded)) {
-    return expanded ? kExpandedExpanded : kExpandedCollapsed;
   }
 
   return kExpandedUndefined;
@@ -4318,6 +4317,9 @@ void AXNodeObject::GetTextStyleAndTextDecorationStyle(
   }
 
   for (const auto& decoration : style.AppliedTextDecorations()) {
+    if (!decoration.IsInEffect()) {
+      continue;
+    }
     if (EnumHasFlags(decoration.Lines(), TextDecorationLine::kOverline)) {
       *text_style |= TextStyleFlag(ax::mojom::blink::TextStyle::kOverline);
       *text_overline_style =
@@ -5050,7 +5052,7 @@ String AXNodeObject::GetValueForControl(AXObjectSet& visited) const {
     masked_text.ReserveCapacity(unmasked_text_length);
     for (unsigned int i = 0; i < unmasked_text_length; ++i)
       masked_text.Append(mask_character);
-    return masked_text.ToString();
+    return masked_text.ReleaseString();
   }
 
   // Handle other HTML input elements that aren't text controls, like date and
@@ -5823,7 +5825,7 @@ String AXNodeObject::TextFromDescendants(
       last_used_name_from = child_name_from;
   }
 
-  return accumulated_text.ToString();
+  return accumulated_text.ReleaseString();
 }
 
 // static
@@ -8536,7 +8538,7 @@ String AXNodeObject::GetValueContributionToName(AXObjectSet& visited) const {
           accumulated_text.Append(child->ComputedName());
         }
       }
-      return accumulated_text.ToString();
+      return accumulated_text.ReleaseString();
     }
   }
 

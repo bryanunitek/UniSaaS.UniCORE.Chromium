@@ -175,8 +175,6 @@ std::string_view LeakDialogMetricsRecorder::GetUMASuffix() const {
       return "Checkup";
     case LeakDialogType::kChange:
       return "Change";
-    case LeakDialogType::kCheckupAndChange:
-      return "CheckupAndChange";
   }
 }
 
@@ -239,6 +237,12 @@ void LogSaveWithTrustedVaultErrorOutcome(
     SaveWithTrustedVaultErrorOutcome outcome) {
   base::UmaHistogramEnumeration(
       "PasswordManager.SaveWithTrustedVaultError.Outcome", outcome);
+}
+
+void LogSaveWithCustomPassphraseErrorOutcome(
+    SaveWithTrustedVaultErrorOutcome outcome) {
+  base::UmaHistogramEnumeration(
+      "PasswordManager.SaveWithCustomPassphraseError.Outcome", outcome);
 }
 
 void LogUpdateUIDismissalReason(UIDismissalReason reason) {

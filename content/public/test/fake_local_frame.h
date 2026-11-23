@@ -195,7 +195,7 @@ class FakeLocalFrame : public blink::mojom::LocalFrame {
   void GetScrollPosition(GetScrollPositionCallback callback) override;
   void InvokeScriptToolForInspector(
       const blink::ToolInvocationToken& invocation_id,
-      const std::string& tool_name,
+      blink::mojom::ScriptToolSelectorPtr tool,
       const std::string& input_arguments,
       InvokeScriptToolForInspectorCallback callback) override;
   void NotifyInspectorOfCrossDocumentScriptToolResult(
@@ -203,6 +203,10 @@ class FakeLocalFrame : public blink::mojom::LocalFrame {
 #if BUILDFLAG(IS_ANDROID)
   void PerformFullContentSpellCheck() override;
 #endif
+  void SetWantErrorMessageStackTrace() override;
+  void SnapshotAccessibilityTree(
+      blink::mojom::SnapshotAccessibilityTreeParamsPtr params,
+      SnapshotAccessibilityTreeCallback callback) override;
 
  private:
   void BindFrameHostReceiver(mojo::ScopedInterfaceEndpointHandle handle);

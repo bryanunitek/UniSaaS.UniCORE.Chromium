@@ -105,8 +105,6 @@ BASE_FEATURE(kIOSChooseFromDriveSignedOut, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kIOSDateToCalendarSignedOut, base::FEATURE_DISABLED_BY_DEFAULT);
 
-BASE_FEATURE(kIOSSaveToDriveSignedOut, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kIOSSaveToPhotosSignedOut, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kEnableFeedBackgroundRefresh, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -400,9 +398,6 @@ const char kIOSExpandedTipsOrderParam[] = "expanded_tips_order";
 bool IsIOSExpandedTipsEnabled() {
   return base::FeatureList::IsEnabled(kIOSExpandedTips);
 }
-
-BASE_FEATURE(kIOSOneTimeDefaultBrowserNotification,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 const char kFullscreenTransitionSlower[] = "SlowFullscreenTransitionSpeed";
 const char kFullscreenTransitionDefaultSpeed[] =
@@ -966,7 +961,7 @@ bool IsDisableFeedbackForIneligibleUsersEnabled() {
   return base::FeatureList::IsEnabled(kDisableFeedbackForIneligibleUsers);
 }
 
-BASE_FEATURE(kIncludeSystemLogInFeedback, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kIncludeSystemLogInFeedback, base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsIncludeSystemLogInFeedbackEnabled() {
   return base::FeatureList::IsEnabled(kIncludeSystemLogInFeedback);
@@ -1011,37 +1006,6 @@ BASE_FEATURE(kAssistantSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsAssistantSidePanelEnabled() {
   return base::FeatureList::IsEnabled(kAssistantSidePanel) &&
          IsChromeNextIaEnabled() && IsFullscreenRefactoringEnabled();
-}
-
-BASE_FEATURE(kYourSavedInfoSettingsPageIos, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsYourSavedInfoSettingsPageIosEnabled() {
-  return base::FeatureList::IsEnabled(kYourSavedInfoSettingsPageIos);
-}
-
-BASE_FEATURE(kBackgroundRefreshRegressionTest,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
-namespace {
-const base::FeatureParam<BackgroundRefreshRegressionTestArm>::Option
-    kBackgroundRefreshRegressionTestArmOptions[] = {
-        {BackgroundRefreshRegressionTestArm::kControl, "control"},
-        {BackgroundRefreshRegressionTestArm::kBaseline, "baseline"},
-        {BackgroundRefreshRegressionTestArm::kShortPersistenceDelay,
-         "short-persistence-delay"},
-        {BackgroundRefreshRegressionTestArm::kLongRefreshInterval,
-         "long-refresh-interval"},
-        {BackgroundRefreshRegressionTestArm::kNoBeacon, "no-beacon"}};
-}  // namespace
-
-const base::FeatureParam<BackgroundRefreshRegressionTestArm>
-    kBackgroundRefreshRegressionTestArmParam{
-        &kBackgroundRefreshRegressionTest, "regression_test_arm",
-        BackgroundRefreshRegressionTestArm::kControl,
-        &kBackgroundRefreshRegressionTestArmOptions};
-
-BackgroundRefreshRegressionTestArm GetBackgroundRefreshRegressionTestArm() {
-  return kBackgroundRefreshRegressionTestArmParam.Get();
 }
 
 bool IsUpdateTabGroupColorsEnabled() {
@@ -1120,12 +1084,6 @@ BASE_FEATURE(kIOSDarkModeDetection, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsIOSDarkModeDetectionEnabled() {
   return base::FeatureList::IsEnabled(kIOSDarkModeDetection);
-}
-
-BASE_FEATURE(kIdentityAwareness, base::FEATURE_ENABLED_BY_DEFAULT);
-
-bool IsIdentityAwarenessEnabled() {
-  return base::FeatureList::IsEnabled(kIdentityAwareness);
 }
 
 BASE_FEATURE(kAiSubscriptionAvatarRingIOS, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1303,3 +1261,23 @@ bool IsAppBarDisableLongPressEnabled() {
 
 BASE_FEATURE(kCleanupCorruptedAccountProfileMappings,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kEphemeralBottomSheet, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsEphemeralBottomSheetEnabled() {
+  return IsAimCobrowseEnabled() &&
+         base::FeatureList::IsEnabled(kEphemeralBottomSheet);
+}
+
+BASE_FEATURE(kVariationsHeaderWebExtension, base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsVariationsHeaderWebExtensionEnabled() {
+  return base::FeatureList::IsEnabled(kVariationsHeaderWebExtension);
+}
+
+BASE_FEATURE(kIOSSupportMediaCapturePolicies,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+bool IsIOSSupportMediaCapturePoliciesEnabled() {
+  return base::FeatureList::IsEnabled(kIOSSupportMediaCapturePolicies);
+}

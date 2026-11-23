@@ -9,6 +9,7 @@ import type {PageMetadata as PageMetadataMojo} from '../ai_page_content_metadata
 import {ContentSettingsType} from '../content_settings_types.mojom-webui.js';
 import {enumFromClient, enumToClient} from '../enum_conversions.js';
 import {                                               //
+  AssistantTarget as AssistantTargetMojo,              //
   CaptureRegionObserverReceiver,                       //
   PinCandidatesObserverReceiver,                       //
   PromptType as PromptTypeMojo,                        //
@@ -25,6 +26,7 @@ import type {                                                          //
              CaptureRegionErrorReason as CaptureRegionErrorReasonMojo, //
              CaptureRegionObserverInterface,                           //
              CaptureRegionResult as CaptureRegionResultMojo,           //
+             DataTransferActionsBlockedNotice as DataTransferActionsBlockedNoticeMojo, //
              FileUploadPolicyState as FileUploadPolicyStateMojo,       //
              FocusedTabData as FocusedTabDataMojo,                     //
              GeminiEnterpriseSettings as GeminiEnterpriseSettingsMojo, //
@@ -40,90 +42,98 @@ import type {                                                          //
              WebClientInterface,                                       //
 } from '../glic.mojom-webui.js';
 import {CaptureRegionErrorReason, ClientCapabilities, HostCapability, ResponseStopCause} from '../glic_api/glic_api.js';
-import type {                            //
-             ActivateTabOptions,         //
-             AdditionalContext,          //
-             CaptureRegionParams,        //
-             CaptureRegionResult,        //
-             ChromeVersion,              //
-             ClientErrorDialogType,      //
-             ConversationInfo,           //
-             CounterAbuseVerdict,        //
-             CreateTabOptions,           //
-             FileUploadPolicyState,      //
-             FocusedTabData,             //
-             FormFactor,                 //
-             GeicBrowserHost,            //
-             GeminiEnterpriseSettings,   //
-             GetPinCandidatesOptions,    //
-             GlicBrowserHost,            //
-             GlicBrowserHostMetrics,     //
-             GlicClientStorage,          //
-             GlicHostRegistry,           //
-             GlicWebClient,              //
-             ImageBytesResult,           //
-             MicrophoneStatus,           //
-             Observable,                 //
-             ObservableValue,            //
-             OnResponseStoppedDetails,   //
-             OpenPanelInfo,              //
-             OpenPinnedTabPickerOptions, //
-             OpenSettingsOptions,        //
-             PageMetadata,               //
-             PanelOpeningData,           //
-             PanelState,                 //
-             PinCandidate,               //
-             PinTabsOptions,             //
-             Platform,                   //
-             PromptType,                 //
-             ResizeWindowOptions,        //
-             SendTabToSelfDevice,        //
-             TabContextOptions,          //
-             TabContextResult,           //
-             TabData,                    //
-             TooltipImpressionType,      //
-             UnpinTabsOptions,           //
-             UserProfileInfo,            //
-             WebClientMode,              //
-             ZeroStateSuggestions,       //
+import type {                                  //
+             ActivateTabOptions,               //
+             AdditionalContext,                //
+             CaptureRegionParams,              //
+             CaptureRegionResult,              //
+             ChromeVersion,                    //
+             ClientErrorDialogType,            //
+             ConversationInfo,                 //
+             CounterAbuseVerdict,              //
+             CreateTabOptions,                 //
+             DataTransferActionsBlockedNotice, //
+             DrivePickerOptions,               //
+             DrivePickerResult,                //
+             FileUploadPolicyState,            //
+             FocusedTabData,                   //
+             FormFactor,                       //
+             GeicBrowserHost,                  //
+             GeminiEnterpriseSettings,         //
+             GetPinCandidatesOptions,          //
+             GlicBrowserHost,                  //
+             GlicBrowserHostMetrics,           //
+             GlicClientStorage,                //
+             GlicHostRegistry,                 //
+             GlicWebClient,                    //
+             ImageBytesResult,                 //
+             MicrophoneStatus,                 //
+             Observable,                       //
+             ObservableValue,                  //
+             OnResponseStoppedDetails,         //
+             OpenPanelInfo,                    //
+             OpenPinnedTabPickerOptions,       //
+             OpenSettingsOptions,              //
+             PageMetadata,                     //
+             PanelOpeningData,                 //
+             PanelState,                       //
+             PinCandidate,                     //
+             PinTabsOptions,                   //
+             Platform,                         //
+             PromptType,                       //
+             ResizeWindowOptions,              //
+             SendTabToSelfDevice,              //
+             SwitchAssistantOptions,           //
+             SwitchAssistantResponse,          //
+             TabContextOptions,                //
+             TabContextResult,                 //
+             TabData,                          //
+             TooltipImpressionType,            //
+             UnpinTabsOptions,                 //
+             UserProfileInfo,                  //
+             WebClientMode,                    //
+             ZeroStateSuggestions,             //
 } from '../glic_api/glic_api.js';
 import {ObservableValue as ObservableValueImpl, Subject} from '../observable.js';
 
 import {GlicBrowserHostActor} from './actor/actor_client.js';
 import {GlicBrowserHostAnnotation} from './annotation/annotation_client.js';
-import {                              //
-  additionalContextToClient,          //
-  bitmapN32ToRGBAImage,               //
-  captureRegionResultToClient,        //
-  conversationInfoFromClient,         //
-  conversionSettings,                 //
-  counterAbuseVerdictFromClient,      //
-  createTabOptionsFromClient,         //
-  fileUploadPolicyStateToClient,      //
-  focusedTabDataToClient,             //
-  getPinCandidatesOptionsFromClient,  //
-  idFromClient,                       //
-  idToClient,                         //
-  imageBytesResultToClient,           //
-  invokeOptionsToClient,              //
-  microphoneStatusToMojo,             //
-  openPinnedTabPickerOptionsToMojo,   //
-  optionalFromClient,                 //
-  pageMetadataToClient,               //
-  panelOpeningDataToClient,           //
-  panelStateToClient,                 //
-  pinCandidateToClient,               //
-  pinTabsOptionsToMojo,               //
-  replaceProperties,                  //
-  sendTabToSelfDeviceToClient,        //
-  tabContextOptionsFromClient,        //
-  tabContextToClient,                 //
-  tabDataToClient,                    //
-  timeDeltaFromClient,                //
-  unpinTabsOptionsToMojo,             //
-  urlFromClient,                      //
-  urlToClient,                        //
-  webClientModeToMojo,                //
+import {                                     //
+  additionalContextToClient,                 //
+  bitmapN32ToRGBAImage,                      //
+  captureRegionResultToClient,               //
+  conversationInfoFromClient,                //
+  conversionSettings,                        //
+  counterAbuseVerdictFromClient,             //
+  createTabOptionsFromClient,                //
+  dataTransferActionsBlockedNoticeToClient,  //
+  drivePickerOptionsFromClient,              //
+  drivePickerResultToClient,                 //
+  fileUploadPolicyStateToClient,             //
+  focusedTabDataToClient,                    //
+  getPinCandidatesOptionsFromClient,         //
+  idFromClient,                              //
+  idToClient,                                //
+  imageBytesResultToClient,                  //
+  invokeOptionsToClient,                     //
+  microphoneStatusToMojo,                    //
+  openPinnedTabPickerOptionsToMojo,          //
+  optionalFromClient,                        //
+  pageMetadataToClient,                      //
+  panelOpeningDataToClient,                  //
+  panelStateToClient,                        //
+  pinCandidateToClient,                      //
+  pinTabsOptionsToMojo,                      //
+  replaceProperties,                         //
+  sendTabToSelfDeviceToClient,               //
+  tabContextOptionsFromClient,               //
+  tabContextToClient,                        //
+  tabDataToClient,                           //
+  timeDeltaFromClient,                       //
+  unpinTabsOptionsToMojo,                    //
+  urlFromClient,                             //
+  urlToClient,                               //
+  webClientModeToMojo,                       //
 } from './conversions.js';
 import {GlicBrowserHostExperimentalTriggering} from './experimental_triggering/experimental_triggering_client.js';
 import {GlicBrowserHostGeic} from './geic/geic_client.js';
@@ -226,6 +236,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
 
   private hostCapabilities: Set<HostCapability> = new Set();
   readonly additionalContextSubject = new Subject<AdditionalContext>();
+  readonly dataTransferActionsBlockedNoticesSubject =
+      new Subject<DataTransferActionsBlockedNotice>();
   pageMetadataObservers: Map<string, ObservableValueImpl<PageMetadata>> =
       new Map();
 
@@ -297,6 +309,7 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
 
   destroy() {
     this.isDestroyed = true;
+    this.dataTransferActionsBlockedNoticesSubject.complete();
     this.pinCandidates?.setObsolete();
     this.actorClient.destroyActor();
     this.skillsClient.destroySkills();
@@ -444,6 +457,10 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     if (!this.hostCapabilities.has(HostCapability.SEND_TAB_TO_SELF)) {
       // MOJO_RUNTIME_FEATURE_GATED GetSendTabToSelfDevices
       this.getSendTabToSelfDevices = undefined;
+    }
+
+    if (!this.hostCapabilities.has(HostCapability.DRIVE_PICKER)) {
+      this.showDrivePicker = undefined;
     }
   }
 
@@ -640,6 +657,12 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.additionalContextSubject.next(additionalContextToClient(context));
   }
 
+  notifyDataTransferActionsBlocked(
+      notice: DataTransferActionsBlockedNoticeMojo): void {
+    this.dataTransferActionsBlockedNoticesSubject.next(
+        dataTransferActionsBlockedNoticeToClient(notice));
+  }
+
   notifyActOnWebCapabilityChanged(canActOnWeb: boolean): void {
     this.actorClient.actOnWebCapabilityValue.assignAndSignal(canActOnWeb);
   }
@@ -747,6 +770,13 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
 
   showProfilePicker(): void {
     this.handler.showProfilePicker();
+  }
+
+  async showDrivePicker?
+      (options: DrivePickerOptions): Promise<DrivePickerResult> {
+    const {result} = await this.handler.showDrivePicker(
+        drivePickerOptionsFromClient(options));
+    return drivePickerResultToClient(result);
   }
 
   async getSendTabToSelfDevices?(): Promise<SendTabToSelfDevice[]> {
@@ -1058,6 +1088,20 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     return this.geicClient;
   }
 
+  // `options` and `target` are typed as required, but untyped JS callers may
+  // omit them. Fall back to kUnknown (rejected by the browser) rather than
+  // sending null for a non-nullable mojo field, which would close the pipe.
+  // Unrecognized numeric targets (e.g. from a newer web client) are passed
+  // through as-is; the browser deserializes them to kUnknown because
+  // `AssistantTarget` is [Extensible], and rejects them.
+  async switchAssistant?
+      (options: SwitchAssistantOptions): Promise<SwitchAssistantResponse> {
+    const {response} = await this.handler.switchAssistant({
+      target: enumFromClient(options?.target) ?? AssistantTargetMojo.kUnknown,
+    });
+    return {result: enumToClient(response.result)};
+  }
+
   setSyntheticExperimentState(trialName: string, groupName: string): void {
     this.handler.setSyntheticExperimentState(trialName, groupName);
   }
@@ -1156,6 +1200,11 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     return this.additionalContextSubject;
   }
 
+  getDataTransferActionsBlockedNotices?
+      (): Observable<DataTransferActionsBlockedNotice> {
+    return this.dataTransferActionsBlockedNoticesSubject;
+  }
+
   getHostCapabilities(): Set<HostCapability> {
     return this.hostCapabilities;
   }
@@ -1193,6 +1242,10 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.handler.setOnboardingCompleted();
   }
 
+  async setGuestUrlQueryParam(key: string, value: string|null): Promise<void> {
+    await this.handler.setGuestUrlQueryParam(key, value ?? null);
+  }
+
   isOnboardingCompleted?(): ObservableValue<boolean> {
     return this.onboardingCompleted;
   }
@@ -1205,6 +1258,10 @@ class GlicBrowserHostMetricsImpl implements GlicBrowserHostMetrics {
     this.handler.onOptinImpression();
   }
 
+  onOptinRejected(): void {
+    this.handler.onOptinRejected();
+  }
+
   onInputFocused(): void {
     this.handler.onInputFocused();
   }
@@ -1213,6 +1270,10 @@ class GlicBrowserHostMetricsImpl implements GlicBrowserHostMetrics {
     this.handler.onUserInputSubmitted(
         webClientModeToMojo(mode),
         enumFromClient(promptType) ?? PromptTypeMojo.kUnspecified);
+  }
+
+  onUserInputHeldForOnboarding(): void {
+    this.handler.onUserInputHeldForOnboarding();
   }
 
   onReaction(reactionType: number): void {
@@ -1278,6 +1339,10 @@ class GlicBrowserHostMetricsImpl implements GlicBrowserHostMetrics {
   onTooltipImpression(impression: TooltipImpressionType): void {
     this.handler.onTooltipImpression(
         enumFromClient(impression) ?? TooltipImpressionTypeMojo.kUnknown);
+  }
+
+  onTooltipHidden(): void {
+    this.handler.onTooltipHidden();
   }
 }
 

@@ -52,6 +52,7 @@ import org.chromium.chrome.browser.toolbar.ToolbarDataProvider;
 import org.chromium.chrome.browser.toolbar.ToolbarFeatures;
 import org.chromium.chrome.browser.toolbar.ToolbarProgressBar;
 import org.chromium.chrome.browser.toolbar.ToolbarTabController;
+import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarButtonVariant;
 import org.chromium.chrome.browser.toolbar.back_button.BackButtonCoordinator;
 import org.chromium.chrome.browser.toolbar.download_button.DownloadButtonCoordinator;
 import org.chromium.chrome.browser.toolbar.extensions.ExtensionsToolbarCoordinator;
@@ -72,7 +73,6 @@ import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
 import org.chromium.components.browser_ui.widget.animation.CancelAwareAnimatorListener;
 import org.chromium.components.feature_engagement.Tracker;
-import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.ui.accessibility.KeyboardFocusUtil;
 import org.chromium.ui.base.WindowAndroid;
 
@@ -307,6 +307,7 @@ public class ToolbarTablet extends ToolbarLayout {
     public void onTintChanged(
             @Nullable ColorStateList tint,
             @Nullable ColorStateList activityFocusTint,
+            float unfocusedAlpha,
             @BrandedColorScheme int brandedColorScheme) {
         ImageViewCompat.setImageTintList(mHomeButton, activityFocusTint);
         if (mOptionalButton != null && mOptionalButtonUsesTint) {
@@ -485,8 +486,7 @@ public class ToolbarTablet extends ToolbarLayout {
                 new OptionalButtonToolbarWidthConsumer();
         mToolbarWidthConsumers[ToolbarComponentId.SIGNIN_BUTTON] = signinButtonCoordinator;
         if (signinButtonCoordinator != null) {
-            signinButtonCoordinator.setShowOnAllPages(
-                    SigninFeatureMap.sProfileDiscOnAllPages.isEnabled());
+            signinButtonCoordinator.setShowOnAllPages(true);
         }
         mToolbarWidthConsumers[ToolbarComponentId.DOWNLOAD_BUTTON] = downloadButtonCoordinator;
         mToolbarWidthConsumers[ToolbarComponentId.TAB_SWITCHER] = tabSwitcherButtonCoordinator;
@@ -639,6 +639,12 @@ public class ToolbarTablet extends ToolbarLayout {
 
     @Override
     protected void updateOptionalButton(ButtonData buttonData) {
+        // TTC has a dedicated button on large screens, which shows when TTC is the toolbar
+        // shortcut, so the TTC shortcut doesn't also take the optional button.
+        if (buttonData.getButtonSpec().getButtonVariant() == AdaptiveToolbarButtonVariant.TTC) {
+            hideOptionalButton();
+            return;
+        }
         if (mOptionalButton == null) {
             ViewStub viewStub = findViewById(R.id.optional_button_stub);
             mOptionalButton = (ImageButton) viewStub.inflate();
@@ -1104,6 +1110,10 @@ public class ToolbarTablet extends ToolbarLayout {
                 int availableWidth, Collection<Animator> animators) {
             return updateVisibility(availableWidth);
         }
+    }
+
+    boolean isTtcButtonWantedForTesting() {
+        return mTtcButtonWanted;
     }
 
     @Override

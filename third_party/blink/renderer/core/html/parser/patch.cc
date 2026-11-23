@@ -5,6 +5,7 @@
 #include "third_party/blink/renderer/core/html/parser/patch.h"
 
 #include "base/memory/stack_allocated.h"
+#include "base/no_destructor.h"
 #include "base/types/pass_key.h"
 #include "third_party/blink/renderer/core/dom/container_node.h"
 #include "third_party/blink/renderer/core/dom/document.h"
@@ -24,6 +25,7 @@
 #include "third_party/blink/renderer/core/html/parser/html_document_parser.h"
 #include "third_party/blink/renderer/core/html/parser/text_resource_decoder.h"
 #include "third_party/blink/renderer/core/html_names.h"
+#include "third_party/blink/renderer/core/sanitizer/sanitizer.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/loader/fetch/fetch_parameters.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
@@ -36,7 +38,7 @@ namespace blink {
 
 namespace {
 
-class NodeRemovalScope {
+class [[nodiscard]] NodeRemovalScope {
   STACK_ALLOCATED();
 
  public:
@@ -61,8 +63,10 @@ class NodeRemovalScope {
 
 Patch* Patch::Prepare(ContainerNode* scope,
                       const AtomicString& marker_name,
-                      HTMLTemplateElement* template_element) {
-  if (marker_name.IsNull()) {
+                      HTMLTemplateElement* template_element,
+                      StreamingSanitizer* parent_sanitizer,
+                      ParserContentPolicy content_policy) {
+  if (marker_name.empty()) {
     return nullptr;
   }
 
@@ -80,75 +84,70 @@ Patch* Patch::Prepare(ContainerNode* scope,
   Node* start_marker = nullptr;
   Node* end_marker = nullptr;
 
-  if (marker_name.empty()) {
-    if (RuntimeEnabledFeatures::DeclarativeFragmentEnabled()) {
-      parent = scope;
-      start_marker = template_element;
-      end_marker = template_element;
+  if (scope == scope->GetDocument().body()) {
+    scope = scope->GetDocument().documentElement();
+  }
+
+  static base::NoDestructor<AtomicString> kNamePseudoAttr(
+      AtomicString::FromLiteral<"name">());
+  static base::NoDestructor<AtomicString> kMarkerTarget(
+      AtomicString::FromLiteral<"marker">());
+  static base::NoDestructor<AtomicString> kStartTarget(
+      AtomicString::FromLiteral<"start">());
+  static base::NoDestructor<AtomicString> kEndTarget(
+      AtomicString::FromLiteral<"end">());
+
+  for (Node& descendant : NodeTraversal::DescendantsOf(*scope)) {
+    auto* processing_instruction = DynamicTo<ProcessingInstruction>(descendant);
+    if (!processing_instruction ||
+        (processing_instruction->GetAttributeValue(
+             *kNamePseudoAttr, g_empty_atom) != marker_name)) {
+      continue;
     }
-  } else {
-    if (scope == scope->GetDocument().body()) {
-      scope = scope->GetDocument().documentElement();
-    }
-
-    DEFINE_STATIC_LOCAL(AtomicString, kNamePseudoAttr, ("name"));
-    DEFINE_STATIC_LOCAL(AtomicString, kMarkerTarget, ("marker"));
-    DEFINE_STATIC_LOCAL(AtomicString, kStartTarget, ("start"));
-    DEFINE_STATIC_LOCAL(AtomicString, kEndTarget, ("end"));
-
-    for (Node& descendant : NodeTraversal::DescendantsOf(*scope)) {
-      auto* processing_instruction =
-          DynamicTo<ProcessingInstruction>(descendant);
-      if (!processing_instruction ||
-          (processing_instruction->GetAttributeValue(
-               kNamePseudoAttr, g_empty_atom) != marker_name)) {
-        continue;
-      }
-      if (processing_instruction->target() == kMarkerTarget) {
-        parent = processing_instruction->parentNode();
-        start_marker = processing_instruction;
-        end_marker = processing_instruction;
-        break;
-      }
-
-      if (processing_instruction->target() != kStartTarget) {
-        continue;
-      }
-
-      ContainerNode* pi_parent = processing_instruction->parentNode();
-      int marker_depth = 0;
-      NodeRemovalScope remove_scope(scope->GetDocument());
-
-      for (Node* node = processing_instruction->nextSibling(); node;
-           node = node->nextSibling()) {
-        if (ProcessingInstruction* next_processing_instruction =
-                DynamicTo<ProcessingInstruction>(*node)) {
-          if (next_processing_instruction->target() == kStartTarget) {
-            marker_depth++;
-          } else if (next_processing_instruction->target() == kEndTarget) {
-            if (marker_depth == 0) {
-              parent = pi_parent;
-              start_marker = processing_instruction;
-              end_marker = next_processing_instruction;
-              break;
-            }
-            marker_depth--;
-          }
-        }
-
-        remove_scope.Remove(node);
-      }
-
-      if (parent) {
-        break;
-      }
-
-      // No end PI found.
-      parent = pi_parent;
+    if (processing_instruction->target() == *kMarkerTarget) {
+      parent = processing_instruction->parentNode();
       start_marker = processing_instruction;
-      end_marker = nullptr;
+      end_marker = processing_instruction;
       break;
     }
+
+    if (processing_instruction->target() != *kStartTarget) {
+      continue;
+    }
+
+    ContainerNode* pi_parent = processing_instruction->parentNode();
+    int marker_depth = 0;
+    NodeRemovalScope remove_scope(scope->GetDocument());
+
+    for (Node* node = processing_instruction->nextSibling(); node;
+         node = node->nextSibling()) {
+      if (ProcessingInstruction* next_processing_instruction =
+              DynamicTo<ProcessingInstruction>(*node)) {
+        if (next_processing_instruction->target() == *kStartTarget) {
+          marker_depth++;
+        } else if (next_processing_instruction->target() == *kEndTarget) {
+          if (marker_depth == 0) {
+            parent = pi_parent;
+            start_marker = processing_instruction;
+            end_marker = next_processing_instruction;
+            break;
+          }
+          marker_depth--;
+        }
+      }
+
+      remove_scope.Remove(node);
+    }
+
+    if (parent) {
+      break;
+    }
+
+    // No end PI found.
+    parent = pi_parent;
+    start_marker = processing_instruction;
+    end_marker = nullptr;
+    break;
   }
 
   if (!parent) {
@@ -156,8 +155,8 @@ Patch* Patch::Prepare(ContainerNode* scope,
   }
 
   return MakeGarbageCollected<Patch>(base::PassKey<Patch>(), parent,
-                                     start_marker, end_marker,
-                                     template_element);
+                                     start_marker, end_marker, template_element,
+                                     parent_sanitizer, content_policy);
 }
 
 void Patch::Apply(HTMLConstructionSite::InsertionLocation& location) {
@@ -183,15 +182,29 @@ Patch::Patch(base::PassKey<Patch> key,
              ContainerNode* parent,
              Node* start_marker,
              Node* end_marker,
-             HTMLTemplateElement* template_element)
+             HTMLTemplateElement* template_element,
+             StreamingSanitizer* parent_sanitizer,
+             ParserContentPolicy content_policy)
     : parent_(parent), start_marker_(start_marker), end_marker_(end_marker) {
   const AtomicString& src_attr =
       (template_element && RuntimeEnabledFeatures::DeclarativeFragmentEnabled())
           ? template_element->FastGetAttribute(html_names::kSrcAttr)
           : g_null_atom;
   if (!src_attr.empty()) {
-    loader_ = MakeGarbageCollected<ExternalPatchLoader>(this, template_element,
-                                                        src_attr);
+    StreamingSanitizer* sanitizer =
+        EqualIgnoringAsciiCase(
+            template_element->FastGetAttribute(html_names::kSanitizeAttr),
+            "unsafe")
+            ? parent_sanitizer
+            : StreamingSanitizer::SafeFor(parent_sanitizer);
+    // A safe sanitizer strips scripts anyway, so there is no need to mark them
+    // as parser-inserted. Never upgrade a policy that disallows scripting.
+    if (sanitizer && sanitizer->IsSafe() &&
+        ScriptingContentIsAllowed(content_policy)) {
+      content_policy = kAllowScriptingContent;
+    }
+    loader_ = MakeGarbageCollected<ExternalPatchLoader>(
+        this, template_element, src_attr, sanitizer, content_policy);
   }
 }
 

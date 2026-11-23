@@ -408,6 +408,7 @@ chromium-metrics-reviews@google.com.
   <int value="134" label="SafeBrowsingNoProtectionReminderDismissed"/>
   <int value="135" label="SafeBrowsingNoProtectionReminderLastShown"/>
   <int value="136" label="SafeBrowsingNoProtectionReminderCount"/>
+  <int value="137" label="AutofillOffersAndLoyaltyCardsEnabled"/>
 <!-- LINT.ThenChange(/components/sync_preferences/common_syncable_prefs_database.cc:CommonSyncablePref)-->
 
 <!-- LINT.IfChange(ChromeSyncablePref) -->
@@ -587,7 +588,8 @@ chromium-metrics-reviews@google.com.
   <int value="100163" label="PerformanceTracingEnabled"/>
   <int value="100164" label="PluginsAlwaysOpenPdfExternally"/>
   <int value="100165" label="(obsolete) PrivacySandboxApisEnabled"/>
-  <int value="100166" label="PrivacySandboxRelatedWebsiteSetsEnabled"/>
+  <int value="100166"
+      label="(obsolete) PrivacySandboxRelatedWebsiteSetsEnabled"/>
   <int value="100167" label="(obsolete) PrivacySandboxManuallyControlled"/>
   <int value="100168" label="PromptForDownload"/>
   <int value="100169" label="ProtectedContentDefault"/>
@@ -772,7 +774,7 @@ chromium-metrics-reviews@google.com.
   <int value="100322"
       label="OfficeMoveConfirmationShownForCloudToOneDriveSyncable"/>
   <int value="100323" label="PinnedCastMigrationComplete"/>
-  <int value="100324" label="AccessibilityAXTreeFixingEnabled"/>
+  <int value="100324" label="(obsolete) AccessibilityAXTreeFixingEnabled"/>
   <int value="100325" label="(obsolete) TabSearchMigrationComplete"/>
   <int value="100326" label="ReadAloudPlaybackMode"/>
   <int value="100327" label="PinSplitTabButton"/>
@@ -838,6 +840,9 @@ chromium-metrics-reviews@google.com.
   <int value="100385" label="ExtensionsPinnedByDefault"/>
   <int value="100386" label="AudioFocusEnforcementEnabled"/>
   <int value="100387" label="TtcAutoPinnedMigration"/>
+  <int value="100388" label="GlicSmartSelectionAutoPinnedMigration"/>
+  <int value="100389" label="ArticlesListVisibleOnPhone"/>
+  <int value="100390" label="ArticlesListVisibleOnTablet"/>
 <!-- LINT.ThenChange(/chrome/browser/sync/prefs/chrome_syncable_prefs_database.cc:ChromeSyncablePref)-->
 
 <!-- LINT.IfChange(IosSyncablePref) -->

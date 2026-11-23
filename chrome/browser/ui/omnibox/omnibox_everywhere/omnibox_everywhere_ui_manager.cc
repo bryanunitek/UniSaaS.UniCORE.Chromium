@@ -13,6 +13,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
+#include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
@@ -25,6 +26,7 @@
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/themes/theme_service_observer.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_fre_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_region_select_overlay.h"
@@ -58,7 +60,11 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_mixer.h"
+#include "ui/color/color_provider.h"
 #include "ui/color/color_provider_key.h"
+#include "ui/color/color_recipe.h"
 #include "ui/display/display.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
@@ -209,6 +215,38 @@ class OmniboxEverywhereContentsWrapper
       ui_manager->OnDragExited();
     }
   }
+
+  bool PreHandleMouseEvent(content::WebContents* /*source*/,
+                           const blink::WebMouseEvent& event) override {
+    auto* ui_manager =
+        static_cast<OmniboxEverywhereUIManager*>(GetHost().get());
+    return ui_manager && ui_manager->PreHandleMouseEvent(event);
+  }
+};
+
+// Supplies baseline color mixer overrides for the Omnibox Everywhere widget and
+// child surfaces (menus, bubbles, and modal dialogs). Remaps
+// `ui::kColorMenuBackground`, `ui::kColorDialogBackground`, and
+// `ui::kColorBubbleBackground` to `kColorNewTabPageBackground` so native views
+// menus (Lens screenshot menu, '+' context menu, three-dot overflow menu),
+// bubbles (FRE hotkey bubble), and dialogs (screenshot disclosure) share the
+// exact same dark mode surface shade (#3C3C3C / `kColorSysBase`) as the Omnibox
+// Everywhere WebUI card. Also pre-composites
+// `kColorOmniboxComposeboxContextEntrypointBackground` as an opaque color over
+// `kColorNewTabPageBackground` so the AI Mode button masks its interior glow.
+class OmniboxEverywhereColorMixerSupplier
+    : public ui::ColorProviderKey::InitializerSupplier {
+ public:
+  void AddColorMixers(ui::ColorProvider* provider,
+                      const ui::ColorProviderKey& key) const override {
+    ui::ColorMixer& mixer = provider->AddMixer();
+    mixer[ui::kColorMenuBackground] = {kColorNewTabPageBackground};
+    mixer[ui::kColorDialogBackground] = {kColorNewTabPageBackground};
+    mixer[ui::kColorBubbleBackground] = {kColorNewTabPageBackground};
+    mixer[kColorOmniboxComposeboxContextEntrypointBackground] =
+        ui::GetResultingPaintColor({ui::kColorSysStateHoverOnSubtle},
+                                   {kColorNewTabPageBackground});
+  }
 };
 
 // Top-level widget hosting the Omnibox Everywhere WebUI. Because this widget
@@ -261,6 +299,8 @@ class OmniboxEverywhereWidget : public views::Widget,
     // tinting.
     key.user_color_source = ui::ColorProviderKey::UserColorSource::kBaseline;
     key.user_color = std::nullopt;
+    static base::NoDestructor<OmniboxEverywhereColorMixerSupplier> supplier;
+    key.app_controller = supplier.get();
     return key;
   }
 
@@ -667,7 +707,10 @@ void OmniboxEverywhereUIManager::CreateAndInitWidget(
   CHECK(widget_->GetNativeView());
   wm::SetWindowVisibilityAnimationTransition(widget_->GetNativeView(),
                                              wm::ANIMATE_NONE);
-  widget_->GetNativeView()->AddPreTargetHandler(event_handler_.get());
+  if (!base::FeatureList::IsEnabled(
+          omnibox::kOmniboxEverywherePreHandleMouseDrag)) {
+    widget_->GetNativeView()->AddPreTargetHandler(event_handler_.get());
+  }
 #endif
   UpdateModalInteractionState();
 }
@@ -703,6 +746,9 @@ void OmniboxEverywhereUIManager::ActivateAndFocus() {
   }
   if (web_contents()) {
     web_contents()->Focus();
+  }
+  if (auto* ui = GetOmniboxEverywhereUI()) {
+    ui->FocusInput();
   }
 
   MaybeShowLensPromo();
@@ -826,6 +872,9 @@ void OmniboxEverywhereUIManager::Close() {
       // running AutoResize offscreen before entering `kHidden`.
       KeepWebContentsPaintingBriefly();
     }
+    // Hidden widgets stop receiving mouse events, so the release that ends a
+    // pending drag hold would never arrive.
+    window_drag_controller_.Reset();
 #if defined(USE_AURA)
     // Aura does not deliver events to hidden windows, so the handler may never
     // see the release or capture loss that ends a pending drag hold.
@@ -838,12 +887,16 @@ void OmniboxEverywhereUIManager::Close() {
 }
 
 void OmniboxEverywhereUIManager::Demote() {
+  window_drag_controller_.Reset();
   CancelTransientUiState();
   if (!widget_ || !widget_->IsVisible() || is_demoted_ ||
       HasOpenModalDialog()) {
     return;
   }
   is_demoted_ = true;
+  if (auto* ui = GetOmniboxEverywhereUI()) {
+    ui->OnDemoted();
+  }
   EndLensPromo();
   widget_->SetZOrderLevel(ui::ZOrderLevel::kNormal);
   // Deactivate only if the widget is currently active to avoid deactivating
@@ -873,6 +926,9 @@ void OmniboxEverywhereUIManager::Minimize() {
   }
   CancelTransientUiState();
   if (!std::exchange(is_demoted_, true)) {
+    if (auto* ui = GetOmniboxEverywhereUI()) {
+      ui->OnDemoted();
+    }
     EndLensPromo();
   }
   widget_->Minimize();
@@ -891,6 +947,7 @@ void OmniboxEverywhereUIManager::DestroyWidgetAndWebContents() {
   if (widget_) {
     static_cast<OmniboxEverywhereWidget*>(widget_.get())->ResetThemeObserver();
     widget_observation_.Reset();
+    window_drag_controller_.Reset();
 #if defined(USE_AURA)
     if (auto* native_view = widget_->GetNativeView()) {
       native_view->RemovePreTargetHandler(event_handler_.get());
@@ -1000,6 +1057,7 @@ void OmniboxEverywhereUIManager::OnWidgetActivationChanged(
     }
     return;
   }
+  window_drag_controller_.Reset();
   if (!HasOpenModalDialog() && !context_menu_controller_->IsOpen()) {
     HandleWidgetDeactivated();
   }
@@ -1028,6 +1086,9 @@ void OmniboxEverywhereUIManager::OnWidgetShowStateChanged(
   }
   CancelTransientUiState();
   if (!std::exchange(is_demoted_, true)) {
+    if (auto* ui = GetOmniboxEverywhereUI()) {
+      ui->OnDemoted();
+    }
     EndLensPromo();
   }
   if (prefs::IsEphemeralModelEnabled() && !HasOpenModalDialog()) {
@@ -1465,6 +1526,9 @@ void OmniboxEverywhereUIManager::UpdateModalInteractionState() {
     if (!scoped_ignore_input_events_ && web_contents()) {
       scoped_ignore_input_events_ =
           web_contents()->IgnoreInputEvents(std::nullopt);
+      // Ignored input never reaches `PreHandleMouseEvent()`, so the release
+      // that ends a pending drag hold would never arrive.
+      window_drag_controller_.Reset();
     }
   } else {
     scoped_ignore_input_events_.reset();
@@ -1535,6 +1599,45 @@ bool OmniboxEverywhereUIManager::HandleContextMenu(
     const content::ContextMenuParams& params) {
   context_menu_controller_->HandleContextMenu(params);
   return true;
+}
+
+bool OmniboxEverywhereUIManager::PreHandleMouseEvent(
+    const blink::WebMouseEvent& event) {
+  return base::FeatureList::IsEnabled(
+             omnibox::kOmniboxEverywherePreHandleMouseDrag) &&
+         window_drag_controller_.PreHandleMouseEvent(event);
+}
+
+views::Widget* OmniboxEverywhereUIManager::GetWindowDragWidget() {
+  return widget_.get();
+}
+
+bool OmniboxEverywhereUIManager::CanStartWindowDrag() const {
+  return !HasOpenModalDialog() && !context_menu_controller_->IsOpen();
+}
+
+bool OmniboxEverywhereUIManager::IsWindowDragging() const {
+  return is_dragging_;
+}
+
+void OmniboxEverywhereUIManager::OnWindowDragStarted() {
+  OnWidgetUserDragStarted(widget_.get());
+}
+
+void OmniboxEverywhereUIManager::OnWindowDragEnded() {
+  OnWidgetUserDragEnded(widget_.get());
+}
+
+void OmniboxEverywhereUIManager::ForwardMouseEventToRenderer(
+    const blink::WebMouseEvent& event) {
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return;
+  }
+  if (content::RenderWidgetHostView* view =
+          contents->GetRenderWidgetHostView()) {
+    view->GetRenderWidgetHost()->ForwardMouseEvent(event);
+  }
 }
 
 // Forwards unhandled keyboard events from the renderer process (such as

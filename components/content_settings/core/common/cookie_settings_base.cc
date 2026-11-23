@@ -11,9 +11,7 @@
 
 #include "base/check.h"
 #include "base/feature_list.h"
-#include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
-#include "base/rand_util.h"
 #include "base/types/optional_ref.h"
 #include "base/types/optional_util.h"
 #include "build/build_config.h"
@@ -92,7 +90,6 @@ bool IsThirdPartyPartitionedStorageEnabled() {
 }
 
 }  // namespace
-
 
 CookieSettingsBase::CookieSettingsBase() = default;
 
@@ -429,10 +426,6 @@ CookieSettingsBase::GetCookieSettingInternal(
     const GURL& first_party_url,
     net::CookieSettingOverrides overrides,
     SettingInfo* info) const {
-  SCOPED_UMA_HISTOGRAM_TIMER_MICROS_SUBSAMPLED(
-      "ContentSettings.GetCookieSettingInternal.Duration",
-      base::ShouldRecordSubsampledMetric(0.1));
-
   // Apply http and https exceptions to ws and wss schemes.
   std::reference_wrapper<const GURL> url = request_url;
   GURL websocket_mapped_url;
@@ -442,7 +435,7 @@ CookieSettingsBase::GetCookieSettingInternal(
   }
 
   // Auto-allow in extensions or for WebUI embedding a secure origin.
-  if (ShouldAlwaysAllowCookies(url, first_party_url)) {
+  if (ShouldAlwaysAllowCookies(url, first_party_url, overrides)) {
     if (info) {
       *info = SettingInfo{};
     }
@@ -546,17 +539,32 @@ CookieSettingsBase::GetStorageAccessStatus(
     base::optional_ref<const url::Origin> top_frame_origin,
     net::CookieSettingOverrides overrides,
     base::optional_ref<const net::CookiePartitionKey> cookie_partition_key,
-    base::optional_ref<const network::PermissionsPolicy> permissions_policy)
-
-    const {
+    base::optional_ref<const network::PermissionsPolicy> permissions_policy,
+    bool is_storage_access_potentially_allowed) const {
   if (!IsThirdPartyRequest(url, site_for_cookies)) {
     return std::nullopt;
   }
+  const bool enforce_storage_access_restrictions =
+      !is_storage_access_potentially_allowed &&
+      base::FeatureList::IsEnabled(
+          network::features::kEnforceStorageAccessApiRestrictions);
+  // Callers must have already stripped Storage Access overrides when storage
+  // access is not potentially allowed.
+  CHECK(!enforce_storage_access_restrictions ||
+        !IsEligibleForStorageAccess(overrides));
+  // Check whether third-party cookies are already allowed (e.g. via non-SAA
+  // rules such as unblocked 3PCs or an explicit COOKIES setting, or via an
+  // active SAA override when storage access is potentially allowed).
   if (IsFullCookieAccessAllowed(url, site_for_cookies, top_frame_origin,
                                 overrides, cookie_partition_key)) {
     return net::cookie_util::StorageAccessStatus::kActive;
   }
-  if (IsEligibleForStorageAccess(overrides)) {
+  // If storage access is not potentially allowed, the request cannot opt in via
+  // Storage Access Headers. If `overrides` was already eligible for storage
+  // access yet `IsFullCookieAccessAllowed` returned false above, no matching
+  // grant permits access, so retrying via header would also fail.
+  if (enforce_storage_access_restrictions ||
+      IsEligibleForStorageAccess(overrides)) {
     return net::cookie_util::StorageAccessStatus::kNone;
   }
   if (!IsStorageAccessAllowedByPermissionsPolicy(url::Origin::Create(url),

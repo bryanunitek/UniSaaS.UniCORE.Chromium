@@ -66,10 +66,10 @@ TEST_F(ActuationWorklogCoordinatorTest, TestStartAndStopLifecycle) {
   EXPECT_EQ(coordinator.viewController, nil);
 }
 
-// Tests that updating the active worklog item updates the worklog item on the
-// suggestions coordinator.
+// Tests that setting the presented suggestions again only updates the worklog
+// item on the suggestions coordinator.
 TEST_F(ActuationWorklogCoordinatorTest,
-       TestUpdateActiveWorklogItemForReselectedSuggestion) {
+       TestSetPresentedSuggestionsUpdatesWorklogItem) {
   ActuationWorklogCoordinator* coordinator =
       [[ActuationWorklogCoordinator alloc]
           initWithBaseViewController:base_view_controller_
@@ -81,11 +81,11 @@ TEST_F(ActuationWorklogCoordinatorTest,
   id<ActuationSuggestionsConsumer> consumer =
       static_cast<id<ActuationSuggestionsConsumer>>(coordinator);
 
-  ActorFormSuggestion* suggestion =
-      CreateCredentialSuggestion(u"user@example.com", u"example.com");
-  ActuationWorklogItem* item = [ActuationWorklogItem simpleItemWithTitle:@"Item"
-                                                                  active:YES];
-  [consumer setSuggestions:@[ suggestion ] forActiveWorklogItem:item];
+  NSArray<ActorFormSuggestion*>* suggestions =
+      @[ CreateCredentialSuggestion(u"user@example.com", u"example.com") ];
+  ActuationWorklogItem* item =
+      [ActuationWorklogItem simpleItemWithTitle:@"Item"];
+  [consumer setSuggestions:suggestions forActiveWorklogItem:item];
   id<ActuationSuggestionsPresenter> presenter =
       coordinator.viewController.suggestionsPresenter;
   ASSERT_NE(presenter, nil);
@@ -95,10 +95,45 @@ TEST_F(ActuationWorklogCoordinatorTest,
   EXPECT_EQ(suggestions_coordinator.worklogItem, item);
 
   ActuationWorklogItem* updated_item =
-      [ActuationWorklogItem simpleItemWithTitle:@"Updated" active:YES];
-  [consumer updateActiveWorklogItemForReselectedSuggestion:updated_item];
+      [ActuationWorklogItem simpleItemWithTitle:@"Updated"];
+  [consumer setSuggestions:suggestions forActiveWorklogItem:updated_item];
   EXPECT_EQ(coordinator.viewController.suggestionsPresenter, presenter);
   EXPECT_EQ(suggestions_coordinator.worklogItem, updated_item);
+
+  [coordinator stop];
+}
+
+// Tests that new suggestions replace the presented ones with a new suggestions
+// presenter.
+TEST_F(ActuationWorklogCoordinatorTest,
+       TestSetNewSuggestionsReplacesPresenter) {
+  ActuationWorklogCoordinator* coordinator =
+      [[ActuationWorklogCoordinator alloc]
+          initWithBaseViewController:base_view_controller_
+                             browser:browser_.get()];
+
+  [coordinator start];
+  ASSERT_NE(coordinator.viewController, nil);
+
+  id<ActuationSuggestionsConsumer> consumer =
+      static_cast<id<ActuationSuggestionsConsumer>>(coordinator);
+  ActuationWorklogItem* item =
+      [ActuationWorklogItem simpleItemWithTitle:@"Item"];
+
+  [consumer setSuggestions:@[ CreateCredentialSuggestion(u"user1@example.com",
+                                                         u"example.com") ]
+      forActiveWorklogItem:item];
+  id<ActuationSuggestionsPresenter> presenter1 =
+      coordinator.viewController.suggestionsPresenter;
+  ASSERT_NE(presenter1, nil);
+
+  [consumer setSuggestions:@[ CreateCredentialSuggestion(u"user2@example.com",
+                                                         u"example.com") ]
+      forActiveWorklogItem:item];
+  id<ActuationSuggestionsPresenter> presenter2 =
+      coordinator.viewController.suggestionsPresenter;
+  EXPECT_NE(presenter2, nil);
+  EXPECT_NE(presenter1, presenter2);
 
   [coordinator stop];
 }
@@ -122,19 +157,19 @@ TEST_F(ActuationWorklogCoordinatorTest,
   ActorFormSuggestion* suggestion1 =
       CreateCredentialSuggestion(u"user1@example.com", u"example.com");
   ActuationWorklogItem* item1 =
-      [ActuationWorklogItem simpleItemWithTitle:@"Item 1" active:YES];
+      [ActuationWorklogItem simpleItemWithTitle:@"Item 1"];
   [consumer setSuggestions:@[ suggestion1 ] forActiveWorklogItem:item1];
   id<ActuationSuggestionsPresenter> presenter1 =
       coordinator.viewController.suggestionsPresenter;
   EXPECT_NE(presenter1, nil);
 
-  [consumer clearSuggestions];
+  [consumer setSuggestions:nil forActiveWorklogItem:nil];
   EXPECT_EQ(coordinator.viewController.suggestionsPresenter, nil);
 
   ActorFormSuggestion* suggestion2 =
       CreateCredentialSuggestion(u"user2@example.com", u"example.com");
   ActuationWorklogItem* item2 =
-      [ActuationWorklogItem simpleItemWithTitle:@"Item 2" active:YES];
+      [ActuationWorklogItem simpleItemWithTitle:@"Item 2"];
   [consumer setSuggestions:@[ suggestion2 ] forActiveWorklogItem:item2];
   id<ActuationSuggestionsPresenter> presenter2 =
       coordinator.viewController.suggestionsPresenter;
@@ -163,19 +198,19 @@ TEST_F(ActuationWorklogCoordinatorTest,
   ActorFormSuggestion* suggestion1 =
       CreateCredentialSuggestion(u"user1@example.com", u"example.com");
   ActuationWorklogItem* item1 =
-      [ActuationWorklogItem simpleItemWithTitle:@"Item 1" active:YES];
+      [ActuationWorklogItem simpleItemWithTitle:@"Item 1"];
   [consumer setSuggestions:@[ suggestion1 ] forActiveWorklogItem:item1];
   EXPECT_NE(coordinator.viewController.suggestionsPresenter, nil);
 
   // Closing the floaty or ending observation cleans up suggestions.
-  [coordinator stopObservingTask];
+  [coordinator stopObservingDataSource];
   EXPECT_EQ(coordinator.viewController.suggestionsPresenter, nil);
 
   // Reopening the floaty and receiving suggestions succeeds cleanly.
   ActorFormSuggestion* suggestion2 =
       CreateCredentialSuggestion(u"user2@example.com", u"example.com");
   ActuationWorklogItem* item2 =
-      [ActuationWorklogItem simpleItemWithTitle:@"Item 2" active:YES];
+      [ActuationWorklogItem simpleItemWithTitle:@"Item 2"];
   [consumer setSuggestions:@[ suggestion2 ] forActiveWorklogItem:item2];
   EXPECT_NE(coordinator.viewController.suggestionsPresenter, nil);
 

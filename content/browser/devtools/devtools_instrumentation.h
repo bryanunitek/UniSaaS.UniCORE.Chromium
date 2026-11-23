@@ -25,6 +25,7 @@
 #include "content/public/browser/certificate_request_result_type.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/global_routing_id.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
 #include "net/cookies/cookie_setting_override.h"
 #include "net/filter/source_stream_type.h"
 #include "net/http/http_request_headers.h"
@@ -32,11 +33,11 @@
 #include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/cookie_manager.mojom-forward.h"
+#include "services/network/public/mojom/fetch_api.mojom-forward.h"
 #include "services/network/public/mojom/network_context.mojom-forward.h"
 #include "services/network/public/mojom/url_loader_factory.mojom-forward.h"
 #include "services/network/public/mojom/url_response_head.mojom-forward.h"
 #include "third_party/blink/public/common/page/drag_operation.h"
-#include "third_party/blink/public/mojom/devtools/console_message.mojom-forward.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-forward.h"
 #include "third_party/blink/public/mojom/drag/drag.mojom-forward.h"
 #include "third_party/blink/public/mojom/navigation/navigation_params.mojom-forward.h"
@@ -551,15 +552,6 @@ void OnWorkerMainScriptLoadingFailed(
     RenderFrameHostImpl* ancestor_rfh,
     const network::URLLoaderCompletionStatus& status);
 
-// Adds a message from a worklet to the devtools console. This is specific to
-// FLEDGE auction worklet and shared storage worklet where the message may
-// contain sensitive cross-origin information, and therefore the devtools
-// logging needs to bypass the usual path through the renderer.
-void CONTENT_EXPORT
-LogWorkletMessage(RenderFrameHostImpl& frame_host,
-                  blink::mojom::ConsoleMessageLevel log_level,
-                  const std::string& message);
-
 void ApplyNetworkContextParamsOverrides(
     BrowserContext* browser_context,
     network::mojom::NetworkContextParams* network_context_params);
@@ -584,14 +576,16 @@ void WillShowFedCmDialog(RenderFrameHost& render_frame_host, bool* intercept);
 void DidShowFedCmDialog(RenderFrameHost& render_frame_host);
 void DidCloseFedCmDialog(RenderFrameHost& render_frame_host);
 
-// Fires Network Handler to capture FedCM request and response events.
-void WillSendFedCmNetworkRequest(
+// Fires Network Handler to capture WebID (FedCM and Email Verification)
+// request and response events.
+void WillSendWebIdNetworkRequest(
     FrameTreeNodeId frame_tree_node_id,
     const network::ResourceRequest& request,
     const std::optional<std::string>& request_body = std::nullopt);
-void DidReceiveFedCmNetworkResponse(
+void DidReceiveWebIdNetworkResponse(
     FrameTreeNodeId frame_tree_node_id,
     const std::string& devtools_request_id,
+    network::mojom::RequestDestination destination,
     const GURL& url,
     const network::mojom::URLResponseHead* response_head,
     const std::string& response_body,

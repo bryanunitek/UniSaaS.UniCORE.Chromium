@@ -429,7 +429,8 @@ void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
   // by either the app service or the regular service
   SessionServiceBase* target_service =
       GetAppropriateSessionServiceForProfile(target_browser);
-  target_service->ResetFromCurrentBrowsers();
+  target_service->ResetFromCurrentBrowsers(
+      SessionServiceBase::ResetReason::kWebAppReparenting);
 }
 
 std::optional<webapps::AppId> GetWebAppForActiveTab(
@@ -501,7 +502,7 @@ bool MaybeHandleIntentPickerFocusExistingOrNavigateExisting(
     return false;
   }
   CHECK(existing_app_host->browser);
-  CHECK(WebAppBrowserController::IsWebApp(existing_app_host->browser));
+  CHECK(AppBrowserController::IsWebApp(existing_app_host->browser));
   CHECK_NE(existing_app_host->tab_index, -1);
 
   content::WebContents* preexisting_web_contents =
@@ -523,6 +524,7 @@ bool MaybeHandleIntentPickerFocusExistingOrNavigateExisting(
   FocusAppContainer(existing_app_host->browser, existing_app_host->tab_index);
 
   webapps::LaunchParams launch_params;
+  launch_params.set_user_initiated(true);
   launch_params.set_app_id(app_id);
   launch_params.set_target_url(launch_url);
   if (!time_reparent_started.is_null()) {
@@ -979,7 +981,7 @@ void FocusAppContainer(BrowserWindowInterface* browser, int tab_index) {
   CHECK(web_contents);
   web_contents->Focus();
   // ActivateTabAt() does not work for PWA windows.
-  if (!WebAppBrowserController::IsWebApp(browser)) {
+  if (!AppBrowserController::IsWebApp(browser)) {
     // Note: This will CHECK-fail if tab_index is invalid.
     tab_strip_model->ActivateTabAt(tab_index);
   }

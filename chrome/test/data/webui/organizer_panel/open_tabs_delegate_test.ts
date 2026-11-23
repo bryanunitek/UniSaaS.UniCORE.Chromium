@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import {browserProxyFactory, Color, isActive, isSplitTab, OpenTabsDelegate, OpenTabsItemType, PageHandlerRemote, SplitTabLayout, TabAlertState, TabGroupDotSize} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
+import {browserProxyFactory, Color, isActive, isSplitTab, OpenTabsDelegate, OpenTabsItemType, OrganizerListSectionItemIconType, PageHandlerRemote, SectionId, SplitTabLayout, TabAlertState, TabGroupDotSize} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import type {OrganizerListSectionClient, OrganizerListSectionItem, PageRemote, ProfileData, Tab} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {render} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -158,10 +158,12 @@ suite('OpenTabsDelegateTest', () => {
 
   setup(() => {
     loadTimeData.resetForTesting({
-      recentlyVisited: 'Recently visited',
-      closeTab: 'Close tab',
+      audioMuted: 'Audio muted',
+      closeSplitView: 'Close split view: $1, $2',
+      closeTab: 'Close $1',
       currentlyPlaying: 'Currently playing',
       oneTab: '1 tab',
+      recentlyVisited: 'Recently visited',
       splitView: 'Split view',
       tabCount: '$1 tabs',
     });
@@ -178,51 +180,34 @@ suite('OpenTabsDelegateTest', () => {
   });
 
   test('returns id and header', () => {
-    assertEquals('open-tabs', delegate.getId());
+    assertEquals(SectionId.kOpenTabs, delegate.getId());
     assertEquals('Recently visited', delegate.getHeader());
-    assertEquals('OpenTabs', delegate.getHistogramSectionName());
     assertEquals('SwitchTab', delegate.getItemClickAction());
     assertEquals('CloseTab', delegate.getActionButtonClickAction());
   });
 
   test('returns tabs sorted by MRU across windows', async () => {
     const items = await delegate.getItems();
-    assertEquals(3, items.length);
+    assertDeepEquals(
+        [youtubeTab.title, chromiumTab.title, googleTab.title],
+        items.map(item => item.title[0]));
+  });
 
-    // Most recent tab.
-    assertDeepEquals([youtubeTab.title], items[0]!.title);
-    assertEquals(1, items[0]!.description?.length);
+  test('populates section item fields for a tab', async () => {
+    const items = await delegate.getItems();
+    const item = items[0]!;
+    assertDeepEquals([youtubeTab.title], item.title);
     assertDeepEquals(
-        {text: youtubeTab.lastActiveElapsedText, matchable: false},
-        items[0]!.description?.[0]);
-    assertDeepEquals(['www.youtube.com'], items[0]!.extraSearchTerms);
-    assertEquals(youtubeTab.url, items[0]!.prefixIcon?.url);
-    assertEquals('cr:close', items[0]!.hoveredActionButton?.icon);
-    assertEquals('Close tab', items[0]!.hoveredActionButton?.ariaLabel);
+        [{text: youtubeTab.lastActiveElapsedText, matchable: false}],
+        item.description);
+    assertDeepEquals(['www.youtube.com'], item.extraSearchTerms);
     assertDeepEquals(
-        {type: OpenTabsItemType.TAB, tab: youtubeTab}, items[0]!.data);
-
-    // Second most recent tab.
-    assertDeepEquals([chromiumTab.title], items[1]!.title);
-    assertEquals(1, items[1]!.description?.length);
-    assertDeepEquals(
-        {text: chromiumTab.lastActiveElapsedText, matchable: false},
-        items[1]!.description?.[0]);
-    assertDeepEquals(['www.chromium.org'], items[1]!.extraSearchTerms);
-    assertEquals(chromiumTab.url, items[1]!.prefixIcon?.url);
-    assertDeepEquals(
-        {type: OpenTabsItemType.TAB, tab: chromiumTab}, items[1]!.data);
-
-    // Least recent tab.
-    assertDeepEquals([googleTab.title], items[2]!.title);
-    assertEquals(1, items[2]!.description?.length);
-    assertDeepEquals(
-        {text: googleTab.lastActiveElapsedText, matchable: false},
-        items[2]!.description?.[0]);
-    assertDeepEquals(['www.google.com'], items[2]!.extraSearchTerms);
-    assertEquals(googleTab.url, items[2]!.prefixIcon?.url);
-    assertDeepEquals(
-        {type: OpenTabsItemType.TAB, tab: googleTab}, items[2]!.data);
+        {type: OrganizerListSectionItemIconType.FAVICON, url: youtubeTab.url},
+        item.prefixIcon);
+    assertEquals('cr:close', item.hoveredActionButton?.icon);
+    assertEquals(
+        `Close ${youtubeTab.title}`, item.hoveredActionButton?.ariaLabel);
+    assertDeepEquals({type: OpenTabsItemType.TAB, tab: youtubeTab}, item.data);
   });
 
   test('sorts tabs with audio alerts first with an audio icon', async () => {
@@ -239,7 +224,7 @@ suite('OpenTabsDelegateTest', () => {
     assertEquals(AUDIO_ICON, items[0]!.trailingIcon);
     assertTrue(!!items[0]!.alwaysShow);
     assertDeepEquals(
-        [{text: 'Currently playing', matchable: false}], items[0]!.description);
+        [{text: 'Audio muted', matchable: false}], items[0]!.description);
     assertDeepEquals([musicTab.title], items[1]!.title);
     assertEquals(AUDIO_ICON, items[1]!.trailingIcon);
     assertTrue(!!items[1]!.alwaysShow);
@@ -568,20 +553,29 @@ suite('OpenTabsDelegateTest', () => {
 
         const item = items[0]!;
         assertDeepEquals([loadTimeData.getString('splitView')], item.title);
+        assertDeepEquals(
+            [
+              loadTimeData.getString('splitView'),
+              SPLIT_TAB_1_TITLE,
+              SPLIT_TAB_2_TITLE,
+            ],
+            item.ariaLabel);
         assertEquals(3, item.description?.length);
         assertDeepEquals(
             {text: splitTab1ElapsedText, matchable: false},
             item.description?.[0]);
         assertDeepEquals({text: SPLIT_TAB_1_TITLE}, item.description?.[1]);
         assertDeepEquals({text: SPLIT_TAB_2_TITLE}, item.description?.[2]);
+        assertDeepEquals([splitTab1ElapsedText], item.ariaDescription);
         assertDeepEquals(
             ['docs.google.com', 'sheets.google.com'], item.extraSearchTerms);
-        assertEquals(2, item.prefixIcon?.stackedFavicons?.urls?.length);
-        assertEquals(
-            SPLIT_TAB_1_URL, item.prefixIcon?.stackedFavicons?.urls?.[0]);
-        assertEquals(
-            SPLIT_TAB_2_URL, item.prefixIcon?.stackedFavicons?.urls?.[1]);
-        assertFalse(!!item.prefixIcon?.stackedFavicons?.stackVertically);
+        assertDeepEquals(
+            {
+              type: OrganizerListSectionItemIconType.STACKED_FAVICONS,
+              urls: [SPLIT_TAB_1_URL, SPLIT_TAB_2_URL],
+              stackVertically: false,
+            },
+            item.prefixIcon);
 
         assertTrue(isSplitTab(item.data!));
         assertDeepEquals(
@@ -621,7 +615,13 @@ suite('OpenTabsDelegateTest', () => {
         const items = await delegate.getItems();
         assertEquals(1, items.length);
 
-        assertTrue(!!items[0]!.prefixIcon?.stackedFavicons?.stackVertically);
+        assertDeepEquals(
+            {
+              type: OrganizerListSectionItemIconType.STACKED_FAVICONS,
+              urls: [SPLIT_TAB_1_URL, SPLIT_TAB_2_URL],
+              stackVertically: true,
+            },
+            items[0]!.prefixIcon);
       });
 
   test('switches to first tab when split view item is clicked', async () => {
@@ -682,7 +682,9 @@ suite('OpenTabsDelegateTest', () => {
         const items = await delegate.getItems();
         assertEquals(1, items.length);
         assertEquals('cr:close', items[0]!.hoveredActionButton?.icon);
-        assertEquals('Close tab', items[0]!.hoveredActionButton?.ariaLabel);
+        assertEquals(
+            `Close split view: ${SPLIT_TAB_1_TITLE}, ${SPLIT_TAB_2_TITLE}`,
+            items[0]!.hoveredActionButton?.ariaLabel);
 
         delegate.onItemActionButtonClicked(items[0]!);
 
@@ -844,5 +846,56 @@ suite('OpenTabsDelegateTest', () => {
     assertEquals('1 tab', items[0]!.description?.[1]!.text);
     assertEquals('2 tabs', items[1]!.description?.[1]!.text);
     assertEquals('2 tabs', items[2]!.description?.[1]!.text);
+  });
+
+  test(
+      'prefers audioMuted over currentlyPlaying when both alerts are set',
+      async () => {
+        const mutedAndPlayingTab = createTab({
+          tabId: 50,
+          title: 'Muted Playing Tab',
+          url: 'https://www.example.com',
+          alertStates:
+              [TabAlertState.kAudioPlaying, TabAlertState.kAudioMuting],
+        });
+        mockPageHandler.setResultFor('getProfileData', Promise.resolve({
+          profileData: createProfileData([mutedAndPlayingTab]),
+        }));
+
+        const items = await delegate.getItems();
+        assertEquals(1, items.length);
+        assertDeepEquals(
+            [{text: 'Audio muted', matchable: false}], items[0]!.description);
+      });
+
+  test('destroy removes listeners and supports re-init', async () => {
+    const client = new TestClient();
+    delegate.init(client);
+
+    remotePage.tabsChanged(createProfileData([googleTab]));
+    await microtasksFinished();
+    assertEquals(1, client.items.length);
+
+    delegate.destroy();
+    remotePage.tabsChanged(createProfileData([googleTab, youtubeTab]));
+    remotePage.tabUpdated({
+      inActiveWindow: true,
+      inHostWindow: true,
+      tab: {...googleTab, title: 'Updated'},
+    });
+    remotePage.tabsRemoved({
+      tabIds: [googleTab.tabId],
+      recentlyClosedTabs: [],
+    });
+    await microtasksFinished();
+    assertEquals(1, client.items.length);
+    assertDeepEquals([googleTab.title], client.items[0]!.title);
+
+    const newClient = new TestClient();
+    delegate.init(newClient);
+    remotePage.tabsChanged(createProfileData([googleTab, youtubeTab]));
+    await microtasksFinished();
+    assertEquals(2, newClient.items.length);
+    assertEquals(1, client.items.length);
   });
 });

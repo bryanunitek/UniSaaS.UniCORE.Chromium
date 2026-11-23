@@ -970,3 +970,56 @@ TEST_F(NewTabPageRedesignViewControllerTest, TestUpdateADPBadgeWithErrorFound) {
       base::SysNSStringToUTF16(name), base::SysNSStringToUTF16(email));
   EXPECT_NSEQ(expected_normal_label, identity_disc.accessibilityLabel);
 }
+
+// Tests that `setIncognitoAllowed:` propagates to the Quick Actions view
+// controller to hide only the incognito button when disallowed.
+TEST_F(NewTabPageRedesignViewControllerTest,
+       TestIncognitoDisallowedHidesQuickActionButton) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kNewTabPageRedesign, kAIMNTPEntrypointTablet},
+      /*disabled_features=*/{kAimButtonRefactor});
+
+  [view_controller_ loadViewIfNeeded];
+  [view_controller_ setAIMAllowed:YES];
+
+  UIButton* aim_button = FindViewById<UIButton>(view_controller_.view,
+                                                kNTPAIMQuickActionIdentifier);
+  UIButton* incognito_button = FindViewById<UIButton>(
+      view_controller_.view, kNTPIncognitoQuickActionIdentifier);
+  ASSERT_NE(nil, aim_button);
+  ASSERT_NE(nil, incognito_button);
+  EXPECT_FALSE(aim_button.hidden);
+  EXPECT_FALSE(incognito_button.hidden);
+
+  [view_controller_ setIncognitoAllowed:NO];
+  EXPECT_FALSE(aim_button.hidden);
+  EXPECT_TRUE(incognito_button.hidden);
+
+  [view_controller_ setIncognitoAllowed:YES];
+  EXPECT_FALSE(aim_button.hidden);
+  EXPECT_FALSE(incognito_button.hidden);
+}
+
+// Tests that calling `setIncognitoAllowed:NO` before `viewDidLoad` forwards to
+// the Quick Actions view controller on load.
+TEST_F(NewTabPageRedesignViewControllerTest,
+       TestIncognitoDisallowedBeforeViewDidLoadHidesQuickActionButton) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatures(
+      /*enabled_features=*/{kNewTabPageRedesign, kAIMNTPEntrypointTablet},
+      /*disabled_features=*/{kAimButtonRefactor});
+
+  [view_controller_ setIncognitoAllowed:NO];
+  [view_controller_ setAIMAllowed:YES];
+  [view_controller_ loadViewIfNeeded];
+
+  UIButton* aim_button = FindViewById<UIButton>(view_controller_.view,
+                                                kNTPAIMQuickActionIdentifier);
+  UIButton* incognito_button = FindViewById<UIButton>(
+      view_controller_.view, kNTPIncognitoQuickActionIdentifier);
+  ASSERT_NE(nil, aim_button);
+  ASSERT_NE(nil, incognito_button);
+  EXPECT_FALSE(aim_button.hidden);
+  EXPECT_TRUE(incognito_button.hidden);
+}

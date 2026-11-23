@@ -23,6 +23,8 @@
 
 #include "third_party/blink/renderer/core/dom/container_node.h"
 
+#include <algorithm>
+
 #include "third_party/blink/renderer/bindings/core/v8/v8_get_html_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_sethtmlunsafeoptions_trustedhtmlparseroptions.h"
 #include "third_party/blink/renderer/core/accessibility/ax_object_cache.h"
@@ -34,6 +36,7 @@
 #include "third_party/blink/renderer/core/dom/child_frame_disconnector.h"
 #include "third_party/blink/renderer/core/dom/child_list_mutation_scope.h"
 #include "third_party/blink/renderer/core/dom/class_collection.h"
+#include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/element_traversal.h"
 #include "third_party/blink/renderer/core/dom/events/event_dispatch_forbidden_scope.h"
@@ -51,6 +54,7 @@
 #include "third_party/blink/renderer/core/dom/node_traversal.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_in_progress_scope.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/whitespace_attacher.h"
 #include "third_party/blink/renderer/core/editing/serializers/serialization.h"
@@ -67,6 +71,7 @@
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
 #include "third_party/blink/renderer/core/html/html_html_element.h"
+#include "third_party/blink/renderer/core/html/html_slot_element.h"
 #include "third_party/blink/renderer/core/html/html_stream.h"
 #include "third_party/blink/renderer/core/html/html_tag_collection.h"
 #include "third_party/blink/renderer/core/html/html_template_element.h"
@@ -185,7 +190,7 @@ static inline bool CollectChildrenAndRemoveFromOldParent(
 }
 
 void ContainerNode::ParserTakeAllChildrenFrom(ContainerNode& old_parent) {
-  HeapVector<Member<Node>> children;
+  NodeVector children;
   for (Node* child = old_parent.firstChild(); child;
        child = child->nextSibling()) {
     children.push_back(child);
@@ -579,6 +584,11 @@ void ContainerNode::InsertBeforeCommon(Node& next_child, Node& new_child) {
   DCHECK(EventDispatchForbiddenScope::IsEventDispatchForbidden());
 #endif
   DCHECK(ScriptForbiddenScope::IsScriptForbidden());
+  // Every child insertion and removal goes through InsertBeforeCommon(),
+  // AppendChildCommon(), or RemoveBetween(). None may happen during slot
+  // assignment recalc (rule R2 in slot_assignment.h).
+  SlotAssignmentRecalcInProgressScope::CheckNotActive(
+      SlotAssignmentInvariant::kNoDOMMutation);
   // Use insertBefore if you need to handle reparenting.
   DCHECK(!new_child.parentNode());
   DCHECK(!new_child.HasNextSibling());
@@ -613,6 +623,9 @@ void ContainerNode::AppendChildCommon(Node& child) {
   DCHECK(EventDispatchForbiddenScope::IsEventDispatchForbidden());
 #endif
   DCHECK(ScriptForbiddenScope::IsScriptForbidden());
+  // See InsertBeforeCommon().
+  SlotAssignmentRecalcInProgressScope::CheckNotActive(
+      SlotAssignmentInvariant::kNoDOMMutation);
 
   child.SetParentNode(this);
   if (lastChild()) {
@@ -743,6 +756,16 @@ void ContainerNode::ReplaceChild(const VectorOf<Node>& new_children,
         return;
       }
       if (!detector.NeedsRecheck()) {
+        needs_recheck = true;
+      }
+      // The detector above only watches this node's document. Synchronous
+      // event handlers run during the removal (e.g. `blur`) could have
+      // inserted one of `new_children` into a different document, so a
+      // recheck is needed if any of them is not in this document.
+      if (!needs_recheck &&
+          std::ranges::any_of(new_children, [this](const Node* child) {
+            return child->GetDocument() != GetDocument();
+          })) {
         needs_recheck = true;
       }
     }
@@ -1051,12 +1074,27 @@ void ContainerNode::RemoveBetween(Node* previous_child,
                                   Node* next_child,
                                   Node& old_child) {
   EventDispatchForbiddenScope assert_no_event_dispatch;
+  // See InsertBeforeCommon().
+  SlotAssignmentRecalcInProgressScope::CheckNotActive(
+      SlotAssignmentInvariant::kNoDOMMutation);
 
   DCHECK_EQ(old_child.parentNode(), this);
 
-  if (InActiveDocument() &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
-    old_child.DetachLayoutTree();
+  if (InActiveDocument()) {
+    if (!GetDocument().StatePreservingAtomicMoveInProgress()) {
+      old_child.DetachLayoutTree();
+    } else if (IsInShadowTree() &&
+               GetDocument().StatePreservingAtomicMoveBetweenTrees() &&
+               ContainingShadowRoot()->HasSlotAssignment()) {
+      // Moving a <slot> between trees leaves its assigned nodes in the host's
+      // light tree without a layout parent once the <slot> is no longer in this
+      // shadow tree, so detach their layout trees before removal.
+      for (HTMLSlotElement* slot =
+               Traversal<HTMLSlotElement>::InclusiveFirstWithin(old_child);
+           slot; slot = Traversal<HTMLSlotElement>::Next(*slot, &old_child)) {
+        slot->DetachAssignedNodesLayoutTree();
+      }
+    }
   }
 
   if (next_child)
@@ -1462,7 +1500,8 @@ void ContainerNode::AttachLayoutTree(AttachContext& context) {
 void ContainerNode::DetachLayoutTree(bool performing_reattach) {
   for (Node* child = firstChild(); child; child = child->nextSibling())
     child->DetachLayoutTree(performing_reattach);
-  Node::DetachLayoutTree(performing_reattach);
+  Node::DetachLayoutTree(performing_reattach,
+                         /*dom_children_already_detached=*/true);
 }
 
 void ContainerNode::ChildrenChanged(const ChildrenChange& change) {
@@ -1528,7 +1567,10 @@ PhysicalRect ContainerNode::BoundingBox() const {
 }
 
 HTMLCollection* ContainerNode::children() {
-  return EnsureCachedCollection<HTMLCollection>(kNodeChildren);
+  if (NodeListsNodeData* node_lists = NodeLists()) {
+    return node_lists->EnsureChildren(*this);
+  }
+  return EnsureNodeLists().EnsureChildren(*this);
 }
 
 Element* ContainerNode::firstElementChild() {

@@ -10,6 +10,7 @@ import './icons.html.js';
 import type {TabUpload} from 'chrome://resources/cr_components/composebox/common.js';
 import {ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
 import type {CrActionMenuElement} from 'chrome://resources/cr_elements/cr_action_menu/cr_action_menu.js';
+import {I18nMixinLit} from 'chrome://resources/cr_elements/i18n_mixin_lit.js';
 import {getFaviconUrl} from 'chrome://resources/js/icon.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
@@ -21,6 +22,7 @@ import {IconType} from 'chrome://resources/mojo/components/omnibox/browser/sugge
 
 import type {ActionChip, ActionChipsHandlerInterface, PageCallbackRouter} from '../action_chips.mojom-webui.js';
 import {browserProxyFactory} from '../action_chips.mojom-webui.js';
+import {recordDuration, recordEnumeration} from '../metrics_utils.js';
 import {ActionChipsRetrievalState} from '../utils.js';
 import {WindowProxy} from '../window_proxy.js';
 
@@ -35,13 +37,13 @@ export interface ActionChipClickDetail {
 
 // Records a click metric for the given action chip icon type.
 function recordClick(iconType: IconType) {
-  chrome.metricsPrivate.recordEnumerationValue(
+  recordEnumeration(
       'NewTabPage.ActionChips.Click2', iconType, IconType.MAX_VALUE + 1);
 }
 
 // Records a latency metric.
 function recordLatency(metricName: string, latency: number) {
-  chrome.metricsPrivate.recordTime(metricName, Math.round(latency));
+  recordDuration(metricName, Math.round(latency));
 }
 
 const kActionChipsRetrievalStateChangedEvent =
@@ -53,10 +55,12 @@ export interface ActionChipsElement {
   };
 }
 
+const ActionChipsElementBase = I18nMixinLit(CrLitElement);
+
 /**
  * The element for displaying Action Chips.
  */
-export class ActionChipsElement extends CrLitElement {
+export class ActionChipsElement extends ActionChipsElementBase {
   static get is() {
     return 'ntp-action-chips';
   }
@@ -86,6 +90,11 @@ export class ActionChipsElement extends CrLitElement {
         reflect: true,
         attribute: 'small-chips-enabled',
       },
+      uncappedWidthEnabled_: {
+        type: Boolean,
+        reflect: true,
+        attribute: 'uncapped-width-enabled',
+      },
     };
   }
 
@@ -98,6 +107,8 @@ export class ActionChipsElement extends CrLitElement {
       loadTimeData.getBoolean('ntpNextDisablementContextMenuEnabled');
   protected accessor smallChipsEnabled_: boolean =
       loadTimeData.getBoolean('ntpSmallActionChipsEnabled');
+  protected accessor uncappedWidthEnabled_: boolean =
+      loadTimeData.getBoolean('ntpSmallActionChipsUncappedWidthEnabled');
   private webuiRoundedIconsEnabled_: boolean =
       loadTimeData.getBoolean('webuiRoundedIconsEnabled');
 
@@ -289,7 +300,7 @@ export class ActionChipsElement extends CrLitElement {
 
   // Returns a chrome://favicon2 URL, or, if the element is hosted in an
   // extension page, the extension's /_favicon/ URL.
-  protected getFaviconUrl_(url: string): string {
+  private getFaviconUrl_(url: string): string {
     const faviconUrl =
         new URL(getFaviconUrl(url, {size: 24, scaleFactor: '1x'}));
     faviconUrl.searchParams.set('showFallbackMonogram', '');
@@ -331,16 +342,6 @@ export class ActionChipsElement extends CrLitElement {
       fuseboxAction: chip.suggestTemplateInfo.fuseboxAction ?? undefined,
     });
   }
-
-  protected recentTabChipTitle_(chip: ActionChip) {
-    if (!chip.tab) {
-      return '';
-    }
-    const url = new URL(chip.tab.url);
-    const domain = url.hostname.replace(/^www\./, '');
-    return `${chip.suggestTemplateInfo.secondaryText?.text ?? ''} - ${domain}`;
-  }
-
 
   protected getChipSubtitle_(chip: ActionChip): string {
     return chip.suggestTemplateInfo.secondaryText?.text ?? '';

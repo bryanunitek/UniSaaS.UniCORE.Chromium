@@ -298,8 +298,9 @@ class AXPosition {
       int text_offset,
       ax::mojom::TextAffinity affinity) {
     CHECK(anchor.tree(), base::NotFatalUntil::M163);
-    CHECK_NE(anchor.tree()->GetAXTreeID(), AXTreeIDUnknown(),
-             base::NotFatalUntil::M163);
+    // TODO(crbug.com/582488072, crbug.com/583539818): CHECK-exclusion: Convert
+    // to a CHECK once we are confident it won't be triggered.
+    DCHECK_NE(anchor.tree()->GetAXTreeID(), AXTreeIDUnknown());
     CHECK_NE(anchor.id(), kInvalidAXNodeID, base::NotFatalUntil::M163);
 
     AXPositionInstance new_position(new AXPositionType());
@@ -632,8 +633,9 @@ class AXPosition {
                                        : child_index_ - 1;
         AXPositionInstance child_position =
             CreateChildPositionAt(adjusted_child_index);
-        CHECK(child_position && !child_position->IsNullPosition(),
-              base::NotFatalUntil::M163);
+        // TODO(crbug.com/582758121): CHECK-exclusion: Convert to a CHECK once
+        // we are confident it won't be triggered.
+        DCHECK(child_position && !child_position->IsNullPosition());
         return child_position->IsNullPosition() ||
                child_position->GetAnchor()->IsIgnored();
       }
@@ -1530,7 +1532,9 @@ class AXPosition {
               position->child_index() == BEFORE_TEXT
                   ? CreateTreePositionAtStartOfAnchor(*leaf_node)
                   : CreateTreePositionAtEndOfAnchor(*leaf_node);
-          CHECK(new_position->IsLeaf(), base::NotFatalUntil::M163);
+          // TODO(crbug.com/582680643): CHECK-exclusion: Convert to a CHECK once
+          // we are confident it won't be triggered.
+          DCHECK(new_position->IsLeaf());
           return new_position;
         }
 
@@ -1595,7 +1599,9 @@ class AXPosition {
       return Clone();
 
     AXPositionInstance copy = Clone();
-    CHECK_GE(copy->text_offset_, 0, base::NotFatalUntil::M163);
+    // TODO(crbug.com/583004279): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK_GE(copy->text_offset_, 0);
     // Note that by design, `AXPosition::IsLeaf()` excludes the text found in
     // ignored subtrees from the accessibility tree's text representation. (See
     // `AXNode::IsEmptyLeaf()`.)
@@ -1772,8 +1778,9 @@ class AXPosition {
     }
 
     CHECK_GE(copy->child_index_, 0, base::NotFatalUntil::M163);
-    CHECK_LT(copy->child_index_, copy->AnchorChildCount(),
-             base::NotFatalUntil::M163);
+    // TODO(crbug.com/584263468): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK_LT(copy->child_index_, copy->AnchorChildCount());
     int new_offset = 0;
     for (int i = 0; i <= child_index_; ++i) {
       AXPositionInstance child = copy->CreateChildPositionAt(i);
@@ -1847,7 +1854,9 @@ class AXPosition {
       }
     }
     text_position = text_position->AsTextPosition();
-    CHECK(!text_position->IsNullPosition(), base::NotFatalUntil::M163);
+    // TODO(crbug.com/584451866): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK(!text_position->IsNullPosition());
 
     int offset_in_parent = text_position->text_offset_;
     // Determine the anchor and text offset of the leaf equivalent position by
@@ -3227,9 +3236,8 @@ class AXPosition {
       return false;
     }
 
-    // No line breaks were skipped — fall back to original paragraph
-    // boundary check.
-    return previous_position->AtEndOfParagraph();
+    // Any generated newline before this position follows the previous text.
+    return previous_position->IsFollowedByGeneratedNewline();
   }
 
   // Returns a text position located right before the next character (from this
@@ -4314,40 +4322,31 @@ class AXPosition {
     if (IsIgnored() || other.IsIgnored())
       return SlowCompareTo(other);
 
-    // Normalize any text positions at the end of an anchor to equivalent
+    // Check for ancestor anchors before the normalization below, which can
+    // move a position into another subtree.
+    if (GetAnchor()->IsDescendantOfCrossingTreeBoundary(other.GetAnchor()) ||
+        other.GetAnchor()->IsDescendantOfCrossingTreeBoundary(GetAnchor())) {
+      return SlowCompareTo(other);
+    }
+
+    // Normalize a pair of text positions at the end of an anchor to equivalent
     // positions at the start of the next anchor. This will potentially make the
     // two positions not be ancestors of one another, if they originally were.
     AXPositionInstance normalized_this_position = Clone();
-    if (normalized_this_position->IsTextPosition()) {
+    AXPositionInstance normalized_other_position = other.Clone();
+    if (IsTextPosition() && other.IsTextPosition()) {
       normalized_this_position =
           normalized_this_position->AsLeafTextPositionBeforeCharacter();
-    }
-
-    AXPositionInstance normalized_other_position = other.Clone();
-    if (normalized_other_position->IsTextPosition()) {
       normalized_other_position =
           normalized_other_position->AsLeafTextPositionBeforeCharacter();
     }
 
-    if (normalized_this_position->IsNullPosition()) {
-      if (normalized_other_position->IsNullPosition()) {
-        // CHECK-exclusion: since the slot path is not required (see the comment
-        // below), keep DCHECK_EQ() for fast path.
-        // Both positions normalized to a position past the end of the whole
-        // content. There is no way that they could be ancestors of one another,
-        // so using the slow path is not required.
-        DCHECK_EQ(SlowCompareTo(other).value(), 0);
-        return 0;
-      }
-      // |this| normalized to a position past the end of the whole content.
-      // Since we don't know if one position is the ancestor of the other, we
-      // need to use the slow path.
-      return SlowCompareTo(other);
-    }
-    if (normalized_other_position->IsNullPosition()) {
-      // |other| normalized to a position past the end of the whole content.
-      // Since we don't know if one position is the ancestor of the other, we
-      // need to use the slow path.
+    if (normalized_this_position->IsNullPosition() ||
+        normalized_other_position->IsNullPosition()) {
+      // One or both positions normalized to a position past the end of the
+      // whole content. Since we don't know if one position is the ancestor of
+      // the other, or if the two positions have different text offsets at
+      // their common ancestor, we need to use the slow path.
       return SlowCompareTo(other);
     }
 
@@ -4379,9 +4378,9 @@ class AXPosition {
     // as is, because a generated newline separates it from "Go", while
     // TextPosition anchor_id=6 text_offset=0 is normalized to anchor_id=9
     // text_offset=0, i.e. after the generated newline.
-    if ((normalized_this_position->IsTextPosition() &&
-         normalized_this_position->AtEndOfAnchor()) ||
-        (normalized_other_position->IsTextPosition() &&
+    if (normalized_this_position->IsTextPosition() &&
+        normalized_other_position->IsTextPosition() &&
+        (normalized_this_position->AtEndOfAnchor() ||
          normalized_other_position->AtEndOfAnchor())) {
       return SlowCompareTo(other);
     }
@@ -4424,6 +4423,13 @@ class AXPosition {
     // stack.
     if (our_ancestors.empty() || other_ancestors.empty())
       return SlowCompareTo(other);
+
+    // Defer to "SlowCompareTo" when the common anchor is a leaf node for tree
+    // positions. Such a leaf can only have a tree position before or after it,
+    // not between its children.
+    if (IsLeafNodeForTreePosition(*common_anchor)) {
+      return SlowCompareTo(other);
+    }
 
     AXPositionInstance this_uncommon_tree_position =
         CreateTreePositionAtStartOfAnchor(*our_ancestors.top());
@@ -4712,21 +4718,33 @@ class AXPosition {
         // anchor_id=4 would create a kUpstream position, while anchor_id=7
         // would create a kDownstream position.
 
-        AXPositionInstance this_text_position_ancestor =
-            LowestCommonAncestorPosition(other,
-                                         ax::mojom::MoveDirection::kBackward);
+        AXPositionInstance this_text_position_ancestor = CreateAncestorPosition(
+            common_anchor, ax::mojom::MoveDirection::kBackward);
         AXPositionInstance other_text_position_ancestor =
-            other.LowestCommonAncestorPosition(
-                *this, ax::mojom::MoveDirection::kBackward);
+            other.CreateAncestorPosition(common_anchor,
+                                         ax::mojom::MoveDirection::kBackward);
         CHECK(this_text_position_ancestor->IsTextPosition(),
               base::NotFatalUntil::M163);
         CHECK(other_text_position_ancestor->IsTextPosition(),
               base::NotFatalUntil::M163);
 
-        this_affinity = this_text_position_ancestor->affinity();
-        other_affinity = other_text_position_ancestor->affinity();
         optional_result = this_text_position_ancestor->text_offset() -
                           other_text_position_ancestor->text_offset();
+
+        // If the offsets are equal, compute ancestor positions using a forward
+        // direction so that a position inside an "object replacement character"
+        // compares after a position before the character.
+        if (*optional_result == 0) {
+          this_text_position_ancestor = CreateAncestorPosition(
+              common_anchor, ax::mojom::MoveDirection::kForward);
+          other_text_position_ancestor = other.CreateAncestorPosition(
+              common_anchor, ax::mojom::MoveDirection::kForward);
+          optional_result = this_text_position_ancestor->text_offset() -
+                            other_text_position_ancestor->text_offset();
+        }
+
+        this_affinity = this_text_position_ancestor->affinity();
+        other_affinity = other_text_position_ancestor->affinity();
       }
 
       if (optional_result) {
@@ -5136,7 +5154,9 @@ class AXPosition {
     int offset_in_parent = 0;
     for (int i = 0; i < parent_position->child_index(); ++i) {
       AXPositionInstance child = parent_position->CreateChildPositionAt(i);
-      CHECK(!child->IsNullPosition(), base::NotFatalUntil::M163);
+      // TODO(crbug.com/585314230): CHECK-exclusion: Convert to a CHECK once we
+      // are confident it won't be triggered.
+      DCHECK(!child->IsNullPosition());
       offset_in_parent += child->MaxTextOffsetInParent();
     }
     return offset_in_parent;
@@ -5808,7 +5828,9 @@ class AXPosition {
       if (index_in_parent + 1 < parent_position->AnchorChildCount()) {
         AXPositionInstance next_sibling =
             parent_position->CreateChildPositionAt(index_in_parent + 1);
-        CHECK(!next_sibling->IsNullPosition(), base::NotFatalUntil::M163);
+        // TODO(crbug.com/582685981): CHECK-exclusion: Convert to a CHECK once
+        // we are confident it won't be triggered.
+        DCHECK(!next_sibling->IsNullPosition());
 
         if (abort_predicate.Run(*current_position, *next_sibling,
                                 AXMoveType::kSibling,

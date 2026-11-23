@@ -39,11 +39,16 @@
 #include "content/public/common/child_process_id.h"
 #include "third_party/jni_zero/jni_zero.h"
 
+class GURL;
 class SkBitmap;
 
 namespace content {
 class WebContents;
 }  // namespace content
+
+namespace payments {
+class WebPaymentsObserver;
+}  // namespace payments
 
 namespace signin {
 struct ManageAccountsParams;
@@ -53,6 +58,7 @@ namespace android_webview {
 
 class AwContentsClientBridge;
 class AwPdfExporter;
+class AwWebDownload;
 class AwWebContentsDelegate;
 class PermissionRequestHandler;
 
@@ -346,6 +352,19 @@ class AwContents : public FindHelper::Listener,
   void OnInputEvent(JNIEnv* env);
 
   void SetJsOnlineProperty(JNIEnv* env, bool network_up);
+
+  // Downloads. See AwContents#setDownloadHandler.
+  // Asks the Java peer whether a download handler is set.
+  bool HasDownloadHandler();
+  // Hands `download` to the Java peer, which takes ownership of it and passes
+  // it to the download handler, or cancels it if no handler is set. If the
+  // Java peer is gone, `download` is destroyed, which cancels the download.
+  void OnDownloadRequested(std::unique_ptr<AwWebDownload> download,
+                           const GURL& url,
+                           const std::string& mime_type,
+                           int64_t content_length,
+                           const std::string& suggested_filename);
+
   void TrimMemory(JNIEnv* env, int32_t level, bool visible);
 
   void GrantFileSchemeAccesstoChildProcess(JNIEnv* env);
@@ -401,6 +420,7 @@ class AwContents : public FindHelper::Listener,
   std::unique_ptr<AwContents> pending_contents_;
   std::unique_ptr<AwPdfExporter> pdf_exporter_;
   std::unique_ptr<PermissionRequestHandler> permission_request_handler_;
+  std::unique_ptr<payments::WebPaymentsObserver> web_payments_observer_;
   std::unique_ptr<js_injection::JsCommunicationHost> js_communication_host_;
   AwHeaderInterceptorStore header_interceptor_store_;
   bool google_account_mirroring_enabled_ = false;

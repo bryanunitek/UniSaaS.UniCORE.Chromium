@@ -47,6 +47,7 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/wm/core/shadow_types.h"
+#include "ui/wm/core/window_animations.h"
 #include "ui/wm/core/window_util.h"
 #include "ui/wm/public/activation_client.h"
 
@@ -422,6 +423,55 @@ TEST_F(DesktopNativeWidgetAuraTest, WidgetCanBeDestroyedFromNestedLoop) {
 // DesktopNativeWidgetAura::CloseNow is protected.
 // Create a new object to override CloseNow so we can test deleting
 // the native widget.
+// Verifies that an unhandled scroll event dispatched to a desktop widget is
+// converted into exactly one mouse wheel event. Converting it more than once
+// multiplies the scroll distance, which, e.g., makes tiny touchpad scrolls over
+// the tab strip switch tabs on Linux. See crbug.com/40650182.
+TEST_F(DesktopNativeWidgetAuraTest, UnhandledScrollConvertedToOneWheelEvent) {
+  // Counts wheel events and, optionally, consumes them. Scroll events are
+  // never consumed, so they get converted into wheel events.
+  class WheelCountView : public View {
+   public:
+    void OnMouseEvent(ui::MouseEvent* event) override {
+      if (event->type() == ui::EventType::kMousewheel) {
+        ++wheel_count;
+        if (consume_wheel) {
+          event->SetHandled();
+        }
+      }
+    }
+
+    int wheel_count = 0;
+    bool consume_wheel = false;
+  };
+
+  std::unique_ptr<Widget> widget =
+      CreateTestWidget(Widget::InitParams::CLIENT_OWNS_WIDGET,
+                       Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  widget->SetBounds(gfx::Rect(0, 0, 100, 100));
+  auto* view = widget->SetContentsView(std::make_unique<WheelCountView>());
+  widget->Show();
+
+  auto dispatch_scroll = [&widget]() {
+    ui::ScrollEvent scroll(ui::EventType::kScroll, gfx::Point(50, 50),
+                           ui::EventTimeForNow(), 0, 0, 20, 0, 20, 2);
+    ui::EventDispatchDetails details =
+        widget->GetNativeWindow()->GetHost()->GetEventSink()->OnEventFromSource(
+            &scroll);
+    EXPECT_FALSE(details.dispatcher_destroyed);
+    return scroll.handled();
+  };
+
+  EXPECT_FALSE(dispatch_scroll());
+  EXPECT_EQ(1, view->wheel_count);
+
+  // A handled wheel event marks the original scroll event as handled.
+  view->wheel_count = 0;
+  view->consume_wheel = true;
+  EXPECT_TRUE(dispatch_scroll());
+  EXPECT_EQ(1, view->wheel_count);
+}
+
 class TestDesktopNativeWidgetAura : public DesktopNativeWidgetAura {
  public:
   explicit TestDesktopNativeWidgetAura(internal::NativeWidgetDelegate* delegate)
@@ -615,7 +665,8 @@ class DesktopAuraTopLevelWindowTest : public aura::WindowObserver {
   void CreateTopLevelWindow(const gfx::Rect& bounds,
                             bool fullscreen,
                             bool transparent = false,
-                            bool shadowless = false) {
+                            bool shadowless = false,
+                            bool animations_disabled = false) {
     Widget::InitParams init_params(Widget::InitParams::CLIENT_OWNS_WIDGET,
                                    Widget::InitParams::TYPE_WINDOW);
     init_params.bounds = bounds;
@@ -639,6 +690,9 @@ class DesktopAuraTopLevelWindowTest : public aura::WindowObserver {
     }
     if (shadowless) {
       wm::SetShadowElevation(owned_window_, wm::kShadowElevationNone);
+    }
+    if (animations_disabled) {
+      owned_window_->SetProperty(aura::client::kAnimationsDisabledKey, true);
     }
     aura::client::ParentWindowWithContext(
         owned_window_, widget_.GetNativeView()->GetRootWindow(),
@@ -814,6 +868,27 @@ TEST_F(DesktopNativeWidgetAuraTest,
   RunPendingMessages();
 }
 
+// Verifies that a transparent menu popup with kAnimationsDisabledKey set (such
+// as UnboundedSurfaceWindowAura) forwards animation suppression to the
+// top-level wrapper widget's content window.
+TEST_F(DesktopNativeWidgetAuraTest,
+       TopLevelOwnedTransparentPopupForwardsAnimationsDisabled) {
+  DesktopAuraTopLevelWindowTest popup_window;
+  ASSERT_NO_FATAL_FAILURE(popup_window.CreateTopLevelWindow(
+      gfx::Rect(0, 0, 200, 200), /*fullscreen=*/false, /*transparent=*/true,
+      /*shadowless=*/true, /*animations_disabled=*/true));
+
+  aura::Window* content_window =
+      popup_window.top_level_widget()->GetNativeView();
+  EXPECT_TRUE(
+      content_window->GetProperty(aura::client::kAnimationsDisabledKey));
+  EXPECT_TRUE(wm::WindowAnimationsDisabled(content_window));
+
+  RunPendingMessages();
+  ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
+  RunPendingMessages();
+}
+
 TEST_F(DesktopNativeWidgetAuraTest,
        TopLevelOwnedShadowlessTransparentPopupKeepsNativeFrameWhenDisabled) {
   base::test::ScopedFeatureList feature_list;
@@ -907,6 +982,40 @@ TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupRealignedOnGrowUpward) {
 // step; propagating that size back to the popup would make the two windows
 // chase each other and grow by a pixel per round trip.
 TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupKeepsSizeOnHostResize) {
+  for (const bool realign_on_widget_move : {false, true}) {
+    SCOPED_TRACE(realign_on_widget_move);
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatureState(
+        views::features::kChildWindowRealignedOnWidgetMove,
+        realign_on_widget_move);
+
+    DesktopAuraTopLevelWindowTest popup_window;
+
+    popup_window.set_use_async_mode(false);
+
+    ASSERT_NO_FATAL_FAILURE(
+        popup_window.CreateTopLevelWindow(gfx::Rect(0, 0, 200, 200), false));
+
+    const gfx::Size popup_size(339, 75);
+    popup_window.owned_window()->SetBounds(gfx::Rect(popup_size));
+
+    views::Widget* top_level_widget = popup_window.top_level_widget();
+    top_level_widget->SetBounds(
+        gfx::Rect(top_level_widget->GetWindowBoundsInScreen().origin(),
+                  gfx::Size(popup_size.width() + 1, popup_size.height() + 1)));
+
+    EXPECT_EQ(gfx::Rect(popup_size), popup_window.owned_window()->bounds());
+
+    ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
+  }
+}
+
+// This test validates that moving an owned popup without changing its size
+// moves the hosting widget to the new screen origin and realigns the child
+// window back to (0, 0) inside the hosting widget instead of leaving it offset.
+TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupRealignedOnPureMove) {
+  base::test::ScopedFeatureList feature_list(
+      views::features::kChildWindowRealignedOnWidgetMove);
   DesktopAuraTopLevelWindowTest popup_window;
 
   popup_window.set_use_async_mode(false);
@@ -914,16 +1023,16 @@ TEST_F(DesktopNativeWidgetAuraTest, TopLevelOwnedPopupKeepsSizeOnHostResize) {
   ASSERT_NO_FATAL_FAILURE(
       popup_window.CreateTopLevelWindow(gfx::Rect(0, 0, 200, 200), false));
 
-  const gfx::Size popup_size(339, 75);
-  popup_window.owned_window()->SetBounds(gfx::Rect(popup_size));
+  const gfx::Size popup_size = popup_window.owned_window()->bounds().size();
+  const gfx::Rect moved_bounds(gfx::Point(40, 60), popup_size);
+  popup_window.owned_window()->SetBoundsInScreen(
+      moved_bounds,
+      display::Screen::Get()->GetDisplayNearestPoint(gfx::Point()));
 
-  aura::Window* top_level_window =
-      popup_window.top_level_widget()->GetNativeView();
-  top_level_window->SetBounds(
-      gfx::Rect(top_level_window->bounds().origin(),
-                gfx::Size(popup_size.width() + 1, popup_size.height() + 1)));
-
+  EXPECT_EQ(moved_bounds,
+            popup_window.top_level_widget()->GetWindowBoundsInScreen());
   EXPECT_EQ(gfx::Rect(popup_size), popup_window.owned_window()->bounds());
+  EXPECT_EQ(moved_bounds, popup_window.owned_window()->GetBoundsInScreen());
 
   ASSERT_NO_FATAL_FAILURE(popup_window.DestroyOwnedWindow());
 }

@@ -17,6 +17,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_content_config.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_content_delegate.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_popup_host.h"
 #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
 #include "components/permissions/permission_request_manager.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -61,7 +62,8 @@ extern const void* kOmniboxWebUIPopupWidgetId;
 // concerns and communication between native omnibox code and the WebUI code,
 // work with OmniboxPopupViewWebUI directly.
 class OmniboxPopupPresenterBase
-    : public OmniboxPopupContentDelegate,
+    : public OmniboxPopupHost,
+      public OmniboxPopupContentDelegate,
       public OmniboxPopupContentSizer,
       public content::WebContentsObserver,
       public permissions::PermissionRequestManager::Observer {
@@ -105,7 +107,8 @@ class OmniboxPopupPresenterBase
   // Creates and returns a new deactivation blocker. The caller is responsible
   // for managing the lifecycle of the returned blocker (typically via
   // std::unique_ptr). Returns nullptr if
-  // `omnibox::kOmniboxKeepOpenOnFileSelection` is disabled.
+  // `omnibox::kOmniboxKeepOpenOnFileSelection` is disabled. Overrides both
+  // OmniboxPopupContentDelegate and OmniboxPopupHost.
   std::unique_ptr<OmniboxPopupDeactivationBlocker> CreateDeactivationBlocker()
       override;
   void OnFileSelectionClosed() override;
@@ -113,14 +116,16 @@ class OmniboxPopupPresenterBase
   bool has_active_blockers() const { return deactivation_blockers_count_ > 0; }
 
   // Show or hide the popup widget with web view.
-  virtual void Show();
-  virtual void Hide();
+  void Show() override;
+  void Hide() override;
 
   // Tells whether the popup widget exists.
   bool IsShown() const override;
 
+  bool IsBrowserOrPopupActive() override;
+
   // Request focus on the popup widget and its web contents.
-  virtual void RequestFocus();
+  void RequestFocus() override;
 
   // Caches the height of the WebUI content, which is then used to compute the
   // popup widget bounds.
@@ -131,7 +136,7 @@ class OmniboxPopupPresenterBase
 
   // Returns the currently "active" Popup content, whichever one is visible or
   // going to be visible within the popup.
-  OmniboxPopupWebUIBaseContent* GetWebUIContent();
+  OmniboxPopupWebUIBaseContent* GetWebUIContent() override;
   const OmniboxPopupWebUIBaseContent* GetWebUIContent() const;
 
   // Returns the WebUI content, first creating it with `CreateWebUIContent()`
@@ -183,7 +188,7 @@ class OmniboxPopupPresenterBase
   // When the presenter's creation strategy is `kOnOmniboxFocus`, creates the
   // WebUI content once the browser window has presented its first frame, so
   // the page loads while the user types without delaying window presentation.
-  virtual void OnOmniboxFocused();
+  void OnOmniboxFocused() override;
 
   // Returns the per-popup content behavior this presenter was created with.
   const OmniboxPopupContentConfig& config() const { return config_; }
@@ -192,7 +197,7 @@ class OmniboxPopupPresenterBase
   // non-empty paint. `LocationBarView` drops its native focus ring under the
   // full popup once this is true. The full popup's content reports the paint
   // through the delegate's `OnPopupFirstVisuallyNonEmptyPaint()`.
-  bool CompletedFirstVisuallyNonEmptyPaint();
+  bool CompletedFirstVisuallyNonEmptyPaint() override;
   void SetCompletedFirstVisuallyNonEmptyPaintForTesting(bool completed);
 
   virtual std::string_view GetPopupMetricPrefix() const = 0;
@@ -223,7 +228,7 @@ class OmniboxPopupPresenterBase
   // Sets explicit permission prompt showing state. Called by permission request
   // observer callbacks, PermissionPromptFactory, and WebUI media request
   // handlers.
-  void SetPermissionPromptShowing(bool showing);
+  void SetPermissionPromptShowing(bool showing) override;
 
   // Resets prompt showing and dismissal state flags.
   void ResetPermissionPromptShowingState();
@@ -234,6 +239,19 @@ class OmniboxPopupPresenterBase
   // Returns true if a permission prompt is showing or being dismissed,
   // which should prevent out-of-focus activation events from hiding the popup.
   bool IsPermissionPromptPreventingClose() const;
+
+  // Returns whether a deactivation blocker or a permission prompt keeps the
+  // popup open.
+  bool IsClosePrevented() const override;
+
+  // Resets the cached content height to 1 if `config().height_workarounds` is
+  // set. See `OmniboxPopupHost::ResetContentHeightForTabSwitch()`.
+  void ResetContentHeightForTabSwitch() override;
+
+  void DeactivateAndKillFocus() override = 0;
+
+  // Never defers. See `OmniboxPopupFullPresenter::DeferReshowPopup()`.
+  bool DeferReshowPopup() override;
 
   // Returns whether the WebUI content view receives focus.
   bool ShouldReceiveFocus() const override;
@@ -274,6 +292,11 @@ class OmniboxPopupPresenterBase
   // null by default.
   virtual std::unique_ptr<OmniboxPopupWebUIBaseContent> CreateWebUIContent(
       std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents);
+
+  // Called at the end of `AdoptWebUIContents()` and `ReleaseWebUIContents()`,
+  // for presenters whose window state depends on having a loaded page.
+  virtual void OnWebUIContentsAdopted() {}
+  virtual void OnWebUIContentsReleased() {}
 
   // Returns the strategy for a presenter whose deferred creation is controlled
   // by `defer_creation_feature`, taking
@@ -352,6 +375,10 @@ class OmniboxPopupPresenterBase
   LocationBar* location_bar() const { return location_bar_.get(); }
 
   OmniboxController* controller() const { return controller_.get(); }
+
+  // Returns the browser window's widget. In macOS immersive fullscreen this is
+  // not the location bar's widget, which is then a non-activatable overlay.
+  views::Widget* GetBrowserWidget();
 
   // permissions::PermissionRequestManager::Observer:
   void OnPromptAdded() override;
@@ -502,6 +529,10 @@ class OmniboxPopupPresenterBase
 
   // Whether the first paint metric of the popup has been logged.
   bool has_logged_first_widget_paint_ = false;
+
+  // Whether the current content was taken from another browser window, as
+  // opposed to created by this presenter.
+  bool content_taken_from_other_window_ = false;
 
   // Overrides `CompletedFirstVisuallyNonEmptyPaint()` when set.
   std::optional<bool> completed_first_visually_non_empty_paint_for_testing_;

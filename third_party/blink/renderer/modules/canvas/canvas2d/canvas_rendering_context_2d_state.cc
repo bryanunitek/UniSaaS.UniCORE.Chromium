@@ -5,7 +5,6 @@
 #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d_state.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <optional>
 
 #include "base/check.h"
@@ -132,7 +131,7 @@ TextRenderingMode CanvasTextRenderingToTextRenderingMode(
     V8CanvasTextRendering::Enum text_rendering) {
   switch (text_rendering) {
     case (V8CanvasTextRendering::Enum::kAuto):
-      return TextRenderingMode::kAutoTextRendering;
+      return TextRenderingMode::kAuto;
     case (V8CanvasTextRendering::Enum::kOptimizeSpeed):
       return TextRenderingMode::kOptimizeSpeed;
     case (V8CanvasTextRendering::Enum::kOptimizeLegibility):
@@ -891,7 +890,7 @@ void CanvasRenderingContext2DState::SetLetterSpacing(
   StringBuilder builder;
   builder.AppendNumber(num_spacing);
   builder.Append(CSSPrimitiveValue::UnitTypeToString(unit));
-  parsed_letter_spacing_ = builder.ToString();
+  parsed_letter_spacing_ = builder.ReleaseString();
   // Convert letter spacing to pixel length and set it in font_description.
   FontDescription font_description(GetFontDescription());
   CSSToLengthConversionData conversion_data =
@@ -929,7 +928,7 @@ void CanvasRenderingContext2DState::SetWordSpacing(
   StringBuilder builder;
   builder.AppendNumber(num_spacing);
   builder.Append(CSSPrimitiveValue::UnitTypeToString(unit));
-  parsed_word_spacing_ = builder.ToString();
+  parsed_word_spacing_ = builder.ReleaseString();
   // Convert letter spacing to pixel length and set it in font_description.
   FontDescription font_description(GetFontDescription());
   CSSToLengthConversionData conversion_data =

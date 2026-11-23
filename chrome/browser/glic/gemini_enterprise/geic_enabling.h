@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_GLIC_GEMINI_ENTERPRISE_GEIC_ENABLING_H_
 #define CHROME_BROWSER_GLIC_GEMINI_ENTERPRISE_GEIC_ENABLING_H_
 
+#include <optional>
+
+#include "chrome/browser/glic/gemini_enterprise/geic_guest_url.h"
 #include "chrome/common/chrome_switches.h"
 #include "url/gurl.h"
 
@@ -37,6 +40,11 @@ namespace geic {
 // Optional command line switch for manual developer overrides of the guest URL.
 inline constexpr auto& kGeicGuestURLSwitch = switches::kGeicGuestURL;
 
+// Optional command line switch that allows `kGeicGuestURLSwitch` to be any HTTP
+// or HTTPS URL.
+inline constexpr auto& kGeicAllowAnyGuestURLSwitch =
+    switches::kGeicAllowAnyGuestURL;
+
 // Returns true if the `features::kGeic` feature and its `enabled` parameter are
 // enabled, independent of profile state or guest URL configuration.
 bool IsGeicEnabledByFeature();
@@ -48,7 +56,7 @@ bool CanSwitchBetweenGeminiProvidersInSettings(
 
 // Resolves the Gemini Enterprise guest URL for `browser_context` from the
 // current configuration on every call, without reading or writing the latch, or
-// returns an empty GURL() if GEiC is not enabled or no valid URL is configured.
+// returns `std::nullopt` if GEiC is not enabled or no valid URL is configured.
 // `GlicProviderLatchFactory` calls this when a profile's keyed services are
 // created.
 //
@@ -62,26 +70,31 @@ bool CanSwitchBetweenGeminiProvidersInSettings(
 //
 // All sources must be valid HTTPS URLs without embedded credentials, and are
 // restricted to Gemini Enterprise hosts in tiers:
-// - Policy: production hosts only (`IsAllowedGeminiEnterpriseHost()`).
-// - Finch: policy hosts plus pre-production and internal corp hosts
-//   (`IsAllowedGeminiEnterprisePreProductionHost()`).
-// - `--geic-guest-url`: Finch hosts plus HTTP or HTTPS localhost URLs.
+// - Policy: production hosts (`IsAllowedGeminiEnterpriseHost()`), or a
+//   production BYOID Auth Portal URL wrapping one
+//   (`ParseWorkforceAuthPortalUrl()`).
+// - Finch: policy URLs plus pre-production and internal corp hosts
+//   (`IsAllowedGeminiEnterprisePreProductionHost()`) and pre-production BYOID
+//   Auth Portal URLs (`ParsePreProductionWorkforceAuthPortalUrl()`).
+// - `--geic-guest-url`: Finch URLs, or any HTTP or HTTPS URL with
+//   `--geic-allow-any-guest-url`.
 // `--glic-dev` does not relax these checks.
 //
 // `--geic-guest-url` intentionally takes precedence over the enterprise policy
 // to simplify development and local testing on managed profiles. Accessing
 // GEiC still requires the user to sign in to Gemini Enterprise.
-GURL ResolveGeicGuestUrl(content::BrowserContext* browser_context);
+std::optional<GeicGuestUrl> ResolveGeicGuestUrl(
+    content::BrowserContext* browser_context);
 
 // Returns true if `browser_context` should latch to
-// `GlicProvider::kGeminiEnterprise` at profile startup, or false to latch to
+// `GlicProvider::kGeminiEnterprise` at profile startup (`resolved_guest_url` is
+// `nullptr` when no valid guest URL was resolved), or false to latch to
 // consumer `GlicProvider::kGemini`.
 bool ShouldLatchToGeminiEnterprise(content::BrowserContext* browser_context,
-                                   const GURL& resolved_guest_url);
+                                   const GeicGuestUrl* resolved_guest_url);
 
-// Derives the Gemini Enterprise web app's Skills URL (`/home/cid/<configId>/r/skills`
-// or `/r/skills`) from `profile`'s latched guest URL, or returns an empty
-// GURL() if `profile` has no valid guest URL.
+// Returns `GeicGuestUrl::SkillsUrl()` for `profile`'s latched Gemini Enterprise
+// guest URL, or an empty `GURL` if none.
 GURL GetGeicSkillsUrl(Profile* profile);
 
 }  // namespace geic

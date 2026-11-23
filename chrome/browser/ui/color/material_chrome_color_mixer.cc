@@ -464,8 +464,6 @@ void AddMaterialChromeColorMixer(ui::ColorProvider* provider,
   mixer[kColorInfoBarButtonIcon] = {ui::kColorSysOnSurfaceSubtle};
   mixer[kColorInfoBarButtonIconDisabled] = {ui::kColorSysStateDisabled};
   mixer[kColorInfoBarForeground] = {ui::kColorSysOnSurface};
-  mixer[kColorInfoBarQueuedCountPillBackground] = {
-      ui::kColorSysNeutralContainer};
   mixer[kColorInfoBarQueuedCountPillForeground] = {
       ui::kColorSysOnSurfaceSubtle};
   mixer[ui::kColorInfoBarIcon] = {ui::kColorSysOnSurfaceSubtle};
@@ -493,7 +491,7 @@ void AddMaterialChromeColorMixer(ui::ColorProvider* provider,
   mixer[kColorOrganizerPanelBackground] = {ui::kColorSysSurface2};
   mixer[kColorOrganizerPanelForeground] = {ui::kColorSysOnSurface};
   mixer[kColorOrganizerPanelForegroundSubtle] = {ui::kColorSysOnSurfaceSubtle};
-  mixer[kColorOrganizerPanelDivider] = {ui::kColorSysDivider};
+  mixer[kColorOrganizerPanelDivider] = {ui::kColorSysOnHeaderDivider};
 
   // Omnibox chip colors.
   mixer[kColorOmniboxChipInUseActivityIndicatorBackground] = {

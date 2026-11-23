@@ -5,8 +5,10 @@
 #include <optional>
 
 #include "base/memory/values_equivalent.h"
+#include "base/no_destructor.h"
 #include "base/numerics/clamped_math.h"
 #include "third_party/blink/public/strings/grit/blink_strings.h"
+#include "third_party/blink/renderer/core/animation/css/css_animation_data.h"
 #include "third_party/blink/renderer/core/css/basic_shape_functions.h"
 #include "third_party/blink/renderer/core/css/css_anchor_query_enums.h"
 #include "third_party/blink/renderer/core/css/css_axis_value.h"
@@ -100,7 +102,6 @@
 #include "third_party/blink/renderer/platform/text/platform_locale.h"
 #include "third_party/blink/renderer/platform/text/quotes_data.h"
 #include "third_party/blink/renderer/platform/wtf/leak_annotations.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "third_party/blink/renderer/platform/wtf/thread_specific.h"
 
@@ -479,9 +480,9 @@ const CSSValue* AnimationDelay::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* AnimationDelay::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<Persistent<const CSSValue>>,
-                                  thread_specific_value, ());
-  Persistent<const CSSValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSValue>>>
+      thread_specific_value;
+  Persistent<const CSSValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = ComputedStyleUtils::ValueForAnimationDelay(
         CSSTimingData::InitialDelayStart());
@@ -580,9 +581,9 @@ const CSSValue* AnimationIterationCount::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* AnimationIterationCount::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<Persistent<const CSSValue>>,
-                                  thread_specific_value, ());
-  Persistent<const CSSValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSValue>>>
+      thread_specific_value;
+  Persistent<const CSSValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = CSSNumericLiteralValue::Create(
         CSSAnimationData::InitialIterationCount(),
@@ -611,6 +612,43 @@ const CSSValue* AnimationName::CSSValueFromComputedStyleInternal(
 
 const CSSValue* AnimationName::InitialValue() const {
   return CSSIdentifierValue::Create(CSSValueID::kNone);
+}
+
+const CSSValue* AnimationNavigationBehavior::CSSValueFromComputedStyleInternal(
+    const ComputedStyle& style,
+    const LayoutObject*,
+    bool allow_visited_style,
+    CSSValuePhase value_phase) const {
+  return CSSIdentifierValue::Create(
+      style.Animations() ? style.Animations()->NavigationBehavior()
+                         : CSSAnimationData::InitialNavigationBehavior());
+}
+
+void AnimationNavigationBehavior::ApplyInitial(
+    StyleResolverState& state) const {
+  if (!state.StyleBuilder().Animations()) {
+    return;
+  }
+  state.StyleBuilder().AccessAnimations().SetNavigationBehavior(
+      CSSAnimationData::InitialNavigationBehavior());
+}
+
+void AnimationNavigationBehavior::ApplyInherit(
+    StyleResolverState& state) const {
+  const CSSAnimationData* parent_data = state.ParentStyle()->Animations();
+  if (!parent_data) {
+    ApplyInitial(state);
+    return;
+  }
+  state.StyleBuilder().AccessAnimations().SetNavigationBehavior(
+      parent_data->NavigationBehavior());
+}
+
+void AnimationNavigationBehavior::ApplyValue(StyleResolverState& state,
+                                             const CSSValue& value,
+                                             ValueModeFlags) const {
+  state.StyleBuilder().AccessAnimations().SetNavigationBehavior(
+      To<CSSIdentifierValue>(value).ConvertTo<EAnimationNavigationBehavior>());
 }
 
 const CSSValue* AnimationPlayState::ParseSingleValue(
@@ -1361,10 +1399,10 @@ const CSSValue* BackgroundRepeat::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* BackgroundRepeat::InitialValue() const {
-  DEFINE_STATIC_LOCAL(const Persistent<CSSValue>, value,
-                      (MakeGarbageCollected<CSSRepeatStyleValue>(
-                          CSSIdentifierValue::Create(CSSValueID::kRepeat))));
-  return value;
+  static const base::NoDestructor<Persistent<CSSValue>> value(
+      MakeGarbageCollected<CSSRepeatStyleValue>(
+          CSSIdentifierValue::Create(CSSValueID::kRepeat)));
+  return *value;
 }
 
 const CSSValue* BaselineSource::CSSValueFromComputedStyleInternal(
@@ -1595,10 +1633,9 @@ const CSSValue* BorderImageOutset::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* BorderImageOutset::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(
-      ThreadSpecific<Persistent<const CSSQuadValue>>, thread_specific_value,
-      ());
-  Persistent<const CSSQuadValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSQuadValue>>>
+      thread_specific_value;
+  Persistent<const CSSQuadValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = MakeGarbageCollected<CSSQuadValue>(
         CSSNumericLiteralValue::Create(0,
@@ -1625,10 +1662,9 @@ const CSSValue* BorderImageRepeat::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* BorderImageRepeat::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(
-      ThreadSpecific<Persistent<const CSSValuePair>>, thread_specific_value,
-      ());
-  Persistent<const CSSValuePair>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSValuePair>>>
+      thread_specific_value;
+  Persistent<const CSSValuePair>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = MakeGarbageCollected<CSSValuePair>(
         CSSIdentifierValue::Create(CSSValueID::kStretch),
@@ -1657,11 +1693,11 @@ const CSSValue* BorderImageSlice::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* BorderImageSlice::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(
-      ThreadSpecific<Persistent<const cssvalue::CSSBorderImageSliceValue>>,
-      thread_specific_value, ());
+  static base::NoDestructor<
+      ThreadSpecific<Persistent<const cssvalue::CSSBorderImageSliceValue>>>
+      thread_specific_value;
   Persistent<const cssvalue::CSSBorderImageSliceValue>& value =
-      *thread_specific_value;
+      **thread_specific_value;
   if (!value) [[unlikely]] {
     value = MakeGarbageCollected<cssvalue::CSSBorderImageSliceValue>(
         MakeGarbageCollected<CSSQuadValue>(
@@ -1713,10 +1749,9 @@ const CSSValue* BorderImageWidth::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* BorderImageWidth::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(
-      ThreadSpecific<Persistent<const CSSQuadValue>>, thread_specific_value,
-      ());
-  Persistent<const CSSQuadValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSQuadValue>>>
+      thread_specific_value;
+  Persistent<const CSSQuadValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = MakeGarbageCollected<CSSQuadValue>(
         CSSNumericLiteralValue::Create(1,
@@ -4357,6 +4392,10 @@ const CSSValue* FlexBasis::ParseSingleValue(
           CSSValueID::kStretch>(stream.Peek().Id())) {
     return css_parsing_utils::ConsumeIdent(stream);
   }
+  if (RuntimeEnabledFeatures::CssSizeShrinkContentEnabled() &&
+      stream.Peek().Id() == CSSValueID::kShrinkContent) {
+    return css_parsing_utils::ConsumeIdent(stream);
+  }
 
   return css_parsing_utils::ConsumeLengthOrPercent(
       stream, context, local_context,
@@ -4632,7 +4671,6 @@ const CSSValue* FontSizeAdjust::ParseSingleValue(
     CSSParserTokenStream& stream,
     const CSSParserContext& context,
     CSSParserLocalContext& local_context) const {
-  DCHECK(RuntimeEnabledFeatures::CSSFontSizeAdjustEnabled());
   return css_parsing_utils::ConsumeFontSizeAdjust(stream, context,
                                                   local_context);
 }
@@ -4930,7 +4968,6 @@ const CSSValue* FontLanguageOverride::ParseSingleValue(
     CSSParserTokenStream& stream,
     const CSSParserContext& context,
     CSSParserLocalContext& local_context) const {
-  DCHECK(RuntimeEnabledFeatures::FontLanguageOverrideEnabled());
   return css_parsing_utils::ConsumeFontLanguageOverride(stream, context);
 }
 
@@ -4939,7 +4976,6 @@ const CSSValue* FontLanguageOverride::CSSValueFromComputedStyleInternal(
     const LayoutObject*,
     bool,
     CSSValuePhase) const {
-  DCHECK(RuntimeEnabledFeatures::FontLanguageOverrideEnabled());
   return ComputedStyleUtils::ValueForFontLanguageOverride(style);
 }
 
@@ -7669,13 +7705,36 @@ const CSSValue* OffsetRotate::CSSValueFromComputedStyleInternal(
   return list;
 }
 
+const CSSValue* Opacity::ParseSingleValue(
+    CSSParserTokenStream& stream,
+    const CSSParserContext& context,
+    CSSParserLocalContext& local_context) const {
+  if (RuntimeEnabledFeatures::CSSCustomHighlightExtensionsEnabled() &&
+      stream.Peek().Id() == CSSValueID::kAuto) {
+    return css_parsing_utils::ConsumeIdent(stream);
+  }
+  return css_parsing_utils::ConsumeAlphaValue(stream, context, local_context);
+}
+
 const CSSValue* Opacity::CSSValueFromComputedStyleInternal(
     const ComputedStyle& style,
     const LayoutObject*,
     bool allow_visited_style,
     CSSValuePhase value_phase) const {
+  if (style.OpacityIsAuto()) {
+    return CSSIdentifierValue::Create(CSSValueID::kAuto);
+  }
   return CSSNumericLiteralValue::Create(style.Opacity(),
                                         CSSPrimitiveValue::UnitType::kNumber);
+}
+
+void Opacity::ApplyInherit(StyleResolverState& state) const {
+  auto& builder = state.StyleBuilder();
+  builder.SetOpacity(state.ParentStyle()->Opacity());
+  builder.SetOpacityIsAuto(state.IsForHighlight() &&
+                           state.ParentStyle()->OpacityIsAuto());
+  builder.CopyAnimatedSourceFrom(CSSPropertyID::kOpacity, state.ParentStyle(),
+                                 /*has_untracked_dependencies=*/false);
 }
 
 const CSSValue* Order::CSSValueFromComputedStyleInternal(
@@ -8301,11 +8360,11 @@ const CSSValue* ViewTransitionName::ParseSingleValue(
   }
   if (stream.Peek().Id() == CSSValueID::kAuto) {
     return RuntimeEnabledFeatures::CSSViewTransitionAutoNameEnabled()
-               ? css_parsing_utils::ConsumeIdent(stream)
+               ? css_parsing_utils::ConsumeScopedKeywordValue(stream)
                : nullptr;
   }
   if (stream.Peek().Id() == CSSValueID::kMatchElement) {
-    return css_parsing_utils::ConsumeIdent(stream);
+    return css_parsing_utils::ConsumeScopedKeywordValue(stream);
   }
   return css_parsing_utils::ConsumeCustomIdent(stream, context, local_context);
 }
@@ -8367,9 +8426,11 @@ const CSSValue* ViewTransitionGroup::ParseSingleValue(
     const CSSParserContext& context,
     CSSParserLocalContext& local_context) const {
   auto id = stream.Peek().Id();
-  if (id == CSSValueID::kNormal || id == CSSValueID::kNearest ||
-      id == CSSValueID::kContain) {
+  if (id == CSSValueID::kNormal) {
     return css_parsing_utils::ConsumeIdent(stream);
+  }
+  if (id == CSSValueID::kNearest || id == CSSValueID::kContain) {
+    return css_parsing_utils::ConsumeScopedKeywordValue(stream);
   }
   return css_parsing_utils::ConsumeCustomIdent(stream, context, local_context);
 }
@@ -10808,9 +10869,9 @@ const CSSValue* TransitionDelay::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* TransitionDelay::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<Persistent<const CSSValue>>,
-                                  thread_specific_value, ());
-  Persistent<const CSSValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSValue>>>
+      thread_specific_value;
+  Persistent<const CSSValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = ComputedStyleUtils::ValueForAnimationDelay(
         CSSTimingData::InitialDelayStart());
@@ -10842,9 +10903,9 @@ const CSSValue* TransitionDuration::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* TransitionDuration::InitialValue() const {
-  DEFINE_THREAD_SAFE_STATIC_LOCAL(ThreadSpecific<Persistent<const CSSValue>>,
-                                  thread_specific_value, ());
-  Persistent<const CSSValue>& value = *thread_specific_value;
+  static base::NoDestructor<ThreadSpecific<Persistent<const CSSValue>>>
+      thread_specific_value;
+  Persistent<const CSSValue>& value = **thread_specific_value;
   if (!value) [[unlikely]] {
     value = CSSNumericLiteralValue::Create(
         CSSTransitionData::InitialDuration().value(),
@@ -11900,10 +11961,10 @@ const CSSValue* MaskRepeat::CSSValueFromComputedStyleInternal(
 }
 
 const CSSValue* MaskRepeat::InitialValue() const {
-  DEFINE_STATIC_LOCAL(const Persistent<CSSValue>, value,
-                      (MakeGarbageCollected<CSSRepeatStyleValue>(
-                          CSSIdentifierValue::Create(CSSValueID::kRepeat))));
-  return value;
+  static const base::NoDestructor<Persistent<CSSValue>> value(
+      MakeGarbageCollected<CSSRepeatStyleValue>(
+          CSSIdentifierValue::Create(CSSValueID::kRepeat)));
+  return *value;
 }
 
 const CSSValue* MaskSize::CSSValueFromComputedStyleInternal(

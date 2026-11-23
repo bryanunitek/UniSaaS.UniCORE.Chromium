@@ -12,7 +12,7 @@
 #import "components/test/ios/test_utils.h"
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/browser/authentication/consistency_promo_signin/coordinator/consistency_promo_signin_mediator.h"
-#import "ios/chrome/browser/authentication/ui_bundled/authentication_test_util.h"
+#import "ios/chrome/browser/authentication/ui_bundled/not_reached_continuation.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signin/consistency_promo_signin/consistency_default_account/consistency_default_account_coordinator.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signin/consistency_promo_signin/consistency_sheet/consistency_sheet_navigation_controller.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
@@ -41,7 +41,7 @@ class ConsistencyPromoSigninCoordinatorTest : public PlatformTest {
         AuthenticationServiceFactory::GetInstance(),
         AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(SyncServiceFactory::GetInstance(),
-                              base::BindRepeating(&CreateTestSyncService));
+                              base::BindOnce(&CreateTestSyncService));
     profile_ = std::move(builder).Build();
     browser_ = std::make_unique<TestBrowser>(profile_.get(), scene_state_);
     base_view_controller_mock_ = OCMStrictClassMock([UIViewController class]);
@@ -122,7 +122,9 @@ class ConsistencyPromoSigninCoordinatorTest : public PlatformTest {
                         accountReconcilor:ios::OCM::AnyPointer<
                                               AccountReconcilor>()
                           userPrefService:ios::OCM::AnyPointer<PrefService>()
-                              accessPoint:access_point_])
+                              accessPoint:access_point_
+                     prepareChangeProfile:nil
+                     continuationProvider:NotReachedContinuationProvider()])
         .ignoringNonObjectArgs()
         .andReturn(mediator_mock_);
     OCMExpect([base_view_controller_mock_ presentViewController:[OCMArg any]

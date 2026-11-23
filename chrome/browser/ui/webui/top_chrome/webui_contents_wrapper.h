@@ -90,6 +90,10 @@ class WebUIContentsWrapper
     GetWebContentsModalDialogHost(content::WebContents* web_contents);
   };
 
+  // `profile` is the profile of the window that shows the WebUI. The
+  // WebContents is created in the profile that
+  // webui::GetProfileForTopChromeWebUIContents() returns for it, which may be
+  // TopChromeWebUIProfile.
   WebUIContentsWrapper(const GURL& webui_url,
                        Profile* profile,
                        int task_manager_string_id,

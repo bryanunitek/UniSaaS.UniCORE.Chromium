@@ -28,6 +28,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
+#include <ranges>
 
 #include "base/check_op.h"
 #include "base/functional/function_ref.h"
@@ -92,6 +94,7 @@ namespace blink {
 
 using std::max;
 
+class AnimatedColor;
 class AppliedTextDecoration;
 class ContentData;
 class CounterDirectives;
@@ -328,6 +331,16 @@ class ComputedStyle final : public ComputedStyleBase {
 
   CORE_EXPORT AppliedTextDecorationVector* EnsureAppliedTextDecorationsCache()
       const;
+
+  // Returns true if a text decoration with `line` and `color` is visible: it
+  // has lines, and a color that isn't transparent.
+  CORE_EXPORT static bool IsVisibleTextDecoration(TextDecorationLine line,
+                                                  const StyleColor& color);
+
+  // Returns true if `hover_style`, the precomputed :hover style of this box,
+  // changes its text decoration.
+  bool PrecomputedHoverChangesTextDecoration(
+      const ComputedStyle& hover_style) const;
 
  private:
   // TODO(sashab): Move these private members to the bottom of ComputedStyle.
@@ -1650,7 +1663,7 @@ class ComputedStyle final : public ComputedStyleBase {
       EContentVisibility content_visibility,
       bool skips_contents,
       bool has_size_containment_for_vt_scope,
-      EOverscrollContainerType overscroll_container_type,
+      bool has_layout_containment_for_overscroll_container,
       bool has_layout_containment_for_vt_scope) {
     unsigned effective = contain;
 
@@ -1675,13 +1688,14 @@ class ComputedStyle final : public ComputedStyleBase {
                                ScopedViewTransitionSizeContainmentEnabled())) {
       effective |= kContainsSize;
     }
-    if (overscroll_container_type != EOverscrollContainerType::kNone) {
-      // TODO(crbug.com/467112943): Layout containment is currently forced to
-      // ensure that the container of the overscroll areas actually contains
-      // the overscroll areas. However, requiring layout containment is
-      // overly restrictive to the child content that can be used within
-      // the scroller. We should remove this requirement while ensuring they are
-      // layout children of the container element.
+    if (has_layout_containment_for_overscroll_container) {
+      // TODO(crbug.com/467112943): Layout containment is currently forced on
+      // overscroll containers (except root-scrolled <body>; see
+      // StyleAdjuster::AdjustComputedStyle()) so that they contain their
+      // out-of-flow ::-internal-overscroll-area-parent children. However,
+      // requiring layout containment is overly restrictive to the child content
+      // that can be used within the scroller. We should remove this requirement
+      // while ensuring they are layout children of the container element.
       effective |= kContainsLayout;
     }
 
@@ -1698,7 +1712,7 @@ class ComputedStyle final : public ComputedStyleBase {
         HasSizeContainmentForViewTransitionScope() &&
             RuntimeEnabledFeatures::
                 ScopedViewTransitionSizeContainmentEnabled(),
-        EffectiveOverscrollContainerType(),
+        HasLayoutContainmentForOverscrollContainer(),
         HasLayoutContainmentForViewTransitionScope());
   }
 
@@ -1912,8 +1926,9 @@ class ComputedStyle final : public ComputedStyleBase {
   CORE_EXPORT TextDecorationLine TextDecorationsInEffect() const;
   CORE_EXPORT const AppliedTextDecorationVector& AppliedTextDecorations() const;
   CORE_EXPORT AppliedTextDecorationVector* AppliedTextDecorationData() const {
-    return IsDecoratingBox() ? EnsureAppliedTextDecorationsCache()
-                             : BaseTextDecorationData();
+    return IsDecoratingBoxIncludingPrecomputedHover()
+               ? EnsureAppliedTextDecorationsCache()
+               : BaseTextDecorationData();
   }
 
   // Returns true if this a "decorating box".
@@ -1928,9 +1943,25 @@ class ComputedStyle final : public ComputedStyleBase {
     return true;
   }
 
+  // Returns true if this box or its precomputed :hover style (see
+  // kPseudoIdPrecomputedHover) adds a text decoration.
+  bool IsDecoratingBoxIncludingPrecomputedHover() const {
+    if (IsDecoratingBox()) {
+      return true;
+    }
+    const ComputedStyle* hover_style =
+        GetCachedPseudoElementStyle(kPseudoIdPrecomputedHover);
+    // Hovering wouldn't show an invisible decoration (e.g. a transparent one),
+    // so the precomputed style only makes this a decorating box if its
+    // decoration is visible.
+    return hover_style &&
+           IsVisibleTextDecoration(hover_style->GetTextDecorationLine(),
+                                   hover_style->TextDecorationColor());
+  }
+
   // Returns true if there are any text decorations.
   bool HasAppliedTextDecorations() const {
-    if (IsDecoratingBox()) {
+    if (IsDecoratingBoxIncludingPrecomputedHover()) {
       return true;
     }
     if (BaseTextDecorationData()) {
@@ -1943,7 +1974,13 @@ class ComputedStyle final : public ComputedStyleBase {
   // Returns (by value) the last text decoration, if any.
   std::optional<AppliedTextDecoration> LastAppliedTextDecoration() const {
     if (HasAppliedTextDecorations()) {
-      return AppliedTextDecorations().back();
+      for (const AppliedTextDecoration& decoration :
+           std::views::reverse(AppliedTextDecorations())) {
+        // Skip decorations that aren't in effect.
+        if (decoration.IsInEffect()) {
+          return decoration;
+        }
+      }
     }
     return std::nullopt;
   }
@@ -2449,6 +2486,9 @@ class ComputedStyle final : public ComputedStyleBase {
       const Longhand& color_property,
       bool* is_current_color = nullptr) const;
 
+  CORE_EXPORT AnimatedColor
+  VisitedDependentAnimatedColor(const Longhand& color_property) const;
+
   // Used to resolve gap decoration colors for painting.
   CORE_EXPORT blink::Color VisitedDependentGapColor(const StyleColor& gap_color,
                                                     bool is_column_rule) const;
@@ -2513,11 +2553,6 @@ class ComputedStyle final : public ComputedStyleBase {
       // measurable cost on list-heavy pages.
       return IsDisplayListItem() && (HasPseudoElementStyle(kPseudoIdMarker) ||
                                      ListStyleType() || GeneratesMarkerImage());
-    }
-    // ::backdrop is generated for top layer elements (where Overlay is not
-    // none).
-    if (pseudo == kPseudoIdBackdrop && Overlay() == EOverlay::kNone) {
-      return false;
     }
     if (pseudo == kPseudoIdScrollMarkerGroupBefore) {
       return HasScrollMarkerGroupBefore() && IsScrollContainer();
@@ -3211,7 +3246,7 @@ class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
         HasSizeContainmentForViewTransitionScope() &&
             RuntimeEnabledFeatures::
                 ScopedViewTransitionSizeContainmentEnabled(),
-        EffectiveOverscrollContainerType(),
+        HasLayoutContainmentForOverscrollContainer(),
         HasLayoutContainmentForViewTransitionScope());
     return ComputedStyle::ShouldApplyAnyContainment(element, GetDisplayStyle(),
                                                     effective_containment);
@@ -3414,6 +3449,12 @@ class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
   void SetOpacity(float f) {
     float v = ClampTo<float>(f, 0, 1);
     SetOpacityInternal(v);
+    SetOpacityIsAuto(false);
+  }
+
+  void SetOpacity(std::optional<float> opacity) {
+    SetOpacity(opacity.value_or(1));
+    SetOpacityIsAuto(!opacity.has_value());
   }
 
   // Sets the element animating the given property.
@@ -3692,22 +3733,10 @@ class ComputedStyleBuilder final : public ComputedStyleBuilderBase {
   CORE_EXPORT StyleNonInheritedVariables& MutableNonInheritedVariables();
   CORE_EXPORT void SetVariableData(const AtomicString& name,
                                    CSSVariableData* value,
-                                   bool is_inherited_property) {
-    if (is_inherited_property) {
-      MutableInheritedVariables().SetData(name, value);
-    } else {
-      MutableNonInheritedVariables().SetData(name, value);
-    }
-  }
+                                   bool is_inherited_property);
   CORE_EXPORT void SetVariableValue(const AtomicString& name,
                                     const CSSValue* value,
-                                    bool is_inherited_property) {
-    if (is_inherited_property) {
-      MutableInheritedVariables().SetValue(name, value);
-    } else {
-      MutableNonInheritedVariables().SetValue(name, value);
-    }
-  }
+                                    bool is_inherited_property);
 
   EWhiteSpace WhiteSpace() const {
     return ToWhiteSpace(GetWhiteSpaceCollapse(), GetTextWrapMode());

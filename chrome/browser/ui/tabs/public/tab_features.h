@@ -145,7 +145,6 @@ class WalletReminderNoticePageActionController;
 
 namespace actor {
 class ActorSurfaceTabHelper;
-class ActorTabData;
 }  // namespace actor
 
 namespace actor::ui {
@@ -461,6 +460,8 @@ class TabFeatures {
                            content::WebContents* old_contents,
                            content::WebContents* new_contents);
 
+  std::unique_ptr<TabUIHelper> tab_ui_helper_;
+
   std::unique_ptr<permissions::PermissionIndicatorsTabData>
       permission_indicators_tab_data_;
 
@@ -666,8 +667,6 @@ class TabFeatures {
   std::unique_ptr<contextual_cueing::ContextualCueingWebContentsObserver>
       contextual_cueing_web_contents_observer_;
 
-  std::unique_ptr<TabUIHelper> tab_ui_helper_;
-
   std::unique_ptr<QwacWebContentsObserver> qwac_web_contents_observer_;
 
   std::unique_ptr<actor::ui::ActorUiTabControllerInterface>
@@ -713,7 +712,6 @@ class TabFeatures {
   std::unique_ptr<AskBeforeHttpDialogController>
       ask_before_http_dialog_controller_;
 
-  std::unique_ptr<actor::ActorTabData> actor_tab_data_;
   std::unique_ptr<actor::ActorSurfaceTabHelper> actor_surface_tab_helper_;
 
 #if !BUILDFLAG(IS_ANDROID)

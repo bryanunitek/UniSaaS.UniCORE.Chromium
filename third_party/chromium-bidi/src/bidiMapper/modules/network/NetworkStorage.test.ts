@@ -21,7 +21,7 @@ import sinon from 'sinon';
 
 import type {Protocol} from 'devtools-protocol';
 
-import type {CdpClient} from '../../../cdp/CdpClient.js';
+import {CloseError, type CdpClient} from '../../../cdp/CdpClient.js';
 import {
   ChromiumBidi,
   Network,
@@ -34,6 +34,7 @@ import {UserContextStorage} from '../browser/UserContextStorage.js';
 import type {CdpTarget} from '../cdp/CdpTarget.js';
 import type {BrowsingContextImpl} from '../context/BrowsingContextImpl.js';
 import {BrowsingContextStorage} from '../context/BrowsingContextStorage.js';
+import {AclManager} from '../session/AclManager.js';
 import {EventManager, EventManagerEvents} from '../session/EventManager.js';
 
 import {
@@ -92,7 +93,11 @@ describe('NetworkStorage', () => {
     const userContextStorage = new UserContextStorage(cdpClient);
     // We need to add it the storage to emit properly
     browsingContextStorage.addContext(browsingContext);
-    eventManager = new EventManager(browsingContextStorage, userContextStorage);
+    eventManager = new EventManager(
+      browsingContextStorage,
+      userContextStorage,
+      new AclManager(browsingContextStorage),
+    );
     processingQueue = new ProcessingQueue<OutgoingMessage>(
       async ({message}) => {
         if (message.type === 'event') {
@@ -1682,6 +1687,39 @@ describe('NetworkStorage', () => {
   });
 
   describe('getCollectedData', () => {
+    it('should reject with no such network data when the request session is detached', async () => {
+      // `MapperCdpConnection` rejects commands on a detached session (e.g.
+      // after the page was closed) with `CloseError`.
+      sinon
+        .stub(cdpClient, 'sendCommand')
+        .rejects(new CloseError('Session detached'));
+      networkStorage.addDataCollector({
+        dataTypes: [Network.DataType.Response],
+        maxEncodedDataSize: 10_000,
+      });
+
+      const request = new MockCdpNetworkEvents(cdpClient);
+      request.requestWillBeSent();
+      request.responseReceived();
+      request.loadingFinished();
+
+      await networkStorage
+        .getCollectedData({
+          request: request.requestId,
+          dataType: Network.DataType.Response,
+        })
+        .then(
+          () => assert.fail('Expected getCollectedData to reject'),
+          (error: unknown) => {
+            assert.instanceOf(error, NoSuchNetworkDataException);
+            assert.strictEqual(
+              (error as NoSuchNetworkDataException).message,
+              'Response data is disposed after the related page',
+            );
+          },
+        );
+    });
+
     it('should await final response after redirect', async () => {
       const sendCommandStub = sinon
         .stub(cdpClient, 'sendCommand')

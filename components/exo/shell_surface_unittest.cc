@@ -89,7 +89,7 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/caption_button_layout_constants.h"
 #include "ui/wm/core/capture_controller.h"
-#include "ui/wm/core/shadow_controller.h"
+#include "ui/wm/core/decoration_controller.h"
 #include "ui/wm/core/shadow_types.h"
 #include "ui/wm/core/transient_window_manager.h"
 #include "ui/wm/core/window_properties.h"
@@ -3304,11 +3304,10 @@ TEST_F(ShellSurfaceTest, ShadowBoundsWithNegativeCoordinate) {
 
   // Shadow content bounds is relative to ExoShellSurface and should use window
   // bounds.
-  ui::Decoration* shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(
-          widget->GetNativeWindow());
-  ASSERT_TRUE(shadow_decoration);
-  EXPECT_EQ(gfx::Rect(0, 0, 256, 256), shadow_decoration->content_bounds());
+  ui::Decoration* decoration = wm::DecorationController::GetDecorationForWindow(
+      widget->GetNativeWindow());
+  ASSERT_TRUE(decoration);
+  EXPECT_EQ(gfx::Rect(0, 0, 256, 256), decoration->content_bounds());
 }
 
 TEST_F(ShellSurfaceTest, ShadowBoundsWithScaleFactor) {
@@ -3351,11 +3350,10 @@ TEST_F(ShellSurfaceTest, ShadowBoundsWithScaleFactor) {
 
   // Shadow content bounds is relative to ExoShellSurface and should use window
   // bounds.
-  ui::Decoration* shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(
-          widget->GetNativeWindow());
-  ASSERT_TRUE(shadow_decoration);
-  EXPECT_EQ(gfx::Rect(0, 0, 256, 256), shadow_decoration->content_bounds());
+  ui::Decoration* decoration = wm::DecorationController::GetDecorationForWindow(
+      widget->GetNativeWindow());
+  ASSERT_TRUE(decoration);
+  EXPECT_EQ(gfx::Rect(0, 0, 256, 256), decoration->content_bounds());
 }
 
 TEST_F(ShellSurfaceTest, ShadowRoundedCorners) {
@@ -3376,32 +3374,30 @@ TEST_F(ShellSurfaceTest, ShadowRoundedCorners) {
   ASSERT_TRUE(widget);
 
   aura::Window* window = widget->GetNativeWindow();
-  ui::Decoration* shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(window);
-  ASSERT_TRUE(shadow_decoration);
+  ui::Decoration* decoration =
+      wm::DecorationController::GetDecorationForWindow(window);
+  ASSERT_TRUE(decoration);
 
   // Window shadow radius needs to match the window radius.
-  EXPECT_EQ(shadow_decoration->rounded_corners(), gfx::RoundedCornersF());
+  EXPECT_EQ(decoration->rounded_corners(), gfx::RoundedCornersF());
 
   // Have a window with radius of 12dp.
   shell_surface->SetWindowCornersRadii(
       gfx::RoundedCornersF(kWindowCornerRadius));
   root_surface->Commit();
 
-  shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(window);
-  ASSERT_TRUE(shadow_decoration);
-  EXPECT_EQ(shadow_decoration->rounded_corners(),
+  decoration = wm::DecorationController::GetDecorationForWindow(window);
+  ASSERT_TRUE(decoration);
+  EXPECT_EQ(decoration->rounded_corners(),
             gfx::RoundedCornersF(kWindowCornerRadius));
 
   // Have a window with radius of 0dp.
   shell_surface->SetWindowCornersRadii(gfx::RoundedCornersF());
   root_surface->Commit();
 
-  shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(window);
-  ASSERT_TRUE(shadow_decoration);
-  EXPECT_EQ(shadow_decoration->rounded_corners(), gfx::RoundedCornersF());
+  decoration = wm::DecorationController::GetDecorationForWindow(window);
+  ASSERT_TRUE(decoration);
+  EXPECT_EQ(decoration->rounded_corners(), gfx::RoundedCornersF());
 }
 
 TEST_F(ShellSurfaceTest, RoundedWindows) {
@@ -3500,22 +3496,27 @@ TEST_F(ShellSurfaceTest, ResizeShadowIndependentBounds) {
       ash::Shell::Get()->resize_shadow_controller()->GetShadowForWindowForTest(
           widget->GetNativeWindow());
   ASSERT_TRUE(resize_shadow);
+  ui::Decoration* resize_shadow_decoration =
+      ash::Shell::Get()
+          ->resize_shadow_controller()
+          ->GetDecorationForWindowForTest(widget->GetNativeWindow());
+  ASSERT_TRUE(resize_shadow_decoration);
   shell_surface->root_surface()->SetFrame(SurfaceFrameType::SHADOW);
   shell_surface->root_surface()->Commit();
   EXPECT_FALSE(widget->GetNativeWindow()->GetProperty(
       aura::client::kUseWindowBoundsForShadow));
 
-  ui::Decoration* normal_shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(
+  ui::Decoration* normal_decoration =
+      wm::DecorationController::GetDecorationForWindow(
           widget->GetNativeWindow());
-  ASSERT_TRUE(normal_shadow_decoration);
+  ASSERT_TRUE(normal_decoration);
 
   // ash::ResizeShadow::InitParams set the default |thickness| to 8.
   constexpr int kResizeShadowThickness = 8;
 
   EXPECT_EQ(gfx::Size(size.width() + kResizeShadowThickness, size.height()),
-            resize_shadow->GetLayerForTest()->bounds().size());
-  EXPECT_EQ(size, normal_shadow_decoration->content_bounds().size());
+            resize_shadow_decoration->layer()->bounds().size());
+  EXPECT_EQ(size, normal_decoration->content_bounds().size());
 
   constexpr gfx::Rect kNewBounds(kOrigin, {100, 100});
   uint32_t serial = 0;
@@ -3539,16 +3540,15 @@ TEST_F(ShellSurfaceTest, ResizeShadowIndependentBounds) {
   // updated yet until commit.
   shell_surface->AcknowledgeConfigure(serial);
   EXPECT_EQ(gfx::Size(size.width() + kResizeShadowThickness, size.height()),
-            resize_shadow->GetLayerForTest()->bounds().size());
-  EXPECT_EQ(size, normal_shadow_decoration->content_bounds().size());
+            resize_shadow_decoration->layer()->bounds().size());
+  EXPECT_EQ(size, normal_decoration->content_bounds().size());
 
   // Normal and resize shadow sizes are updated after commit.
   shell_surface->root_surface()->Commit();
   EXPECT_EQ(gfx::Size(kNewBounds.width() + kResizeShadowThickness,
                       kNewBounds.height()),
-            resize_shadow->GetLayerForTest()->bounds().size());
-  EXPECT_EQ(kNewBounds.size(),
-            normal_shadow_decoration->content_bounds().size());
+            resize_shadow_decoration->layer()->bounds().size());
+  EXPECT_EQ(kNewBounds.size(), normal_decoration->content_bounds().size());
 
   // Explicitly ends the drag here.
   ash::Shell::Get()->toplevel_window_event_handler()->CompleteDragForTesting(
@@ -3586,7 +3586,7 @@ TEST_F(ShellSurfaceTest, ResizeShadowIndependentBounds) {
       bounds.width() + kResizeShadowThickness,
       bounds.height() + kResizeShadowThickness);
   EXPECT_EQ(expected_shadow_on_secondary,
-            resize_shadow->GetLayerForTest()->bounds());
+            resize_shadow_decoration->layer()->bounds());
 
   aura::Env::GetInstance()->set_mouse_button_flags(ui::EF_LEFT_MOUSE_BUTTON);
   constexpr gfx::Rect kResizedBoundsOn2nd{950, 50, 150, 150};
@@ -3596,7 +3596,7 @@ TEST_F(ShellSurfaceTest, ResizeShadowIndependentBounds) {
   shell_surface->AcknowledgeConfigure(serial);
 
   EXPECT_EQ(expected_shadow_on_secondary,
-            resize_shadow->GetLayerForTest()->bounds());
+            resize_shadow_decoration->layer()->bounds());
 
   shell_surface->root_surface()->Commit();
   constexpr gfx::Rect kExpectedShadowBoundsOn2nd(
@@ -3605,7 +3605,7 @@ TEST_F(ShellSurfaceTest, ResizeShadowIndependentBounds) {
       kResizedBoundsOn2nd.height() + kResizeShadowThickness);
 
   EXPECT_EQ(kExpectedShadowBoundsOn2nd,
-            resize_shadow->GetLayerForTest()->bounds());
+            resize_shadow_decoration->layer()->bounds());
 }
 
 // Make sure that resize shadow updates as soon as widget bounds change when
@@ -3627,10 +3627,11 @@ TEST_F(ShellSurfaceTest, ResizeShadowDependentBounds) {
   event_generator->MoveMouseTo(size.width() + 2, size.height() / 2);
 
   // Creates resize shadow and normal shadow for resizable exo window.
-  ash::ResizeShadow* resize_shadow =
-      ash::Shell::Get()->resize_shadow_controller()->GetShadowForWindowForTest(
-          widget->GetNativeWindow());
-  ASSERT_TRUE(resize_shadow);
+  ui::Decoration* resize_shadow_decoration =
+      ash::Shell::Get()
+          ->resize_shadow_controller()
+          ->GetDecorationForWindowForTest(widget->GetNativeWindow());
+  ASSERT_TRUE(resize_shadow_decoration);
   shell_surface->root_surface()->SetFrame(SurfaceFrameType::SHADOW);
   shell_surface->root_surface()->Commit();
   EXPECT_FALSE(widget->GetNativeWindow()->GetProperty(
@@ -3639,17 +3640,17 @@ TEST_F(ShellSurfaceTest, ResizeShadowDependentBounds) {
   widget->GetNativeWindow()->SetProperty(
       aura::client::kUseWindowBoundsForShadow, true);
 
-  ui::Decoration* normal_shadow_decoration =
-      wm::ShadowController::GetShadowDecorationForWindow(
+  ui::Decoration* normal_decoration =
+      wm::DecorationController::GetDecorationForWindow(
           widget->GetNativeWindow());
-  ASSERT_TRUE(normal_shadow_decoration);
+  ASSERT_TRUE(normal_decoration);
 
   // ash::ResizeShadow::InitParams set the default |thickness| to 8.
   const int kResizeShadowThickness = 8;
 
   EXPECT_EQ(gfx::Size(size.width() + kResizeShadowThickness, size.height()),
-            resize_shadow->GetLayerForTest()->bounds().size());
-  EXPECT_EQ(size, normal_shadow_decoration->content_bounds().size());
+            resize_shadow_decoration->layer()->bounds().size());
+  EXPECT_EQ(size, normal_decoration->content_bounds().size());
 
   gfx::Size new_size(100, 100);
   gfx::Rect new_bounds(new_size);
@@ -3661,8 +3662,8 @@ TEST_F(ShellSurfaceTest, ResizeShadowDependentBounds) {
   // Shadow bounds are updated as soon as the widget bounds change.
   EXPECT_EQ(
       gfx::Size(new_size.width() + kResizeShadowThickness, new_size.height()),
-      resize_shadow->GetLayerForTest()->bounds().size());
-  EXPECT_EQ(new_size, normal_shadow_decoration->content_bounds().size());
+      resize_shadow_decoration->layer()->bounds().size());
+  EXPECT_EQ(new_size, normal_decoration->content_bounds().size());
 }
 
 TEST_F(ShellSurfaceTest, PropertyResolverTest) {
@@ -4026,13 +4027,13 @@ class TestWindowObserver : public WMHelper::ExoWindowObserver {
     windows_.push_back(window);
   }
 
-  const std::vector<raw_ptr<aura::Window, VectorExperimental>>&
+  const std::vector<raw_ptr<aura::Window, DanglingUntriaged>>&
   observed_windows() {
     return windows_;
   }
 
  private:
-  std::vector<raw_ptr<aura::Window, VectorExperimental>> windows_;
+  std::vector<raw_ptr<aura::Window, DanglingUntriaged>> windows_;
 };
 
 TEST_F(ShellSurfaceTest, NotifyOnWindowCreation) {
@@ -5297,6 +5298,38 @@ TEST_F(ShellSurfaceTest, TinyOpaqueMaximizedSurfaceFalselyOccludesUnderlying) {
   EXPECT_EQ(kTinyBuffer, attacker->host_window()->bounds().size());
   EXPECT_TRUE(attacker->host_window()->GetTransparent());
   EXPECT_EQ(gfx::SizeF(kTinyBuffer), attacker->root_surface()->content_size());
+}
+
+// A frameless opaque ShellSurface with a small alpha shape exposes underlying
+// windows outside that shape and must not mark them as OCCLUDED.
+TEST_F(ShellSurfaceTest, ShapedOpaqueSurfaceDoesNotOccludeUnderlying) {
+  const gfx::Rect work_area =
+      display::Screen::Get()->GetPrimaryDisplay().work_area();
+
+  std::unique_ptr<aura::Window> victim = CreateToplevelTestWindow(work_area);
+  victim->TrackOcclusionState();
+  ASSERT_EQ(aura::Window::OcclusionState::VISIBLE, victim->GetOcclusionState());
+
+  std::unique_ptr<ShellSurface> attacker =
+      test::ShellSurfaceBuilder(work_area.size())
+          .SetRootFormat(kOpaqueFormat)
+          .BuildShellSurface();
+  ASSERT_TRUE(attacker->root_surface()->FillsBoundsOpaquely());
+
+  attacker->Maximize();
+  EXPECT_EQ(aura::Window::OcclusionState::OCCLUDED,
+            victim->GetOcclusionState());
+
+  // Applying a small shape exposes the underlying window outside the shape.
+  attacker->SetShape(cc::Region(gfx::Rect(0, 0, 4, 4)));
+  attacker->root_surface()->Commit();
+  EXPECT_EQ(aura::Window::OcclusionState::VISIBLE, victim->GetOcclusionState());
+
+  // Clearing the shape restores full-window opaque occlusion.
+  attacker->SetShape(std::nullopt);
+  attacker->root_surface()->Commit();
+  EXPECT_EQ(aura::Window::OcclusionState::OCCLUDED,
+            victim->GetOcclusionState());
 }
 
 TEST_F(ShellSurfaceTest, GetWidgetHitTestMask) {

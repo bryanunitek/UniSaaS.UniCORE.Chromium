@@ -351,7 +351,8 @@ public class TabPersistentStoreUnitTest {
         TabState ntpState = new TabState();
         mPersistentStore.restoreTab(ntpDetails, ntpState, false);
 
-        verify(mNormalTabCreator).createFrozenTab(eq(ntpState), eq(1), anyInt());
+        verify(mNormalTabCreator)
+                .createFrozenTab(eq(ntpState), eq(1), anyInt(), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -402,9 +403,16 @@ public class TabPersistentStoreUnitTest {
         TabState expectedTabState = new TabState();
         TabStateExtractor.setTabStateForTesting(1, expectedTabState);
         AsyncTabParamsManagerSingleton.getInstance()
-                .add(1, new TabReparentingParams(tabToReparent, /* finalizeCallback= */ null));
+                .add(
+                        1,
+                        new TabReparentingParams(
+                                tabToReparent,
+                                /* sourceSelector= */ null,
+                                /* shouldReload= */ false,
+                                /* finalizeCallback= */ null));
         when(mNormalTabCreator.isReparenting(1)).thenReturn(true);
-        when(mNormalTabCreator.createFrozenTab(eq(expectedTabState), eq(1), eq(0)))
+        when(mNormalTabCreator.createFrozenTab(
+                        eq(expectedTabState), eq(1), eq(0), eq(TabLaunchType.FROM_RESTORE)))
                 .thenReturn(tabToReparent);
         mPersistentStore =
                 new TabPersistentStoreImpl(
@@ -427,7 +435,9 @@ public class TabPersistentStoreUnitTest {
                 emptyNtpDetails, /* tabState= */ null, /* setAsActive= */ false);
         watcher.assertExpected();
 
-        verify(mNormalTabCreator).createFrozenTab(eq(expectedTabState), eq(1), eq(0));
+        verify(mNormalTabCreator)
+                .createFrozenTab(
+                        eq(expectedTabState), eq(1), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -460,7 +470,9 @@ public class TabPersistentStoreUnitTest {
         Tab tab = mock(Tab.class);
         when(tab.getId()).thenReturn(1);
         when(tab.getUrl()).thenReturn(new GURL(url));
-        when(mNormalTabCreator.createFrozenTab(eq(tabState), eq(1), eq(0))).thenReturn(tab);
+        when(mNormalTabCreator.createFrozenTab(
+                        eq(tabState), eq(1), eq(0), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(tab);
 
         TabRestoreDetails details =
                 new TabRestoreDetails(1, 0, TriState.FALSE, url, /* fromMerge= */ false);
@@ -474,7 +486,8 @@ public class TabPersistentStoreUnitTest {
         assertNull(tabState.legacyFileToDelete);
         assertTrue(
                 mPersistentStore.getLegacyTabStateFilesToDeleteForTesting().contains(legacyFile));
-        verify(mNormalTabCreator).createFrozenTab(eq(tabState), eq(1), eq(0));
+        verify(mNormalTabCreator)
+                .createFrozenTab(eq(tabState), eq(1), eq(0), eq(TabLaunchType.FROM_RESTORE));
         assertTrue(mPersistentStore.getTabsToMigrateForTesting().contains(tab));
     }
 
@@ -487,7 +500,13 @@ public class TabPersistentStoreUnitTest {
         TabState expectedTabState = new TabState();
         TabStateExtractor.setTabStateForTesting(1, expectedTabState);
         AsyncTabParamsManagerSingleton.getInstance()
-                .add(1, new TabReparentingParams(tabToReparent, /* finalizeCallback= */ null));
+                .add(
+                        1,
+                        new TabReparentingParams(
+                                tabToReparent,
+                                /* sourceSelector= */ null,
+                                /* shouldReload= */ false,
+                                /* finalizeCallback= */ null));
         when(mIncognitoTabCreator.isReparenting(1)).thenReturn(true);
         mPersistentStore =
                 new TabPersistentStoreImpl(
@@ -506,7 +525,9 @@ public class TabPersistentStoreUnitTest {
                 new TabRestoreDetails(1, 0, TriState.TRUE, url, /* fromMerge= */ false);
         mPersistentStore.restoreTab(details, /* tabState= */ null, /* setAsActive= */ false);
 
-        verify(mIncognitoTabCreator).createFrozenTab(eq(expectedTabState), eq(1), eq(0));
+        verify(mIncognitoTabCreator)
+                .createFrozenTab(
+                        eq(expectedTabState), eq(1), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -570,7 +591,9 @@ public class TabPersistentStoreUnitTest {
                         /* recordLegacyTabCountMetrics= */ true);
         mPersistentStore.initializeRestoreVars(
                 /* ignoreIncognitoFiles= */ false, /* ignoreRegularFiles= */ false);
-        when(mNormalTabCreator.createFrozenTab(any(), anyInt(), anyInt())).thenReturn(mTab);
+        when(mNormalTabCreator.createFrozenTab(
+                        any(), anyInt(), anyInt(), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(mTab);
         when(mTab.getUrl()).thenReturn(new GURL(RESTORE_TAB_STRING_1));
 
         TabRestoreDetails regularTabRestoreDetails =
@@ -584,7 +607,9 @@ public class TabPersistentStoreUnitTest {
         mPersistentStore.restoreTab(regularTabRestoreDetailsDupe, state, false);
 
         // Restoring a dupe should only create a single tab, and skip the second.
-        verify(mNormalTabCreator, times(1)).createFrozenTab(eq(state), eq(RESTORE_TAB_ID_1), eq(0));
+        verify(mNormalTabCreator, times(1))
+                .createFrozenTab(
+                        eq(state), eq(RESTORE_TAB_ID_1), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -882,35 +907,7 @@ public class TabPersistentStoreUnitTest {
 
     @Test
     @Feature("TabPersistentStore")
-    @DisableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
     public void testWillCloseAllTabs_CancelsTabLoading() {
-        mPersistentStore =
-                new TabPersistentStoreImpl(
-                        TabOrchestratorType.TABBED,
-                        mPersistencePolicy,
-                        mTabModelSelector,
-                        mTabCreatorManager,
-                        mTabWindowManager,
-                        mCipherFactory,
-                        /* isAuthoritative= */ true,
-                        /* recordLegacyTabCountMetrics= */ true);
-        mPersistentStore.setSequencedTaskRunnerForTesting(mSequencedTaskRunner);
-        mPersistentStore.onNativeLibraryReady();
-        verify(mNormalTabModel).addObserver(mTabModelObserverCaptor.capture());
-
-        mTabModelObserverCaptor.getValue().willCloseAllTabs(true);
-
-        TabRestoreDetails details =
-                new TabRestoreDetails(1, 0, TriState.TRUE, getOriginalNativeNtpUrl(), false);
-        mPersistentStore.restoreTab(details, null, true);
-
-        verifyNoMoreInteractions(mIncognitoTabCreator);
-    }
-
-    @Test
-    @Feature("TabPersistentStore")
-    @EnableFeatures(ChromeFeatureList.TAB_CLOSURE_METHOD_REFACTOR)
-    public void testWillCloseAllTabs_CancelsTabLoading_WillCloseTabs() {
         mPersistentStore =
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.TABBED,
@@ -1007,6 +1004,9 @@ public class TabPersistentStoreUnitTest {
 
         UserDataHost userDataHost = new UserDataHost();
         when(mTab.getUserDataHost()).thenReturn(userDataHost);
+        TabState tabState = new TabState();
+        tabState.contentsState = new WebContentsState(ByteBuffer.allocateDirect(4), 1);
+        TabStateExtractor.setTabStateForTesting(0, tabState);
         TabStateAttributesRegistry.createAttributesForTab(
                 mTab, TabPersistentStoreImpl.class, TabCreationState.LIVE_IN_FOREGROUND);
         TabStateAttributesRegistry.getAttributesFor(mTab, TabPersistentStoreImpl.class)
@@ -1020,6 +1020,41 @@ public class TabPersistentStoreUnitTest {
 
         assertEquals(
                 DirtinessState.CLEAN,
+                TabStateAttributesRegistry.getAttributesFor(mTab, TabPersistentStoreImpl.class)
+                        .getDirtinessState());
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testSaveState_currentTabWithNullContentsState_remainsUntidy() {
+        when(mTabModelSelector.isIncognitoSelected()).thenReturn(false);
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+        when(mNormalTabModel.getTabAtChecked(anyInt())).thenReturn(mTab);
+        when(mNormalTabModel.getTabAt(anyInt())).thenReturn(mTab);
+        when(mTab.getUrl()).thenReturn(GURL.emptyGURL());
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.TABBED,
+                        mPersistencePolicy,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mCipherFactory,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ true);
+        mPersistentStore.setSequencedTaskRunnerForTesting(mSequencedTaskRunner);
+
+        UserDataHost userDataHost = new UserDataHost();
+        when(mTab.getUserDataHost()).thenReturn(userDataHost);
+        TabStateAttributesRegistry.createAttributesForTab(
+                mTab, TabPersistentStoreImpl.class, TabCreationState.LIVE_IN_FOREGROUND);
+        TabStateAttributesRegistry.getAttributesFor(mTab, TabPersistentStoreImpl.class)
+                .updateIsDirty(DirtinessState.DIRTY);
+
+        mPersistentStore.saveState();
+
+        assertEquals(
+                DirtinessState.UNTIDY,
                 TabStateAttributesRegistry.getAttributesFor(mTab, TabPersistentStoreImpl.class)
                         .getDirtinessState());
     }
@@ -1572,7 +1607,9 @@ public class TabPersistentStoreUnitTest {
         when(tab.getId()).thenReturn(101);
         TabState tabState = new TabState();
         tabState.isIncognito = true;
-        when(mIncognitoTabCreator.createFrozenTab(eq(tabState), eq(101), eq(0))).thenReturn(tab);
+        when(mIncognitoTabCreator.createFrozenTab(
+                        eq(tabState), eq(101), eq(0), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(tab);
         when(mIncognitoTabModel.indexOf(tab)).thenReturn(0);
 
         mPersistentStore =
@@ -1592,7 +1629,8 @@ public class TabPersistentStoreUnitTest {
         mPersistentStore.restoreTab(details, tabState, /* setAsActive= */ false);
 
         verify(mBackgroundTabPool, never()).loadTabByPlaceholderId(anyInt());
-        verify(mIncognitoTabCreator).createFrozenTab(eq(tabState), eq(101), eq(0));
+        verify(mIncognitoTabCreator)
+                .createFrozenTab(eq(tabState), eq(101), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -1609,7 +1647,8 @@ public class TabPersistentStoreUnitTest {
         Tab fallbackTab = mock(Tab.class);
         when(fallbackTab.getId()).thenReturn(101);
         when(fallbackTab.getUrl()).thenReturn(new GURL("https://google.com/"));
-        when(mNormalTabCreator.createFrozenTab(eq(tabState), eq(101), eq(0)))
+        when(mNormalTabCreator.createFrozenTab(
+                        eq(tabState), eq(101), eq(0), eq(TabLaunchType.FROM_RESTORE)))
                 .thenReturn(fallbackTab);
         when(mNormalTabModel.indexOf(fallbackTab)).thenReturn(0);
 
@@ -1631,7 +1670,8 @@ public class TabPersistentStoreUnitTest {
 
         verify(mBackgroundTabPool).getAllPlaceholderTabIds();
         verify(mBackgroundTabPool).loadTabByPlaceholderId(101);
-        verify(mNormalTabCreator).createFrozenTab(eq(tabState), eq(101), eq(0));
+        verify(mNormalTabCreator)
+                .createFrozenTab(eq(tabState), eq(101), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -1750,9 +1790,11 @@ public class TabPersistentStoreUnitTest {
         Tab tab2 = mock(Tab.class);
         when(tab2.getId()).thenReturn(2);
         when(tab2.getUrl()).thenReturn(new GURL(INCOGNITO_TAB_STRING_1));
-        when(mNormalTabCreator.createFrozenTab(any(TabState.class), eq(1), anyInt()))
+        when(mNormalTabCreator.createFrozenTab(
+                        any(TabState.class), eq(1), anyInt(), eq(TabLaunchType.FROM_RESTORE)))
                 .thenReturn(tab1);
-        when(mIncognitoTabCreator.createFrozenTab(any(TabState.class), eq(2), anyInt()))
+        when(mIncognitoTabCreator.createFrozenTab(
+                        any(TabState.class), eq(2), anyInt(), eq(TabLaunchType.FROM_RESTORE)))
                 .thenReturn(tab2);
 
         TabRestoreDetails details1 =
@@ -1783,12 +1825,16 @@ public class TabPersistentStoreUnitTest {
 
         // Synchronous UI-thread path via maybeRestoreTabState.
         mPersistentStore.restoreTabStateForId(1);
-        verify(mNormalTabCreator).createFrozenTab(any(TabState.class), eq(1), anyInt());
+        verify(mNormalTabCreator)
+                .createFrozenTab(
+                        any(TabState.class), eq(1), anyInt(), eq(TabLaunchType.FROM_RESTORE));
 
         // Asynchronous batch path via LoadTabsTask.restoreTabState.
         mPersistentStore.restoreTabs(/* setActiveTab= */ false);
         RobolectricUtil.runAllBackgroundAndUi();
-        verify(mIncognitoTabCreator).createFrozenTab(any(TabState.class), eq(2), anyInt());
+        verify(mIncognitoTabCreator)
+                .createFrozenTab(
+                        any(TabState.class), eq(2), anyInt(), eq(TabLaunchType.FROM_RESTORE));
 
         watcher.assertExpected();
     }
@@ -2073,6 +2119,8 @@ public class TabPersistentStoreUnitTest {
     @EnableFeatures(ChromeFeatureList.ANDROID_TAB_PERSISTENT_STORE_ACTIVE_TAB_PREFS)
     public void testSaveState_authoritativeCustomStoreDoesNotWriteActiveTabPrefs() {
         setupSaveStateActiveTabPrefsTest(/* activeTabId= */ 42, REGULAR_TAB_STRING_1);
+        when(mTabModelSelector.getModels())
+                .thenReturn(List.of(mNormalTabModel, mIncognitoTabModel));
         mPersistentStore =
                 new TabPersistentStoreImpl(
                         TabOrchestratorType.CUSTOM,
@@ -2303,7 +2351,9 @@ public class TabPersistentStoreUnitTest {
 
         mPersistentStore.restoreTabStateForId(42);
 
-        verify(mNormalTabCreator).createFrozenTab(eq(prefetchedTabState), eq(42), eq(0));
+        verify(mNormalTabCreator)
+                .createFrozenTab(
+                        eq(prefetchedTabState), eq(42), eq(0), eq(TabLaunchType.FROM_RESTORE));
     }
 
     @Test
@@ -2346,7 +2396,8 @@ public class TabPersistentStoreUnitTest {
 
         mPersistentStore.restoreTabStateForId(42);
 
-        verify(mNormalTabCreator, never()).createFrozenTab(eq(prefetchedTabState), eq(42), eq(0));
+        verify(mNormalTabCreator, never())
+                .createFrozenTab(eq(prefetchedTabState), eq(42), eq(0), anyInt());
     }
 
     private void setupSaveStateActiveTabPrefsTest(@TabId int activeTabId, String activeTabUrl) {
@@ -2371,5 +2422,187 @@ public class TabPersistentStoreUnitTest {
                 .writeInt(
                         ChromePreferenceKeys.APP_LAUNCH_LAST_KNOWN_ACTIVE_TAB_STATE,
                         ActiveTabState.NTP);
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testSaveState_customStoreQueuesNonCurrentDirtyAndUntidyTabsInBothModels() {
+        Tab normalBgTab = mock(Tab.class);
+        UserDataHost normalBgHost = new UserDataHost();
+        when(normalBgTab.getUserDataHost()).thenReturn(normalBgHost);
+        when(normalBgTab.getId()).thenReturn(101);
+        when(normalBgTab.getUrl()).thenReturn(new GURL(REGULAR_TAB_STRING_1));
+        TabStateAttributesRegistry.createAttributesForTab(
+                normalBgTab, TabPersistentStoreImpl.class, TabCreationState.LIVE_IN_BACKGROUND);
+
+        Tab normalActiveTab = mock(Tab.class);
+        UserDataHost normalActiveHost = new UserDataHost();
+        when(normalActiveTab.getUserDataHost()).thenReturn(normalActiveHost);
+        when(normalActiveTab.getId()).thenReturn(102);
+        when(normalActiveTab.getUrl()).thenReturn(new GURL(RESTORE_TAB_STRING_1));
+        TabStateAttributesRegistry.createAttributesForTab(
+                normalActiveTab, TabPersistentStoreImpl.class, TabCreationState.LIVE_IN_FOREGROUND);
+
+        Tab incognitoBgTab = mock(Tab.class);
+        UserDataHost incognitoBgHost = new UserDataHost();
+        when(incognitoBgTab.getUserDataHost()).thenReturn(incognitoBgHost);
+        when(incognitoBgTab.getId()).thenReturn(201);
+        when(incognitoBgTab.isIncognito()).thenReturn(true);
+        when(incognitoBgTab.getUrl()).thenReturn(new GURL(INCOGNITO_TAB_STRING_1));
+        TabStateAttributesRegistry.createAttributesForTab(
+                incognitoBgTab, TabPersistentStoreImpl.class, TabCreationState.LIVE_IN_BACKGROUND);
+        TabStateAttributesRegistry.getAttributesFor(incognitoBgTab, TabPersistentStoreImpl.class)
+                .updateIsDirty(DirtinessState.DIRTY);
+
+        TabState validState = new TabState();
+        validState.contentsState = new WebContentsState(ByteBuffer.allocateDirect(4), 1);
+        TabStateExtractor.setTabStateForTesting(101, validState);
+        TabStateExtractor.setTabStateForTesting(102, validState);
+        TabStateExtractor.setTabStateForTesting(201, validState);
+
+        when(mNormalTabModel.getCount()).thenReturn(2);
+        when(mNormalTabModel.index()).thenReturn(1);
+        when(mNormalTabModel.iterator())
+                .thenAnswer(inv -> List.of(normalBgTab, normalActiveTab).iterator());
+        when(mIncognitoTabModel.getCount()).thenReturn(1);
+        when(mIncognitoTabModel.index()).thenReturn(TabList.INVALID_TAB_INDEX);
+        when(mIncognitoTabModel.iterator()).thenAnswer(inv -> List.of(incognitoBgTab).iterator());
+        when(mTabModelSelector.getModels())
+                .thenReturn(List.of(mNormalTabModel, mIncognitoTabModel));
+
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.CUSTOM,
+                        mPersistencePolicy,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mCipherFactory,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ true);
+        mPersistentStore.setSequencedTaskRunnerForTesting(mSequencedTaskRunner);
+
+        mPersistentStore.saveState();
+
+        assertEquals(
+                DirtinessState.CLEAN,
+                TabStateAttributesRegistry.getAttributesFor(
+                                normalBgTab, TabPersistentStoreImpl.class)
+                        .getDirtinessState());
+        assertEquals(
+                DirtinessState.CLEAN,
+                TabStateAttributesRegistry.getAttributesFor(
+                                normalActiveTab, TabPersistentStoreImpl.class)
+                        .getDirtinessState());
+        assertEquals(
+                DirtinessState.CLEAN,
+                TabStateAttributesRegistry.getAttributesFor(
+                                incognitoBgTab, TabPersistentStoreImpl.class)
+                        .getDirtinessState());
+    }
+
+    @Test
+    @Feature("TabPersistentStore")
+    public void testRestoreTabs_customStoreRestoresAllTabsSynchronouslyInOrder() {
+        TabState openerState = new TabState();
+        openerState.contentsState =
+                new WebContentsState(
+                        ByteBuffer.allocateDirect(4),
+                        WebContentsState.CONTENTS_STATE_CURRENT_VERSION);
+        openerState.url = new GURL(REGULAR_TAB_STRING_1);
+        TabStateFileManager.saveStateInternal(
+                TabStateFileManager.getTabStateFile(
+                        mTemporaryFolder.getRoot(),
+                        /* tabId= */ 101,
+                        /* encrypted= */ false,
+                        /* isFlatbuffer= */ true),
+                openerState,
+                /* encrypted= */ false,
+                mCipherFactory);
+
+        TabState childState = new TabState();
+        childState.contentsState =
+                new WebContentsState(
+                        ByteBuffer.allocateDirect(4),
+                        WebContentsState.CONTENTS_STATE_CURRENT_VERSION);
+        childState.url = new GURL(RESTORE_TAB_STRING_1);
+        TabStateFileManager.saveStateInternal(
+                TabStateFileManager.getTabStateFile(
+                        mTemporaryFolder.getRoot(),
+                        /* tabId= */ 102,
+                        /* encrypted= */ false,
+                        /* isFlatbuffer= */ true),
+                childState,
+                /* encrypted= */ false,
+                mCipherFactory);
+
+        TabModelSelectorMetadata metadata =
+                new TabModelSelectorMetadata(
+                        new TabMetadataFileManager.TabModelMetadata(1),
+                        new TabMetadataFileManager.TabModelMetadata(0));
+        metadata.normalModelMetadata.ids.add(101);
+        metadata.normalModelMetadata.urls.add(REGULAR_TAB_STRING_1);
+        metadata.normalModelMetadata.ids.add(102);
+        metadata.normalModelMetadata.urls.add(RESTORE_TAB_STRING_1);
+        File stateFile =
+                new File(
+                        mTemporaryFolder.getRoot(),
+                        TabMetadataFileManager.SAVED_METADATA_FILE_PREFIX + "state_files_yay");
+        TabMetadataFileManager.saveListToFile(stateFile, metadata);
+
+        mPersistentStore =
+                new TabPersistentStoreImpl(
+                        TabOrchestratorType.CUSTOM,
+                        mPersistencePolicy,
+                        mTabModelSelector,
+                        mTabCreatorManager,
+                        mTabWindowManager,
+                        mCipherFactory,
+                        /* isAuthoritative= */ true,
+                        /* recordLegacyTabCountMetrics= */ true);
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        Tab openerTab = mock(Tab.class);
+        when(openerTab.getId()).thenReturn(101);
+        when(openerTab.getUrl()).thenReturn(new GURL(REGULAR_TAB_STRING_1));
+        Tab childTab = mock(Tab.class);
+        when(childTab.getId()).thenReturn(102);
+        when(childTab.getUrl()).thenReturn(new GURL(RESTORE_TAB_STRING_1));
+
+        List<Tab> modelTabs = new ArrayList<>();
+        when(mNormalTabCreator.createFrozenTab(
+                        any(TabState.class), eq(102), eq(0), eq(TabLaunchType.FROM_RESTORE)))
+                .thenAnswer(
+                        inv -> {
+                            modelTabs.add(0, childTab);
+                            return childTab;
+                        });
+        when(mNormalTabCreator.createFrozenTab(
+                        any(TabState.class), eq(101), eq(0), eq(TabLaunchType.FROM_RESTORE)))
+                .thenAnswer(
+                        inv -> {
+                            modelTabs.add(0, openerTab);
+                            return openerTab;
+                        });
+        when(mNormalTabModel.getCount()).thenAnswer(inv -> modelTabs.size());
+        when(mNormalTabModel.getTabAt(anyInt()))
+                .thenAnswer(inv -> modelTabs.get(inv.getArgument(0)));
+        when(mNormalTabModel.getTabAtChecked(anyInt()))
+                .thenAnswer(inv -> modelTabs.get(inv.getArgument(0)));
+        when(mNormalTabModel.getTabById(101)).thenReturn(openerTab);
+        when(mNormalTabModel.getTabById(102)).thenReturn(childTab);
+        when(mNormalTabModel.indexOf(any()))
+                .thenAnswer(inv -> modelTabs.indexOf(inv.getArgument(0)));
+        when(mTabModelSelector.getCurrentModel()).thenReturn(mNormalTabModel);
+
+        mPersistentStore.loadState(
+                /* ignoreIncognitoFiles= */ false, /* ignoreRegularFiles= */ false);
+        mPersistentStore.restoreTabs(/* setActiveTab= */ true);
+
+        // Both tabs should be restored synchronously without needing
+        // RobolectricUtil.runAllBackgroundAndUi().
+        assertEquals(0, mPersistentStore.getRestoredTabCount());
+        assertThat(modelTabs).containsExactly(openerTab, childTab).inOrder();
+        verify(mNormalTabModel).setIndex(eq(0), anyInt());
     }
 }

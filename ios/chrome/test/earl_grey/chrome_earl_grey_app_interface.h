@@ -324,6 +324,9 @@ enum class TipsNotificationType;
 // Returns the number of foreground (visible on screen) windows.
 + (NSUInteger)foregroundWindowCount [[nodiscard]];
 
+// Returns a diagnostic summary of `connectedScenes` and `openSessions`.
++ (NSString*)windowStateDebugDescription;
+
 // Closes all but one window, including all non-foreground windows.
 + (void)closeAllExtraWindows;
 
@@ -401,14 +404,19 @@ enum class TipsNotificationType;
 // Returns YES if running on an iPhone Duo simulator.
 + (BOOL)isDuoSimulator;
 
-// Dispatches simulated Duo hinge angle `angleInDegrees`. Returns YES on
-// success.
+// Prepares in-app tracking before setting simulated Duo hinge angle
+// `angleInDegrees`. Returns YES if a posture transition is needed.
++ (BOOL)prepareForSimulatedDuoHingeAngle:(double)angleInDegrees;
+
+// Dispatches simulated Duo hinge angle `angleInDegrees` via the legacy virtual
+// IOHID service (fallback for Xcode / iOS Simulator < 27.3).
 + (BOOL)dispatchSimulatedDuoHingeAngle:(double)angleInDegrees;
 
 // Returns YES if the window and hinge posture match `angleInDegrees`.
 + (BOOL)isSimulatedDuoHingePostureSettled:(double)angleInDegrees;
 
-// Dispatches simulated Duo orientation `orientation`. Returns YES on success.
+// Dispatches simulated Duo orientation `orientation` via the legacy virtual
+// IOHID service (fallback for Xcode / iOS Simulator < 27.3).
 + (BOOL)dispatchSimulatedDuoOrientation:(UIDeviceOrientation)orientation;
 
 // Returns YES if the scene and window orientation match `orientation`.
@@ -711,9 +719,6 @@ enum class TipsNotificationType;
 
 // Returns whether the UseLensToSearchForImage feature is enabled.
 + (BOOL)isUseLensToSearchForImageEnabled;
-
-// Returns whether the YourSavedInfoSettingsPageIos feature is enabled.
-+ (BOOL)isYourSavedInfoSettingsPageIosEnabled;
 
 // Returns whether the current layout is showing the bottom omnibox.
 + (BOOL)isCurrentLayoutBottomOmnibox;

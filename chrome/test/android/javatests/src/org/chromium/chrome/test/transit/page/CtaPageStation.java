@@ -4,11 +4,8 @@
 
 package org.chromium.chrome.test.transit.page;
 
-import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
-
-import static org.hamcrest.CoreMatchers.allOf;
 
 import static org.chromium.base.test.transit.ViewSpec.viewSpec;
 import static org.chromium.chrome.browser.url_constants.UrlConstantResolver.getOriginalNativeNtpUrl;
@@ -20,9 +17,8 @@ import android.view.KeyEvent;
 import android.view.View;
 
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.test.transit.OptionalViewElement;
+import org.chromium.base.test.transit.Outcome;
 import org.chromium.base.test.transit.TripBuilder;
-import org.chromium.base.test.transit.ViewElement;
 import org.chromium.base.test.transit.ViewSpec;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
@@ -34,8 +30,8 @@ import org.chromium.chrome.browser.omnibox.UrlBar;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
+import org.chromium.chrome.browser.tabmodel.TabClosingSource;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
-import org.chromium.chrome.browser.toolbar.top.ToolbarControlContainer;
 import org.chromium.chrome.browser.url_constants.UrlOverrideUtils;
 import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.SoftKeyboardFacility;
@@ -49,6 +45,8 @@ import org.chromium.chrome.test.transit.omnibox.OmniboxFacility;
 import org.chromium.chrome.test.transit.signin.SignedOutAccountMenuFacility;
 import org.chromium.chrome.test.transit.tab_search.TabSearchOverlayFacility;
 import org.chromium.chrome.test.transit.tab_strip.TabStripFacility;
+import org.chromium.chrome.test.transit.tabmodel.TabClosingCondition;
+import org.chromium.chrome.test.transit.toolbar.ToolbarFacility;
 import org.chromium.chrome.test.transit.vertical_tabs.VerticalTabsFacility;
 import org.chromium.components.signin.SigninFeatureMap;
 import org.chromium.components.signin.SigninFeatures;
@@ -71,13 +69,8 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
                     withId(R.id.optional_toolbar_button),
                     withContentDescription(R.string.accessibility_toolbar_btn_mic));
 
-    public final OptionalViewElement<View> optionalToolbarMicButtonElement;
-    public final OptionalViewElement<View> homeButtonElement;
-    public final OptionalViewElement<View> signinButtonElement;
-    // TODO(crbug.com/477035792): Temporarily nullable while the toolbar is being migrated.
-    public final @Nullable ViewElement<ToolbarControlContainer> toolbarElement;
-    public final ViewElement<View> tabSwitcherButtonElement;
-    public final ViewElement<View> menuButtonElement;
+    /** The toolbar, entered by default with this Station. */
+    public final ToolbarFacility toolbar;
 
     /** Prefer the CtaPageStation's subclass |newBuilder()|. */
     public static Builder<CtaPageStation> newGenericBuilder() {
@@ -91,41 +84,7 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
         declareEnterCondition(
                 new LayoutTypeVisibleCondition(mActivityElement, LayoutType.BROWSING));
 
-        // TODO(crbug.com/41497463): These should be scoped, but for now they need to be unscoped
-        // since they unintentionally still exist in the non-Hub tab switcher. They are mostly
-        // occluded by the tab switcher toolbar, but at least the tab_switcher_button is still
-        // visible.
-        toolbarElement =
-                declareView(
-                        ToolbarControlContainer.class,
-                        withId(R.id.control_container),
-                        ViewElement.unscopedOption());
-        // These should be unscoped because they can be present in both the top toolbar and the
-        // bottom bar.
-        tabSwitcherButtonElement =
-                declareView(
-                        View.class,
-                        allOf(withId(R.id.tab_switcher_button), isDisplayed()),
-                        ViewElement.unscopedOption());
-
-        menuButtonElement =
-                declareView(
-                        View.class,
-                        allOf(withId(R.id.menu_button), isDisplayed()),
-                        ViewElement.unscopedOption());
-
-        // The home button may not appear in tablets if the available screen size is too small.
-        homeButtonElement =
-                declareOptionalView(
-                        allOf(withId(R.id.home_button), isDisplayed()),
-                        ViewElement.unscopedOption());
-
-        // The optional toolbar mic button specifically.
-        optionalToolbarMicButtonElement = declareOptionalView(TOOLBAR_MIC_BUTTON);
-
-        // The sign-in button only appears when the toolbar sign-in button feature is enabled.
-        signinButtonElement =
-                declareOptionalView(withId(R.id.signin_button), ViewElement.unscopedOption());
+        toolbar = declareDefaultFacility(new ToolbarFacility());
     }
 
     /**
@@ -135,7 +94,9 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
      * @return the {@link WebPageStation} representing the search results page
      */
     public WebPageStation clickToolbarMicToSearchPage(String query) {
-        return optionalToolbarMicButtonElement.clickTo().arriveAt(createSearchPageStation(query));
+        return toolbar.optionalToolbarMicButtonElement
+                .clickTo()
+                .arriveAt(createSearchPageStation(query));
     }
 
     /** Returns a {@link WebPageStation} expecting a search results page for the given query. */
@@ -149,17 +110,14 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
 
     /** Long presses the tab switcher button to open the action menu. */
     public TabSwitcherActionMenuFacility openTabSwitcherActionMenu() {
-        recheckActiveConditions();
-        return tabSwitcherButtonElement
+        return toolbar.tabSwitcherButtonElement
                 .longPressTo()
                 .enterFacility(new TabSwitcherActionMenuFacility());
     }
 
     /** Opens the app menu by pressing the toolbar "..." button */
     public PageAppMenuFacility<CtaPageStation> openGenericAppMenu() {
-        recheckActiveConditions();
-
-        return menuButtonElement.clickTo().enterFacility(new PageAppMenuFacility<>());
+        return toolbar.menuButtonElement.clickTo().enterFacility(new PageAppMenuFacility<>());
     }
 
     /**
@@ -170,7 +128,9 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
         assert DeviceInfo.isDesktop() : "The account menu is only available on desktop";
         assert SigninFeatureMap.isEnabled(SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU)
                 : "The account menu requires SIGNIN_BUTTON_PROFILE_MENU";
-        return signinButtonElement.clickTo().enterFacility(new SignedOutAccountMenuFacility());
+        return toolbar.signinButtonElement
+                .clickTo()
+                .enterFacility(new SignedOutAccountMenuFacility());
     }
 
     /**
@@ -198,14 +158,12 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
      * <p>With vertical tabs, use {@link VerticalTabsFacility#openTabSearchOverlay()}.
      */
     public TabSearchOverlayFacility<CtaPageStation> openTabSearchOverlay() {
-        recheckActiveConditions();
         assert ChromeFeatureList.sTabSearchForDesktop.isEnabled();
         return expectTabStrip().openTabSearchOverlay();
     }
 
     /** Opens the Tab Search overlay via keyboard shortcut (Alt+Shift+A). */
     public TabSearchOverlayFacility<CtaPageStation> openTabSearchOverlayViaShortcut() {
-        recheckActiveConditions();
         assert ChromeFeatureList.sTabSearchForDesktop.isEnabled();
         return runOnUiThreadTo(
                         () -> {
@@ -314,32 +272,52 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
                                 .build());
     }
 
-    /** Opens the tab switcher by pressing the toolbar tab switcher button. */
-    public RegularTabSwitcherStation openRegularTabSwitcher() {
-        return openRegularTabSwitcherAnd().completeAndGet(RegularTabSwitcherStation.class);
+    /** The current tab starts closing and the next tab in the same TabModel is selected. */
+    public <T extends CtaPageStation> Outcome<T> nextTabSelected(Builder<T> nextPageBuilder) {
+        return Outcome.enter(nextPageBuilder.initFrom(this).withIsSelectingTabs(1).build())
+                .andWaitFor(new TabClosingCondition(tabModelElement));
     }
 
-    /** Start a Trip to open the tab switcher by pressing the toolbar tab switcher button. */
-    public TripBuilder openRegularTabSwitcherAnd() {
+    /**
+     * Closes the current tab programmatically, without undo, and arrives at the tab selected next
+     * in the same TabModel.
+     *
+     * <p>Programmatic version of {@link
+     * TabSwitcherActionMenuFacility#selectCloseTabAndDisplayAnotherTab(Builder)}.
+     */
+    public <T extends CtaPageStation> T closeCurrentTabFast(Builder<T> nextPageBuilder) {
+        return ChromeTriggers.closeCurrentTabTo(this).reach(nextTabSelected(nextPageBuilder));
+    }
+
+    /**
+     * Closes the last tab programmatically, without undo, and arrives at the empty tab switcher.
+     *
+     * <p>Programmatic version of {@link
+     * TabSwitcherActionMenuFacility#selectCloseTabAndDisplayTabSwitcher()}; also uses {@link
+     * TabClosingSource#GRID_TAB_SWITCHER}, so the window stays open.
+     */
+    public RegularTabSwitcherStation closeLastTabToTabSwitcherFast() {
+        return ChromeTriggers.closeCurrentTabTo(this, TabClosingSource.GRID_TAB_SWITCHER)
+                .reach(RegularTabSwitcherStation.afterClosingLastTab(this));
+    }
+
+    /** Opens the tab switcher by pressing the toolbar tab switcher button. */
+    public RegularTabSwitcherStation openRegularTabSwitcher() {
         assert !mIsIncognito;
-        return tabSwitcherButtonElement
-                .clickTo()
-                .arriveAtAnd(RegularTabSwitcherStation.from(getTabModelSelector()));
+        return clickTabSwitcherButtonTo()
+                .arriveAt(RegularTabSwitcherStation.from(getTabModelSelector()));
     }
 
     /** Opens the incognito tab switcher by pressing the toolbar tab switcher button. */
     public IncognitoTabSwitcherStation openIncognitoTabSwitcher() {
-        return openIncognitoTabSwitcherAnd().completeAndGet(IncognitoTabSwitcherStation.class);
+        assert mIsIncognito;
+        return clickTabSwitcherButtonTo()
+                .arriveAt(IncognitoTabSwitcherStation.from(getTabModelSelector()));
     }
 
-    /**
-     * Start a Trip to open the incognito tab switcher by pressing the toolbar tab switcher button.
-     */
-    public TripBuilder openIncognitoTabSwitcherAnd() {
-        assert mIsIncognito;
-        return tabSwitcherButtonElement
-                .clickTo()
-                .arriveAtAnd(IncognitoTabSwitcherStation.from(getTabModelSelector()));
+    /** Start a Trip pressing the toolbar tab switcher button. */
+    public TripBuilder clickTabSwitcherButtonTo() {
+        return toolbar.tabSwitcherButtonElement.clickTo();
     }
 
     /** Loads a |url| leading to a web page in the same tab and waits to transition. */
@@ -476,12 +454,12 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
 
     public TripBuilder swipeToolbarTo(boolean directionRight) {
         ToolbarSwipeCoordinates coords =
-                new ToolbarSwipeCoordinates(toolbarElement.value(), directionRight);
+                new ToolbarSwipeCoordinates(toolbar.toolbarElement.value(), directionRight);
 
         return runTo(
                         () ->
                                 TouchCommon.performDrag(
-                                        toolbarElement.value(),
+                                        toolbar.toolbarElement.value(),
                                         coords.mFromX,
                                         coords.mToX,
                                         coords.mY,
@@ -498,7 +476,7 @@ public class CtaPageStation extends BasePageStation<ChromeTabbedActivity> {
 
     private SwipingToTabFacility swipeToolbarPartial(boolean directionRight) {
         ToolbarSwipeCoordinates coords =
-                new ToolbarSwipeCoordinates(toolbarElement.value(), directionRight);
+                new ToolbarSwipeCoordinates(toolbar.toolbarElement.value(), directionRight);
         long downTime = SystemClock.uptimeMillis();
         Activity activity = getActivity();
 

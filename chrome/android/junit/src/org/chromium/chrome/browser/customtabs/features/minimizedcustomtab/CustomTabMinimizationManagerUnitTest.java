@@ -53,12 +53,15 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.InflationObserver;
+import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabHidingType;
 import org.chromium.chrome.browser.toolbar.top.ResourceFactory;
 import org.chromium.chrome.browser.toolbar.top.ResourceFactoryJni;
-import org.chromium.components.dom_distiller.core.DomDistillerUrlUtilsJni;
+import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
+import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridgeJni;
 import org.chromium.components.url_formatter.UrlFormatter;
+import org.chromium.components.web_distiller.core.WebDistillerUrlUtilsJni;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
@@ -84,13 +87,15 @@ public class CustomTabMinimizationManagerUnitTest {
     private ActivityScenario<CustomTabActivity> mActivityScenario;
     private AppCompatActivity mActivity;
     @Mock private Tab mTab;
+    @Mock private Profile mProfile;
     @Mock private WebContents mWebContents;
     @Mock private MinimizedCustomTabFeatureEngagementDelegate mFeatureEngagementDelegate;
     @Mock private BrowserServicesIntentDataProvider mIntentData;
     @Mock private CustomTabsConnection mConnection;
     @Mock private Runnable mCloseTabRunnable;
-    @Mock private DomDistillerUrlUtilsJni mDomDistillerUrlUtilsJni;
+    @Mock private WebDistillerUrlUtilsJni mWebDistillerUrlUtilsJni;
     @Mock private ResourceFactory.Natives mResourceFactoryNatives;
+    @Mock private WebsitePreferenceBridge.Natives mWebsitePreferenceBridgeNatives;
     @Mock private CustomTabMinimizeDelegate.Observer mMinimizationObserver;
     @Mock private CustomTabMinimizeDelegate mOtherMinimizeDelegate;
     @Mock private ActivityLifecycleDispatcher mLifecycleDispatcher;
@@ -101,15 +106,18 @@ public class CustomTabMinimizationManagerUnitTest {
 
     @Before
     public void setUp() {
-        DomDistillerUrlUtilsJni.setInstanceForTesting(mDomDistillerUrlUtilsJni);
+        WebDistillerUrlUtilsJni.setInstanceForTesting(mWebDistillerUrlUtilsJni);
         ResourceFactoryJni.setInstanceForTesting(mResourceFactoryNatives);
+        WebsitePreferenceBridgeJni.setInstanceForTesting(mWebsitePreferenceBridgeNatives);
 
         mActivityScenario = ActivityScenario.launch(CustomTabActivity.class);
         mActivityScenario.onActivity(activity -> mActivity = activity);
 
         CustomTabsConnection.setInstanceForTesting(mConnection);
         mActivityTabProvider.setForTesting(mTab);
+        when(mTab.getProfile()).thenReturn(mProfile);
         when(mTab.getWebContents()).thenReturn(mWebContents);
+        when(mWebContents.getLastCommittedUrl()).thenReturn(JUnitTestGURLs.SEARCH_URL);
         when(mTab.getUrl()).thenReturn(JUnitTestGURLs.SEARCH_URL);
         when(mTab.getTitle()).thenReturn(TITLE);
         mManager =
@@ -185,7 +193,7 @@ public class CustomTabMinimizationManagerUnitTest {
         String distillerUrl = "chrome-distiller://url/";
         // Simulate having a distiller URL in the tab.
         when(mTab.getUrl()).thenReturn(new GURL(distillerUrl));
-        when(mDomDistillerUrlUtilsJni.isDistilledPage(distillerUrl)).thenReturn(true);
+        when(mWebDistillerUrlUtilsJni.isDistilledPage(distillerUrl)).thenReturn(true);
         when(mTab.getOriginalUrl()).thenReturn(JUnitTestGURLs.SEARCH_URL);
 
         mManager.minimize();

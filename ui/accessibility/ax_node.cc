@@ -5,9 +5,9 @@
 #include "ui/accessibility/ax_node.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "base/memory/raw_ptr.h"
-#include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
@@ -54,7 +54,7 @@ AXNodeData&& AXNode::TakeData() {
   return std::move(data_);
 }
 
-const std::vector<raw_ptr<AXNode, VectorExperimental>>& AXNode::GetAllChildren()
+const std::vector<raw_ptr<AXNode, DanglingUntriaged>>& AXNode::GetAllChildren()
     const {
   CHECK(!tree_->GetTreeUpdateInProgressState(), base::NotFatalUntil::M163);
   return children_;
@@ -182,12 +182,16 @@ AXNode* AXNode::GetUnignoredChildAtIndexCrossingTreeBoundary(
 }
 
 AXNode* AXNode::GetParent() const {
-  CHECK(!tree_->GetTreeUpdateInProgressState(), base::NotFatalUntil::M163);
+  // TODO(crbug.com/585935998): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!tree_->GetTreeUpdateInProgressState());
   return parent_;
 }
 
 AXNode* AXNode::GetParentCrossingTreeBoundary() const {
-  CHECK(!tree_->GetTreeUpdateInProgressState(), base::NotFatalUntil::M163);
+  // TODO(crbug.com/586416337): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!tree_->GetTreeUpdateInProgressState());
   if (parent_)
     return parent_;
   const AXTreeManager* manager = GetManager();
@@ -834,7 +838,7 @@ void AXNode::UpdateUnignoredCachedValues() {
 }
 
 void AXNode::SwapChildren(
-    std::vector<raw_ptr<AXNode, VectorExperimental>>* children) {
+    std::vector<raw_ptr<AXNode, DanglingUntriaged>>* children) {
   children->swap(children_);
 }
 
@@ -1184,7 +1188,7 @@ const std::u16string& AXNode::GetHypertext() const {
     //
     // Note that the word "hypertext" comes from the IAccessible2 Standard and
     // has nothing to do with HTML.
-    static const base::NoDestructor<std::u16string> embedded_character_str(
+    static constexpr std::u16string_view kEmbeddedObjectCharacterStr(
         AXNode::kEmbeddedObjectCharacterUTF16);
     auto first = UnignoredChildrenCrossingTreeBoundaryBegin();
     for (auto iter = first, end = UnignoredChildrenCrossingTreeBoundaryEnd();
@@ -1201,7 +1205,7 @@ const std::u16string& AXNode::GetHypertext() const {
                 character_offset, static_cast<int>(std::distance(first, iter)));
         DCHECK(inserted) << "An embedded object at " << character_offset
                          << " has already been encountered.";
-        hypertext_.hypertext += *embedded_character_str;
+        hypertext_.hypertext.append(kEmbeddedObjectCharacterStr);
       }
     }
   }
@@ -1569,7 +1573,7 @@ std::vector<AXNodeID> AXNode::GetTableUniqueCellIds() const {
   return std::vector<AXNodeID>(table_info->unique_cell_ids);
 }
 
-const std::vector<raw_ptr<AXNode, VectorExperimental>>*
+const std::vector<raw_ptr<AXNode, DanglingUntriaged>>*
 AXNode::GetExtraMacNodes() const {
   CHECK(!tree_->GetTreeUpdateInProgressState(), base::NotFatalUntil::M163);
   // Should only be available on the table node itself, not any of its children.

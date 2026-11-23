@@ -90,11 +90,9 @@ QuicSessionPool::AsyncDnsJob::UsableEndpoint::operator=(UsableEndpoint&&) =
 
 bool QuicSessionPool::AsyncDnsJob::Candidate::operator==(
     const Candidate& other) const {
-  return std::tie(ip_endpoint, quic_version, metadata.ech_config_list,
-                  metadata.trust_anchor_ids) ==
+  return std::tie(ip_endpoint, quic_version, metadata.ech_config_list) ==
          std::tie(other.ip_endpoint, other.quic_version,
-                  other.metadata.ech_config_list,
-                  other.metadata.trust_anchor_ids);
+                  other.metadata.ech_config_list);
 }
 
 QuicSessionPool::AsyncDnsJob::AttemptParams::AttemptParams() = default;
@@ -147,6 +145,12 @@ QuicSessionPool::AsyncDnsJob::AsyncDnsJob(
 }
 
 QuicSessionPool::AsyncDnsJob::~AsyncDnsJob() = default;
+
+// static
+bool QuicSessionPool::AsyncDnsJob::ShouldAbortOnNetworkError(int rv) {
+  return (rv == ERR_NETWORK_CHANGED || rv == ERR_INTERNET_DISCONNECTED) &&
+         features::kAsyncDnsQuicJobAbortOnNetworkChange.Get();
+}
 
 int QuicSessionPool::AsyncDnsJob::Run(CompletionOnceCallback callback) {
   int rv = DoResolveHost();
@@ -241,6 +245,25 @@ void QuicSessionPool::AsyncDnsJob::PopulateNetErrorDetails(
   }
 }
 
+void QuicSessionPool::AsyncDnsJob::OnSessionActivatedForIp(
+    const IPEndPoint& peer_address) {
+  if (callback_.is_null() || !service_endpoint_request_ ||
+      no_matching_alpn_signaled_ ||
+      !service_endpoint_request_->EndpointsCryptoReady()) {
+    return;
+  }
+  if (!pool_->HasActiveSession(key_.session_key()) &&
+      !IsEndpointInFreshList(peer_address)) {
+    return;
+  }
+  if (!MaybePoolToExistingSession()) {
+    return;
+  }
+  pooled_proactively_ = (success_source_ == SuccessSource::kIpPooling);
+  MaybeSetDnsResolutionEndTime();
+  MaybeNotifyHostResolutionAndComplete(OK);
+}
+
 void QuicSessionPool::AsyncDnsJob::OnServiceEndpointsUpdated() {
   usable_endpoints_.reset();
 
@@ -314,6 +337,17 @@ void QuicSessionPool::AsyncDnsJob::MaybeNotifyHostResolutionAndComplete(
 }
 
 void QuicSessionPool::AsyncDnsJob::CompleteJob(int rv) {
+  if (rv == OK && pooled_proactively_) {
+    for (EndpointConnector* connector :
+         {fresh_state_.primary_connector.get(),
+          fresh_state_.secondary_connector.get(),
+          stale_state_.primary_connector.get(),
+          stale_state_.secondary_connector.get()}) {
+      if (connector) {
+        connector->CancelForPooling();
+      }
+    }
+  }
   fresh_state_.slow_timer.Stop();
   fresh_state_.primary_connector.reset();
   fresh_state_.secondary_connector.reset();
@@ -426,6 +460,8 @@ bool QuicSessionPool::AsyncDnsJob::MaybePoolToExistingSession() {
                 use_dns_aliases_, log_negative_ip_pool_result_)) {
       LogConnectionIpPooling(true);
       success_source_ = SuccessSource::kIpPooling;
+      pooled_via_stale_dns_ =
+          service_endpoint_request_->IsStaleWhileRefreshing();
       net_log_.AddEventReferencingSource(
           NetLogEventType::QUIC_SESSION_POOL_JOB_RESULT,
           session->net_log().source());
@@ -502,9 +538,11 @@ void QuicSessionPool::AsyncDnsJob::OnAttemptFailed(
   // Failures before the signals fired are reported through the signals
   // themselves. A later failure is invisible to callers while the job keeps
   // trying other candidates, so report it separately. The failure that the
-  // session creation signal carried is not reported again. ERR_ABORTED is not
-  // reported because the connector stops instead of trying other candidates.
-  if (rv == ERR_ABORTED || !AllPromisedSignalsDelivered()) {
+  // session creation signal carried is not reported again. ERR_ABORTED and
+  // job-aborting errors are not reported because the connector or job stops
+  // instead of trying other candidates.
+  if (rv == ERR_ABORTED || ShouldAbortOnNetworkError(rv) ||
+      !AllPromisedSignalsDelivered()) {
     return;
   }
   if (connector.attempt_id().has_value() &&
@@ -560,11 +598,9 @@ void QuicSessionPool::AsyncDnsJob::NotifyRequestsOfSessionCreation(int rv) {
           QUIC_SESSION_POOL_ASYNC_DNS_JOB_SESSION_CREATION_SIGNALED,
       "net_error", rv);
 
-  // Requests added mid-notification are not promised this signal because the
-  // connector's attempt has already finished creating its session.
-  NotifyRequests([rv](QuicSessionRequest& request) {
-    request.OnQuicSessionCreationComplete(rv);
-  });
+  // Requests added mid-notification are not promised this signal because
+  // `session_creation_notified_` is already set above.
+  Job::NotifyRequestsOfSessionCreation(weak_factory_.GetWeakPtr(), rv);
 }
 
 void QuicSessionPool::AsyncDnsJob::NotifyRequestsOfAttemptFailure() {
@@ -590,27 +626,7 @@ bool QuicSessionPool::AsyncDnsJob::AllPromisedSignalsDelivered() const {
 
 void QuicSessionPool::AsyncDnsJob::NotifyRequests(
     base::FunctionRef<void(QuicSessionRequest&)> notify) {
-  // A notified request may reenter the pool and add or remove requests on
-  // this job, or destroy the job. Iterate over a snapshot of WeakPtrs, and
-  // skip requests that were removed or destroyed.
-  auto weak_this = weak_factory_.GetWeakPtr();
-  std::vector<base::WeakPtr<QuicSessionRequest>> snapshot;
-  snapshot.reserve(requests().size());
-  for (QuicSessionRequest* request : requests()) {
-    snapshot.push_back(request->GetWeakPtr());
-  }
-  for (const auto& weak_request : snapshot) {
-    if (!weak_this) {
-      return;
-    }
-    if (!weak_request) {
-      continue;
-    }
-    if (!weak_this->requests().contains(weak_request.get())) {
-      continue;
-    }
-    notify(*weak_request);
-  }
+  Job::NotifyRequests(weak_factory_.GetWeakPtr(), notify);
 }
 
 void QuicSessionPool::AsyncDnsJob::OnConnectorComplete(
@@ -626,6 +642,11 @@ void QuicSessionPool::AsyncDnsJob::OnConnectorComplete(
     // in-flight attempt are destroyed here.
     DestroyOtherConnector(connector);
     CompleteJob(OK);
+    return;
+  }
+
+  if (ShouldAbortOnNetworkError(rv)) {
+    CompleteJob(rv);
     return;
   }
 
@@ -701,14 +722,10 @@ void QuicSessionPool::AsyncDnsJob::LogServiceEndpointRequestFinished(
       NetLogEventType::
           QUIC_SESSION_POOL_ASYNC_DNS_JOB_SERVICE_ENDPOINT_REQUEST_FINISHED,
       [&] {
-        const bool fresh_attempt_started =
-            (fresh_state_.primary_connector &&
-             fresh_state_.primary_connector->attempts_started() > 0) ||
-            (fresh_state_.secondary_connector &&
-             fresh_state_.secondary_connector->attempts_started() > 0);
         return base::DictValue()
             .Set("net_error", rv)
-            .Set("ignored_late_error", rv != OK && fresh_attempt_started);
+            .Set("ignored_late_error",
+                 rv != OK && !ShouldFailOnResolverError(rv));
       });
 }
 
@@ -732,6 +749,53 @@ void QuicSessionPool::AsyncDnsJob::RecordMetrics(int rv) const {
   CHECK(success_source_ != SuccessSource::kNone);
   base::UmaHistogramEnumeration("Net.QuicSession.AsyncDnsJob.SuccessSource",
                                 success_source_);
+
+  if (success_source_ != SuccessSource::kActiveSession &&
+      service_endpoint_request_) {
+    auto calculate_freshness_status =
+        [&]() -> HostCache::UsedAnswerFreshnessStatus {
+      const bool used_stale_dns =
+          success_source_ == SuccessSource::kIpPooling
+              ? pooled_via_stale_dns_
+              : winning_connector_started_with_stale_dns_;
+      if (used_stale_dns) {
+        if (winning_connector_promoted_to_fresh_dns_) {
+          return HostCache::UsedAnswerFreshnessStatus::
+              kExpiredCacheConfirmedByFreshDns;
+        }
+        if (!service_endpoint_request_->IsStaleWhileRefreshing() &&
+            !GetUsableEndpoints().empty()) {
+          if (winning_connector_ip_endpoint_.has_value() &&
+              IsEndpointInFreshList(*winning_connector_ip_endpoint_)) {
+            return HostCache::UsedAnswerFreshnessStatus::
+                kExpiredCacheConfirmedByFreshDns;
+          }
+          return HostCache::UsedAnswerFreshnessStatus::
+              kExpiredCacheDivergedFromFreshDns;
+        }
+        if (resolution_finished_ &&
+            service_endpoint_request_->GetEndpointResults().empty()) {
+          return HostCache::UsedAnswerFreshnessStatus::
+              kExpiredCacheAfterFreshDnsFailed;
+        }
+        return HostCache::UsedAnswerFreshnessStatus::
+            kExpiredCacheFinishedBeforeFreshDns;
+      }
+      const std::optional<ResolutionDetails> resolution_details =
+          service_endpoint_request_->GetResolutionDetails();
+      if ((resolution_details.has_value() &&
+           resolution_details->source == ResolutionSource::kCache) ||
+          (cache_staleness_.has_value() && !cache_staleness_->is_stale())) {
+        return HostCache::UsedAnswerFreshnessStatus::kValidFromCache;
+      }
+      return HostCache::UsedAnswerFreshnessStatus::kFreshFromNetwork;
+    };
+
+    HostCache::RecordUsedAnswerMetrics(HostCache::UsedAnswerProtocol::kQuic,
+                                       calculate_freshness_status(),
+                                       cache_staleness_);
+  }
+
   if (successful_attempt_start_time_.is_null()) {
     return;
   }
@@ -754,6 +818,27 @@ void QuicSessionPool::AsyncDnsJob::RecordMetrics(int rv) const {
 
 void QuicSessionPool::AsyncDnsJob::DestroyOtherConnector(
     const EndpointConnector& connector) {
+  if (service_endpoint_request_ &&
+      !service_endpoint_request_->IsStaleWhileRefreshing() &&
+      !GetUsableEndpoints().empty()) {
+    for (EndpointConnector* c : {stale_state_.primary_connector.get(),
+                                 stale_state_.secondary_connector.get(),
+                                 fresh_state_.primary_connector.get(),
+                                 fresh_state_.secondary_connector.get()}) {
+      if (c && c->started_with_stale_dns() && c->attempt_ip_endpoint() &&
+          !c->recorded_ip_match_metrics()) {
+        const bool matched = IsEndpointInFreshList(*c->attempt_ip_endpoint());
+        HostCache::RecordOptimisticDnsStaleIpMatchMetrics(
+            HostCache::OptimisticDnsProtocol::kQuic, matched, cache_staleness_);
+        c->set_recorded_ip_match_metrics(true);
+      }
+    }
+  }
+  winning_connector_started_with_stale_dns_ =
+      connector.started_with_stale_dns();
+  winning_connector_promoted_to_fresh_dns_ =
+      connector.was_promoted_to_fresh_dns();
+  winning_connector_ip_endpoint_ = connector.attempt_ip_endpoint();
   if (!connector.has_attempt()) {
     // The connector succeeded by pooling, without an attempt. `success_source_`
     // was already set by `MaybePoolToExistingSession()`.
@@ -994,16 +1079,13 @@ int QuicSessionPool::AsyncDnsJob::DoResolveHostComplete(int rv) {
   resolution_finished_time_ = base::TimeTicks::Now();
   MaybeSetDnsResolutionEndTime();
 
-  // A resolver error fails the job immediately unless a fresh attempt is
-  // somehow already running. Stale attempts are speculative and should not
-  // override a hard DNS error, so we abort them here (consistent with
-  // TcpConnectJob).
-  const bool fresh_attempt_started =
-      (fresh_state_.primary_connector &&
-       fresh_state_.primary_connector->attempts_started() > 0) ||
-      (fresh_state_.secondary_connector &&
-       fresh_state_.secondary_connector->attempts_started() > 0);
-  if (rv != OK && !fresh_attempt_started) {
+  // A resolver error fails the job immediately unless a fresh attempt has
+  // already started. Stale attempts are speculative and should not override a
+  // hard DNS error, so we abort them here (consistent with TcpConnectJob). A
+  // network change or disconnect error fails the job even when a fresh attempt
+  // has started, because that attempt and its failure belong to the previous
+  // network state. Completing the job destroys the fresh connectors.
+  if (ShouldFailOnResolverError(rv)) {
     stale_state_.slow_timer.Stop();
     stale_state_.primary_connector.reset();
     stale_state_.secondary_connector.reset();
@@ -1012,6 +1094,18 @@ int QuicSessionPool::AsyncDnsJob::DoResolveHostComplete(int rv) {
 
   return ProcessServiceEndpointResults().value_or(
       rv != OK ? rv : ERR_DNS_NO_MATCHING_SUPPORTED_ALPN);
+}
+
+bool QuicSessionPool::AsyncDnsJob::HasFreshAttemptStarted() const {
+  return (fresh_state_.primary_connector &&
+          fresh_state_.primary_connector->attempts_started() > 0) ||
+         (fresh_state_.secondary_connector &&
+          fresh_state_.secondary_connector->attempts_started() > 0);
+}
+
+bool QuicSessionPool::AsyncDnsJob::ShouldFailOnResolverError(int rv) const {
+  return rv != OK &&
+         (ShouldAbortOnNetworkError(rv) || !HasFreshAttemptStarted());
 }
 
 void QuicSessionPool::AsyncDnsJob::MaybePromoteStaleConnectors() {
@@ -1031,30 +1125,45 @@ void QuicSessionPool::AsyncDnsJob::MaybePromoteStaleConnectors() {
   // promoted, but is allowed to complete its current attempt in the background
   // (consistent with TcpConnectJob behavior).
   auto try_promote = [&](std::unique_ptr<EndpointConnector>& stale_connector) {
-    if (stale_connector && stale_connector->has_attempt_in_flight()) {
-      const std::optional<IPEndPoint> address =
-          stale_connector->attempt_ip_endpoint();
-      if (address && IsEndpointInFreshList(*address)) {
-        if (!fresh_state_.primary_connector ||
-            !fresh_state_.primary_connector->has_attempt_in_flight()) {
-          fresh_state_.primary_connector = std::move(stale_connector);
-        } else if (!fresh_state_.secondary_connector ||
-                   !fresh_state_.secondary_connector->has_attempt_in_flight()) {
-          fresh_state_.secondary_connector = std::move(stale_connector);
-        }
+    if (!stale_connector || !stale_connector->has_attempt_in_flight()) {
+      return;
+    }
+    const std::optional<IPEndPoint> address =
+        stale_connector->attempt_ip_endpoint();
+    if (!address) {
+      return;
+    }
+    const bool matched = IsEndpointInFreshList(*address);
+    if (!GetUsableEndpoints().empty() &&
+        !stale_connector->recorded_ip_match_metrics() &&
+        (matched || resolution_finished_)) {
+      HostCache::RecordOptimisticDnsStaleIpMatchMetrics(
+          HostCache::OptimisticDnsProtocol::kQuic, matched, cache_staleness_);
+      stale_connector->set_recorded_ip_match_metrics(true);
+    }
+    if (!matched) {
+      return;
+    }
 
-        // Ensure the fresh state knows it has already tried this endpoint,
-        // whether promotion succeeded or was blocked by busy fresh slots.
-        for (const UsableEndpoint& usable : GetUsableEndpoints()) {
-          if (std::ranges::contains(usable.endpoint.ipv4_endpoints, *address) ||
-              std::ranges::contains(usable.endpoint.ipv6_endpoints, *address)) {
-            Candidate fresh_candidate{*address, usable.endpoint.metadata,
-                                      usable.quic_version};
-            if (!std::ranges::contains(fresh_state_.claimed_candidates_,
-                                       fresh_candidate)) {
-              fresh_state_.claimed_candidates_.push_back(fresh_candidate);
-            }
-          }
+    stale_connector->set_was_promoted_to_fresh_dns(true);
+    if (!fresh_state_.primary_connector ||
+        !fresh_state_.primary_connector->has_attempt_in_flight()) {
+      fresh_state_.primary_connector = std::move(stale_connector);
+    } else if (!fresh_state_.secondary_connector ||
+               !fresh_state_.secondary_connector->has_attempt_in_flight()) {
+      fresh_state_.secondary_connector = std::move(stale_connector);
+    }
+
+    // Ensure the fresh state knows it has already tried this endpoint, whether
+    // promotion succeeded or was blocked by busy fresh slots.
+    for (const UsableEndpoint& usable : GetUsableEndpoints()) {
+      if (std::ranges::contains(usable.endpoint.ipv4_endpoints, *address) ||
+          std::ranges::contains(usable.endpoint.ipv6_endpoints, *address)) {
+        Candidate fresh_candidate{*address, usable.endpoint.metadata,
+                                  usable.quic_version};
+        if (!std::ranges::contains(fresh_state_.claimed_candidates_,
+                                   fresh_candidate)) {
+          fresh_state_.claimed_candidates_.push_back(fresh_candidate);
         }
       }
     }
@@ -1091,6 +1200,13 @@ bool QuicSessionPool::AsyncDnsJob::IsStaleConnector(
 
 bool QuicSessionPool::AsyncDnsJob::IsEndpointInFreshList(
     const IPEndPoint& endpoint) const {
+  // `GetUsableEndpoints()` returns stale cached endpoints while refreshing.
+  // Reject them here because `OnSessionActivatedForIp()` must only pool on
+  // fresh DNS results, not stale cached ones.
+  if (!service_endpoint_request_ ||
+      service_endpoint_request_->IsStaleWhileRefreshing()) {
+    return false;
+  }
   for (const UsableEndpoint& usable : GetUsableEndpoints()) {
     if (std::ranges::contains(usable.endpoint.ipv4_endpoints, endpoint) ||
         std::ranges::contains(usable.endpoint.ipv6_endpoints, endpoint)) {
@@ -1102,6 +1218,10 @@ bool QuicSessionPool::AsyncDnsJob::IsEndpointInFreshList(
 
 std::vector<IPEndPoint> QuicSessionPool::AsyncDnsJob::GetResolvedIpEndpoints()
     const {
+  if (!service_endpoint_request_ ||
+      service_endpoint_request_->IsStaleWhileRefreshing()) {
+    return {};
+  }
   std::vector<IPEndPoint> endpoints;
   for (const UsableEndpoint& usable : GetUsableEndpoints()) {
     for (const IPEndPoint& endpoint : usable.endpoint.ipv6_endpoints) {
@@ -1118,8 +1238,46 @@ std::vector<IPEndPoint> QuicSessionPool::AsyncDnsJob::GetResolvedIpEndpoints()
   return endpoints;
 }
 
+const base::flat_set<std::string>* QuicSessionPool::AsyncDnsJob::GetDnsAliases()
+    const {
+  if (!use_dns_aliases_ || !service_endpoint_request_ ||
+      service_endpoint_request_->IsStaleWhileRefreshing() ||
+      !service_endpoint_request_->EndpointsCryptoReady()) {
+    return nullptr;
+  }
+  return &service_endpoint_request_->GetDnsAliasResults();
+}
+
+std::optional<IPEndPoint> QuicSessionPool::AsyncDnsJob::GetFallbackIpv4Address(
+    const IPEndPoint& ipv6_endpoint) const {
+  if (!ipv6_endpoint.address().IsIPv6()) {
+    return std::nullopt;
+  }
+  for (const UsableEndpoint& usable : GetUsableEndpoints()) {
+    if (std::ranges::contains(usable.endpoint.ipv6_endpoints, ipv6_endpoint) &&
+        !usable.endpoint.ipv4_endpoints.empty()) {
+      return usable.endpoint.ipv4_endpoints.front();
+    }
+  }
+  return std::nullopt;
+}
+
+void QuicSessionPool::AsyncDnsJob::MaybeUpdateFallbackIpv4Addresses(
+    ConnectionState& state) {
+  for (EndpointConnector* connector :
+       {state.primary_connector.get(), state.secondary_connector.get()}) {
+    if (connector) {
+      connector->MaybeUpdateFallbackIpv4Address();
+    }
+  }
+}
+
 std::optional<int>
 QuicSessionPool::AsyncDnsJob::ProcessServiceEndpointResults() {
+  if (service_endpoint_request_ && service_endpoint_request_->GetStaleInfo()) {
+    cache_staleness_ = *service_endpoint_request_->GetStaleInfo();
+  }
+
   if (MaybePoolToExistingSession()) {
     MaybeSetDnsResolutionEndTime();
     return OK;
@@ -1130,6 +1288,7 @@ QuicSessionPool::AsyncDnsJob::ProcessServiceEndpointResults() {
   ConnectionState& state = service_endpoint_request_->IsStaleWhileRefreshing()
                                ? stale_state_
                                : fresh_state_;
+  MaybeUpdateFallbackIpv4Addresses(state);
 
   // We already checked for eager pooling matches. Since none were found,
   // there is nothing to do while every connector keeps an attempt in flight.
@@ -1198,6 +1357,9 @@ std::optional<int> QuicSessionPool::AsyncDnsJob::AdvanceConnectors(
     DestroyOtherConnector(*state.primary_connector);
     return OK;
   }
+  if (primary_rv.has_value() && *primary_rv != ERR_IO_PENDING) {
+    return primary_rv;
+  }
 
   // The primary connector never drops the secondary one, so the secondary
   // slot still holds what it held above.
@@ -1206,6 +1368,9 @@ std::optional<int> QuicSessionPool::AsyncDnsJob::AdvanceConnectors(
   if (secondary_rv == OK) {
     DestroyOtherConnector(*state.secondary_connector);
     return OK;
+  }
+  if (secondary_rv.has_value() && *secondary_rv != ERR_IO_PENDING) {
+    return secondary_rv;
   }
 
   if (primary_rv == ERR_IO_PENDING || secondary_rv == ERR_IO_PENDING) {

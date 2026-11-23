@@ -9,6 +9,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -90,7 +91,6 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/privacy_sandbox/privacy_sandbox_features.h"
-#include "components/search/ntp_features.h"
 #include "components/search_engines/search_engines_switches.h"
 #include "components/site_isolation/features.h"
 #include "components/site_isolation/site_isolation_policy.h"
@@ -103,6 +103,7 @@
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/generated_code_cache_settings.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/prefetch_service_delegate.h"
@@ -133,6 +134,7 @@
 #include "media/base/media_switches.h"
 #include "media/media_buildflags.h"
 #include "net/base/url_util.h"
+#include "net/cookies/site_for_cookies.h"
 #include "net/log/net_log.h"
 #include "net/log/net_log_event_type.h"
 #include "net/log/net_log_source_type.h"
@@ -149,6 +151,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/loader/url_loader_throttle.h"
+#include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
@@ -156,12 +159,12 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/permissions/system/mock_platform_handle.h"
+#include "chrome/browser/permissions/system/system_permission_settings.h"
+#endif
+
 #if !BUILDFLAG(IS_ANDROID)
-#include "base/files/file_util.h"
-#include "base/version.h"
-#include "chrome/browser/child_module/child_module_manager.h"
-#include "chrome/browser/child_module/child_module_paths.h"
-#include "chrome/browser/child_module/features.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_profile.h"
@@ -171,12 +174,9 @@
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
-#include "chrome/common/child_module/child_module_helper.h"
-#include "chrome/common/chrome_constants.h"
 #include "components/password_manager/core/common/password_manager_features.h"
 #include "components/tabs/public/mock_tab_interface.h"
 #include "components/tabs/public/tab_interface.h"
-#include "content/public/browser/child_process_host.h"
 #include "content/public/test/test_web_contents_factory.h"
 #include "media/base/picture_in_picture_events_info.h"
 #include "third_party/blink/public/mojom/installedapp/related_application.mojom.h"
@@ -184,6 +184,17 @@
 #else
 #include "base/system/sys_info.h"
 #endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+#include "base/files/file_util.h"
+#include "base/version.h"
+#include "chrome/browser/child_module/child_module_manager.h"
+#include "chrome/browser/child_module/child_module_paths.h"
+#include "chrome/browser/child_module/features.h"
+#include "chrome/common/child_module/child_module_helper.h"
+#include "chrome/common/chrome_constants.h"
+#include "content/public/browser/child_process_host.h"
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(ENABLE_CAPTIVE_PORTAL_DETECTION)
 #include "components/captive_portal/content/captive_portal_tab_helper.h"
@@ -219,7 +230,11 @@
 #include "chromeos/ash/components/dbus/debug_daemon/debug_daemon_client.h"
 #include "chromeos/components/kiosk/kiosk_test_utils.h"
 #include "chromeos/components/kiosk/kiosk_utils.h"
+#include "components/metrics/metrics_state_manager.h"
+#include "components/metrics/startup_visibility.h"
+#include "components/metrics/test/test_enabled_state_provider.h"
 #include "components/user_manager/scoped_user_manager.h"
+#include "components/variations/service/test_variations_service.h"
 #include "content/public/test/scoped_web_ui_controller_factory_registration.h"
 #include "google_apis/api_key_cache.h"
 #include "google_apis/default_api_keys.h"
@@ -254,7 +269,6 @@
 #if BUILDFLAG(ENABLE_PDF)
 #include "content/public/test/mock_navigation_handle.h"
 #include "content/public/test/test_renderer_host.h"
-#include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
 
 using ::content::BrowsingDataFilterBuilder;
@@ -315,6 +329,52 @@ class ChromeContentBrowserClientTest : public testing::Test {
   content::BrowserTaskEnvironment task_environment_;
   TestingProfile profile_;
 };
+
+#if BUILDFLAG(IS_WIN)
+TEST_F(ChromeContentBrowserClientTest, RecordsCameraPermissionCacheReadiness) {
+  using system_permission_settings::SystemPermission;
+
+  testing::StrictMock<system_permission_settings::MockPlatformHandle> handle;
+  system_permission_settings::SetInstanceForTesting(&handle);
+  base::ScopedClosureRunner reset_handle(base::BindOnce(
+      &system_permission_settings::SetInstanceForTesting, nullptr));
+  ChromeContentBrowserClient client;
+
+  struct TestCase {
+    SystemPermission permission;
+    bool cache_initialized;
+  };
+  const TestCase cases[] = {
+      {SystemPermission::kNotDetermined, false},
+      {SystemPermission::kNotDetermined, true},
+      {SystemPermission::kAllowed, true},
+      {SystemPermission::kDenied, true},
+  };
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(static_cast<int>(test_case.permission));
+    SCOPED_TRACE(test_case.cache_initialized);
+    base::HistogramTester histograms;
+    const bool allowed = test_case.permission == SystemPermission::kAllowed;
+    EXPECT_CALL(handle, HasInitializedPermissionState(
+                            ContentSettingsType::MEDIASTREAM_CAMERA))
+        .WillOnce(testing::Return(test_case.cache_initialized));
+    EXPECT_CALL(handle, IsAllowed(ContentSettingsType::MEDIASTREAM_CAMERA))
+        .WillOnce(testing::Return(allowed));
+    if (!allowed) {
+      EXPECT_CALL(handle, IsDenied(ContentSettingsType::MEDIASTREAM_CAMERA))
+          .WillOnce(testing::Return(test_case.permission ==
+                                    SystemPermission::kDenied));
+    }
+
+    EXPECT_EQ(client.SystemMayPromptForVideoCapture(),
+              test_case.permission == SystemPermission::kNotDetermined);
+    histograms.ExpectUniqueSample(
+        "Media.VideoCapture.Win.CameraPermissionCacheInitialized",
+        test_case.cache_initialized, 1);
+    testing::Mock::VerifyAndClearExpectations(&handle);
+  }
+}
+#endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 using ChromeContentBrowserClientIsPopupBypassAllowedTest =
@@ -443,11 +503,7 @@ TEST_F(ChromeContentBrowserClientTest, ShouldStayInParentProcessForNTP) {
       site_instance->GetSecurityPrincipal().GetDeprecatedSiteURL()));
 }
 
-TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams_FlagEnabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndEnableFeature(
-      ntp_features::kNtpDisableBrowserInitiatedLinks);
-
+TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams) {
   ChromeContentBrowserClient client;
   ui::PageTransition transition;
   bool is_renderer_initiated;
@@ -460,8 +516,8 @@ TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams_FlagEnabled) {
 
   // Link transition from a remote NTP process is rewritten to AUTO_BOOKMARK
   // so the destination contributes to TopSites segments, matching native
-  // NTP tile-click behavior. With the feature enabled, other fields are
-  // intentionally left untouched.
+  // NTP tile-click behavior. Other fields are intentionally left
+  // untouched.
   GURL remote_ntp_url("chrome-search://remote-ntp");
   transition = ui::PAGE_TRANSITION_LINK;
   is_renderer_initiated = true;
@@ -499,63 +555,6 @@ TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams_FlagEnabled) {
       ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_TYPED, transition));
 
   // No change for transitions from a non-NTP page.
-  GURL example_url("https://www.example.com");
-  transition = ui::PAGE_TRANSITION_LINK;
-  client.OverrideNavigationParams(example_url, &transition,
-                                  &is_renderer_initiated, &referrer,
-                                  &initiator_origin);
-  EXPECT_TRUE(
-      ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_LINK, transition));
-}
-
-TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams_FlagDisabled) {
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitAndDisableFeature(
-      ntp_features::kNtpDisableBrowserInitiatedLinks);
-
-  ChromeContentBrowserClient client;
-  ui::PageTransition transition;
-  bool is_renderer_initiated;
-  content::Referrer referrer = content::Referrer();
-  std::optional<url::Origin> initiator_origin;
-
-  // Link transition from a remote NTP process is rewritten to AUTO_BOOKMARK
-  // and the other three fields are reset to "browser-initiated" defaults
-  // (the legacy behavior; see crbug.com/518853220).
-  GURL remote_ntp_url("chrome-search://remote-ntp");
-  transition = ui::PAGE_TRANSITION_LINK;
-  is_renderer_initiated = true;
-  // The origin is a placeholder to test that |initiator_origin| is set to
-  // std::nullopt and is not meant to represent what would happen in practice.
-  initiator_origin = url::Origin::Create(GURL("https://www.example.com"));
-  client.OverrideNavigationParams(remote_ntp_url, &transition,
-                                  &is_renderer_initiated, &referrer,
-                                  &initiator_origin);
-  EXPECT_TRUE(ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_AUTO_BOOKMARK,
-                                           transition));
-  EXPECT_FALSE(is_renderer_initiated);
-  EXPECT_EQ(std::nullopt, initiator_origin);
-
-  transition = ui::PAGE_TRANSITION_LINK;
-  is_renderer_initiated = true;
-  initiator_origin = url::Origin::Create(GURL("https://www.example.com"));
-  client.OverrideNavigationParams(chrome::ChromeUINewTabPageURLAsGURL(),
-                                  &transition, &is_renderer_initiated,
-                                  &referrer, &initiator_origin);
-  EXPECT_TRUE(ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_AUTO_BOOKMARK,
-                                           transition));
-  EXPECT_FALSE(is_renderer_initiated);
-  EXPECT_EQ(std::nullopt, initiator_origin);
-
-  // No change for transitions that are not PAGE_TRANSITION_LINK.
-  transition = ui::PAGE_TRANSITION_TYPED;
-  client.OverrideNavigationParams(chrome::ChromeUINewTabPageURLAsGURL(),
-                                  &transition, &is_renderer_initiated,
-                                  &referrer, &initiator_origin);
-  EXPECT_TRUE(
-      ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_TYPED, transition));
-
-  // No change for transitions on a non-NTP page.
   GURL example_url("https://www.example.com");
   transition = ui::PAGE_TRANSITION_LINK;
   client.OverrideNavigationParams(example_url, &transition,
@@ -1329,11 +1328,24 @@ TEST_F(ChromeContentSettingsRedirectTest, RedirectGalleryURL) {
 }
 
 TEST_F(ChromeContentSettingsRedirectTest, RedirectGuestGalleryURL) {
+  metrics::TestEnabledStateProvider metrics_enabled_state_provider(
+      /*consent=*/false, /*enabled=*/false);
+  std::unique_ptr<metrics::MetricsStateManager> metrics_state_manager =
+      metrics::MetricsStateManager::Create(
+          TestingBrowserProcess::GetGlobal()->local_state(),
+          &metrics_enabled_state_provider,
+          /*backup_registry_key=*/std::wstring(),
+          /*user_data_dir=*/base::FilePath(),
+          metrics::StartupVisibility::kUnknown);
+  variations::TestVariationsService variations_service(
+      TestingBrowserProcess::GetGlobal()->local_state(),
+      metrics_state_manager.get());
   content::ScopedWebUIConfigRegistration registration(
       std::make_unique<MediaAppGuestUIConfig>(
           TestingBrowserProcess::GetGlobal()
               ->GetFeatures()
-              ->application_locale_storage()));
+              ->application_locale_storage(),
+          &variations_service));
   TestChromeContentBrowserClient test_content_browser_client;
   const GURL gallery_url(ash::kChromeUIMediaAppGuestURL);
   GURL dest_url = gallery_url;
@@ -1549,6 +1561,44 @@ TEST_F(ChromeContentSettingsRedirectTest, RedirectSearchSettingsURL) {
   GURL dest_url = search_engines_url;
   test_content_browser_client.HandleWebUI(&dest_url, &profile_);
   EXPECT_EQ(GURL("chrome://settings/search"), dest_url);
+}
+
+TEST_F(ChromeContentSettingsRedirectTest, RedirectSettingsRefresh2026URLs) {
+  TestChromeContentBrowserClient test_content_browser_client;
+  struct RedirectTestCase {
+    const char* source_url;
+    const char* target_url;
+  };
+  constexpr RedirectTestCase kTestCases[] = {
+      {"chrome://settings/people", "chrome://settings/"},
+      {"chrome://settings/defaultBrowser", "chrome://settings/"},
+      {"chrome://settings/onStartup", "chrome://settings/general"},
+      {"chrome://settings/downloads", "chrome://settings/general"},
+      {"chrome://settings/system", "chrome://settings/general"},
+      {"chrome://settings/reset", "chrome://settings/general"},
+      {"chrome://settings/fonts", "chrome://settings/accessibility/font"},
+  };
+
+  {
+    base::test::ScopedFeatureList disabled_feature_list;
+    disabled_feature_list.InitAndDisableFeature(features::kSettingsRefresh2026);
+    for (const auto& test_case : kTestCases) {
+      GURL dest_url(test_case.source_url);
+      test_content_browser_client.HandleWebUI(&dest_url, &profile_);
+      EXPECT_EQ(GURL(test_case.source_url), dest_url);
+    }
+  }
+
+  {
+    base::test::ScopedFeatureList enabled_feature_list;
+    enabled_feature_list.InitWithFeatures(
+        {features::kWebuiRefresh2026, features::kSettingsRefresh2026}, {});
+    for (const auto& test_case : kTestCases) {
+      GURL dest_url(test_case.source_url);
+      test_content_browser_client.HandleWebUI(&dest_url, &profile_);
+      EXPECT_EQ(GURL(test_case.target_url), dest_url);
+    }
+  }
 }
 
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
@@ -2470,6 +2520,63 @@ TEST_F(ChromeContentBrowserClientTest,
   // Prefetch service delegate.
   EXPECT_FALSE(client.CreatePrefetchServiceDelegate(top_chrome_webui_profile));
 }
+
+// Tests that a response in the Top Chrome WebUI profile, which has no
+// QuickOffice prefs on ChromeOS, isn't forced to be downloaded.
+TEST_F(ChromeContentBrowserClientTest,
+       TopChromeWebUIProfileShouldNotForceDownloadResource) {
+  webui::ScopedTopChromeWebUIProfileForTesting scoped_profile;
+  ChromeContentBrowserClient client;
+  EXPECT_FALSE(client.ShouldForceDownloadResource(
+      webui::GetTopChromeWebUIProfile(), GURL("chrome://webui-toolbar/"),
+      "text/html"));
+}
+
+// Tests that GetMediaDeviceIDSalt() returns an ephemeral salt for
+// TopChromeWebUIProfile, which has no cookie settings, instead of crashing.
+TEST_F(ChromeContentBrowserClientTest,
+       TopChromeWebUIProfileGetsEphemeralMediaDeviceIDSalt) {
+  webui::ScopedTopChromeWebUIProfileForTesting scoped_profile;
+  Profile* top_chrome_webui_profile = webui::GetTopChromeWebUIProfile();
+  ASSERT_TRUE(top_chrome_webui_profile);
+
+  content::TestWebContentsFactory web_contents_factory;
+  content::WebContents* web_contents =
+      web_contents_factory.CreateWebContents(top_chrome_webui_profile);
+  ChromeContentBrowserClient client;
+  const GURL url("chrome://omnibox-popup.top-chrome/");
+  base::test::TestFuture<bool, const std::string&> future;
+  client.GetMediaDeviceIDSalt(
+      web_contents->GetPrimaryMainFrame(), net::SiteForCookies::FromUrl(url),
+      blink::StorageKey::CreateFirstParty(url::Origin::Create(url)),
+      future.GetCallback());
+  EXPECT_FALSE(future.Get<0>());
+  EXPECT_EQ(top_chrome_webui_profile->UniqueId(), future.Get<1>());
+}
+
+// Tests that UpdateRendererPreferencesForWorker() skips updating renderer
+// preferences for TopChromeWebUIProfile, which does not have the user
+// preferences that UpdateFromSystemSettings() depends on.
+TEST_F(ChromeContentBrowserClientTest,
+       TopChromeWebUIProfileUpdateRendererPreferencesForWorker) {
+  // Enable Do Not Track for the regular user profile.
+  profile()->GetPrefs()->SetBoolean(prefs::kEnableDoNotTrack, true);
+
+  webui::ScopedTopChromeWebUIProfileForTesting scoped_profile;
+  Profile* top_chrome_webui_profile = webui::GetTopChromeWebUIProfile();
+  ASSERT_TRUE(top_chrome_webui_profile);
+
+  ChromeContentBrowserClient client;
+  blink::RendererPreferences top_chrome_prefs;
+  client.UpdateRendererPreferencesForWorker(top_chrome_webui_profile,
+                                            &top_chrome_prefs);
+  EXPECT_FALSE(top_chrome_prefs.enable_do_not_track);
+
+  // Test a regular user profile still has its preferences updated.
+  blink::RendererPreferences user_prefs;
+  client.UpdateRendererPreferencesForWorker(profile(), &user_prefs);
+  EXPECT_TRUE(user_prefs.enable_do_not_track);
+}
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 class WillComputeSiteForNavigationTest : public ChromeContentBrowserClientTest {
@@ -2919,18 +3026,29 @@ TEST_F(ChromeContentBrowserClientAIPrefsTest,
   EXPECT_EQ(web_preferences.preferred_color_scheme,
             blink::mojom::PreferredColorScheme::kLight);
 }
+
+TEST_F(ChromeContentBrowserClientAIPrefsTest,
+       ContextualTasksScheme_NoCsParamUsesProfileDarkMode) {
+  const GURL url("chrome://contextual-tasks?task=123");
+  Profile* otr_profile =
+      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  std::unique_ptr<content::WebContents> otr_web_contents =
+      content::WebContentsTester::CreateTestWebContents(otr_profile, nullptr);
+  content::WebContentsTester::For(otr_web_contents.get())
+      ->NavigateAndCommit(url);
+  blink::web_pref::WebPreferences web_preferences;
+  // Initialize to light mode to verify it falls back to the profile's dark
+  // mode preference when the URL has no `cs` query parameter.
+  web_preferences.preferred_color_scheme =
+      blink::mojom::PreferredColorScheme::kLight;
+  RunOverrideWebPreferences(otr_web_contents.get(), &web_preferences);
+  EXPECT_EQ(web_preferences.preferred_color_scheme,
+            blink::mojom::PreferredColorScheme::kDark);
+}
 #if BUILDFLAG(ENABLE_PDF)
-class ChromeContentBrowserClientOopifPdfTest
-    : public ChromeRenderViewHostTestHarness {
- public:
-  ChromeContentBrowserClientOopifPdfTest() = default;
-  ~ChromeContentBrowserClientOopifPdfTest() override = default;
+using ChromeContentBrowserClientPdfTest = ChromeRenderViewHostTestHarness;
 
- private:
-  base::test::ScopedFeatureList feature_list_{chrome_pdf::features::kPdfOopif};
-};
-
-TEST_F(ChromeContentBrowserClientOopifPdfTest,
+TEST_F(ChromeContentBrowserClientPdfTest,
        OverrideLocalURLCrossOriginEmbedderPolicy) {
   NiceMock<content::MockNavigationHandle> navigation_handle;
   navigation_handle.set_render_frame_host(main_rfh());
@@ -3645,6 +3763,8 @@ class ChromeContentBrowserClientDiskCacheDirTest
 
     testing_local_state()->RemoveManagedPref(prefs::kDiskCacheDir);
     testing_local_state()->ClearPref(prefs::kDiskCacheDir);
+    testing_local_state()->RemoveManagedPref(prefs::kDiskCacheSize);
+    testing_local_state()->ClearPref(prefs::kDiskCacheSize);
 
     default_dirs_ =
         GetNetworkContextsParentDirsForManagedPref(base::FilePath());
@@ -3656,6 +3776,8 @@ class ChromeContentBrowserClientDiskCacheDirTest
   void TearDown() override {
     testing_local_state()->RemoveManagedPref(prefs::kDiskCacheDir);
     testing_local_state()->ClearPref(prefs::kDiskCacheDir);
+    testing_local_state()->RemoveManagedPref(prefs::kDiskCacheSize);
+    testing_local_state()->ClearPref(prefs::kDiskCacheSize);
     ChromeContentBrowserClientTest::TearDown();
   }
 
@@ -3820,6 +3942,20 @@ TEST_F(ChromeContentBrowserClientDiskCacheDirTest,
   ChromeContentBrowserClient client;
   EXPECT_EQ(client.GetGeneratedCodeCacheSettings(&profile_).path(),
             default_code_cache_path_);
+}
+
+TEST_F(ChromeContentBrowserClientDiskCacheDirTest,
+       GetGeneratedCodeCacheSettingsRespectsDiskCacheSizePref) {
+  ChromeContentBrowserClient client;
+  EXPECT_EQ(client.GetGeneratedCodeCacheSettings(&profile_).size_in_bytes(), 0);
+
+  testing_local_state()->SetManagedPref(prefs::kDiskCacheSize,
+                                        base::Value(64 * 1024 * 1024));
+  EXPECT_EQ(client.GetGeneratedCodeCacheSettings(&profile_).size_in_bytes(),
+            64 * 1024 * 1024);
+
+  testing_local_state()->SetManagedPref(prefs::kDiskCacheSize, base::Value(0));
+  EXPECT_EQ(client.GetGeneratedCodeCacheSettings(&profile_).size_in_bytes(), 0);
 }
 
 TEST_F(ChromeContentBrowserClientDiskCacheDirTest,

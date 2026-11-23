@@ -89,7 +89,7 @@ export class GlicSelectionOverlayElement extends
       enableSelectionOverlayPromptBox: {type: Boolean},
       enableSelectionOverlayDogfoodFeedback: {type: Boolean},
       hideHandles: {type: Boolean},
-      disableMultiSelect: {type: Boolean, reflect: true},
+      hasSelection: {type: Boolean, reflect: true},
       skipIntroAnimation: {type: Boolean, reflect: true},
       hasPromptText: {type: Boolean},
       sidePanelOpen: {type: Boolean, reflect: true},
@@ -113,7 +113,7 @@ export class GlicSelectionOverlayElement extends
   accessor enableSelectionOverlayDogfoodFeedback: boolean =
       loadTimeData.getBoolean('enableSelectionOverlayDogfoodFeedback');
   accessor hideHandles: boolean = false;
-  accessor disableMultiSelect: boolean = false;
+  accessor hasSelection: boolean = false;
   accessor skipIntroAnimation: boolean = false;
   // Whether the prompt input has non-whitespace text, which shows the submit
   // button.
@@ -127,6 +127,10 @@ export class GlicSelectionOverlayElement extends
   // Whether the browser has the page content. Until then a prompt can't be
   // submitted.
   accessor pageContextReceived: boolean = false;
+  // The platform's usual page scrollbar width, which is part of the
+  // screenshot. The chips keep their margin from it.
+  private readonly pageScrollbarWidth_: number =
+      loadTimeData.getInteger('pageScrollbarWidth');
   // Whether the current gesture started with the right button.
   private isRightButtonGesture_: boolean = false;
   // Number of selected regions, as last sent by the browser.
@@ -138,7 +142,6 @@ export class GlicSelectionOverlayElement extends
     this.listenerIds.push(handlerImpl.addSetInteractionOptionsListener(
         (options: InteractionOptions) => {
           this.hideHandles = options.hideHandles;
-          this.disableMultiSelect = options.disableMultiSelect;
           this.skipIntroAnimation = options.skipIntroAnimation;
         }));
     this.listenerIds.push(
@@ -157,6 +160,9 @@ export class GlicSelectionOverlayElement extends
   private onRegionCountChanged_(count: number) {
     const wasMultiple = this.hasMultipleRegions_();
     this.regionCount_ = count;
+    if (count === 0) {
+      this.activeSelection = null;
+    }
     if (this.hasMultipleRegions_()) {
       this.showFloatingPrompt = false;
       this.clearSuggestedActions_();
@@ -170,9 +176,25 @@ export class GlicSelectionOverlayElement extends
     return this.regionCount_ > 1;
   }
 
+  private hasSelection_(): boolean {
+    return Boolean(this.activeRegionId) ||
+        (this.activeSelection !== null &&
+         (this.activeSelection.width > 0 || this.activeSelection.height > 0));
+  }
+
+  // When the side panel is closed, only one region can be selected.
+  private canSelectRegion_(): boolean {
+    return this.sidePanelOpen || !this.hasSelection_();
+  }
+
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.floatingPromptResizeObserver_.disconnect();
+  }
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+    this.hasSelection = this.hasSelection_();
   }
 
   override firstUpdated() {
@@ -235,7 +257,7 @@ export class GlicSelectionOverlayElement extends
     // A context menu would interrupt a right drag. Keep it in the prompt
     // input for copy and paste.
     this.eventTracker_.add(this, 'contextmenu', (e: Event) => {
-      if (this.dragsOnRightButton() &&
+      if (this.enableSelectionOverlayPromptBox &&
           !(e.composedPath()[0] instanceof HTMLInputElement)) {
         e.preventDefault();
       }
@@ -448,7 +470,6 @@ export class GlicSelectionOverlayElement extends
     const margin = 16;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    const maxAvailableWidth = Math.max(0, viewportWidth - 2 * margin);
 
     const computeStyle = (width: number, height: number): string => {
       if (this.enableSelectionOverlayPromptBox) {
@@ -490,38 +511,24 @@ export class GlicSelectionOverlayElement extends
               };
             };
 
-        const alignStart = {
-          ...(isRtl ? rightAligned(selRight) : leftAligned(selLeft)),
-          alignItems: 'flex-start',
-        };
-        const alignEnd = {
-          ...(isRtl ? leftAligned(selLeft) : rightAligned(selRight)),
-          alignItems: 'flex-end',
-        };
-        const afterSelection = {
-          ...(isRtl ? rightAligned(selLeft - margin) :
-                      leftAligned(selRight + margin)),
-          alignItems: 'flex-start',
-        };
-        const beforeSelection = {
-          ...(isRtl ? leftAligned(selRight + margin) :
-                      rightAligned(selLeft - margin)),
-          alignItems: 'flex-end',
-        };
-        const insideSelection = {
-          ...(isRtl ?
-                  rightAligned(
-                      selRight - margin, Math.max(selLeft + margin, margin)) :
-                  leftAligned(
-                      selLeft + margin,
-                      Math.min(selRight - margin, viewportWidth - margin))),
-          alignItems: 'flex-start',
-        };
-        const windowCorner = {
-          ...(isRtl ? rightAligned(viewportWidth - margin) :
-                      leftAligned(margin)),
-          alignItems: 'flex-start',
-        };
+        // These only place the container. Its content always lines up with
+        // the input box's leading edge, even when the container is aligned
+        // by its trailing edge.
+        const alignStart =
+            isRtl ? rightAligned(selRight) : leftAligned(selLeft);
+        const alignEnd = isRtl ? leftAligned(selLeft) : rightAligned(selRight);
+        const afterSelection = isRtl ? rightAligned(selLeft - margin) :
+                                       leftAligned(selRight + margin);
+        const beforeSelection = isRtl ? leftAligned(selRight + margin) :
+                                        rightAligned(selLeft - margin);
+        const insideSelection = isRtl ?
+            rightAligned(
+                selRight - margin, Math.max(selLeft + margin, margin)) :
+            leftAligned(
+                selLeft + margin,
+                Math.min(selRight - margin, viewportWidth - margin));
+        const windowCorner =
+            isRtl ? rightAligned(viewportWidth - margin) : leftAligned(margin);
 
         const candidates = [
           // 1. Below selected area, with both left edges aligned (right for
@@ -594,10 +601,9 @@ export class GlicSelectionOverlayElement extends
 
         this.promptAboveSelection = chosen.above;
         return `left: ${chosen.left}px; top: ${chosen.top}px; max-width: ${
-            chosen.maxWidth}px; align-items: ${chosen.alignItems};`;
+            chosen.maxWidth}px;`;
       }
 
-      const effectiveWidth = Math.min(width, maxAvailableWidth);
       this.promptAboveSelection = false;
 
       // When the prompt box is not shown, anchor the bottom-left of the row at
@@ -605,14 +611,18 @@ export class GlicSelectionOverlayElement extends
       // fulfillment card replaces the row, keep the card's top-left corner at
       // the row's top-left corner so it expands downward. The row is positioned
       // by its left edge so the chips grow out of the spark's spot.
+      const contentRight = viewportWidth - this.pageScrollbarWidth_;
+      const chipsMaxWidth = Math.max(0, contentRight - 2 * margin);
+      const chipsWidth = Math.min(width, chipsMaxWidth);
       const clampedLeft = Math.max(
-          margin, Math.min(selRight, viewportWidth - effectiveWidth - margin));
+          margin, Math.min(selRight, contentRight - chipsWidth - margin));
 
       const idealTop = selTop -
           (this.shownInlineAction_ ? this.replacedChipsRowHeight_ : height);
       const targetTop = Math.max(
           margin, Math.min(idealTop, viewportHeight - height - margin));
-      return `left: ${clampedLeft}px; top: ${targetTop}px;`;
+      return `left: ${clampedLeft}px; top: ${targetTop}px; max-width: ${
+          chipsMaxWidth}px;`;
     };
 
     const container =
@@ -656,10 +666,10 @@ export class GlicSelectionOverlayElement extends
     requestAnimationFrame(refinePosition);
   }
 
-  // With the prompt box, a right drag adds an area and a left drag replaces
-  // it.
+  // With the prompt box and the side panel open, a right drag adds an area and
+  // a left drag replaces it.
   protected override dragsOnRightButton(): boolean {
-    return this.enableSelectionOverlayPromptBox && !this.disableMultiSelect;
+    return this.enableSelectionOverlayPromptBox && this.sidePanelOpen;
   }
 
   protected override onPointerDown(event: PointerEvent) {
@@ -669,26 +679,27 @@ export class GlicSelectionOverlayElement extends
 
   override handleGestureStart() {
     super.handleGestureStart();
-    this.showFloatingPrompt = false;
     // A right drag always draws a new area, even over an existing one.
-    if (this.isRightButtonGesture_) {
-      return;
-    }
-    if (this.selectionElements.postSelectionRenderer.handleGestureStart(
+    if (!this.isRightButtonGesture_ &&
+        this.selectionElements.postSelectionRenderer.handleGestureStart(
             this.currentGesture)) {
       this.draggingRespondent = DragFeature.POST_SELECTION;
+    }
+    if (this.draggingRespondent !== DragFeature.NONE ||
+        this.canSelectRegion_()) {
+      this.showFloatingPrompt = false;
     }
   }
 
   protected override handleGestureDrag(event: PointerEvent) {
     assert(this.currentGesture.state === GestureState.DRAGGING);
-    this.showFloatingPrompt = false;
     // Capture pointer events so gestures still work if the users pointer
     // leaves the selection overlay div. Pointer capture is implicitly
     // released after pointerup or pointercancel events.
     this.setPointerCapture(event.pointerId);
 
     if (this.draggingRespondent === DragFeature.POST_SELECTION) {
+      this.showFloatingPrompt = false;
       this.selectionElements.postSelectionRenderer.handleGestureDrag(
           this.currentGesture);
       return;
@@ -697,14 +708,14 @@ export class GlicSelectionOverlayElement extends
     // If no one is responding to the drag yet, then let the region selection
     // layer respond.
     if (this.draggingRespondent === DragFeature.NONE) {
-      // Disable region selection on click.
       // TODO(b/565871325): Allow adding regions while Ctrl or Cmd is held, here
       // and in `handleGestureEnd()`.
-      if (this.disableMultiSelect) {
+      if (!this.canSelectRegion_()) {
         return;
       }
       this.setCursorToCrosshair();
       this.draggingRespondent = DragFeature.MANUAL_REGION;
+      this.hideHandles = false;
 
       // With the prompt box, only a right drag with the side panel open adds
       // an area. Otherwise keep the active id so the drag replaces it.
@@ -723,16 +734,19 @@ export class GlicSelectionOverlayElement extends
     }
 
     if (this.draggingRespondent === DragFeature.MANUAL_REGION) {
+      this.showFloatingPrompt = false;
       this.selectionElements.regionSelectionLayer.handleGestureDrag(
           this.currentGesture);
     }
   }
 
   protected override handleGestureEnd() {
-    if (this.disableMultiSelect &&
+    if (!this.canSelectRegion_() &&
         this.draggingRespondent === DragFeature.NONE) {
-      (this.baseHandler as SelectionOverlayBaseHandlerImpl)
-          .dismissOverlay(DismissOverlayReason.kBackgroundClick);
+      if (!this.enableSelectionOverlayPromptBox) {
+        (this.baseHandler as SelectionOverlayBaseHandlerImpl)
+            .dismissOverlay(DismissOverlayReason.kBackgroundClick);
+      }
       return;
     }
 
@@ -744,25 +758,21 @@ export class GlicSelectionOverlayElement extends
         if (this.draggingRespondent === DragFeature.MANUAL_REGION) {
           this.selectionElements.regionSelectionLayer.handleGestureEnd(
               this.currentGesture);
+          this.fetchSuggestedActions();
         } else if (this.draggingRespondent === DragFeature.POST_SELECTION) {
           this.selectionElements.postSelectionRenderer.handleGestureEnd();
           // Fade out scrim which is currently being managed by region selection
           // TODO(crbug.com/420998632): move scrim out to its own component
           this.selectionElements.regionSelectionLayer
               .handlePostSelectionDragGestureEnd();
+          this.fetchSuggestedActions();
         }
-        this.fetchSuggestedActions();
         break;
       case GestureState.STARTING:
         if (this.draggingRespondent === DragFeature.NONE) {
-          // With the prompt box, a click doesn't select an area around it. A
-          // left click closes the overlay once there is a region; otherwise it
-          // does nothing.
+          // With the prompt box, a click doesn't select an area around it or
+          // dismiss the overlay.
           if (this.enableSelectionOverlayPromptBox) {
-            if (this.activeRegionId && !this.isRightButtonGesture_) {
-              (this.baseHandler as SelectionOverlayBaseHandlerImpl)
-                  .dismissOverlay(DismissOverlayReason.kBackgroundClick);
-            }
             break;
           }
           this.baseHandler.activeRegionId = '';
@@ -869,7 +879,7 @@ export class GlicSelectionOverlayElement extends
         .dismissOverlay(DismissOverlayReason.kBackgroundClick);
   }
 
-  protected submitPrompt(prompt: string) {
+  private submitPrompt(prompt: string) {
     (this.baseHandler as SelectionOverlayBaseHandlerImpl).submitPrompt(prompt);
   }
 

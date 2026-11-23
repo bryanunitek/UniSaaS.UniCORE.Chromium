@@ -26,6 +26,7 @@
 #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
 #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
@@ -116,7 +117,8 @@ BaseTabStripRegionView::~BaseTabStripRegionView() {
   on_active_tab_changed_subscription_.reset();
 
   if (root_node_) {
-    root_node_->Deinitialize();
+    // Reset() (rather than just Deinitialize()) also destroys the TabStripView.
+    root_node_->Reset();
     root_node_->SetController(nullptr);
   }
   tab_strip_controller_.reset();
@@ -313,8 +315,15 @@ views::View* BaseTabStripRegionView::GetTabGroupAnchorView(
 
   if (const TabGroup* tab_group =
           tab_strip_model_->group_model()->GetTabGroup(group)) {
-    return root_node_->GetNodeForHandle(tab_group->GetCollectionHandle())
-        ->view();
+    if (const TabCollectionNode* node =
+            root_node_->GetNodeForHandle(tab_group->GetCollectionHandle())) {
+      if (orientation_ == TabStripOrientation::kHorizontal) {
+        if (auto* group_view = views::AsViewClass<TabGroupView>(node->view())) {
+          return group_view->group_header();
+        }
+      }
+      return node->view();
+    }
   }
 
   return nullptr;
@@ -390,11 +399,16 @@ std::optional<BrowserRootView::DropIndex> BaseTabStripRegionView::GetDropIndex(
 
 BrowserRootView::DropTarget* BaseTabStripRegionView::GetDropTarget(
     gfx::Point loc_in_local_coords) {
-  if (tab_strip_view_ && IsTabStripEditable() &&
-      GetLocalBounds().Contains(loc_in_local_coords)) {
-    return this;
+  if (!IsDrawn() || !tab_strip_view_ || !IsTabStripEditable()) {
+    return nullptr;
   }
-  return nullptr;
+
+  // Allow drops over the tab strip or vertically above it (e.g. titlebar).
+  if (orientation_ == TabStripOrientation::kHorizontal) {
+    return loc_in_local_coords.y() < height() ? this : nullptr;
+  }
+
+  return GetLocalBounds().Contains(loc_in_local_coords) ? this : nullptr;
 }
 
 views::View* BaseTabStripRegionView::GetViewForDrop() {
@@ -596,7 +610,9 @@ void BaseTabStripRegionView::OnChildrenRemoved() {
   tab_strip_view_->OnChildrenRemoved();
 }
 
-void BaseTabStripRegionView::OnChildMoved(TabCollectionNode* moved_node) {
+void BaseTabStripRegionView::OnChildMoved(
+    TabCollectionNode* moved_node,
+    const TabCollectionNode* src_parent_node) {
   hover_tab_selector_->CancelTabTransition();
   tab_strip_view_->OnChildMoved(moved_node);
 }
@@ -605,7 +621,7 @@ void BaseTabStripRegionView::OnActiveTabChanged(
     const tabs::TabInterface* active_tab) {
   if (hover_card_controller_) {
     hover_card_controller_->UpdateHoverCard(
-        nullptr, TabSlotController::HoverCardUpdateType::kSelectionChanged);
+        nullptr, HoverCardUpdateType::kSelectionChanged);
   }
   tab_strip_view_->OnActiveTabChanged(active_tab);
 }

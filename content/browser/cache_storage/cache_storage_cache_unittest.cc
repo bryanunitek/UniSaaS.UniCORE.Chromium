@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/byte_size.h"
@@ -133,6 +134,10 @@ class DelayableBackend : public disk_cache::Backend {
   EntryResult OpenEntry(const std::string& key,
                         net::RequestPriority request_priority,
                         EntryResultCallback callback) override {
+    if (fail_next_open_entry_) {
+      fail_next_open_entry_ = false;
+      return EntryResult::MakeError(net::ERR_FAILED);
+    }
     if (delay_open_entry_ && open_entry_callback_.is_null()) {
       open_entry_callback_ =
           base::BindOnce(&DelayableBackend::OpenEntryDelayedImpl,
@@ -207,6 +212,8 @@ class DelayableBackend : public disk_cache::Backend {
 
   void set_delay_open_entry(bool value) { delay_open_entry_ = value; }
 
+  void set_fail_next_open_entry(bool value) { fail_next_open_entry_ = value; }
+
   void set_open_entry_started_callback(
       base::OnceClosure open_entry_started_callback) {
     open_entry_started_callback_ = std::move(open_entry_started_callback);
@@ -224,6 +231,7 @@ class DelayableBackend : public disk_cache::Backend {
 
   std::unique_ptr<disk_cache::Backend> backend_;
   bool delay_open_entry_;
+  bool fail_next_open_entry_ = false;
   base::OnceClosure open_entry_callback_;
   base::OnceClosure open_entry_started_callback_;
 };
@@ -384,8 +392,7 @@ class FailableBackend : public disk_cache::Backend {
 };
 
 // A disk_cache::Entry wrapper that returns fewer bytes than requested when
-// reading side data, to simulate the side data being truncated by another
-// caller after GetDataSize() was sampled.
+// reading side data, to simulate short reads.
 class ShortReadCacheEntry : public disk_cache::Entry {
  public:
   ShortReadCacheEntry(disk_cache::Entry* entry, int side_data_read_len)
@@ -551,17 +558,11 @@ class ShortReadBackend : public disk_cache::Backend {
   const int side_data_read_len_;
 };
 
-std::string CopySideData(blink::mojom::Blob* actual_blob) {
-  std::string output;
-  base::RunLoop loop;
-  actual_blob->ReadSideData(base::BindLambdaForTesting(
-      [&](const std::optional<mojo_base::BigBuffer> data) {
-        if (data)
-          output.append(base::as_string_view(base::span(*data)));
-        loop.Quit();
-      }));
-  loop.Run();
-  return output;
+std::string CopyCachedMetadata(blink::mojom::FetchAPIResponse* response) {
+  CHECK(response->cached_metadata);
+  mojo::Remote<blink::mojom::Blob> blob(
+      std::move(response->cached_metadata->blob));
+  return storage::BlobToString(blob.get());
 }
 
 bool ResponseMetadataEqual(const blink::mojom::FetchAPIResponse& expected,
@@ -1255,6 +1256,41 @@ class CacheStorageCacheTestP : public CacheStorageCacheTest,
                                public testing::WithParamInterface<bool> {
  public:
   bool MemoryOnly() override { return !GetParam(); }
+
+ protected:
+  // Populates `body_request_` with an opaque response containing both body and
+  // side data, then fails the next `OpenEntry()` so the following `Put()`
+  // reopens the existing entry via `OpenOrCreateEntry()`.
+  void PrepareReopenedOpaqueEntry() {
+    ASSERT_TRUE(Keys());
+    DelayableBackend* delayable_backend = cache_->UseDelayableBackend();
+    blink::mojom::FetchAPIResponsePtr populated = CreateOpaqueResponse();
+    CopySideDataToResponse("initial_side_data", populated.get());
+    ASSERT_TRUE(Put(body_request_, std::move(populated)));
+    ASSERT_TRUE(Match(body_request_));
+    ASSERT_EQ(network::mojom::FetchResponseType::kOpaque,
+              callback_response_->response_type);
+    ASSERT_TRUE(callback_response_->blob);
+    ASSERT_TRUE(callback_response_->cached_metadata);
+    delayable_backend->set_fail_next_open_entry(true);
+  }
+
+  blink::mojom::FetchAPIResponsePtr CreateBlobBodyResponseWithContents(
+      const std::string& uuid,
+      std::string_view contents) {
+    auto blob = blink::mojom::SerializedBlob::New();
+    blob->uuid = uuid;
+    blob->size = contents.size();
+    storage::RegisterBlobWithContents(
+        *blob_storage_context_->context(),
+        blob->blob.InitWithNewPipeAndPassReceiver(), uuid,
+        base::as_byte_span(contents));
+
+    blink::mojom::FetchAPIResponsePtr response = CreateNoBodyResponse();
+    response->url_list = {BodyUrl()};
+    response->blob = std::move(blob);
+    return response;
+  }
 };
 
 TEST_P(CacheStorageCacheTestP, PutNoBody) {
@@ -1479,6 +1515,46 @@ TEST_P(CacheStorageCacheTestP, PutReplace) {
   EXPECT_FALSE(callback_response_->blob);
 }
 
+TEST_P(CacheStorageCacheTestP, PutClearsPreExistingStreamData_NoBody) {
+  ASSERT_NO_FATAL_FAILURE(PrepareReopenedOpaqueEntry());
+
+  ASSERT_TRUE(Put(body_request_, CreateNoBodyResponse()));
+  ASSERT_TRUE(Match(body_request_));
+  EXPECT_EQ(network::mojom::FetchResponseType::kDefault,
+            callback_response_->response_type);
+  EXPECT_FALSE(callback_response_->blob);
+  EXPECT_FALSE(callback_response_->cached_metadata);
+}
+
+TEST_P(CacheStorageCacheTestP, PutClearsPreExistingStreamData_EmptyBlob) {
+  ASSERT_NO_FATAL_FAILURE(PrepareReopenedOpaqueEntry());
+
+  ASSERT_TRUE(Put(body_request_, CreateBlobBodyResponseWithContents(
+                                     "blob-id:empty-blob", "")));
+  ASSERT_TRUE(Match(body_request_));
+  EXPECT_EQ(network::mojom::FetchResponseType::kDefault,
+            callback_response_->response_type);
+  EXPECT_FALSE(callback_response_->blob);
+  EXPECT_FALSE(callback_response_->cached_metadata);
+}
+
+TEST_P(CacheStorageCacheTestP, PutClearsPreExistingStreamData_ShorterBody) {
+  ASSERT_NO_FATAL_FAILURE(PrepareReopenedOpaqueEntry());
+
+  const std::string replacement_data = "short_body";
+  ASSERT_TRUE(
+      Put(body_request_, CreateBlobBodyResponseWithContents(
+                             "blob-id:replacement-blob", replacement_data)));
+  ASSERT_TRUE(Match(body_request_));
+  EXPECT_EQ(network::mojom::FetchResponseType::kDefault,
+            callback_response_->response_type);
+  ASSERT_TRUE(callback_response_->blob);
+  mojo::Remote<blink::mojom::Blob> matched_blob(
+      std::move(callback_response_->blob->blob));
+  EXPECT_EQ(replacement_data, storage::BlobToString(matched_blob.get()));
+  EXPECT_FALSE(callback_response_->cached_metadata);
+}
+
 TEST_P(CacheStorageCacheTestP, PutReplaceInBatchFails) {
   blink::mojom::BatchOperationPtr operation1 =
       blink::mojom::BatchOperation::New();
@@ -1668,6 +1744,7 @@ TEST_P(CacheStorageCacheTestP, MatchBody) {
   EXPECT_TRUE(Match(body_request_));
   EXPECT_TRUE(ResponseMetadataEqual(*SetCacheName(CreateBlobBodyResponse()),
                                     *callback_response_));
+  EXPECT_FALSE(callback_response_->cached_metadata);
   mojo::Remote<blink::mojom::Blob> blob(
       std::move(callback_response_->blob->blob));
   EXPECT_EQ(expected_blob_data_, storage::BlobToString(blob.get()));
@@ -1723,10 +1800,7 @@ TEST_P(CacheStorageCacheTestP, MatchResponseIncludesSideDataWriterRemote) {
   cache_->SetObserver(nullptr);
 
   EXPECT_TRUE(Match(body_request_));
-  ASSERT_TRUE(callback_response_->blob);
-  mojo::Remote<blink::mojom::Blob> blob(
-      std::move(callback_response_->blob->blob));
-  EXPECT_EQ(expected_side_data, CopySideData(blob.get()));
+  EXPECT_EQ(expected_side_data, CopyCachedMetadata(callback_response_.get()));
 }
 
 TEST_P(CacheStorageCacheTestP,
@@ -2307,7 +2381,14 @@ TEST_P(CacheStorageCacheTestP, PutWithSideData) {
   mojo::Remote<blink::mojom::Blob> blob(
       std::move(callback_response_->blob->blob));
   EXPECT_EQ(expected_blob_data_, storage::BlobToString(blob.get()));
-  EXPECT_EQ(expected_side_data, CopySideData(blob.get()));
+  ASSERT_TRUE(callback_response_->cached_metadata);
+  EXPECT_NE(callback_response_->blob->uuid,
+            callback_response_->cached_metadata->uuid);
+  EXPECT_EQ(expected_side_data.size(),
+            callback_response_->cached_metadata->size);
+  mojo::Remote<blink::mojom::Blob> cached_metadata(
+      std::move(callback_response_->cached_metadata->blob));
+  EXPECT_EQ(expected_side_data, storage::BlobToString(cached_metadata.get()));
 }
 
 TEST_P(CacheStorageCacheTestP, PutWithSideData_QuotaExceeded) {
@@ -2342,7 +2423,7 @@ TEST_P(CacheStorageCacheTestP, PutWithSideData_QuotaExceededSkipSideData) {
       std::move(callback_response_->blob->blob));
   EXPECT_EQ(expected_blob_data_, storage::BlobToString(blob.get()));
   // The side data should not be written.
-  EXPECT_EQ("", CopySideData(blob.get()));
+  EXPECT_FALSE(callback_response_->cached_metadata);
 }
 
 TEST_P(CacheStorageCacheTestP, WriteSideData) {
@@ -2362,7 +2443,7 @@ TEST_P(CacheStorageCacheTestP, WriteSideData) {
   mojo::Remote<blink::mojom::Blob> blob1(
       std::move(callback_response_->blob->blob));
   EXPECT_EQ(expected_blob_data_, storage::BlobToString(blob1.get()));
-  EXPECT_EQ(expected_side_data1, CopySideData(blob1.get()));
+  EXPECT_EQ(expected_side_data1, CopyCachedMetadata(callback_response_.get()));
 
   const std::string expected_side_data2 = "New data";
   scoped_refptr<net::IOBuffer> buffer2 =
@@ -2374,7 +2455,7 @@ TEST_P(CacheStorageCacheTestP, WriteSideData) {
   mojo::Remote<blink::mojom::Blob> blob2(
       std::move(callback_response_->blob->blob));
   EXPECT_EQ(expected_blob_data_, storage::BlobToString(blob2.get()));
-  EXPECT_EQ(expected_side_data2, CopySideData(blob2.get()));
+  EXPECT_EQ(expected_side_data2, CopyCachedMetadata(callback_response_.get()));
 
   ASSERT_TRUE(Delete(body_request_));
 }
@@ -2437,7 +2518,7 @@ TEST_P(CacheStorageCacheTestP, WriteSideData_NotFound) {
                              base::Time::Now(), buffer, kSize));
 }
 
-TEST_P(CacheStorageCacheTestP, ReadSideDataShortRead) {
+TEST_P(CacheStorageCacheTestP, ReadCachedMetadataShortReads) {
   base::Time response_time(base::Time::Now());
   blink::mojom::FetchAPIResponsePtr response = CreateBlobBodyResponse();
   response->response_time = response_time;
@@ -2449,20 +2530,14 @@ TEST_P(CacheStorageCacheTestP, ReadSideDataShortRead) {
   EXPECT_TRUE(WriteSideData(body_request_->url, response_time, buffer,
                             side_data.length()));
 
-  // Simulate the side data stream being shorter at read time than the value
-  // returned by GetDataSize() when the read was issued.
+  // Read the cached metadata in one-byte chunks.
   cache_->UseShortReadBackend(/*side_data_read_len=*/1);
 
   EXPECT_TRUE(Match(body_request_));
-  ASSERT_TRUE(callback_response_->blob);
-  mojo::Remote<blink::mojom::Blob> blob(
-      std::move(callback_response_->blob->blob));
-  // Since it is a short read, it should be treated as an error and return
-  // empty.
-  EXPECT_EQ("", CopySideData(blob.get()));
+  EXPECT_EQ(side_data, CopyCachedMetadata(callback_response_.get()));
 }
 
-TEST_P(CacheStorageCacheTestP, ReadSideDataZeroRead) {
+TEST_P(CacheStorageCacheTestP, ReadCachedMetadataZeroRead) {
   base::Time response_time(base::Time::Now());
   blink::mojom::FetchAPIResponsePtr response = CreateBlobBodyResponse();
   response->response_time = response_time;
@@ -2479,11 +2554,8 @@ TEST_P(CacheStorageCacheTestP, ReadSideDataZeroRead) {
   cache_->UseShortReadBackend(/*side_data_read_len=*/0);
 
   EXPECT_TRUE(Match(body_request_));
-  ASSERT_TRUE(callback_response_->blob);
-  mojo::Remote<blink::mojom::Blob> blob(
-      std::move(callback_response_->blob->blob));
   // Since 0 bytes were read, an empty string should be returned.
-  EXPECT_EQ("", CopySideData(blob.get()));
+  EXPECT_EQ("", CopyCachedMetadata(callback_response_.get()));
 }
 
 TEST_F(CacheStorageCacheTest, CaselessServiceWorkerFetchRequestHeaders) {
@@ -2866,6 +2938,96 @@ TEST_F(CacheStorageCacheTest, TestDoubleOpaquePut) {
   EXPECT_TRUE(Put(request2, std::move(response2)));
 
   EXPECT_EQ(size_after_first_put, Size());
+}
+
+TEST_F(CacheStorageCacheTest, ComputeStableResponsePaddingUrlSimplification) {
+  const auto storage_key =
+      blink::StorageKey::CreateFirstParty(url::Origin::Create(BodyUrl()));
+  const base::Time response_time =
+      base::Time::UnixEpoch() + base::Seconds(1000);
+  const std::string method = net::HttpRequestHeaders::kGetMethod;
+
+  const int64_t base_padding = storage::ComputeStableResponsePadding(
+      storage_key, BodyUrl().spec(), response_time, method);
+  EXPECT_GE(base_padding, 0);
+
+  EXPECT_EQ(base_padding,
+            storage::ComputeStableResponsePadding(
+                storage_key, BodyUrl().spec() + "#", response_time, method));
+  EXPECT_EQ(base_padding, storage::ComputeStableResponsePadding(
+                              storage_key, BodyUrlWithRef("a").spec(),
+                              response_time, method));
+  EXPECT_EQ(base_padding, storage::ComputeStableResponsePadding(
+                              storage_key, BodyUrlWithRef("b").spec(),
+                              response_time, method));
+  EXPECT_EQ(base_padding,
+            storage::ComputeStableResponsePadding(
+                storage_key, "http://user:pass@example.com/body.html#a",
+                response_time, method));
+
+  EXPECT_NE(base_padding,
+            storage::ComputeStableResponsePadding(
+                storage_key, BodyUrlWithQuery().spec(), response_time, method));
+  EXPECT_NE(base_padding,
+            storage::ComputeStableResponsePadding(
+                storage_key, NoBodyUrl().spec(), response_time, method));
+  EXPECT_NE(base_padding,
+            storage::ComputeStableResponsePadding(storage_key, BodyUrl().spec(),
+                                                  response_time, method,
+                                                  /*side_data_size=*/1024));
+
+  // Invalid inputs fall back to random padding without crashing.
+  auto expect_random_padding = [&](const std::string& url, base::Time time,
+                                   const std::string& req_method) {
+    std::set<int64_t> values;
+    for (int i = 0; i < 10; ++i) {
+      int64_t padding = storage::ComputeStableResponsePadding(storage_key, url,
+                                                              time, req_method);
+      EXPECT_GE(padding, 0);
+      values.insert(padding);
+    }
+    EXPECT_GT(values.size(), 1u);
+  };
+  expect_random_padding("", response_time, method);
+  expect_random_padding("not-a-valid-url", response_time, method);
+  expect_random_padding(BodyUrl().spec(), base::Time(), method);
+  expect_random_padding(BodyUrl().spec(), base::Time::UnixEpoch(), method);
+  expect_random_padding(BodyUrl().spec(), response_time, "INVALID");
+}
+
+TEST_F(CacheStorageCacheTest, SideDataPaddingUrlSimplification) {
+  const base::Time response_time = base::Time::Now();
+  const std::string side_data_content(1024, 'X');
+  scoped_refptr<net::IOBuffer> side_data_buffer =
+      base::MakeRefCounted<net::StringIOBuffer>(side_data_content);
+
+  blink::mojom::FetchAPIRequestPtr request =
+      BackgroundFetchSettledFetch::CloneRequest(body_request_);
+
+  blink::mojom::FetchAPIResponsePtr response1(CreateOpaqueResponse());
+  response1->response_time = response_time;
+  response1->url_list = {BodyUrlWithRef("a")};
+  ASSERT_TRUE(Put(request, std::move(response1)));
+  ASSERT_TRUE(WriteSideData(request->url, response_time, side_data_buffer,
+                            side_data_content.length()));
+  const int64_t size1 = Size();
+  ASSERT_TRUE(Delete(request));
+
+  blink::mojom::FetchAPIResponsePtr response2(CreateOpaqueResponse());
+  response2->response_time = response_time;
+  response2->url_list = {BodyUrlWithRef("b")};
+  ASSERT_TRUE(Put(request, std::move(response2)));
+  ASSERT_TRUE(WriteSideData(request->url, response_time, side_data_buffer,
+                            side_data_content.length()));
+  EXPECT_EQ(size1, Size());
+  ASSERT_TRUE(Delete(request));
+
+  blink::mojom::FetchAPIResponsePtr response3(CreateOpaqueResponse());
+  response3->response_time = response_time;
+  response3->url_list = {GURL()};
+  ASSERT_TRUE(Put(request, std::move(response3)));
+  EXPECT_TRUE(WriteSideData(request->url, response_time, side_data_buffer,
+                            side_data_content.length()));
 }
 
 TEST_P(CacheStorageCacheTestP, ForceCloseWithoutBackend) {

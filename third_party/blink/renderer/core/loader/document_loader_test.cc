@@ -19,6 +19,7 @@
 #include "net/storage_access_api/status.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/navigation/commit_url.h"
 #include "third_party/blink/public/platform/platform.h"
 #include "third_party/blink/public/platform/web_encoding_data.h"
 #include "third_party/blink/public/platform/web_navigation_body_loader.h"
@@ -39,6 +40,7 @@
 #include "third_party/blink/renderer/core/loader/frame_loader.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/page/scoped_page_pauser.h"
+#include "third_party/blink/renderer/core/testing/fake_local_frame_host.h"
 #include "third_party/blink/renderer/core/testing/mock_policy_container_host.h"
 #include "third_party/blink/renderer/core/testing/scoped_fake_plugin_registry.h"
 #include "third_party/blink/renderer/core/testing/sim/sim_compositor.h"
@@ -395,7 +397,7 @@ class DocumentLoaderSimTest : public SimTest {
 
  private:
   static void ReenterThunk(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    v8::Local<v8::External> external_that = info.DataV2().As<v8::External>();
+    v8::Local<v8::External> external_that = info.Data().As<v8::External>();
     DocumentLoaderSimTest* that = static_cast<DocumentLoaderSimTest*>(
         external_that->Value(gin::kExternalPointerTypeTagDefaultTag));
     that->Reenter();
@@ -1215,6 +1217,112 @@ TEST_P(DocumentLoaderTest, PartitionedVisitedLinksMainFrame) {
   // Check if our mock Link Element would not be styled as visited.
   result = document->GetVisitedLinkState().DetermineLinkState(*unvisited_link);
   EXPECT_NE(result, EInsideLink::kInsideVisitedLink);
+}
+
+class RecordingDidOpenLocalFrameHost : public FakeLocalFrameHost {
+ public:
+  void DidOpenDocumentInputStream(const KURL& url) override {
+    urls_.push_back(url);
+  }
+
+  const Vector<KURL>& urls() const { return urls_; }
+
+ private:
+  Vector<KURL> urls_;
+};
+
+TEST(DocumentLoaderDidOpenInputStreamTest, FiltersCommitUrl) {
+  test::TaskEnvironment task_environment;
+  frame_test_helpers::TestWebFrameClient web_frame_client;
+  RecordingDidOpenLocalFrameHost local_frame_host;
+  local_frame_host.Init(
+      web_frame_client.GetRemoteNavigationAssociatedInterfaces());
+
+  frame_test_helpers::WebViewHelper web_view_helper;
+  WebViewImpl* web_view = web_view_helper.Initialize(&web_frame_client);
+  DocumentLoader* loader = To<LocalFrame>(web_view->GetPage()->MainFrame())
+                               ->Loader()
+                               .GetDocumentLoader();
+
+  base::HistogramTester histogram_tester;
+
+  const KURL valid_url("https://example.com/opened.html");
+  loader->DidOpenDocumentInputStream(valid_url);
+  EXPECT_EQ(loader->Url(), valid_url);
+
+  const KURL bad_about_url("about:mumble");
+  loader->DidOpenDocumentInputStream(bad_about_url);
+  EXPECT_EQ(loader->Url(), bad_about_url);
+
+  local_frame_host.FlushForTesting();
+  ASSERT_EQ(local_frame_host.urls().size(), 2u);
+  EXPECT_EQ(local_frame_host.urls()[0], valid_url);
+  EXPECT_EQ(local_frame_host.urls()[1], KURL(kBlockedURL));
+
+  histogram_tester.ExpectUniqueSample("Navigation.Renderer.BlockedForFilterURL",
+                                      RendererBlockedURLReason::kBadAboutURL,
+                                      1);
+}
+
+class RecordingDidCommitDocumentReplacementLocalFrameHost
+    : public FakeLocalFrameHost {
+ public:
+  void DidCommitDocumentReplacement() override { ++count_; }
+
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+
+class RecordingDidCommitDocumentReplacementWebFrameClient
+    : public frame_test_helpers::TestWebFrameClient {
+ public:
+  void DidCommitDocumentReplacementNavigation(WebDocumentLoader*) override {
+    ++count_;
+  }
+
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+
+TEST(DocumentLoaderDidCommitDocumentReplacementTest,
+     NotifiesLocalFrameHostAndClient) {
+  test::TaskEnvironment task_environment;
+  RecordingDidCommitDocumentReplacementWebFrameClient web_frame_client;
+  RecordingDidCommitDocumentReplacementLocalFrameHost local_frame_host;
+  local_frame_host.Init(
+      web_frame_client.GetRemoteNavigationAssociatedInterfaces());
+
+  frame_test_helpers::WebViewHelper web_view_helper;
+  WebViewImpl* web_view = web_view_helper.Initialize(&web_frame_client);
+  LocalFrame* local_frame = To<LocalFrame>(web_view->GetPage()->MainFrame());
+
+  // Regular commit should not trigger DidCommitDocumentReplacement.
+  const KURL url("https://example.com/index.html");
+  auto regular_params = WebNavigationParams::CreateWithHTMLStringForTesting(
+      base::span_from_cstring("<p>hello</p>"), url);
+  local_frame->Loader().CommitNavigation(std::move(regular_params), nullptr);
+  local_frame_host.FlushForTesting();
+  EXPECT_EQ(local_frame_host.count(), 0);
+  EXPECT_EQ(web_frame_client.count(), 0);
+
+  // Document replacement commit (e.g. javascript: URL) should notify both
+  // LocalFrameHost and WebLocalFrameClient.
+  auto replacement_params = local_frame->Loader()
+                                .GetDocumentLoader()
+                                ->CreateWebNavigationParamsToCloneDocument();
+  WebNavigationParams::FillStaticResponse(
+      replacement_params.get(), "text/html", "UTF-8",
+      base::span_from_cstring("<p>replaced</p>"));
+  replacement_params->frame_load_type = WebFrameLoadType::kReplaceCurrentItem;
+  local_frame->Loader().CommitNavigation(std::move(replacement_params), nullptr,
+                                         CommitReason::kJavascriptUrl);
+  local_frame_host.FlushForTesting();
+  EXPECT_EQ(local_frame_host.count(), 1);
+  EXPECT_EQ(web_frame_client.count(), 1);
 }
 
 }  // namespace

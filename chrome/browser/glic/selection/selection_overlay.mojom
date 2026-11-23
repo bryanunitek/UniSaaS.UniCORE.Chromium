@@ -30,8 +30,6 @@ struct SelectedRegion {
 struct InteractionOptions {
   // When true, hide the handles and fix the region.
   bool hide_handles = false;
-  // When true, the user can't add more regions unless Ctrl or Cmd is held.
-  bool disable_multi_select = false;
   // When true, the overlay opens directly in the post-selection state.
   bool skip_intro_animation = false;
 };
@@ -129,6 +127,9 @@ interface SelectionOverlayPageHandler {
   // Opens the dogfood feedback URL in a new tab, dismissing the selection
   // overlay and closing this Mojo pipe.
   OpenDogfoodFeedback();
+
+  // Notifies the browser that the overlay screenshot has been rendered.
+  NotifyOverlayRendered();
 };
 
 // `chrome-untrusted://glic/selection-overlay/` WebUI page handler that receives

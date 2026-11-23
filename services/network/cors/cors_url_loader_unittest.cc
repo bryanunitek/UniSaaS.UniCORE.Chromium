@@ -147,17 +147,12 @@ INSTANTIATE_TEST_SUITE_P(All,
 class BadMessageTestHelper {
  public:
   BadMessageTestHelper()
-      : dummy_message_(0, 0, 0, 0, nullptr), context_(&dummy_message_) {
-    mojo::SetDefaultProcessErrorHandler(base::BindRepeating(
-        &BadMessageTestHelper::OnBadMessage, base::Unretained(this)));
-  }
+      : dummy_message_(0, 0, 0, 0, nullptr), context_(&dummy_message_) {}
 
   BadMessageTestHelper(const BadMessageTestHelper&) = delete;
   BadMessageTestHelper& operator=(const BadMessageTestHelper&) = delete;
 
-  ~BadMessageTestHelper() {
-    mojo::SetDefaultProcessErrorHandler(base::NullCallback());
-  }
+  ~BadMessageTestHelper() = default;
 
   const std::vector<std::string>& bad_message_reports() const {
     return bad_message_reports_;
@@ -172,6 +167,9 @@ class BadMessageTestHelper {
 
   mojo::Message dummy_message_;
   mojo::internal::MessageDispatchContext context_;
+  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler_{
+      base::BindRepeating(&BadMessageTestHelper::OnBadMessage,
+                          base::Unretained(this))};
 };
 
 TEST_F(CorsURLLoaderTest, NoCorsWithInvalidMethod) {
@@ -3867,7 +3865,12 @@ class StorageAccessHeadersCorsURLLoaderTest : public CorsURLLoaderTest {
   }
 
   std::optional<net::cookie_util::StorageAccessStatus>
-  ComputeStorageAccessStatus(const ResourceRequest& request) {
+  ComputeStorageAccessStatus(
+      const ResourceRequest& request,
+      bool factory_is_storage_access_potentially_allowed = true) {
+    const bool is_storage_access_potentially_allowed =
+        url_loader_util::IsStorageAccessPotentiallyAllowed(
+            factory_is_storage_access_potentially_allowed, request);
     return network_context()
         ->cookie_manager()
         ->cookie_settings()
@@ -3876,8 +3879,10 @@ class StorageAccessHeadersCorsURLLoaderTest : public CorsURLLoaderTest {
             request.trusted_params->isolation_info.top_frame_origin(),
             url_loader_util::CalculateCookieSettingOverrides(
                 /*factory_overrides=*/net::CookieSettingOverrides(),
-                /*devtools_overrides=*/net::CookieSettingOverrides(), request),
-            /*cookie_partition_key=*/std::nullopt, request.permissions_policy);
+                /*devtools_overrides=*/net::CookieSettingOverrides(), request,
+                is_storage_access_potentially_allowed),
+            /*cookie_partition_key=*/std::nullopt, request.permissions_policy,
+            is_storage_access_potentially_allowed);
   }
 
   ResourceRequest CreateNoCorsResourceRequest(
@@ -4069,6 +4074,61 @@ TEST_F(StorageAccessHeadersCorsURLLoaderTest, OmitsOriginWhenStatusIsActive) {
 
   EXPECT_FALSE(
       GetRequest().headers.HasHeader(net::HttpRequestHeaders::kOrigin));
+}
+
+TEST_F(StorageAccessHeadersCorsURLLoaderTest,
+       OmitsOriginWhenRestrictedDespiteGrant) {
+  network_context()->cookie_manager()->BlockThirdPartyCookies(true);
+  base::test::TestFuture<void> future;
+  network_context()->cookie_manager()->SetContentSettings(
+      ContentSettingsType::STORAGE_ACCESS,
+      {
+          ContentSettingPatternSource(
+              ContentSettingsPattern::FromURLToSchemefulSitePattern(kUrl),
+              ContentSettingsPattern::FromURLToSchemefulSitePattern(
+                  kTopFrameOrigin.GetURL()),
+              base::Value(ContentSetting::CONTENT_SETTING_ALLOW),
+              content_settings::ProviderType::kDefaultProvider,
+              /*incognito=*/false),
+      },
+      future.GetCallback());
+  ASSERT_TRUE(future.Wait());
+
+  // Restricted via per-request `trusted_params`.
+  {
+    ResourceRequest request =
+        CreateNoCorsResourceRequest(kUrl, kTopFrameOrigin);
+    request.trusted_params->is_storage_access_potentially_allowed = false;
+
+    ASSERT_EQ(ComputeStorageAccessStatus(request),
+              net::cookie_util::StorageAccessStatus::kNone);
+
+    CreateLoaderAndRunToSuccessfulCompletion(request);
+
+    EXPECT_FALSE(
+        GetRequest().headers.HasHeader(net::HttpRequestHeaders::kOrigin));
+  }
+
+  // Restricted via `URLLoaderFactoryParams`.
+  {
+    ResetFactoryParams factory_params;
+    factory_params.is_trusted = true;
+    factory_params.is_storage_access_potentially_allowed = false;
+    ResetFactory(kInitiator, kRendererProcessId, factory_params);
+
+    ResourceRequest request =
+        CreateNoCorsResourceRequest(kUrl, kTopFrameOrigin);
+
+    ASSERT_EQ(
+        ComputeStorageAccessStatus(
+            request, /*factory_is_storage_access_potentially_allowed=*/false),
+        net::cookie_util::StorageAccessStatus::kNone);
+
+    CreateLoaderAndRunToSuccessfulCompletion(request);
+
+    EXPECT_FALSE(
+        GetRequest().headers.HasHeader(net::HttpRequestHeaders::kOrigin));
+  }
 }
 
 class RedirectCorsURLLoaderTest : public CorsURLLoaderTest,

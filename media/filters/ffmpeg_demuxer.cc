@@ -19,7 +19,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/numerics/safe_conversions.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
@@ -135,8 +134,13 @@ static base::TimeDelta ExtractStartTime(AVStream* stream) {
 }
 
 // Record audio decoder config UMA stats corresponding to a src= playback.
-static void RecordAudioCodecStats(const AudioDecoderConfig& audio_config) {
+static void RecordAudioCodecStats(container_names::MediaContainerName container,
+                                  const AudioDecoderConfig& audio_config) {
   base::UmaHistogramEnumeration("Media.AudioCodec", audio_config.codec());
+  if (container == container_names::MediaContainerName::kContainerOgg) {
+    base::UmaHistogramEnumeration("Media.SRC.AudioCodec.Ogg",
+                                  audio_config.codec());
+  }
 }
 
 // Record video decoder config UMA stats corresponding to a src= playback.
@@ -152,6 +156,9 @@ static void RecordVideoCodecStats(container_names::MediaContainerName container,
                                   video_config.codec());
   } else if (container == container_names::MediaContainerName::kContainerWEBM) {
     base::UmaHistogramEnumeration("Media.SRC.VideoCodec.WebM",
+                                  video_config.codec());
+  } else if (container == container_names::MediaContainerName::kContainerOgg) {
+    base::UmaHistogramEnumeration("Media.SRC.VideoCodec.Ogg",
                                   video_config.codec());
   }
 }
@@ -1541,12 +1548,12 @@ void FFmpegDemuxer::OnFindStreamInfoDone(int result) {
     MediaTrack* media_track = nullptr;
     if (codec_type == AVMEDIA_TYPE_AUDIO) {
       AudioDecoderConfig audio_config = streams_[i]->audio_decoder_config();
-      RecordAudioCodecStats(audio_config);
+      RecordAudioCodecStats(glue_->container(), audio_config);
 
       media_track = media_tracks->AddAudioTrack(
           audio_config, stream_enabled, track_id, MediaTrack::Kind("main"),
           track_label, track_language);
-      media_track->set_id(MediaTrack::Id(base::NumberToString(track_id)));
+      media_track->set_id(MediaTrack::IntegralId(track_id));
       DCHECK(track_id_to_demux_stream_map_.find(media_track->track_id()) ==
              track_id_to_demux_stream_map_.end());
       track_id_to_demux_stream_map_[media_track->track_id()] =
@@ -1560,7 +1567,7 @@ void FFmpegDemuxer::OnFindStreamInfoDone(int result) {
       media_track = media_tracks->AddVideoTrack(
           video_config, stream_enabled, track_id, MediaTrack::Kind("main"),
           track_label, track_language);
-      media_track->set_id(MediaTrack::Id(base::NumberToString(track_id)));
+      media_track->set_id(MediaTrack::IntegralId(track_id));
       DCHECK(track_id_to_demux_stream_map_.find(media_track->track_id()) ==
              track_id_to_demux_stream_map_.end());
       track_id_to_demux_stream_map_[media_track->track_id()] =

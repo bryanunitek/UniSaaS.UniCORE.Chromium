@@ -16,6 +16,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
@@ -45,6 +46,7 @@
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/native_widget.h"
+#include "ui/views/widget/widget.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_native_widget_mac.h"
@@ -150,26 +152,26 @@ void OmniboxPopupPresenterBase::Show() {
   SynchronizePopupBounds();
 
   if (auto* content = GetWebUIContent()) {
+    // Also marks the WebContents visible (`WasShown()`) prior to
+    // `InsertVisualStateCallback()`, so that the callback is not dropped by
+    // the graphics pipeline.
     content->ShowUI();
-
-    // Call WasShown to mark the WebContents as visible so that a frame will
-    // eventually be produced that triggers the OnVisualStateReady callback.
-    // This must be called prior to `LogResultToContentReadyMetric`. If the
-    // WebContents is still technically hidden when the metric attempts to
-    // register its `InsertVisualStateCallback`, the graphics pipeline will
-    // immediately drop the callback, resulting in lost telemetry data.
-    content->GetWebContents()->WasShown();
 
     auto show_request_time = base::TimeTicks::Now();
     auto timeout = config_.defer_until_visual_state;
     base::TimeTicks result_ready_time =
         controller()->autocomplete_controller()->result().result_ready_time();
     is_deferred_ = timeout.has_value();
+    // The callback can run synchronously, either right away or when content
+    // drops it, e.g. while the RenderWidgetHost rebinds its interfaces for a
+    // navigation. Showing the WebContents from there re-enters the
+    // RenderWidgetHost in an inconsistent state, so always post it.
     content->GetWebContents()->GetPrimaryMainFrame()->InsertVisualStateCallback(
-        base::BindOnce(&OmniboxPopupPresenterBase::OnVisualStateReady,
-                       visual_state_weak_factory_.GetWeakPtr(),
-                       show_request_time, result_ready_time,
-                       /*from_fallback=*/false));
+        base::BindPostTaskToCurrentDefault(
+            base::BindOnce(&OmniboxPopupPresenterBase::OnVisualStateReady,
+                           visual_state_weak_factory_.GetWeakPtr(),
+                           show_request_time, result_ready_time,
+                           /*from_fallback=*/false)));
     if (is_deferred_) {
       // Add a backup timer in case the visual state callback is never called.
       // The visual state callback should always be called, but this fallback
@@ -312,6 +314,15 @@ void OmniboxPopupPresenterBase::OnWidgetPresented(
     base::UmaHistogramTimes(base::StrCat({GetPopupMetricPrefix(),
                                           ".ShowToPaint.Duration.FirstShow"}),
                             delta);
+    // Splits the first show in this window by whether the page was already
+    // loaded in another window.
+    if (pool_client_) {
+      base::UmaHistogramTimes(
+          base::StrCat(
+              {GetPopupMetricPrefix(), ".ShowToPaint.Duration.FirstShow.",
+               content_taken_from_other_window_ ? "Taken" : "Created"}),
+          delta);
+    }
   }
 }
 
@@ -339,13 +350,7 @@ void OmniboxPopupPresenterBase::Hide() {
     is_open_ = false;
     widget_->Hide();
     if (auto* content = GetWebUIContent()) {
-      if (base::FeatureList::IsEnabled(
-              omnibox::kOmniboxWebUIPopupMarkAsHidden)) {
-        if (content->GetWebContents()) {
-          content->GetWebContents()->WasHidden();
-        }
-      }
-      content->Clear();
+      content->HideUI();
     }
 
     // Discard the widget so the next show gets a brand new native window that
@@ -484,10 +489,14 @@ OmniboxPopupPresenterBase::GetOrCreateWebUIContent(CreationReason reason) {
   if (pool_client_) {
     if (IsPrewarm(reason)) {
       if (pool_client_->HasSharedWebUIContent()) {
+        pool_client_->RecordContentSource(
+            OmniboxPopupWebUIPoolClient::ContentSource::kPrewarmSkipped);
         return nullptr;
       }
-    } else if (auto contents = pool_client_->TakeIdleWebUIContents()) {
-      return AdoptWebUIContents(std::move(contents));
+    } else if (auto* content = pool_client_->TakeAndAdoptIdleWebUIContents(
+                   OmniboxPopupWebUIPoolClient::ContentSource::
+                       kTakenOnDemand)) {
+      return content;
     }
   }
   // Covers `CreateWebUIContent()`, which creates the WebContents and starts
@@ -507,6 +516,10 @@ OmniboxPopupPresenterBase::GetOrCreateWebUIContent(CreationReason reason) {
     return nullptr;
   }
   SetWebUIContent(std::move(content));
+  content_taken_from_other_window_ = false;
+  if (pool_client_) {
+    pool_client_->OnWebUIContentCreated();
+  }
   return GetWebUIContent();
 }
 
@@ -523,13 +536,13 @@ OmniboxPopupPresenterBase::ReleaseWebUIContents() {
       content->ReleaseContentsWrapper();
   omnibox_popup_webui_content_ = nullptr;
   content->parent()->RemoveChildViewT(content);
+  OnWebUIContentsReleased();
   return contents;
 }
 
 bool OmniboxPopupPresenterBase::CanReleaseWebUIContents() {
   OmniboxPopupWebUIBaseContent* content = GetWebUIContent();
-  return content && !IsShown() && !is_open_ && !has_active_blockers() &&
-         !IsPermissionPromptPreventingClose() &&
+  return content && !IsShown() && !is_open_ && !IsClosePrevented() &&
          content->CanReleaseContentsWrapper();
 }
 
@@ -547,6 +560,8 @@ OmniboxPopupWebUIBaseContent* OmniboxPopupPresenterBase::AdoptWebUIContents(
       CreateWebUIContent(std::move(contents));
   CHECK(content);
   SetWebUIContent(std::move(content));
+  content_taken_from_other_window_ = true;
+  OnWebUIContentsAdopted();
   return GetWebUIContent();
 }
 
@@ -794,13 +809,8 @@ bool OmniboxPopupPresenterBase::CompletedFirstVisuallyNonEmptyPaint() {
   if (completed_first_visually_non_empty_paint_for_testing_.has_value()) {
     return *completed_first_visually_non_empty_paint_for_testing_;
   }
-  // The popup keeps its page across shows, so this stays true once the page
-  // first paints. Read the wrapped contents, since `GetWebContents()` creates
-  // new contents while the popup is hidden and its contents are detached.
   OmniboxPopupWebUIBaseContent* content = GetWebUIContent();
-  content::WebContents* web_contents =
-      content ? content->GetWrappedWebContents() : nullptr;
-  return web_contents && web_contents->CompletedFirstVisuallyNonEmptyPaint();
+  return content && content->CompletedFirstVisuallyNonEmptyPaint();
 }
 
 void OmniboxPopupPresenterBase::
@@ -979,6 +989,19 @@ void OmniboxPopupPresenterBase::UnregisterBlocker() {
 
 void OmniboxPopupPresenterBase::OnFileSelectionClosed() {}
 
+views::Widget* OmniboxPopupPresenterBase::GetBrowserWidget() {
+  views::Widget* widget = delegate().GetLocationBarWidget();
+  return widget ? widget->GetTopLevelWidget() : nullptr;
+}
+
+bool OmniboxPopupPresenterBase::IsBrowserOrPopupActive() {
+  views::Widget* browser_widget = GetBrowserWidget();
+  if (!browser_widget) {
+    return false;
+  }
+  return browser_widget->IsActive() || (GetWidget() && GetWidget()->IsActive());
+}
+
 void OmniboxPopupPresenterBase::SetPermissionPromptShowing(bool showing) {
   is_prompt_showing_ = showing;
 }
@@ -1035,4 +1058,23 @@ void OmniboxPopupPresenterBase::OnWidgetActivated() {
 
 bool OmniboxPopupPresenterBase::IsPermissionPromptPreventingClose() const {
   return is_prompt_showing_ || is_handling_prompt_dismissal_;
+}
+
+bool OmniboxPopupPresenterBase::IsClosePrevented() const {
+  return has_active_blockers() || IsPermissionPromptPreventingClose();
+}
+
+void OmniboxPopupPresenterBase::ResetContentHeightForTabSwitch() {
+  if (config_.height_workarounds) {
+    // Reset cached height to 1 on tab switch. This forces
+    // `OmniboxPopupFullPresenter::SynchronizePopupBounds` to fall back to
+    // `default_height` (the single location bar height) and drop
+    // elevation to 0, preventing a transient blank white dropdown box from
+    // painting while WebUI updates matches for the new tab.
+    OnContentHeightChanged(1);
+  }
+}
+
+bool OmniboxPopupPresenterBase::DeferReshowPopup() {
+  return false;
 }

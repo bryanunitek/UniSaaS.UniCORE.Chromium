@@ -137,6 +137,7 @@ constexpr AcceleratorMapping kAcceleratorMap[] = {
     {ui::VKEY_LEFT, ui::EF_ALT_DOWN, IDC_BACK},
     {ui::VKEY_LEFT, ui::EF_ALTGR_DOWN, IDC_BACK},
     {ui::VKEY_B, ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN, IDC_FOCUS_BOOKMARKS},
+    {ui::VKEY_D, ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN, IDC_DUPLICATE_TAB},
     {ui::VKEY_D, ui::EF_ALT_DOWN, IDC_FOCUS_LOCATION},
     {ui::VKEY_E, ui::EF_CONTROL_DOWN, IDC_FOCUS_SEARCH},
     {ui::VKEY_K, ui::EF_CONTROL_DOWN, IDC_FOCUS_SEARCH},
@@ -357,14 +358,6 @@ constexpr int kReservedCommandIds[] = {
     IDC_CYCLE_TO_NEXT_TAB,
     IDC_CYCLE_TO_PREV_TAB,
     IDC_EXIT,
-#if BUILDFLAG(IS_ANDROID)
-    // On Android, pane navigation (F6 / Shift+F6) is also reserved so web
-    // pages cannot trap keyboard focus.
-    // TODO(crbug.com/542618092): Check if pane navigation should be reserved
-    // on Desktop as well.
-    IDC_FOCUS_NEXT_PANE,
-    IDC_FOCUS_PREVIOUS_PANE,
-#endif  // BUILDFLAG(IS_ANDROID)
 };
 
 std::vector<AcceleratorMapping>* GetAcceleratorsPointer() {

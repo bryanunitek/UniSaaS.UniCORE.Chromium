@@ -170,6 +170,10 @@ AutofillDriverIOS::AutofillDriverIOS(
 }
 
 AutofillDriverIOS::~AutofillDriverIOS() {
+  // Destroy the AutofillManager first because its destructor calls into `this`.
+  // That is known and accepted. See crbug.com/587056767 for pros and cons.
+  manager_observation_.Reset();
+  manager_.reset();
   Unregister();
   RecordTriggeredFormExtractionMetrics();
 }
@@ -207,7 +211,7 @@ AutofillClient& AutofillDriverIOS::GetAutofillClient() {
 }
 
 BrowserAutofillManager& AutofillDriverIOS::GetAutofillManager() {
-  return *manager_;
+  return CHECK_DEREF(manager_);
 }
 
 ukm::SourceId AutofillDriverIOS::GetPageUkmSourceId() const {
@@ -239,6 +243,10 @@ bool AutofillDriverIOS::IsPolicyControlledFeatureManualTextEnabled() const {
 
 bool AutofillDriverIOS::CanShowAutofillUi() const {
   return true;
+}
+
+bool AutofillDriverIOS::DocumentUsedWebOtp() const {
+  return false;
 }
 
 base::flat_set<FieldGlobalId> AutofillDriverIOS::ApplyFormAction(
@@ -495,6 +503,10 @@ void AutofillDriverIOS::ExtractLabeledTextNodeValue(
   NOTIMPLEMENTED();
 }
 
+void AutofillDriverIOS::LoadCustomFormControlScript(const std::string& script) {
+  NOTIMPLEMENTED();
+}
+
 void AutofillDriverIOS::RendererShouldClearPreviewedForm() {}
 
 void AutofillDriverIOS::RendererShouldTriggerSuggestions(
@@ -522,8 +534,10 @@ web::WebFrame* AutofillDriverIOS::web_frame() const {
   return frames_manager->GetFrameWithId(web_frame_id_);
 }
 
-void AutofillDriverIOS::AskForValuesToFill(const FormData& form,
-                                           const FieldGlobalId& field_id) {
+void AutofillDriverIOS::AskForValuesToFill(
+    const FormData& form,
+    const FieldGlobalId& field_id,
+    AutofillSuggestionTriggerSource trigger_source) {
   auto callback =
       [](AutofillDriver& driver, const FormData& form,
          const FieldGlobalId& field_id, const gfx::Rect& bounding_box,
@@ -536,10 +550,8 @@ void AutofillDriverIOS::AskForValuesToFill(const FormData& form,
       };
   // The caret position is currently not extracted on iOS.
   gfx::Rect caret_bounds;
-  // TODO(crbug.com/40269303): Distinguish between different trigger sources.
   router_->AskForValuesToFill(callback, *this, form, field_id, caret_bounds,
-                              AutofillSuggestionTriggerSource::kiOS,
-                              std::nullopt);
+                              trigger_source, std::nullopt);
 }
 
 void AutofillDriverIOS::DidAutofillForm(const FormData& form) {

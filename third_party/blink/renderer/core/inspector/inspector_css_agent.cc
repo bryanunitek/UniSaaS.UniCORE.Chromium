@@ -378,96 +378,66 @@ enum ForcePseudoClassFlags {
 
 static unsigned ComputePseudoClassMask(
     std::unique_ptr<protocol::Array<String>> pseudo_class_array) {
-  DEFINE_STATIC_LOCAL(String, active, ("active"));
-  DEFINE_STATIC_LOCAL(String, hover, ("hover"));
-  DEFINE_STATIC_LOCAL(String, focus, ("focus"));
-  DEFINE_STATIC_LOCAL(String, focusVisible, ("focus-visible"));
-  DEFINE_STATIC_LOCAL(String, focusWithin, ("focus-within"));
-  DEFINE_STATIC_LOCAL(String, target, ("target"));
-  DEFINE_STATIC_LOCAL(String, targetCurrent, ("target-current"));
-  // Specific pseudo states
-  DEFINE_STATIC_LOCAL(String, enabled, ("enabled"));
-  DEFINE_STATIC_LOCAL(String, disabled, ("disabled"));
-  DEFINE_STATIC_LOCAL(String, valid, ("valid"));
-  DEFINE_STATIC_LOCAL(String, invalid, ("invalid"));
-  DEFINE_STATIC_LOCAL(String, userValid, ("user-valid"));
-  DEFINE_STATIC_LOCAL(String, userInvalid, ("user-invalid"));
-  DEFINE_STATIC_LOCAL(String, required, ("required"));
-  DEFINE_STATIC_LOCAL(String, optional, ("optional"));
-  DEFINE_STATIC_LOCAL(String, readOnly, ("read-only"));
-  DEFINE_STATIC_LOCAL(String, readWrite, ("read-write"));
-  DEFINE_STATIC_LOCAL(String, inRange, ("in-range"));
-  DEFINE_STATIC_LOCAL(String, outOfRange, ("out-of-range"));
-  DEFINE_STATIC_LOCAL(String, visited, ("visited"));
-  DEFINE_STATIC_LOCAL(String, checked, ("checked"));
-  DEFINE_STATIC_LOCAL(String, indeterminate, ("indeterminate"));
-  DEFINE_STATIC_LOCAL(String, placeholderShown, ("placeholder-shown"));
-  DEFINE_STATIC_LOCAL(String, autofill, ("autofill"));
-  DEFINE_STATIC_LOCAL(String, link, ("link"));
-  DEFINE_STATIC_LOCAL(String, open, ("open"));
-  DEFINE_STATIC_LOCAL(String, buffering, ("buffering"));
-  DEFINE_STATIC_LOCAL(String, stalled, ("stalled"));
-
   if (!pseudo_class_array || pseudo_class_array->empty())
     return kPseudoNone;
 
   unsigned result = kPseudoNone;
   for (const String& pseudo_class : *pseudo_class_array) {
-    if (pseudo_class == active) {
+    if (pseudo_class == String::FromLiteral<"active">()) {
       result |= kPseudoActive;
-    } else if (pseudo_class == hover) {
+    } else if (pseudo_class == String::FromLiteral<"hover">()) {
       result |= kPseudoHover;
-    } else if (pseudo_class == focus) {
+    } else if (pseudo_class == String::FromLiteral<"focus">()) {
       result |= kPseudoFocus;
-    } else if (pseudo_class == focusVisible) {
+    } else if (pseudo_class == String::FromLiteral<"focus-visible">()) {
       result |= kPseudoFocusVisible;
-    } else if (pseudo_class == focusWithin) {
+    } else if (pseudo_class == String::FromLiteral<"focus-within">()) {
       result |= kPseudoFocusWithin;
-    } else if (pseudo_class == target) {
+    } else if (pseudo_class == String::FromLiteral<"target">()) {
       result |= kPseudoTarget;
-    } else if (pseudo_class == targetCurrent) {
+    } else if (pseudo_class == String::FromLiteral<"target-current">()) {
       result |= kPseudoTargetCurrent;
-    } else if (pseudo_class == enabled) {
+    } else if (pseudo_class == String::FromLiteral<"enabled">()) {
       result |= kPseudoEnabled;
-    } else if (pseudo_class == disabled) {
+    } else if (pseudo_class == String::FromLiteral<"disabled">()) {
       result |= kPseudoDisabled;
-    } else if (pseudo_class == valid) {
+    } else if (pseudo_class == String::FromLiteral<"valid">()) {
       result |= kPseudoValid;
-    } else if (pseudo_class == invalid) {
+    } else if (pseudo_class == String::FromLiteral<"invalid">()) {
       result |= kPseudoInvalid;
-    } else if (pseudo_class == userValid) {
+    } else if (pseudo_class == String::FromLiteral<"user-valid">()) {
       result |= kPseudoUserValid;
-    } else if (pseudo_class == userInvalid) {
+    } else if (pseudo_class == String::FromLiteral<"user-invalid">()) {
       result |= kPseudoUserInvalid;
-    } else if (pseudo_class == required) {
+    } else if (pseudo_class == String::FromLiteral<"required">()) {
       result |= kPseudoRequired;
-    } else if (pseudo_class == optional) {
+    } else if (pseudo_class == String::FromLiteral<"optional">()) {
       result |= kPseudoOptional;
-    } else if (pseudo_class == readOnly) {
+    } else if (pseudo_class == String::FromLiteral<"read-only">()) {
       result |= kPseudoReadOnly;
-    } else if (pseudo_class == readWrite) {
+    } else if (pseudo_class == String::FromLiteral<"read-write">()) {
       result |= kPseudoReadWrite;
-    } else if (pseudo_class == inRange) {
+    } else if (pseudo_class == String::FromLiteral<"in-range">()) {
       result |= kPseudoInRange;
-    } else if (pseudo_class == outOfRange) {
+    } else if (pseudo_class == String::FromLiteral<"out-of-range">()) {
       result |= kPseudoOutOfRange;
-    } else if (pseudo_class == visited) {
+    } else if (pseudo_class == String::FromLiteral<"visited">()) {
       result |= kPseudoVisited;
-    } else if (pseudo_class == checked) {
+    } else if (pseudo_class == String::FromLiteral<"checked">()) {
       result |= kPseudoChecked;
-    } else if (pseudo_class == indeterminate) {
+    } else if (pseudo_class == String::FromLiteral<"indeterminate">()) {
       result |= kPseudoIndeterminate;
-    } else if (pseudo_class == placeholderShown) {
+    } else if (pseudo_class == String::FromLiteral<"placeholder-shown">()) {
       result |= kPseudoPlaceholderShown;
-    } else if (pseudo_class == autofill) {
+    } else if (pseudo_class == String::FromLiteral<"autofill">()) {
       result |= kPseudoAutofill;
-    } else if (pseudo_class == link) {
+    } else if (pseudo_class == String::FromLiteral<"link">()) {
       result |= kPseudoLink;
-    } else if (pseudo_class == open) {
+    } else if (pseudo_class == String::FromLiteral<"open">()) {
       result |= kPseudoOpen;
-    } else if (pseudo_class == buffering) {
+    } else if (pseudo_class == String::FromLiteral<"buffering">()) {
       result |= kPseudoBuffering;
-    } else if (pseudo_class == stalled) {
+    } else if (pseudo_class == String::FromLiteral<"stalled">()) {
       result |= kPseudoStalled;
     }
   }
@@ -1992,17 +1962,27 @@ InspectorCSSAgent::CustomPropertiesForNode(Element* element) {
       std::make_unique<
           protocol::Array<protocol::CSS::CSSPropertyRegistration>>());
   Document& document = element->GetDocument();
-  auto style_sheets = document_to_css_style_sheets_.find(&document);
-  if (style_sheets == document_to_css_style_sheets_.end()) {
-    return result;
-  }
-
   const ComputedStyle* style = element->EnsureComputedStyle();
   if (!style) {
     return result;
   }
 
-  for (const AtomicString& var_name : style->GetVariableNames()) {
+  // Check after EnsureComputedStyle(): style resolution can synchronously
+  // re-enter the agent (e.g. via FontsUpdated()) and mutate
+  // `document_to_css_style_sheets_`.
+  if (!document_to_css_style_sheets_.Contains(&document)) {
+    return result;
+  }
+
+  // GetVariableNames() is backed by a HashSet; sort so that the protocol
+  // output has a deterministic order.
+  Vector<AtomicString> variable_names = style->GetVariableNames();
+  std::sort(variable_names.begin(), variable_names.end(),
+            [](const AtomicString& a, const AtomicString& b) {
+              return CodeUnitCompareLessThan(a, b);
+            });
+
+  for (const AtomicString& var_name : variable_names) {
     const auto* registration =
         PropertyRegistration::From(document.GetExecutionContext(), var_name);
     if (!registration) {
@@ -2010,6 +1990,15 @@ InspectorCSSAgent::CustomPropertiesForNode(Element* element) {
     }
 
     if (StyleRuleProperty* rule = registration->PropertyRule()) {
+      // Look up the stylesheets per rule rather than holding an iterator across
+      // BindStyleSheet(), which can synchronously flush pending notifications
+      // (e.g. via Audits.issueAdded) and mutate
+      // `document_to_css_style_sheets_`.
+      DocumentStyleSheets::iterator style_sheets =
+          document_to_css_style_sheets_.find(&document);
+      if (style_sheets == document_to_css_style_sheets_.end()) {
+        continue;
+      }
       // Find CSSOM wrapper.
       CSSPropertyRule* property_rule = nullptr;
       for (CSSStyleSheet* style_sheet : *style_sheets->value) {
@@ -2071,11 +2060,29 @@ static CSSRuleType* FindCSSRuleInSet(
   return nullptr;
 }
 
+// Looks up the document's stylesheet set on each search rather than holding an
+// iterator across EnsureComputedStyle() or BindStyleSheet(), both of which can
+// synchronously flush pending notifications and mutate `style_sheets_map`.
+template <class CSSRuleType, class DocumentStyleSheetsMap>
+static CSSRuleType* FindCSSRuleInDocumentStyleSheets(
+    const DocumentStyleSheetsMap& style_sheets_map,
+    Document& document,
+    base::FunctionRef<bool(CSSRuleType&)> filter_callback) {
+  auto style_sheets = style_sheets_map.find(&document);
+  if (style_sheets == style_sheets_map.end()) {
+    return nullptr;
+  }
+  return FindCSSRuleInSet<CSSRuleType>(*style_sheets->value, filter_callback);
+}
+
+template <class DocumentStyleSheetsMap>
 static CSSFontPaletteValuesRule* FindFontPaletteValuesRule(
-    GCedHeapHashSet<Member<CSSStyleSheet>>& css_rules,
+    const DocumentStyleSheetsMap& style_sheets_map,
+    Document& document,
     StyleRuleFontPaletteValues* values_rule) {
-  return FindCSSRuleInSet<CSSFontPaletteValuesRule>(
-      css_rules, [&values_rule](CSSFontPaletteValuesRule& css_rule) {
+  return FindCSSRuleInDocumentStyleSheets<CSSFontPaletteValuesRule>(
+      style_sheets_map, document,
+      [&values_rule](CSSFontPaletteValuesRule& css_rule) {
         return css_rule.FontPaletteValues() == values_rule;
       });
 }
@@ -2109,23 +2116,28 @@ FontFeatureTypesFromFontVariantAlternates(
 
 std::unique_ptr<protocol::Array<protocol::CSS::CSSAtRule>>
 InspectorCSSAgent::FontAtRulesForNodes(HeapVector<Member<Element>>& elements) {
-  Document& document = elements[0]->GetDocument();
-  auto style_sheets = document_to_css_style_sheets_.find(&document);
-  if (style_sheets == document_to_css_style_sheets_.end()) {
-    return {};
-  }
-
   HeapHashSet<Member<CSSFontPaletteValuesRule>> seen_font_palette_values_rules;
   HeapHashMap<Member<CSSFontFeatureValuesRule>,
               HashSet<StyleRuleFontFeature::FeatureType>>
       seen_font_feature_values_rules;
   HeapHashSet<Member<CSSFontFaceRule>> seen_font_face_rules;
 
-  auto result = std::make_unique<protocol::Array<protocol::CSS::CSSAtRule>>();
+  std::unique_ptr<protocol::Array<protocol::CSS::CSSAtRule>> result;
   for (Element* element : elements) {
     const ComputedStyle* style = element->EnsureComputedStyle();
     if (!style) {
       continue;
+    }
+
+    // Check after each EnsureComputedStyle(): style resolution can
+    // synchronously re-enter the agent (e.g. via FontsUpdated()) and mutate
+    // `document_to_css_style_sheets_`.
+    Document& document = element->GetDocument();
+    if (!document_to_css_style_sheets_.Contains(&document)) {
+      continue;
+    }
+    if (!result) {
+      result = std::make_unique<protocol::Array<protocol::CSS::CSSAtRule>>();
     }
 
     const AtomicString& family_name =
@@ -2138,8 +2150,8 @@ InspectorCSSAgent::FontAtRulesForNodes(HeapVector<Member<Element>>& elements) {
               palette->GetPaletteValuesName(), family_name);
       if (rule) {
         // Find CSSOM wrapper.
-        CSSFontPaletteValuesRule* values_rule =
-            FindFontPaletteValuesRule(*style_sheets->value, rule);
+        CSSFontPaletteValuesRule* values_rule = FindFontPaletteValuesRule(
+            document_to_css_style_sheets_, document, rule);
 
         if (values_rule &&
             !seen_font_palette_values_rules.Contains(values_rule)) {
@@ -2169,8 +2181,8 @@ InspectorCSSAgent::FontAtRulesForNodes(HeapVector<Member<Element>>& elements) {
         for (const auto& rule : *feature_values_rules) {
           // Find CSSOM wrapper.
           CSSFontFeatureValuesRule* values_rule =
-              FindCSSRuleInSet<CSSFontFeatureValuesRule>(
-                  *style_sheets->value,
+              FindCSSRuleInDocumentStyleSheets<CSSFontFeatureValuesRule>(
+                  document_to_css_style_sheets_, document,
                   [&rule](CSSFontFeatureValuesRule& css_rule) {
                     bool result = css_rule.FontFeatureValues() == rule;
                     return result;
@@ -2206,16 +2218,18 @@ InspectorCSSAgent::FontAtRulesForNodes(HeapVector<Member<Element>>& elements) {
       }
     }
 
-    CSSFontFaceRule* font_face_rule = FindCSSRuleInSet<CSSFontFaceRule>(
-        *style_sheets->value, [&family_name](CSSFontFaceRule& css_rule) {
-          auto* family = DynamicTo<CSSFontFamilyValue>(
-              css_rule.StyleRule()->Properties().GetPropertyCSSValue(
-                  AtRuleDescriptorID::FontFamily));
-          if (!family) {
-            return false;
-          }
-          return family->Value() == family_name;
-        });
+    CSSFontFaceRule* font_face_rule =
+        FindCSSRuleInDocumentStyleSheets<CSSFontFaceRule>(
+            document_to_css_style_sheets_, document,
+            [&family_name](CSSFontFaceRule& css_rule) {
+              auto* family = DynamicTo<CSSFontFamilyValue>(
+                  css_rule.StyleRule()->Properties().GetPropertyCSSValue(
+                      AtRuleDescriptorID::FontFamily));
+              if (!family) {
+                return false;
+              }
+              return family->Value() == family_name;
+            });
     if (font_face_rule && !seen_font_face_rules.Contains(font_face_rule)) {
       seen_font_face_rules.insert(font_face_rule);
       InspectorStyleSheet* inspector_style_sheet =

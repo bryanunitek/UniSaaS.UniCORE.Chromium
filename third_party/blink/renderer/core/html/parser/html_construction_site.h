@@ -146,6 +146,7 @@ class HTMLConstructionSite final {
   bool ShouldFosterParent() const;
   void FosterParent(Node*);
   void FosterParentAlreadyParsedChild(Node*);
+  void FosterParentReplacedElement(HTMLStackItem*);
 
   bool IndexOfFirstUnopenFormattingElement(
       unsigned& first_unopen_element_index) const;
@@ -187,7 +188,7 @@ class HTMLConstructionSite final {
       const AtomicString& is,
       CustomElementRegistry* registry);
 
-  class RedirectToFosterParentGuard {
+  class [[nodiscard]] RedirectToFosterParentGuard {
     STACK_ALLOCATED();
 
    public:
@@ -240,8 +241,6 @@ class HTMLConstructionSite final {
   void MergeAttributesFromTokenIntoElement(AtomicHTMLToken*, Element*);
 
   bool ShouldInsertChild(const InsertionLocation& location, Node* child);
-  StreamingSanitizer* ActiveSanitizer(
-      Node* node_being_inserted = nullptr) const;
   void SetAttributes(Element* element, AtomicHTMLToken* token);
 
   Member<HTMLParserReentryPermit> reentry_permit_;

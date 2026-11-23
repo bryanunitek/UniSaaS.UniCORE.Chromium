@@ -5,9 +5,7 @@
 import 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 
 import {assertEquals, assertFalse, assertGE, assertLE, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestSearchboxBrowserProxy} from 'chrome://webui-test/cr_components/searchbox/test_searchbox_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {SearchboxBrowserProxy} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 import type {ReadonlyOmniboxElement} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 import {BrowserProxyImpl, OmniboxTextColor} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
@@ -145,7 +143,6 @@ suite('ReadonlyOmnibox', function() {
     const browserProxy = new TestToolbarBrowserProxy();
     uiHandler = browserProxy.toolbarUIHandler;
     BrowserProxyImpl.setInstance(browserProxy);
-    SearchboxBrowserProxy.setInstance(new TestSearchboxBrowserProxy());
 
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     omnibox = document.createElement('readonly-omnibox');
@@ -281,6 +278,7 @@ suite('ReadonlyOmnibox', function() {
     let placeHolderStyle = getComputedStyle(input, '::placeholder');
     assertEquals('rgb(0, 255, 255)', placeHolderStyle.color);
     assertEquals('Search your Default Search Engine', input.placeholder);
+    assertEquals('visible', placeHolderStyle.visibility);
 
     omnibox.browserOmniboxState = {
       ...initialState,
@@ -295,6 +293,18 @@ suite('ReadonlyOmnibox', function() {
     placeHolderStyle = getComputedStyle(getTextInput(), '::placeholder');
     assertEquals('rgb(0, 0, 255)', placeHolderStyle.color);
     assertEquals('Some other placeholder hint', input.placeholder);
+    assertEquals('visible', placeHolderStyle.visibility);
+  });
+
+  test('Null placeholder means empty', async () => {
+    omnibox.browserOmniboxState = {
+      ...initialState,
+      textPieces: [],
+      placeholder: null,
+    };
+    const input = getTextInput();
+    await microtasksFinished();
+    assertEquals('', input.placeholder);
   });
 
   test('RTL mode handling', async () => {

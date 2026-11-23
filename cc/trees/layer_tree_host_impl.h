@@ -101,6 +101,8 @@ class NamedTrack;
 namespace cc {
 
 class BrowserControlsOffsetManagerInterface;
+struct BrowserControlsAnimationParams;
+struct BrowserControlsSnapHint;
 class CompositorFrameReportingController;
 class RasterDarkModeFilter;
 class DebugRectHistory;
@@ -214,6 +216,8 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   bool HaveRootScrollNode() const override;
   void SetNeedsCommit(
       BeginMainFrameReason reason = BeginMainFrameReason::kOther) override;
+  void ReportBrowserControlsSnapHint(
+      const BrowserControlsSnapHint& hint) override;
 
   // ImageAnimationController::Delegate implementation.
   void RequestBeginFrameForAnimatedImages() override;
@@ -315,6 +319,8 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
       bool animate,
       base::optional_ref<const BrowserControlsOffsetTagModifications>
           offset_tag_modifications) override;
+  void StartBrowserControlsAnimation(
+      const BrowserControlsAnimationParams& params) override;
   bool HasScrollLinkedAnimation(ElementId for_scroller) const override;
 
   void DetachInputDelegateAndRenderFrameObserver();
@@ -400,6 +406,7 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
       PaintWorkletInput::PropertyValue property_value) override;
 
   bool RunsOnCurrentThread() const override;
+  bool InWillCommit() const override;
 
   void ScrollOffsetAnimationFinished(ElementId element_id) override;
 
@@ -1202,8 +1209,7 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
 
   std::unique_ptr<MutatorHost> mutator_host_;
   std::unique_ptr<MutatorEvents> mutator_events_;
-  std::set<raw_ptr<VideoFrameController, SetExperimental>>
-      video_frame_controllers_;
+  std::set<raw_ptr<VideoFrameController>> video_frame_controllers_;
   const raw_ptr<RasterDarkModeFilter> dark_mode_filter_;
 
   // Map from scroll element ID to scrollbar animation controller.
@@ -1227,7 +1233,7 @@ class CC_EXPORT LayerTreeHostImpl : public TileManagerClient,
   raw_ptr<TaskGraphRunner> task_graph_runner_;
   int id_;
 
-  std::set<raw_ptr<LatencyInfoSwapPromiseMonitor, SetExperimental>>
+  std::set<raw_ptr<LatencyInfoSwapPromiseMonitor>>
       latency_info_swap_promise_monitor_;
 
   bool requires_high_res_to_draw_ = false;

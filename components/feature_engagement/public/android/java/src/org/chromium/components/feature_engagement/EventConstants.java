@@ -55,7 +55,7 @@ public final class EventConstants {
     public static final String ANDROID_BOTTOM_BAR_EDUCATION_OPT_IN_ACCEPTED =
             "android_bottom_bar_education_opt_in_accepted";
 
-    /** The user tapped "Show me" in the bottom bar education onboarding flow. */
+    /** The user accepted ("Got it" / "Try it now") the bottom bar education onboarding flow. */
     public static final String ANDROID_BOTTOM_BAR_EDUCATION_USED =
             "android_bottom_bar_education_used";
 
@@ -252,6 +252,9 @@ public final class EventConstants {
 
     /** Appearance settings page opened. */
     public static final String SETTINGS_APPEARANCE_OPENED = "settings_appearance_opened";
+
+    /** On startup settings page opened. */
+    public static final String SETTINGS_ON_STARTUP_OPENED = "settings_on_startup_opened";
 
     /** Screenshot events */
     public static final String SHARE_SCREENSHOT_SELECTED = "share_screenshot_clicked";

@@ -7,6 +7,8 @@
 
 #include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
@@ -62,6 +64,11 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
     // connection to another resolved IP address finishes while this attempt is
     // in flight.
     virtual std::vector<IPEndPoint> GetResolvedIpEndpoints() const = 0;
+
+    // Returns the latest resolved DNS aliases for the attempt's destination if
+    // they may have changed since the attempt was constructed, or nullptr to
+    // keep the aliases passed to the constructor.
+    virtual const base::flat_set<std::string>* GetDnsAliases() const;
 
     // Called when the attempt is failed on the default network.
     virtual void OnConnectionFailedOnDefaultNetwork() {}
@@ -128,6 +135,7 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
   // asynchronous session creation is still in flight, the completion path
   // closes any session it creates instead of handing it to this attempt.
   void Cancel();
+  void CancelForProactiveIpPooling();
 
   bool session_creation_finished() const { return session_creation_finished_; }
 
@@ -138,6 +146,8 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
   const ConnectionEndpointMetadata& metadata() const { return metadata_; }
 
   QuicChromiumClientSession* session() const { return session_.get(); }
+
+  void SetFallbackIpv4PeerAddress(const IPEndPoint& ipv4_address);
 
   void PopulateNetErrorDetails(NetErrorDetails* details) const;
 
@@ -150,16 +160,24 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
     kConfirmConnection,
   };
 
+  enum class CancelReason {
+    kCancelled,
+    kProactiveIpPooling,
+  };
+
   // Static so this callback still runs after the attempt is destroyed. It
   // forwards the result while the attempt is alive and otherwise silently
   // closes any session that was created.
   static void HandleCreateSessionResult(
       base::WeakPtr<QuicSessionAttempt> attempt,
+      scoped_refptr<base::RefCountedData<CancelReason>> cancel_reason,
       base::expected<CreateSessionResult, int> result);
 
   QuicSessionPool* pool() { return delegate_->GetQuicSessionPool(); }
   const QuicSessionAliasKey& key() { return delegate_->GetKey(); }
   const NetLogWithSource& net_log() { return delegate_->GetNetLog(); }
+
+  void CancelInternal(CancelReason reason);
 
   int DoLoop(int rv);
 
@@ -200,6 +218,7 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
   const MultiplexedSessionCreationInitiator session_creation_initiator_;
   const QuicConnectionReuseDetails quic_connection_reuse_details_;
   std::optional<ConnectionManagementConfig> connection_management_config_;
+  std::optional<IPEndPoint> fallback_ipv4_peer_address_;
 
   State next_state_ = State::kNone;
   bool in_loop_ = false;
@@ -207,6 +226,7 @@ class NET_EXPORT_PRIVATE QuicSessionAttempt {
   raw_ptr<QuicChromiumClientSession> session_ = nullptr;
   bool session_creation_finished_ = false;
   bool connection_retried_ = false;
+  scoped_refptr<base::RefCountedData<CancelReason>> cancel_reason_;
 
   // Used to populate NetErrorDetails after we reset `session_`.
   HttpConnectionInfo connection_info_ = HttpConnectionInfo::kUNKNOWN;

@@ -12,7 +12,7 @@ import static org.junit.Assert.assertTrue;
 
 import static org.chromium.base.ThreadUtils.runOnUiThreadBlocking;
 import static org.chromium.base.test.util.CriteriaHelper.pollUiThread;
-import static org.chromium.chrome.browser.flags.ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE;
+import static org.chromium.chrome.browser.fullscreen.FullscreenManagerTestUtils.waitForBottomControlsMinHeightOffset;
 
 import android.view.View;
 import android.view.ViewGroup;
@@ -30,9 +30,7 @@ import org.junit.runner.RunWith;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.CallbackHelper;
-import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.tab.TabObscuringHandler;
@@ -62,7 +60,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** This class tests the functionality of the {@link BottomSheet}. */
 @RunWith(ChromeJUnit4ClassRunner.class)
 @Restriction(DeviceFormFactor.PHONE)
-@CommandLineFlags.Add({DISABLE_FIRST_RUN_EXPERIENCE})
 public class BottomSheetTest {
     private static final float VELOCITY_WHEN_MOVING_UP = 1.0f;
     private static final float VELOCITY_WHEN_MOVING_DOWN = -1.0f;
@@ -568,7 +565,6 @@ public class BottomSheetTest {
 
     @Test
     @MediumTest
-    @DisabledTest(message = "crbug.com/503771877")
     public void testAdditionalBottomOffset() {
         final int height = 300;
         final int margin = 100;
@@ -601,6 +597,8 @@ public class BottomSheetTest {
 
         BottomSheetTestSupport.waitForState(mSheetController, SheetState.FULL);
         assertEquals(height, mSheetController.getCurrentOffset());
+
+        waitForBottomControlsMinHeightOffset(mTestRule.getActivity());
 
         // Change bottom margin; the margin and height should change.
         runOnUiThreadBlocking(

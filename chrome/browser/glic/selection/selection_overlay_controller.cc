@@ -4,6 +4,7 @@
 
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/check_deref.h"
@@ -11,6 +12,8 @@
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
+#include "base/metrics/histogram_functions.h"
+#include "base/strings/strcat.h"
 #include "base/strings/to_string.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -36,21 +39,30 @@
 #include "chrome/browser/page_content_annotations/multi_source_page_context_fetcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/selection/features.h"
+#include "chrome/browser/signin/identity_manager_factory.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
+#include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/lens/lens_search_controller.h"
 #include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/lens/lens_overlay_dismissal_source.h"
 #include "components/optimization_guide/content/browser/page_context_eligibility_observer.h"
 #include "components/optimization_guide/core/feature_registry/feature_keys.h"
 #include "components/optimization_guide/proto/features/smart_selection_suggestions.pb.h"
 #include "components/page_content_annotations/content/page_context_fetcher_options.h"
+#include "components/signin/public/base/consent_level.h"
+#include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
@@ -61,6 +73,7 @@
 #include "content/public/browser/web_ui.h"
 #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom.h"
 #include "third_party/skia/include/core/SkPaint.h"
+#include "ui/actions/actions.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/gfx/codec/jpeg_codec.h"
@@ -69,6 +82,7 @@
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/geometry/skia_conversions.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "url/gurl.h"
 
 // TODO(http://b/485358530): Consider `OverlayBaseController::State` to the
@@ -108,14 +122,18 @@ BASE_FEATURE(kGlicSelectionOverlayFullSizeScreenshot,
 
 // Kill switch for loading the overlay WebUI while the selection chip is
 // hovered, so a click can show it without waiting for the WebUI to boot.
+// Default-enabled platforms: desktop only (selection target is
+// assert(!is_android)).
 BASE_FEATURE(kGlicSelectionOverlayHoverPrewarm,
-             FEATURE_ENABLED_BY_DEFAULT_ALL_PLATFORMS);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kStaticSelectionSuggestions, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Kill switch for sending the selected region with the overlay's prompt.
+// Default-enabled platforms: desktop only (selection target is
+// assert(!is_android)).
 BASE_FEATURE(kGlicSelectionOverlaySendRegionWithPrompt,
-             FEATURE_ENABLED_BY_DEFAULT_ALL_PLATFORMS);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 bool IsSelectionOverlayPromptEnabled() {
   return base::FeatureList::IsEnabled(features::kGlicSelectionOverlayPrompt) ||
@@ -289,6 +307,11 @@ SelectionOverlayController::SelectionOverlayController(
   tab_subscriptions_.push_back(tab_->RegisterWillDeactivate(
       base::BindRepeating(&SelectionOverlayController::WillDeactivate,
                           weak_factory_.GetWeakPtr())));
+  if (auto* lens_search_controller = LensSearchController::From(tab_)) {
+    tab_subscriptions_.push_back(
+        lens_search_controller->RegisterWillOpenCallback(base::BindRepeating(
+            &SelectionOverlayController::CloseUI, weak_factory_.GetWeakPtr())));
+  }
   GlicKeyedService* service = GlicKeyedService::Get(tab_->GetProfile());
   CHECK(service);
   tab_subscriptions_.push_back(
@@ -353,6 +376,11 @@ void SelectionOverlayController::ObserveActiveTabChanges() {
 void SelectionOverlayController::OnActiveTabChanged(
     BrowserWindowInterface* window) {
   UpdateForTabVisibility();
+  tabs::TabInterface* const active_tab = window->GetActiveTabInterface();
+  SelectionOverlayController* const active_controller =
+      active_tab ? FromTabWebContents(active_tab->GetContents()) : nullptr;
+  UpdateToolbarButtonHighlight(active_controller &&
+                               active_controller->IsOverlayShowing());
 }
 
 void SelectionOverlayController::ObserveSidePanelState() {
@@ -390,15 +418,11 @@ void SelectionOverlayController::OnSidePanelStateChanged(
 }
 
 void SelectionOverlayController::PostHandSessionToPanel() {
-  // Don't hand off a text selection: `GlicSelectionObserver` already sends the
-  // text to the panel, and adopting the session would add a duplicate
-  // screenshot chip.
-  // TODO(b:579078690): Clean this up once text and region selections use one
-  // path.
   if (session_->owner != Session::Owner::kDirect ||
-      session_->region_is_text_selection) {
+      session_->handoff_to_panel_pending) {
     return;
   }
+  session_->handoff_to_panel_pending = true;
   // Not right away: the panel may be opening for this session's own
   // hand-off (`SubmitPrompt()`, a suggested action), which closes the
   // session before this stack unwinds. `Reset()` then drops the task.
@@ -410,10 +434,12 @@ void SelectionOverlayController::PostHandSessionToPanel() {
 void SelectionOverlayController::HandSessionToPanel() {
   if (session_->owner != Session::Owner::kDirect ||
       !GlicSidePanelCoordinator::IsShowing(tab_)) {
+    session_->handoff_to_panel_pending = false;
     return;
   }
   GlicKeyedService* service = GlicKeyedService::Get(tab_->GetProfile());
   if (!service) {
+    session_->handoff_to_panel_pending = false;
     return;
   }
   // The same request the capture hotkey makes while the panel is open, marked
@@ -427,15 +453,25 @@ void SelectionOverlayController::HandSessionToPanel() {
                                 mojom::CaptureRegionPayload::New(
                                     /*capture_region_handoff=*/true)));
   options.wait_for_panel_open = true;
+  options.on_success =
+      base::BindOnce(&SelectionOverlayController::OnHandSessionToPanelComplete,
+                     session_weak_factory_.GetWeakPtr());
+  options.on_error = base::IgnoreArgs<GlicInvokeError>(
+      base::BindOnce(&SelectionOverlayController::OnHandSessionToPanelComplete,
+                     session_weak_factory_.GetWeakPtr()));
   service->Invoke(std::move(options));
+}
+
+void SelectionOverlayController::OnHandSessionToPanelComplete() {
+  session_->handoff_to_panel_pending = false;
 }
 
 void SelectionOverlayController::AdoptSession(
     mojo::PendingRemote<mojom::CaptureRegionObserver> observer) {
   session_->owner = Session::Owner::kPanel;
+  session_->handoff_to_panel_pending = false;
   BindCaptureRegionObserver(std::move(observer));
-  if (!session_->selected_regions.empty() &&
-      !session_->region_is_text_selection) {
+  if (!session_->selected_regions.empty() && !HasOnlyTextSelection()) {
     SyncRegionsToPanel(/*should_focus_panel=*/false);
   }
 }
@@ -448,6 +484,8 @@ bool SelectionOverlayController::IsSidePanelOpen() const {
 }
 
 void SelectionOverlayController::TabDeactivated(tabs::TabInterface* tab) {
+  // Time spent in the background is not render latency, so drop the sample.
+  session_->show_requested_time = base::TimeTicks();
   if (state() == State::kBackground) {
     return;
   }
@@ -553,22 +591,21 @@ void SelectionOverlayController::MaybeAdoptPrewarmedOverlay() {
     return;
   }
   MaybeStartOverlayWebUI();
-  BindPendingPageHandler();
+  session_->prewarm_ready = BindPendingPageHandler();
 }
 
-void SelectionOverlayController::BindPendingPageHandler() {
+bool SelectionOverlayController::BindPendingPageHandler() {
   views::WebView* web_view = GetOverlayWebView();
   if (!web_view || !web_view->GetWebContents()) {
-    return;
+    return false;
   }
   content::WebUI* web_ui = web_view->GetWebContents()->GetWebUI();
   if (!web_ui || !web_ui->GetController()) {
-    return;
+    return false;
   }
-  if (auto* untrusted_ui =
-          web_ui->GetController()->GetAs<SelectionOverlayUntrustedUI>()) {
-    untrusted_ui->BindPendingPageHandler();
-  }
+  auto* untrusted_ui =
+      web_ui->GetController()->GetAs<SelectionOverlayUntrustedUI>();
+  return untrusted_ui && untrusted_ui->BindPendingPageHandler();
 }
 
 void SelectionOverlayController::BindOverlay(
@@ -680,6 +717,7 @@ void SelectionOverlayController::CaptureRegion(
                      mojom::CaptureRegionErrorReason::kUnknown);
     return;
   }
+  selection_overlay_controller->CloseLensOverlayIfNeeded();
   if (!selection_overlay_controller->CanStartSession()) {
     mojo::Remote<mojom::CaptureRegionObserver> remote(std::move(observer));
     remote->OnUpdate(mojom::CaptureRegionResultPtr(),
@@ -702,12 +740,11 @@ void SelectionOverlayController::CaptureRegion(
           // `selected_regions` to the overlay WebUI.
           // TODO(b:579078690): Clean this up once text and region selections
           // use one path.
-          // Same as the other small chip paths: the text selection is fixed,
-          // and a click on the background doesn't start a new region.
+          // Same as the other small chip paths: the text selection is fixed
+          // and opens directly in the post-selection state.
           selection_overlay_controller->session_->interaction_options =
               selection::InteractionOptions::New(
-                  /*hide_handles=*/true, /*disable_multi_select=*/true,
-                  /*skip_intro_animation=*/true);
+                  /*hide_handles=*/true, /*skip_intro_animation=*/true);
         }
         selection_observer->DismissUI(
             GlicSelectionObserver::DismissReason::kActionTaken);
@@ -731,6 +768,13 @@ bool SelectionOverlayController::CanStartSession() {
     LOG(ERROR) << "Tab has active actuation task: " << web_contents->GetURL();
     return false;
   }
+  auto* identity_manager =
+      IdentityManagerFactory::GetForProfile(tab_->GetProfile());
+  if (!identity_manager ||
+      !identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin)) {
+    LOG(ERROR) << "Not signed in for " << web_contents->GetURL();
+    return false;
+  }
   if (!IsPageContextEligible()) {
     LOG(ERROR) << "Page context is not eligible for " << web_contents->GetURL();
     return false;
@@ -744,8 +788,17 @@ bool SelectionOverlayController::CanStartSession() {
   return true;
 }
 
+void SelectionOverlayController::CloseLensOverlayIfNeeded() {
+  if (auto* lens_search_controller = LensSearchController::From(tab_);
+      lens_search_controller && !lens_search_controller->IsOff()) {
+    lens_search_controller->CloseLensSync(
+        lens::LensOverlayDismissalSource::kUnexpectedSidePanelOpen);
+  }
+}
+
 void SelectionOverlayController::Show(mojom::TabContextOptionsPtr options,
                                       ::selection::EntryPoint entry_point) {
+  CloseLensOverlayIfNeeded();
   if (!CanStartSession()) {
     return;
   }
@@ -754,6 +807,11 @@ void SelectionOverlayController::Show(mojom::TabContextOptionsPtr options,
 }
 
 void SelectionOverlayController::ShowImpl(mojom::TabContextOptionsPtr options) {
+  if (session_->entry_point == ::selection::EntryPoint::kInlineCue) {
+    // The chip click reaches here synchronously, after `CanStartSession()`, so
+    // this is the click time for accepted clicks only.
+    session_->show_requested_time = base::TimeTicks::Now();
+  }
   session_->options = std::move(options);
   if (IsSelectionOverlayPromptEnabled() && session_->entry_point.has_value()) {
     session_->metrics_logger.emplace(*session_->entry_point,
@@ -788,6 +846,19 @@ void SelectionOverlayController::ShowImpl(mojom::TabContextOptionsPtr options) {
   }
   ShowModalUI();
   MaybeAdoptPrewarmedOverlay();
+  if (state() == State::kScreenshot &&
+      session_->entry_point == ::selection::EntryPoint::kInlineCue) {
+    if (auto* host_view = GetHostView()) {
+      if (auto* focus_manager = host_view->GetFocusManager();
+          focus_manager && !focus_manager->GetFocusedView() &&
+          focus_manager->GetStoredFocusView()) {
+        // Clear stored focus so dismissing the inline-cue chip does not
+        // refocus the page during screenshot capture.
+        focus_manager->SetStoredFocusView(nullptr);
+        session_->cleared_stored_focus = true;
+      }
+    }
+  }
 }
 
 // TODO(b/556786015): After requirement is finalized, reconsider if we should
@@ -798,6 +869,7 @@ void SelectionOverlayController::ShowWithSelection(
     const gfx::Rect& selection_bounds,
     selection::InteractionOptionsPtr interaction_options,
     ::selection::EntryPoint entry_point) {
+  CloseLensOverlayIfNeeded();
   if (!CanStartSession()) {
     return;
   }
@@ -814,18 +886,19 @@ void SelectionOverlayController::SetRegionFromBounds(
   session_->active_region_id.reset();
   session_->surrounding_text_timer.Stop();
   if (tab_ && tab_->GetContents()) {
-    // The bounds are an image only from the image context menu; every other
-    // entry point pre-selects text.
+    // The bounds are an element selection from the image or page context menu;
+    // every other entry point pre-selects text.
     bool is_text_selection =
-        session_->entry_point != ::selection::EntryPoint::kContextMenuImage;
+        session_->entry_point != ::selection::EntryPoint::kContextMenuImage &&
+        session_->entry_point != ::selection::EntryPoint::kContextMenuPage;
     if (auto region = CreateRegionFromBounds(
             selection_bounds, tab_->GetContents()->GetViewBounds(),
             /*apply_padding=*/is_text_selection)) {
       base::UnguessableToken id = region->id;
       session_->active_region_id = id;
-      session_->region_is_text_selection = is_text_selection;
       auto [it, _] = session_->selected_regions.emplace(
           id, SelectedRegionData(std::move(region)));
+      it->second.is_text_selection = is_text_selection;
       if (is_text_selection && selected_frame &&
           selected_frame->IsRenderFrameLive()) {
         it->second.waiting_for_surrounding_text = true;
@@ -913,9 +986,14 @@ void SelectionOverlayController::CloseUI() {
     return;
   }
   overlay_page_bound_ = false;
+  auto* focus_manager =
+      GetHostView() ? GetHostView()->GetFocusManager() : nullptr;
   const bool had_focus =
       (overlay_web_view_ && overlay_web_view_->HasFocus()) ||
-      (preselection_widget_ && preselection_widget_->IsActive());
+      (preselection_widget_ && preselection_widget_->IsActive()) ||
+      (session_->cleared_stored_focus && state() == State::kScreenshot &&
+       tab_->IsActivated() && tab_->GetBrowserWindowInterface()->IsActive() &&
+       focus_manager && !focus_manager->GetFocusedView());
   CloseReason close_reason =
       session_->close_reason.value_or(CloseReason::kOther);
   Reset();
@@ -1007,6 +1085,7 @@ void SelectionOverlayController::OnScreenshotTaken(const SkBitmap& bitmap) {
   InitializeScreenshot(
       bitmap, base::BindOnce(&SelectionOverlayController::SetScreenshot,
                              session_weak_factory_.GetWeakPtr(), bitmap));
+  session_->cleared_stored_focus = false;
 }
 
 void SelectionOverlayController::OnScreenshotRedacted(const SkBitmap& bitmap) {
@@ -1085,6 +1164,38 @@ bool SelectionOverlayController::IsResultsSidePanelShowing() {
 
 GURL SelectionOverlayController::GetInitialURL() {
   return GURL(chrome::kChromeUIGlicSelectionOverlayURL);
+}
+
+void SelectionOverlayController::UpdateToolbarButtonHighlight(bool is_showing) {
+  // The tab has no window while it is being detached.
+  BrowserWindowInterface* const bwi = tab_->GetBrowserWindowInterface();
+  if (!bwi) {
+    return;
+  }
+  // The overlay can open (e.g. via hotkey) while the toolbar action is not
+  // registered, and the pinned container CHECKs that the action exists.
+  BrowserActions* const browser_actions = BrowserActions::From(bwi);
+  if (!browser_actions || !actions::ActionManager::Get().FindAction(
+                              kActionGlicSmartSelectionToolbar,
+                              browser_actions->root_action_item())) {
+    return;
+  }
+  BrowserWindow* const browser_window = BrowserWindow::FromBrowser(bwi);
+  if (PinnedToolbarActions* const pinned_actions =
+          browser_window ? browser_window->GetPinnedToolbarActions()
+                         : nullptr) {
+    pinned_actions->UpdateActionState(kActionGlicSmartSelectionToolbar,
+                                      is_showing);
+  }
+}
+
+void SelectionOverlayController::NotifyIsOverlayShowing(bool is_showing) {
+  // Only the active tab owns the window-level toolbar button state; an
+  // inactive split-view pane must not overwrite it.
+  if (!tab_->IsActivated()) {
+    return;
+  }
+  UpdateToolbarButtonHighlight(is_showing);
 }
 
 int SelectionOverlayController::GetToolResourceId() {
@@ -1182,11 +1293,11 @@ void SelectionOverlayController::AdjustRegion(
     selection::SelectedRegionPtr target,
     bool is_using_keyboard) {
   session_->active_region_id = target->id;
-  session_->region_is_text_selection = false;
   session_->feedback_zip_builder = ::selection::FeedbackZipBuilder();
   if (SelectedRegionData* region_data =
           base::FindOrNull(session_->selected_regions, target->id)) {
     region_data->region = std::move(target);
+    region_data->is_text_selection = false;
     region_data->selected_text.reset();
     region_data->text_surrounding_selection.reset();
     region_data->waiting_for_surrounding_text = false;
@@ -1200,13 +1311,16 @@ void SelectionOverlayController::AdjustRegion(
                                        SelectedRegionData(std::move(target)));
   }
 
+  if (GlicSidePanelCoordinator::IsShowing(tab_)) {
+    // Retry in case the panel hasn't taken the session yet.
+    PostHandSessionToPanel();
+  }
   SyncRegions(/*should_focus_panel=*/!is_using_keyboard);
 }
 
 void SelectionOverlayController::DeleteRegion(const base::UnguessableToken& id,
                                               bool is_using_keyboard) {
   if (session_->selected_regions.erase(id)) {
-    session_->region_is_text_selection = false;
     if (session_->selected_regions.empty()) {
       session_->active_region_id.reset();
       Close(CloseReason::kCloseButton);
@@ -1231,6 +1345,11 @@ void SelectionOverlayController::SetLiveBlur(bool enabled) {
   SetLiveBlurImpl(enabled);
 }
 
+void SelectionOverlayController::InvokeFromSuggestion(
+    const std::string& prompt) {
+  InvokeWithPrompt(prompt);
+}
+
 void SelectionOverlayController::SubmitPrompt(const std::string& prompt) {
   if (!base::FeatureList::IsEnabled(features::kGlicSelectionOverlayPromptBox)) {
     return;
@@ -1244,14 +1363,17 @@ void SelectionOverlayController::SubmitPrompt(const std::string& prompt) {
         "Prompt submitted before the page context.");
     return;
   }
-  CapturedRegions regions;
-  if (ShouldSendRegionsWithPrompt()) {
-    regions = GetCapturedRegions();
+  if (session_->metrics_logger) {
+    session_->metrics_logger->RecordPromptSubmitted();
   }
-  InvokeWithPrompt(prompt, std::move(regions));
-  if (session_->owner == Session::Owner::kDirect) {
-    Close();
-  }
+  InvokeWithPrompt(prompt);
+}
+
+bool SelectionOverlayController::HasOnlyTextSelection() const {
+  return !session_->selected_regions.empty() &&
+         std::ranges::all_of(session_->selected_regions, [](const auto& entry) {
+           return entry.second.is_text_selection;
+         });
 }
 
 bool SelectionOverlayController::ShouldSendRegionsWithPrompt() const {
@@ -1263,7 +1385,7 @@ bool SelectionOverlayController::ShouldSendRegionsWithPrompt() const {
   // the text when the panel opens, and the region would be a second chip.
   // TODO(b:579078690): Remove once text and region selections take one path.
   return session_->owner == Session::Owner::kDirect &&
-         !session_->region_is_text_selection &&
+         !HasOnlyTextSelection() &&
          base::FeatureList::IsEnabled(
              kGlicSelectionOverlaySendRegionWithPrompt);
 }
@@ -1279,26 +1401,36 @@ void SelectionOverlayController::SendPageContextReceivedIfReady() {
   }
 }
 
-void SelectionOverlayController::InvokeWithPrompt(const std::string& prompt,
-                                                  CapturedRegions regions) {
+void SelectionOverlayController::InvokeWithPrompt(const std::string& prompt) {
   GlicKeyedService* service = GlicKeyedService::Get(tab_->GetProfile());
   if (!service) {
     return;
   }
-  if (session_->metrics_logger) {
-    session_->metrics_logger->RecordPromptSubmitted();
+  CapturedRegions regions;
+  if (ShouldSendRegionsWithPrompt() && IsPageContextReady()) {
+    regions = GetCapturedRegions();
   }
   GlicInvokeOptions options(glic::Target(*tab_),
                             mojom::InvocationSource::kTextSelectionWidget);
-  options.prompts.push_back(prompt);
   if (!regions.empty()) {
     options.additional_context = AdditionalTabContext(
         CreateRegionSelectionContext(*tab_, session_->tab_context.Clone(),
                                      std::move(regions)),
         content::GlobalRenderFrameHostId(), PolicyCheck::kNone);
   }
-  service->InvokeWithAutoSubmit(
-      InvokeWithAutoSubmitPasskeyProvider::GetPassKey(), std::move(options));
+  base::WeakPtr<SelectionOverlayController> weak_this =
+      weak_factory_.GetWeakPtr();
+  if (!prompt.empty()) {
+    options.prompts.push_back(prompt);
+    service->InvokeWithAutoSubmit(
+        InvokeWithAutoSubmitPasskeyProvider::GetPassKey(), std::move(options));
+  } else {
+    service->Invoke(std::move(options));
+  }
+  if (weak_this && state() != State::kOff &&
+      session_->owner == Session::Owner::kDirect) {
+    Close();
+  }
 }
 
 void SelectionOverlayController::GetSuggestedActions(
@@ -1577,9 +1709,14 @@ void SelectionOverlayController::ExecuteSuggestedAction(
       if (session_->metrics_logger) {
         session_->metrics_logger->RecordSuggestionAccepted(*matched_suggestion);
       }
-      matched_suggestion->Execute(mojo::GenericPendingAssociatedReceiver());
-      if (session_->owner == Session::Owner::kDirect) {
-        Close();
+      {
+        base::WeakPtr<SelectionOverlayController> weak_this =
+            weak_factory_.GetWeakPtr();
+        matched_suggestion->Execute(mojo::GenericPendingAssociatedReceiver());
+        if (weak_this && state() != State::kOff &&
+            session_->owner == Session::Owner::kDirect) {
+          Close();
+        }
       }
       return;
     case ::selection::mojom::Action::Tag::kInlineFulfillment:
@@ -1639,6 +1776,21 @@ void SelectionOverlayController::OpenDogfoodFeedback() {
   Close();
 }
 
+void SelectionOverlayController::NotifyOverlayRendered() {
+  if (session_->show_requested_time.is_null()) {
+    return;
+  }
+  CHECK(session_->entry_point == ::selection::EntryPoint::kInlineCue);
+  // Recorded once per session; later calls from the renderer are ignored.
+  // Justification: Measures local overlay startup before any Glic provider is
+  // involved, and stays with the other SmartSelection.* metrics.
+  base::UmaHistogramTimes(
+      base::StrCat({"SmartSelection.InlineCue.ClickToOverlayRenderedTime.",
+                    session_->prewarm_ready ? "Ready" : "NotReady"}),
+      base::TimeTicks::Now() - session_->show_requested_time);
+  session_->show_requested_time = base::TimeTicks();
+}
+
 void SelectionOverlayController::Reset() {
   // Drop the callbacks still pending for the old session (e.g. the page context
   // fetch), so they can't land in the next one.
@@ -1647,7 +1799,8 @@ void SelectionOverlayController::Reset() {
     const bool cancelled_by_user =
         session_->close_reason == CloseReason::kCloseButton ||
         session_->close_reason == CloseReason::kEscapeKeyPress ||
-        session_->close_reason == CloseReason::kBackgroundClick;
+        session_->close_reason == CloseReason::kBackgroundClick ||
+        session_->close_reason == CloseReason::kToolbarButton;
     session_->metrics_logger->RecordSessionEnd(cancelled_by_user);
   }
   session_ = std::make_unique<Session>(this);
@@ -1661,6 +1814,13 @@ CapturedRegions SelectionOverlayController::GetCapturedRegions() const {
   // selection and only one region is supported, so it is fine to always loop
   // through all the regions. Revisit once we expand the selections.
   for (const auto& [id, region_data] : session_->selected_regions) {
+    // `GlicSelectionObserver` already sends the text selection to the panel,
+    // so don't also send its bounding box as a captured region.
+    // TODO(b:579078690): Clean this up once text and region selections use
+    // one path.
+    if (region_data.is_text_selection) {
+      continue;
+    }
     const auto& region = region_data.region;
     if (region->shape->is_rect()) {
       gfx::RectF gfx_rect_on_canvas = GetRectForRegion(
@@ -1729,11 +1889,13 @@ void SelectionOverlayController::SyncRegions(bool should_focus_panel) {
 
   if (session_->page) {
     std::vector<selection::SelectedRegionPtr> regions;
-    regions.reserve(captured_regions.size());
-    for (const auto& [id, captured_region] : captured_regions) {
-      regions.push_back(
-          CHECK_DEREF(base::FindOrNull(session_->selected_regions, id))
-              .region.Clone());
+    regions.reserve(session_->selected_regions.size());
+    for (const auto& [id, region_data] : session_->selected_regions) {
+      if (region_data.is_text_selection ||
+          std::ranges::contains(captured_regions, id,
+                                &CapturedRegions::value_type::first)) {
+        regions.push_back(region_data.region.Clone());
+      }
     }
     session_->page->SetPostRegionSelections(std::move(regions));
   }
@@ -1764,9 +1926,14 @@ void SelectionOverlayController::SyncRegionsToPanelIfPending() {
 void SelectionOverlayController::SendRegionsToPanel(
     CapturedRegions captured_regions,
     bool should_focus_panel) {
+  if (session_->owner != Session::Owner::kPanel) {
+    return;
+  }
   session_->panel_sync_pending = false;
   // Without a valid region, glic would show the screenshot with no chips.
-  if (captured_regions.empty()) {
+  // An empty list when only the text selection remains clears the region
+  // chips after the user deletes the last drawn region.
+  if (captured_regions.empty() && !HasOnlyTextSelection()) {
     return;
   }
   GlicKeyedService* service = GlicKeyedService::Get(tab_->GetProfile());

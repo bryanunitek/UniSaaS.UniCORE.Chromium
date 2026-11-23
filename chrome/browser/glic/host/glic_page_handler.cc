@@ -90,6 +90,8 @@ ClientLoadErrorReason ToClientLoadErrorReason(
     case mojom::ClientLoadErrorReason::kClientError:
       return ClientLoadErrorReason::kClientError;
     case mojom::ClientLoadErrorReason::kClientLoadTimeout:
+      // Stage-specific kClientLoadTimeout* values (23..26) are browser-only and
+      // reported only by GlicNoWebviewContentsManager.
       return ClientLoadErrorReason::kClientLoadTimeout;
     case mojom::ClientLoadErrorReason::kWarmedTimeout:
       return ClientLoadErrorReason::kWarmedTimeout;
@@ -99,6 +101,22 @@ ClientLoadErrorReason ToClientLoadErrorReason(
       return ClientLoadErrorReason::kGuestApiNotAllowed;
     case mojom::ClientLoadErrorReason::kPendingProviderChange:
       return ClientLoadErrorReason::kPendingProviderChange;
+    case mojom::ClientLoadErrorReason::kGuestHttpClientError:
+      return ClientLoadErrorReason::kGuestHttpClientError;
+    case mojom::ClientLoadErrorReason::kGuestHttpServerError:
+      return ClientLoadErrorReason::kGuestHttpServerError;
+    case mojom::ClientLoadErrorReason::kGuestProcessCrashed:
+      return ClientLoadErrorReason::kGuestProcessCrashed;
+    case mojom::ClientLoadErrorReason::kGuestProcessKilled:
+      return ClientLoadErrorReason::kGuestProcessKilled;
+    case mojom::ClientLoadErrorReason::kGuestProcessOom:
+      return ClientLoadErrorReason::kGuestProcessOom;
+    case mojom::ClientLoadErrorReason::kGuestProcessLaunchFailed:
+      return ClientLoadErrorReason::kGuestProcessLaunchFailed;
+    case mojom::ClientLoadErrorReason::kGuestProcessIntegrityFailure:
+      return ClientLoadErrorReason::kGuestProcessIntegrityFailure;
+    case mojom::ClientLoadErrorReason::kProviderSwitchNotice:
+      return ClientLoadErrorReason::kProviderSwitchNotice;
   }
 }
 // LINT.ThenChange(//chrome/browser/glic/glic_enums.h:ClientLoadErrorReason)
@@ -126,6 +144,21 @@ GlicPageHandler::GlicPageHandler(
           GetContentsManagerForWebContents(webui_contents_))) {
     contents_manager->WebUIPageHandlerAdded(this);
   }
+  // Decided once per instance, when its host is created. GEiC requires
+  // NoWebview, so this WebUI only hosts Gemini-latched profiles and the only
+  // possible pending change is Gemini to GEiC. Sent before the panel and
+  // profile ready states, so a profile error the page reached before attaching
+  // (e.g. while warmed) isn't reported once the panel shows.
+  if (host_->pending_provider_change() != GlicProviderChange::kNone) {
+    CHECK_EQ(host_->pending_provider_change(),
+             GlicProviderChange::kGeminiToGeic);
+    page_->ShowPendingProviderChange();
+  } else if (host_->provider_switch_notice() != GlicProviderChange::kNone) {
+    // For the same reason, the only possible notice is GEiC to Gemini.
+    CHECK_EQ(host_->provider_switch_notice(),
+             GlicProviderChange::kGeicToGemini);
+    page_->ShowProviderSwitchNotice();
+  }
   subscriptions_.push_back(
       host_->instance().GetPanelState().AddObserverAndNotify(
           base::BindRepeating(&GlicPageHandler::PanelStateChanged,
@@ -135,15 +168,6 @@ GlicPageHandler::GlicPageHandler(
           base::BindRepeating(&GlicPageHandler::UpdateProfileReadyState,
                               base::Unretained(this))));
   UpdateProfileReadyState();
-
-  // Decided once per instance, when its host is created. GEiC requires
-  // NoWebview, so this WebUI only hosts Gemini-latched profiles and the only
-  // possible pending change is Gemini to GEiC.
-  if (host_->pending_provider_change() != GlicProviderChange::kNone) {
-    CHECK_EQ(host_->pending_provider_change(),
-             GlicProviderChange::kGeminiToGeic);
-    page_->ShowPendingProviderChange();
-  }
 }
 
 GlicPageHandler::~GlicPageHandler() {
@@ -405,6 +429,14 @@ void GlicPageHandler::SignInAndClosePanel() {
 
 void GlicPageHandler::RelaunchForProviderChange() {
   MaybeRelaunchForProviderChange(Profile::FromBrowserContext(browser_context_));
+}
+
+void GlicPageHandler::AcknowledgeProviderSwitchNotice() {
+  host().AcknowledgeProviderSwitchNotice();
+}
+
+void GlicPageHandler::HideProviderSwitchNotice() {
+  page_->HideProviderSwitchNotice();
 }
 
 void GlicPageHandler::ResizeWidget(const gfx::Size& size,

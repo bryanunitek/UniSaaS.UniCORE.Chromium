@@ -4,6 +4,8 @@
 
 package org.chromium.chrome.browser.ntp;
 
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.scrollTo;
 import static androidx.test.espresso.matcher.ViewMatchers.isDescendantOfA;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 
@@ -16,7 +18,6 @@ import static org.junit.Assert.assertTrue;
 
 import static org.chromium.base.test.transit.ViewElement.displayingAtLeastOption;
 import static org.chromium.base.test.transit.ViewFinder.waitForView;
-import static org.chromium.chrome.browser.flags.ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2;
 import static org.chromium.chrome.browser.ntp.HomeSurfaceTestUtils.START_SURFACE_RETURN_TIME_IMMEDIATE;
 import static org.chromium.chrome.browser.tasks.ReturnToChromeUtil.HOME_SURFACE_SHOWN_AT_STARTUP_UMA;
 import static org.chromium.chrome.browser.tasks.ReturnToChromeUtil.HOME_SURFACE_SHOWN_UMA;
@@ -283,6 +284,7 @@ public class ShowNtpAtStartupTest {
         NewTabPage ntp = (NewTabPage) mActivityTestRule.getActivityTab().getNativePage();
         Assert.assertTrue(ntp.isMagicStackVisibleForTesting());
 
+        onView(withId(R.id.single_tab_view)).perform(scrollTo());
         waitForView(
                 View.class,
                 cta,
@@ -306,6 +308,7 @@ public class ShowNtpAtStartupTest {
                 cta, 3, getOriginalNativeNtpUrl(), /* expectHomeSurfaceUiShown= */ true);
         waitForNtpLoaded(mActivityTestRule.getActivityTab());
 
+        onView(withId(R.id.single_tab_view)).perform(scrollTo());
         waitForView(cta, withId(R.id.home_modules_recycler_view));
         waitForView(
                 View.class,
@@ -570,12 +573,9 @@ public class ShowNtpAtStartupTest {
     @MediumTest
     @Feature({"StartSurface", "RenderTest"})
     @Restriction(DeviceFormFactor.PHONE)
-    @EnableFeatures({START_SURFACE_RETURN_TIME_IMMEDIATE, NEW_TAB_PAGE_CUSTOMIZATION_V2})
+    @EnableFeatures({START_SURFACE_RETURN_TIME_IMMEDIATE})
     // TODO(crbug.com/475816843): Remove this and update goldens once migration is complete.
-    @DisableFeatures({
-        SigninFeatures.SIGNIN_LEVEL_UP_BUTTON,
-        SigninFeatures.ENABLE_AI_SUBSCRIPTION_AVATAR_RING
-    })
+    @DisableFeatures(SigninFeatures.ENABLE_AI_SUBSCRIPTION_AVATAR_RING)
     public void testToolbar_defaultBackground() throws IOException {
         mActivityTestRule.startFromLauncherAtNtp();
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();

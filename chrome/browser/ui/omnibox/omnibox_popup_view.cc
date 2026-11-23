@@ -13,7 +13,7 @@ OmniboxPopupView::OmniboxPopupView(OmniboxController* controller)
 
 OmniboxPopupView::~OmniboxPopupView() = default;
 
-OmniboxPopupPresenterBase* OmniboxPopupView::presenter() {
+OmniboxPopupHost* OmniboxPopupView::popup_host() const {
   return nullptr;
 }
 
@@ -29,10 +29,6 @@ const OmniboxController* OmniboxPopupView::controller() const {
 std::u16string_view OmniboxPopupView::GetAccessibleButtonTextForResult(
     size_t line) const {
   return {};
-}
-
-OmniboxPopupViewBrowserView* OmniboxPopupView::AsOmniboxPopupViewBrowserView() {
-  return nullptr;
 }
 
 bool OmniboxPopupView::IsPopupHandlerReady() const {

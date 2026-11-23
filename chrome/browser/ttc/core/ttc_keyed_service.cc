@@ -49,12 +49,22 @@ SessionController* TtcKeyedService::session_controller() {
   return session_controller_.get();
 }
 
+PointerTracker* TtcKeyedService::GetPointerTracker(
+    base::PassKey<TtcEvalHarness>) {
+  return session_controller_ ? session_controller_->pointer_tracker() : nullptr;
+}
+
 bool TtcKeyedService::SetMicMuted(bool muted) {
   return session_controller_ && session_controller_->SetMicMuted(muted);
 }
 
 bool TtcKeyedService::IsMicMuted() const {
   return session_controller_ && session_controller_->IsMicMuted();
+}
+
+Speaker TtcKeyedService::GetSpeaker() const {
+  return session_controller_ ? session_controller_->GetSpeaker()
+                             : Speaker::kIdle;
 }
 
 const actor::EnterprisePolicyChecker*

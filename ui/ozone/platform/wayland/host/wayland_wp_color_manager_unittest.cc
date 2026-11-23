@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include "base/test/bind.h"
 #include "skia/ext/skcolorspace_primaries.h"
@@ -17,6 +18,7 @@
 #include "ui/gfx/color_space.h"
 #include "ui/gfx/display_color_spaces.h"
 #include "ui/gfx/hdr_metadata.h"
+#include "ui/ozone/platform/wayland/host/wayland_buffer_manager_host.h"
 #include "ui/ozone/platform/wayland/host/wayland_connection.h"
 #include "ui/ozone/platform/wayland/host/wayland_output.h"
 #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
@@ -63,12 +65,15 @@ class WaylandWpColorManagerTest : public WaylandTestSimple {
       const gfx::ColorSpace& color_space,
       const gfx::HDRMetadata& hdr_metadata) {
     bool created = false;
-    connection_->wp_color_manager()->GetImageDescription(
+    auto result = connection_->wp_color_manager()->GetImageDescription(
         color_space, hdr_metadata,
         base::BindLambdaForTesting(
             [&](scoped_refptr<WaylandWpImageDescription> description) {
               created = !!description;
             }));
+    if (result) {
+      created = !!*result;
+    }
     SyncDisplay();
     EXPECT_TRUE(created);
 
@@ -312,6 +317,15 @@ class WaylandWpColorManagerNoMasteringTest : public WaylandWpColorManagerTest {
   }
 };
 
+// Compositors other than KWin that don't accept mastering display metadata
+// (e.g. mutter) are not expected to tone map using client HDR metadata.
+TEST_F(WaylandWpColorManagerNoMasteringTest, NoHdrMetadataPassthrough) {
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
 // Mastering metadata must not be sent if the compositor doesn't support it.
 TEST_F(WaylandWpColorManagerNoMasteringTest, NoMasteringRequests) {
   const gfx::HDRMetadata hdr_metadata(
@@ -328,6 +342,98 @@ TEST_F(WaylandWpColorManagerNoMasteringTest, NoMasteringRequests) {
   EXPECT_FALSE(params.mastering_luminance);
   EXPECT_EQ(params.max_cll, 800u);
   EXPECT_EQ(params.max_fall, 200u);
+}
+
+// Compositors other than KWin that accept mastering display metadata (e.g.
+// sway, Jay, Weston) clip HDR content instead of tone mapping it.
+TEST_F(WaylandWpColorManagerTest, NonKWinDoesNotToneMapUsingHdrMetadata) {
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
+// KWin, identified by its org_kde_kwin_appmenu_manager global, tone maps using
+// client HDR metadata.
+class WaylandWpColorManagerKWinTest : public WaylandTestSimple {
+ public:
+  WaylandWpColorManagerKWinTest()
+      : WaylandTestSimple({.supports_color_management = true,
+                           .supports_kde_appmenu = true}) {}
+};
+
+TEST_F(WaylandWpColorManagerKWinTest, ToneMapsUsingHdrMetadata) {
+  ASSERT_TRUE(connection_->org_kde_kwin_appmenu_manager());
+  EXPECT_TRUE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_TRUE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
+// KWin without mastering display metadata support can only use max_cll.
+class WaylandWpColorManagerKWinNoMasteringTest
+    : public WaylandWpColorManagerKWinTest {
+ public:
+  WaylandWpColorManagerKWinNoMasteringTest() {
+    server_.wp_color_manager()->set_supported_features(
+        {WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC,
+         WP_COLOR_MANAGER_V1_FEATURE_SET_PRIMARIES,
+         WP_COLOR_MANAGER_V1_FEATURE_SET_LUMINANCES});
+  }
+};
+
+TEST_F(WaylandWpColorManagerKWinNoMasteringTest, ToneMapsUsingClliOnly) {
+  EXPECT_TRUE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
+// KWin without set_luminances can't relate the content's luminance to its SDR
+// white, so it doesn't qualify.
+class WaylandWpColorManagerKWinNoLuminancesTest
+    : public WaylandWpColorManagerKWinTest {
+ public:
+  WaylandWpColorManagerKWinNoLuminancesTest() {
+    server_.wp_color_manager()->set_supported_features(
+        {WP_COLOR_MANAGER_V1_FEATURE_PARAMETRIC,
+         WP_COLOR_MANAGER_V1_FEATURE_SET_PRIMARIES,
+         WP_COLOR_MANAGER_V1_FEATURE_SET_MASTERING_DISPLAY_PRIMARIES});
+  }
+};
+
+TEST_F(WaylandWpColorManagerKWinNoLuminancesTest,
+       NoToneMappingUsingHdrMetadata) {
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
+using WaylandNoColorManagerTest = WaylandTestSimple;
+
+// Without color management, HDR metadata can't be passed through.
+TEST_F(WaylandNoColorManagerTest, NoHdrMetadataPassthrough) {
+  ASSERT_FALSE(connection_->wp_color_manager());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
+}
+
+// KWin without color management can't pass HDR metadata through either.
+class WaylandKWinNoColorManagerTest : public WaylandTestSimple {
+ public:
+  WaylandKWinNoColorManagerTest()
+      : WaylandTestSimple({.supports_kde_appmenu = true}) {}
+};
+
+TEST_F(WaylandKWinNoColorManagerTest, NoHdrMetadataPassthrough) {
+  ASSERT_TRUE(connection_->org_kde_kwin_appmenu_manager());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingClli());
+  EXPECT_FALSE(
+      connection_->buffer_manager_host()->CompositorToneMapsUsingMdcv());
 }
 
 // SDR color spaces don't get any luminance or HDR metadata, and keep the sRGB
@@ -397,6 +503,63 @@ TEST_F(WaylandWpColorManagerTest, PreferredChangedUpdatesSrgbSurfaceTransfer) {
   });
   ASSERT_TRUE(params);
   EXPECT_EQ(params->tf_named, WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB);
+}
+
+namespace {
+
+// Returns the primary plane's PQ color space and metadata for SDR content at
+// `sdr_white` nits, as viz describes it on HDR displays.
+std::pair<gfx::ColorSpace, gfx::HDRMetadata> PrimaryPlanePQ(float sdr_white) {
+  const gfx::ColorSpace color_space =
+      gfx::ColorSpace::CreateHDR10().GetWithSdrWhiteLevel(sdr_white);
+  return {color_space, gfx::HDRMetadata(
+                           skhdr::MasteringDisplayColorVolume{
+                               .fDisplayPrimaries = color_space.GetPrimaries(),
+                               .fMaximumDisplayMasteringLuminance = sdr_white,
+                               .fMinimumDisplayMasteringLuminance = 0.f,
+                           },
+                           skhdr::ContentLightLevelInformation{
+                               .fMaxCLL = sdr_white, .fMaxFALL = sdr_white})};
+}
+
+}  // namespace
+
+// When the SDR white level changes (e.g. the user changes the brightness of an
+// HDR display) and changes back before the new image description is ready,
+// the stale description must not replace the current one once it becomes
+// ready. Otherwise the buffers are described with the wrong reference
+// luminance and look dimmer or brighter (https://crbug.com/471769943).
+TEST_F(WaylandWpColorManagerTest, StaleImageDescriptionDoesNotOverrideLatest) {
+  const auto [cs_203, md_203] = PrimaryPlanePQ(203.f);
+  const auto [cs_150, md_150] = PrimaryPlanePQ(150.f);
+
+  auto params = SetRootSurfaceImageDescription(cs_203, md_203);
+  ASSERT_TRUE(params);
+  ASSERT_TRUE(params->luminances);
+  EXPECT_EQ(params->luminances->reference, 203u);
+
+  WaylandSurface* surface = window_->root_surface();
+  // The description for 150 nits must be created asynchronously.
+  surface->SetImageDescription(cs_150, md_150);
+  surface->ApplyPendingState();
+  surface->Commit();
+  // The description for 203 nits is cached and is set immediately.
+  surface->SetImageDescription(cs_203, md_203);
+  surface->ApplyPendingState();
+  surface->Commit();
+  SyncDisplay();
+  SyncDisplay();
+
+  const uint32_t surface_id = surface->get_surface_id();
+  PostToServerAndWait([&](wl::TestWaylandServerThread* server) {
+    auto* mock_surface = server->GetObject<wl::MockSurface>(surface_id);
+    ASSERT_TRUE(mock_surface);
+    params = server->wp_color_manager()->GetSurfaceImageDescription(
+        mock_surface->resource());
+  });
+  ASSERT_TRUE(params);
+  ASSERT_TRUE(params->luminances);
+  EXPECT_EQ(params->luminances->reference, 203u);
 }
 
 class WaylandWpColorManagerNoSrgbTest : public WaylandWpColorManagerTest {

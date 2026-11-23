@@ -33,6 +33,7 @@
 #include "chrome/browser/glic/selection/inline_cue_blocklist_utils.h"
 #include "chrome/browser/hid/hid_chooser_context.h"
 #include "chrome/browser/hid/hid_chooser_context_factory.h"
+#include "chrome/browser/media/webrtc/media_stream_device_permissions.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/serial/serial_chooser_context.h"
 #include "chrome/browser/serial/serial_chooser_context_factory.h"
@@ -215,7 +216,6 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
     {ContentSettingsType::AUTO_DARK_WEB_CONTENT, nullptr},
     {ContentSettingsType::REQUEST_DESKTOP_SITE, nullptr},
     {ContentSettingsType::NOTIFICATION_INTERACTIONS, nullptr},
-    {ContentSettingsType::REDUCED_ACCEPT_LANGUAGE, nullptr},
     {ContentSettingsType::NOTIFICATION_PERMISSION_REVIEW, nullptr},
     {ContentSettingsType::FEDERATED_IDENTITY_IDENTITY_PROVIDER_SIGNIN_STATUS,
      nullptr},
@@ -254,6 +254,7 @@ constexpr auto kContentSettingsTypeGroupNames = std::to_array<
     {ContentSettingsType::LOCAL_NETWORK_ACCESS, nullptr},
     {ContentSettingsType::SUB_APPS_WITHOUT_PROMPTS, nullptr},
     {ContentSettingsType::SUSPICIOUS_SITE_WARNING_DATA, nullptr},
+    {ContentSettingsType::WEBAUTHN_AMBIENT_SIGNIN_DATA, nullptr},
 });
 
 static_assert(
@@ -378,6 +379,24 @@ std::string GetDisplayNameForPattern(Profile* profile,
     return GetDisplayNameForGURL(profile, url, /*hostname_only=*/false);
   }
   return pattern.ToString();
+}
+
+// Returns whether `origin` is allowed for the content settings `type` mic or
+// camera by the AudioCaptureAllowedUrls / VideoCaptureAllowedUrls policies.
+// These policies are not stored in HostContentSettingsMap (crbug.com/41014586).
+bool IsAllowedByMediaCapturePolicy(Profile* profile,
+                                   ContentSettingsType type,
+                                   const GURL& origin) {
+  switch (type) {
+    case ContentSettingsType::MEDIASTREAM_MIC:
+      return GetDevicePolicy(profile, origin, prefs::kAudioCaptureAllowed,
+                             prefs::kAudioCaptureAllowedUrls) == ALWAYS_ALLOW;
+    case ContentSettingsType::MEDIASTREAM_CAMERA:
+      return GetDevicePolicy(profile, origin, prefs::kVideoCaptureAllowed,
+                             prefs::kVideoCaptureAllowedUrls) == ALWAYS_ALLOW;
+    default:
+      return false;
+  }
 }
 
 // Returns exceptions constructed from the policy-set allowed URLs
@@ -1039,11 +1058,6 @@ void GetRawExceptionsForContentSettingsType(
       continue;
     }
 
-    // Don't add auto-granted permissions for storage access exceptions.
-    if (setting.metadata.decided_by_related_website_sets()) {
-      continue;
-    }
-
     auto content_setting = setting.GetContentSetting();
     // There is no user-facing concept of SESSION_ONLY cookie exceptions that
     // use secondary patterns. These are instead presented as ALLOW.
@@ -1061,6 +1075,11 @@ void GetRawExceptionsForContentSettingsType(
         content_setting, /*is_embargoed=*/false, setting.metadata.expiration()};
   }
 
+  if (!permissions::PermissionDecisionAutoBlocker::IsEnabledForContentSetting(
+          type)) {
+    return;
+  }
+
   permissions::PermissionDecisionAutoBlocker* auto_blocker =
       permissions::PermissionsClient::Get()->GetPermissionDecisionAutoBlocker(
           profile);
@@ -1074,18 +1093,47 @@ void GetRawExceptionsForContentSettingsType(
       continue;
     }
 
-    if (!permissions::PermissionDecisionAutoBlocker::IsEnabledForContentSetting(
-            type)) {
+    const GURL origin(setting.primary_pattern.ToString());
+    if (!auto_blocker->IsEmbargoed(origin, type)) {
       continue;
     }
 
-    if (auto_blocker->IsEmbargoed(GURL(setting.primary_pattern.ToString()),
-                                  type)) {
-      all_patterns_settings[{setting.primary_pattern, setting.source}]
-                           [{setting.secondary_pattern, setting.incognito}] = {
-                               CONTENT_SETTING_BLOCK, /*is_embargoed=*/true,
-                               setting.metadata.expiration()};
+    // An explicit exception (from any provider, including wildcard patterns
+    // such as "https://[*.]example.com") can take precedence over the embargo.
+    // Any setting resolving to ASK (e.g. an ALLOW rule downgraded to ASK in
+    // incognito) leaves the embargo in effect. Embargoes are keyed on the
+    // requesting origin only, so for double-keyed types (e.g. STORAGE_ACCESS)
+    // only a rule that applies to all embedders (wildcard secondary pattern)
+    // overrides it. A default (wildcard, wildcard) BLOCK is not treated as an
+    // exception for the origin, so the embargo is still listed; a default
+    // ALLOW (e.g. from policy) does override it, as below.
+    content_settings::SettingInfo info;
+    const ContentSetting content_setting =
+        map->GetContentSetting(origin, origin, type, &info);
+    const bool rule_can_override_embargo =
+        info.primary_pattern.IsValid() &&
+        info.secondary_pattern == ContentSettingsPattern::Wildcard() &&
+        (info.primary_pattern != ContentSettingsPattern::Wildcard() ||
+         content_setting == CONTENT_SETTING_ALLOW);
+    // Permissions handled by PermissionContextBase only consult the embargo
+    // when the content setting resolves to ASK, so any other explicit value
+    // wins. Other embargo-enabled types (e.g. FEDERATED_IDENTITY_API) still
+    // apply the embargo on top of ALLOW, so only an explicit BLOCK wins there.
+    const bool setting_overrides_embargo =
+        content_setting == CONTENT_SETTING_BLOCK ||
+        (content_setting != CONTENT_SETTING_ASK &&
+         permissions::PermissionUtil::IsPermission(type));
+    const bool embargo_overridden =
+        rule_can_override_embargo && setting_overrides_embargo;
+    if (embargo_overridden ||
+        IsAllowedByMediaCapturePolicy(profile, type, origin)) {
+      continue;
     }
+
+    all_patterns_settings[{setting.primary_pattern, setting.source}]
+                         [{setting.secondary_pattern, setting.incognito}] = {
+                             CONTENT_SETTING_BLOCK, /*is_embargoed=*/true,
+                             setting.metadata.expiration()};
   }
 }
 
@@ -1280,8 +1328,9 @@ ContentSetting GetContentSettingForOrigin(Profile* profile,
       content_settings::mojom::SessionModel::ONE_TIME) {
     CHECK(permissions::PermissionUtil::DoesSupportTemporaryGrants(content_type),
           base::NotFatalUntil::M162);
-    CHECK_EQ(result.status, PermissionStatus::GRANTED,
-             base::NotFatalUntil::M162);
+    // TODO(crbug.com/579245368): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK_EQ(result.status, PermissionStatus::GRANTED);
     return CONTENT_SETTING_DEFAULT;
   }
   return permissions::PermissionUtil::PermissionStatusToContentSetting(

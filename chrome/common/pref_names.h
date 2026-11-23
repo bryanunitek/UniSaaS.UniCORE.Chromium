@@ -50,15 +50,6 @@ inline constexpr char kSafeBrowsingForTrustedSourcesEnabled[] =
 inline constexpr char kRestrictYouTubeCookiesDeletion[] =
     "restrict_youtube_cookies_deletion";
 
-// Disables screenshot accelerators and extension APIs.
-// This setting resides both in profile prefs and local state. Accelerator
-// handling code reads local state, while extension APIs use profile pref.
-inline constexpr char kDisableScreenshots[] = "disable_screenshots";
-#if BUILDFLAG(IS_CHROMEOS)
-static_assert(std::string_view(kDisableScreenshots) ==
-              std::string_view(ash::chrome_prefs::kDisableScreenshots));
-#endif  // BUILDFLAG(IS_CHROMEOS)
-
 // A boolean specifying whether the partial download bubble (which shows up
 // automatically when downloads are complete) should be enabled. True (partial
 // bubble will show automatically) by default.
@@ -471,64 +462,12 @@ inline constexpr char kMandatoryExtensionsForIncognitoNavigation[] =
 inline constexpr char kAttestationExtensionAllowlist[] =
     "attestation.extension_allowlist";
 
-// A boolean specifying whether the Desk API is enabled for third party web
-// applications. If set to true, the Desk API bridge component extension will be
-// installed.
-inline constexpr char kDeskAPIThirdPartyAccessEnabled[] =
-    "desk_api.third_party_access_enabled";
-
 inline constexpr char kDeskAPIDeskSaveAndShareEnabled[] =
     "desk_api.desk_save_and_share_enabled";
-
-// A list of third party web application domains allowed to use the Desk API.
-inline constexpr char kDeskAPIThirdPartyAllowlist[] =
-    "desk_api.third_party_allowlist";
-
-// The list of extensions allowed to skip print job confirmation dialog when
-// they use the chrome.printing.submitJob() function. Note that this used to be
-// `kPrintingAPIExtensionsWhitelist`, hence the difference between the variable
-// name and the string value.
-inline constexpr char kPrintingAPIExtensionsAllowlist[] =
-    "printing.printing_api_extensions_whitelist";
-
-// A boolean specifying whether the insights extension is enabled. If set to
-// true, the CCaaS Chrome component extension will be installed.
-inline constexpr char kInsightsExtensionEnabled[] =
-    "insights_extension_enabled";
-
-// A string pref that contains version where "What's new" promo was shown.
-inline constexpr char kChromeOSReleaseNotesVersion[] =
-    "settings.release_notes.version";
-
-// Dictionary preference that maps language to default voice name preferences
-// for the users's text-to-speech settings. For example, this might map
-// 'en-US' to 'Chrome OS US English'.
-inline constexpr char kTextToSpeechLangToVoiceName[] =
-    "settings.tts.lang_to_voice_name";
-
-// Double preference that controls the default text-to-speech voice rate,
-// where 1.0 is an unchanged rate, and for example, 0.5 is half as fast,
-// and 2.0 is twice as fast.
-inline constexpr char kTextToSpeechRate[] = "settings.tts.speech_rate";
-
-// Double preference that controls the default text-to-speech voice pitch,
-// where 1.0 is unchanged, and for example 0.5 is lower, and 2.0 is
-// higher-pitched.
-inline constexpr char kTextToSpeechPitch[] = "settings.tts.speech_pitch";
-
-// Double preference that controls the default text-to-speech voice volume
-// relative to the system volume, where lower than 1.0 is quieter than the
-// system volume, and higher than 1.0 is louder.
-inline constexpr char kTextToSpeechVolume[] = "settings.tts.speech_volume";
 
 // A string pref storing the path of device wallpaper image file.
 inline constexpr char kDeviceWallpaperImageFilePath[] =
     "policy.device_wallpaper_image_file_path";
-
-// A string pref stored in local state. Set and read by extensions using the
-// chrome.login API.
-inline constexpr char kLoginExtensionApiDataForNextLoginAttempt[] =
-    "extensions_api.login.data_for_next_login_attempt";
 
 // This boolean controls whether the first window shown on first run should be
 // unconditionally maximized, overriding the heuristic that normally chooses the
@@ -542,12 +481,6 @@ inline constexpr char kOOMKillsDailyCount[] = "oom_kills.daily_count";
 // Integer pref used by the metrics::DailyEvent owned by
 // memory::OOMKillsMonitor.
 inline constexpr char kOOMKillsDailySample[] = "oomkills.daily_sample";
-
-// List pref containing extension IDs that are exempt from the restricted
-// managed guest session clean-up procedure.
-inline constexpr char
-    kRestrictedManagedGuestSessionExtensionCleanupExemptList[] =
-        "restricted_managed_guest_session_extension_cleanup_exempt_list";
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 // A boolean pref set to true if a Home button to open the Home pages should be
@@ -616,8 +549,12 @@ inline constexpr char kVoiceTypingSettings[] = "browser.voice_typing_settings";
 inline constexpr char kPrefDictationOnboardingCompleted[] =
     "browser.dictation_onboarding_completed";
 
-// String pref storing the accelerator for the Dictation hotkey.
+// String pref storing the accelerator for the Dictation toggle hotkey.
 inline constexpr char kVoiceTypingHotkey[] = "browser.voice_typing_hotkey";
+
+// String pref storing the accelerator for the Dictation press-and-hold hotkey.
+inline constexpr char kVoiceTypingPressAndHoldHotkey[] =
+    "browser.voice_typing_press_and_hold_hotkey";
 
 // Comma separated list of domain names (e.g. "google.com,school.edu").
 // When this pref is set, the user will be able to access Google Apps
@@ -701,10 +638,6 @@ inline constexpr char kDefaultBrowserLastDeclinedTime[] =
 // browser experiment surface.
 inline constexpr char kDefaultBrowserDeclinedCount[] =
     "browser.default_browser_declined_count";
-
-// base::Time containing first time the default browser app menu chip was shown.
-inline constexpr char kDefaultBrowserFirstShownTime[] =
-    "browser.default_browser_app_menu_first_shown_time";
 
 // Policy setting whether default browser check should be disabled and default
 // browser registration should take place.
@@ -2382,7 +2315,7 @@ inline constexpr char kPreviousIsolationState[] = "isolation_state.previous";
 inline constexpr char kHardwareAccelerationModePrevious[] =
     "hardware_acceleration_mode_previous";
 
-#if !BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // A boolean specifying whether dynamic child module patching is enabled.
 inline constexpr char kDynamicPatchingEnabled[] =
     "child_module.dynamic_patching_enabled";
@@ -2396,7 +2329,9 @@ inline constexpr char kDynamicPatchingEnabled[] =
 // }
 inline constexpr char kDynamicPatchingBlocklist[] =
     "child_module.dynamic_patching_blocklist";
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
+#if !BUILDFLAG(IS_ANDROID)
 // A boolean where true means that the browser has previously attempted to
 // enable autoupdate and failed, so the next out-of-date browser start should
 // not prompt the user to enable autoupdate, it should offer to reinstall Chrome
@@ -2517,12 +2452,6 @@ inline constexpr char kBrowserShowProfilePickerOnStartup[] =
 // Boolean which indicate if signin interception is enabled.
 inline constexpr char kSigninInterceptionEnabled[] =
     "signin.interception_enabled";
-
-#if BUILDFLAG(IS_CHROMEOS)
-// A dictionary pref of the echo offer check flag. It sets offer info when
-// an offer is checked.
-inline constexpr char kEchoCheckedOffers[] = "EchoCheckedOffers";
-#endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 // Policy that indicates how to handle animated images.

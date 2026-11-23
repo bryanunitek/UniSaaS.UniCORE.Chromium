@@ -72,6 +72,37 @@ packager_builder(
 )
 
 packager_builder(
+    name = "3pp-linux-arm64-packager",
+    description_html = "Chromium 3PP packager for the Linux ARM64 platform.",
+    executable = "recipe:chromium_3pp",
+    # Every 6 hours starting at 5am UTC.
+    schedule = "0 5/6 * * * *",
+    triggered_by = [],
+    pool = "luci.chromium.provenance.ci",
+    # Only the snap runtime is built for linux-arm64. It only needs Python (no
+    # toolchain or docker), so it is built on builderless Linux AMD64 bots.
+    # snapshot.ubuntu.com has no IPv6 address, so this needs IPv4 bots.
+    builderless = True,
+    ssd = True,
+    console_view_entry = consoles.console_view_entry(
+        category = "packager|3pp|linux",
+        short_name = "arm64",
+    ),
+    contact_team_email = "chrome-linux-engprod@google.com",
+    execution_timeout = 7 * time.hour,
+    notifies = ["chromium-infra"],
+    properties = {
+        "$build/chromium_3pp": {
+            "platform": "linux-arm64",
+            "gclient_config": "chromium",
+            "package_paths_to_build": [
+                "chrome/installer/linux/snap/runtime",
+            ],
+        },
+    },
+)
+
+packager_builder(
     name = "3pp-mac-amd64-packager",
     description_html = "Chromium 3PP packager on Mac AMD64 platform.",
     executable = "recipe:chromium_3pp",
@@ -257,10 +288,6 @@ packager_builder(
                 "target_arch": "arm64",
             },
             {
-                "sdk_package_name": "platforms/android-37.0",
-                "cipd_yaml": "third_party/android_sdk/cipd/platforms/android-37.0.yaml",
-            },
-            {
                 "sdk_package_name": "platforms/android-37.2",
                 "cipd_yaml": "third_party/android_sdk/cipd/platforms/android-37.2.yaml",
             },
@@ -274,26 +301,6 @@ packager_builder(
                 "target_os": "mac",
             },
             {
-                "sdk_package_name": "system-images/android-24/google_apis/x86",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-24/google_apis/x86.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-25/google_apis/x86",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-25/google_apis/x86.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-26/google_apis/x86",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-26/google_apis/x86.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-27/google_apis/x86",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-27/google_apis/x86.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-28/google_apis/x86",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-28/google_apis/x86.yaml",
-            },
-            {
                 "sdk_package_name": "system-images/android-29/google_apis/x86",
                 "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-29/google_apis/x86.yaml",
             },
@@ -302,10 +309,6 @@ packager_builder(
                 "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-30/google_apis/x86.yaml",
             },
             # use x86_64 since sdkmanager don't ship x86 for android-31 and above.
-            {
-                "sdk_package_name": "system-images/android-31/google_apis/arm64-v8a",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-31/google_apis/arm64.yaml",
-            },
             {
                 "sdk_package_name": "system-images/android-31/google_apis/x86_64",
                 "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-31/google_apis/x86_64.yaml",
@@ -341,22 +344,6 @@ packager_builder(
             {
                 "sdk_package_name": "system-images/android-36/google_apis/x86_64",
                 "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-36/google_apis/x86_64.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-36.1/google_apis/arm64-v8a",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-36.1/google_apis/arm64-v8a.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-36.1/google_apis/x86_64",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-36.1/google_apis/x86_64.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-37.0/google_apis_ps16k/arm64-v8a",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-37.0/google_apis_ps16k/arm64-v8a.yaml",
-            },
-            {
-                "sdk_package_name": "system-images/android-37.0/google_apis_ps16k/x86_64",
-                "cipd_yaml": "third_party/android_sdk/cipd/system_images/android-37.0/google_apis_ps16k/x86_64.yaml",
             },
             {
                 "sdk_package_name": "system-images/android-37.1/android-desktop/arm64-v8a",

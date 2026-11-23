@@ -130,10 +130,8 @@ trusted_vault_pb::ListSecurityDomainMembersResponse MakeSecurityDomainMembers(
         SecureBoxPublicKey::CreateByImport(member_info.public_key);
     CHECK(public_key);
 
-    std::string encoded_public_key;
-    base::Base64UrlEncode(member_info.public_key,
-                          base::Base64UrlEncodePolicy::OMIT_PADDING,
-                          &encoded_public_key);
+    std::string encoded_public_key = base::Base64UrlEncode(
+        member_info.public_key, base::Base64UrlEncodePolicy::OMIT_PADDING);
 
     trusted_vault_pb::SecurityDomainMember* member =
         response.add_security_domain_members();
@@ -226,10 +224,8 @@ signin::AccessTokenInfo MakeAccessTokenInfo(const std::string& access_token) {
 const trusted_vault_pb::RotatedSharedMemberKey* FindRotatedSharedMemberKey(
     const trusted_vault_pb::RotateSharedKeyRequest& request,
     const SecureBoxPublicKey& public_key) {
-  std::string encoded_public_key;
-  base::Base64UrlEncode(public_key.ExportToBytes(),
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &encoded_public_key);
+  std::string encoded_public_key = base::Base64UrlEncode(
+      public_key.ExportToBytes(), base::Base64UrlEncodePolicy::OMIT_PADDING);
   const std::string member_name =
       kSecurityDomainMemberNamePrefix + encoded_public_key;
   auto it = std::ranges::find_if(
@@ -447,10 +443,8 @@ TEST_P(TrustedVaultConnectionImplTest,
   AssignBytesToProtoString(key_pair->public_key().ExportToBytes(),
                            &public_key_string);
 
-  std::string encoded_public_key;
-  base::Base64UrlEncode(public_key_string,
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &encoded_public_key);
+  std::string encoded_public_key = base::Base64UrlEncode(
+      public_key_string, base::Base64UrlEncodePolicy::OMIT_PADDING);
 
   const trusted_vault_pb::SecurityDomainMember& member =
       deserialized_body.security_domain_member();
@@ -510,10 +504,8 @@ TEST_P(TrustedVaultConnectionImplTest,
   AssignBytesToProtoString(key_pair->public_key().ExportToBytes(),
                            &public_key_string);
 
-  std::string encoded_public_key;
-  base::Base64UrlEncode(public_key_string,
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &encoded_public_key);
+  std::string encoded_public_key = base::Base64UrlEncode(
+      public_key_string, base::Base64UrlEncodePolicy::OMIT_PADDING);
 
   const trusted_vault_pb::SecurityDomainMember& member =
       deserialized_body.security_domain_member();
@@ -687,6 +679,36 @@ TEST_P(TrustedVaultConnectionImplTest,
   EXPECT_THAT(deserialized_body.security_domain_member().member_type(),
               Eq(trusted_vault_pb::SecurityDomainMember::
                      MEMBER_TYPE_LOCKSCREEN_KNOWLEDGE_FACTOR));
+}
+
+TEST_P(TrustedVaultConnectionImplTest,
+       ShouldSendJoinSecurityDomainsRequestForGaiaPassword) {
+  std::unique_ptr<SecureBoxKeyPair> key_pair = MakeTestKeyPair();
+  ASSERT_THAT(key_pair, NotNull());
+
+  std::unique_ptr<TrustedVaultConnection::Request> request =
+      connection()->RegisterAuthenticationFactor(
+          /*account_info=*/CoreAccountInfo(), security_domain(),
+          GetTrustedVaultKeysWithVersions(kTrustedVaultKeys,
+                                          /*last_key_version=*/1234),
+          key_pair->public_key(), GaiaPassword(),
+          TrustedVaultConnection::RegisterAuthenticationFactorCallback());
+  EXPECT_THAT(request, NotNull());
+
+  const network::TestURLLoaderFactory::PendingRequest* pending_request =
+      GetPendingHTTPRequest();
+  ASSERT_THAT(pending_request, NotNull());
+  const network::ResourceRequest& resource_request = pending_request->request;
+  EXPECT_THAT(resource_request.method, Eq("POST"));
+  EXPECT_THAT(resource_request.url, Eq(GetFullJoinSecurityDomainsURLForTesting(
+                                        kTestURL, security_domain())));
+
+  trusted_vault_pb::JoinSecurityDomainsRequest deserialized_body;
+  ASSERT_TRUE(deserialized_body.ParseFromString(
+      network::GetUploadData(resource_request)));
+  EXPECT_THAT(
+      deserialized_body.security_domain_member().member_type(),
+      Eq(trusted_vault_pb::SecurityDomainMember::MEMBER_TYPE_GAIA_PASSWORD));
 }
 
 TEST_P(TrustedVaultConnectionImplTest,
@@ -1746,7 +1768,7 @@ TEST_P(TrustedVaultConnectionImplTest,
 }
 
 TEST_P(TrustedVaultConnectionImplTest,
-       DownloadGaiaPasswordPublicKeyEmptyKeyError) {
+       DownloadGaiaPasswordPublicKeyNoPublicKey) {
   trusted_vault_pb::GetCurrentGaiaPasswordEncryptionKeyDataResponse response;
   // The public key inside the response is empty.
 
@@ -1763,7 +1785,7 @@ TEST_P(TrustedVaultConnectionImplTest,
       net::HTTP_OK, response.SerializeAsString()));
 
   EXPECT_EQ(future.Get<0>(),
-            TrustedVaultDownloadPasswordPublicKeyStatus::kOtherError);
+            TrustedVaultDownloadPasswordPublicKeyStatus::kNoPublicKey);
   EXPECT_THAT(future.Get<1>(), IsEmpty());
 }
 

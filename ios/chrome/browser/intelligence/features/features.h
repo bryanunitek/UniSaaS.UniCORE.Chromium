@@ -5,6 +5,8 @@
 #ifndef IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_
 #define IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_
 
+#import <string>
+
 #import "base/feature_list.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
 
@@ -29,11 +31,6 @@ BASE_DECLARE_FEATURE(kProactiveSuggestionsFramework);
 
 // Returns true if the proactive suggestions framework is enabled.
 bool IsProactiveSuggestionsFrameworkEnabled();
-
-// Returns true if the popup blocker feature is enabled within the proactive
-// suggestions framework.
-bool IsProactiveSuggestionsFrameworkPopupBlockerEnabled();
-extern const char kProactiveSuggestionsFrameworkPopupBlocker[];
 
 // Page action menu feature flag, used to roll out and toggle in chrome://flags.
 BASE_DECLARE_FEATURE(kPageActionMenu);
@@ -270,6 +267,59 @@ bool IsActorOriginGatingForExplicitNavigationEnabled();
 
 // Returns true if origin gating is enabled for implicit navigations.
 bool IsActorOriginGatingForImplicitNavigationEnabled();
+
+// Feature flag for suppressing disruptive UI and auto-rejecting
+// permission-gated web API requests while an actor task is actuating the tab,
+// controlled via per-category feature parameters.
+//
+// Mirrors the Desktop equivalent at
+// https://source.chromium.org/chromium/chromium/src/+/main:components/permissions/features.cc;l=92.
+BASE_DECLARE_FEATURE(kActorSuppressDialogs);
+
+// Returns true if actor dialog suppression is enabled.
+bool IsActorSuppressDialogsEnabled();
+
+// Feature parameter for `kActorSuppressDialogs` controlling whether
+// permission-gated web API requests (such as camera, microphone, and
+// geolocation) are automatically denied while actuating.
+inline constexpr char kActorSuppressDialogsPermissionsParam[] = "permissions";
+BASE_DECLARE_FEATURE_PARAM(bool, kActorSuppressDialogsPermissionsFeatureParam);
+
+// Feature flag for the backgrounded scene rendering mode of tabs controlled by
+// the actor.
+BASE_DECLARE_FEATURE(kActorBackgroundedSceneRenderingMode);
+
+// Returns whether the backgrounded scene rendering mode is enabled for the
+// actor.
+bool IsActorBackgroundedSceneRenderingModeEnabled();
+
+// Param names of `kActorBackgroundedSceneRenderingMode`.
+extern const char kActorBackgroundedSceneBackgroundRenderingEnabledParam[];
+extern const char kActorBackgroundedSceneCustomSnapshotEnabledParam[];
+extern const char kActorBackgroundedSceneRenderingModeRefreshIntervalParam[];
+extern const char kActorBackgroundedSceneRenderingModeActiveInForegroundParam[];
+extern const char kActorBackgroundedSceneRenderingModeBlockedIOSVersionsParam[];
+
+// Returns whether web views keep rendering while their scene is in the
+// background (killswitch enabled by default; does not affect custom
+// snapshots).
+bool IsActorBackgroundedSceneBackgroundRenderingEnabled();
+
+// Returns whether custom snapshots may be taken in the rendering mode
+// (killswitch enabled by default).
+bool IsActorBackgroundedSceneCustomSnapshotEnabled();
+
+// Returns the interval at which rendering is refreshed, or zero when the
+// feature is disabled.
+base::TimeDelta GetActorBackgroundedSceneRenderingModeRefreshInterval();
+
+// Returns whether rendering is also refreshed while the web view is in a
+// foreground scene.
+bool IsActorBackgroundedSceneRenderingModeActiveInForeground();
+
+// Returns the comma-separated list of exact iOS versions on which the rendering
+// mode does not run, or an empty string when the feature is disabled.
+std::string GetActorBackgroundedSceneRenderingModeBlockedIOSVersions();
 
 // Feature flag for Model based page classification experiment.
 BASE_DECLARE_FEATURE(kModelBasedPageClassification);
@@ -563,5 +613,12 @@ BASE_DECLARE_FEATURE(kGeminiHostExperimentIDs);
 
 // Returns true if `kGeminiHostExperimentIDs` is enabled.
 bool IsGeminiHostExperimentIDsEnabled();
+
+// Feature flag to replace the Gemini SDK header with the Chrome native header.
+BASE_DECLARE_FEATURE(kGeminiNativeHeader);
+
+// Returns true if both `kGeminiNativeHeader` and
+// `kIOSGeminiBottomSheetMigration` are enabled.
+bool IsGeminiNativeHeaderEnabled();
 
 #endif  // IOS_CHROME_BROWSER_INTELLIGENCE_FEATURES_FEATURES_H_

@@ -15,12 +15,14 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/notreached.h"
 #include "base/strings/string_split.h"
 #include "base/strings/to_string.h"
 #include "base/time/clock.h"
 #include "base/time/time.h"
 #include "base/types/optional_util.h"
 #include "base/types/pass_key.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -29,11 +31,9 @@
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
-#include "chrome/browser/ui/waap/waap_utils.h"
+#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/navigation_handle_user_data_forwarder.h"
-#include "chrome/browser/ui/web_applications/web_app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_navigation_handle_user_data.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/browser/ui/web_applications/web_app_tabbed_utils.h"
@@ -49,7 +49,10 @@
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
+#include "chrome/browser/web_applications/web_app_ui_manager.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
+#include "components/services/app_service/public/cpp/app_launch_params.h"
+#include "components/services/app_service/public/cpp/app_launch_util.h"
 #include "components/webapps/browser/navigation_capturing_log.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -132,14 +135,9 @@ content::RenderFrameHost* GetOpener(const NavigateParams& nav_params) {
 
 BrowserWindowInterface* CreateNormalBrowserWindow(Profile* profile,
                                                   bool user_gesture) {
-  base::TimeTicks now = base::TimeTicks::Now();
-  BrowserWindowInterface* browser =
-      CreateBrowserWindow(BrowserWindowCreateParams(profile, user_gesture));
-  if (auto* manager = InitialWebUIWindowMetricsManager::From(browser)) {
-    manager->SetWindowCreationInfo(waap::NewWindowCreationSource::kNavigation,
-                                   now);
-  }
-  return browser;
+  return waap::CreateBrowserWindowAndRecordCreationSource(
+      BrowserWindowCreateParams(profile, user_gesture),
+      waap::NewWindowCreationSource::kNavigation);
 }
 
 BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
@@ -229,7 +227,8 @@ void ReparentWebContentsToTabbedBrowser(
 
   BrowserWindowInterface* existing_browser_window =
       CanReparentWebContentsIntoBrowser(navigate_params_browser) &&
-              !AppBrowserController::IsWebApp(navigate_params_browser)
+              navigate_params_browser->GetType() ==
+                  BrowserWindowInterface::TYPE_NORMAL
           ? navigate_params_browser
           : FindNormalBrowser(*source_browser->GetProfile());
 
@@ -271,7 +270,9 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
                          base::WeakPtr<content::WebContents>,
                          apps::LaunchContainer>(base::BindOnce(
             &content::WebContents::Close, old_web_contents->GetWeakPtr()));
-    provider.scheduler().LaunchApp(app_id, target_url, std::move(callback));
+    provider.scheduler().LaunchApp(
+        app_id, target_url, std::move(callback),
+        apps::LaunchSource::kFromNavigationCapturing);
     return content::NavigationThrottle::CANCEL;
   } else {
     ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
@@ -283,15 +284,11 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
 void LaunchIsolatedWebAppInNewWindow(web_app::WebAppProvider* provider,
                                      const webapps::AppId& app_id,
                                      const GURL& target_url) {
-  apps::AppLaunchParams app_launch_params =
-      web_app::WebAppUiManager::CreateAppLaunchParamsWithoutWindowConfig(
-          app_id, *base::CommandLine::ForCurrentProcess(),
-          /*current_directory=*/base::FilePath(),
-          /*protocol_handler_launch_url=*/std::nullopt,
-          /*file_launch_url=*/std::nullopt, /*launch_files=*/{});
+  apps::AppLaunchParams app_launch_params(
+      app_id, apps::LaunchContainer::kLaunchContainerWindow,
+      ui::mojom::WindowOpenDisposition::kNewWindow,
+      apps::LaunchSource::kFromNavigationCapturing);
   app_launch_params.override_url = target_url;
-  app_launch_params.disposition = ui::mojom::WindowOpenDisposition::kNewWindow;
-  app_launch_params.container = apps::LaunchContainer::kLaunchContainerWindow;
 
   provider->scheduler().LaunchAppWithCustomParams(std::move(app_launch_params),
                                                   base::DoNothing());
@@ -449,7 +446,8 @@ NavigationCapturingProcess::NavigationCapturingProcess(
       navigation_params_url_(params.url),
       disposition_(params.disposition),
       navigation_params_browser_(params.browser ? params.browser->GetWeakPtr()
-                                                : nullptr) {
+                                                : nullptr),
+      is_user_initiated_(params.original_user_gesture) {
   CHECK(AreWebAppsUserInstallable(&*profile_));
   CHECK(params.url.is_valid());
 
@@ -813,13 +811,13 @@ NavigationCapturingProcess::GetInitialNavigationParamsOverride(
         // typical place.
         if (CanReparentWebContentsIntoBrowser(
                 navigation_params_browser_.get()) &&
-            !web_app::AppBrowserController::From(
-                navigation_params_browser_.get())) {
+            navigation_params_browser_->GetType() ==
+                BrowserWindowInterface::TYPE_NORMAL) {
           app_host_window = navigation_params_browser_.get();
         } else if (CanReparentWebContentsIntoBrowser(
                        client_mode_and_browser->browser.get()) &&
-                   !web_app::AppBrowserController::From(
-                       client_mode_and_browser->browser.get())) {
+                   client_mode_and_browser->browser->GetType() ==
+                       BrowserWindowInterface::TYPE_NORMAL) {
           app_host_window = client_mode_and_browser->browser.get();
         } else if (BrowserWindowInterface* normal_browser =
                        FindNormalBrowser(*profile_)) {
@@ -1447,7 +1445,7 @@ NavigationCapturingProcess::HandleRedirectImpl() {
     CHECK_NE(pre_existing_contents, web_contents_for_navigation);
 
     bool is_web_app_browser =
-        WebAppBrowserController::IsWebApp(client_mode_and_browser.browser);
+        AppBrowserController::IsWebApp(client_mode_and_browser.browser);
 
     if (client_mode_and_browser.effective_client_mode ==
         LaunchHandler::ClientMode::kNavigateExisting) {
@@ -1488,6 +1486,7 @@ NavigationCapturingProcess::HandleRedirectImpl() {
       launch_params.set_target_url(final_url);
       launch_params.set_time_navigation_started_for_enqueue(
           time_navigation_started_);
+      launch_params.set_user_initiated(is_user_initiated_);
       WebAppLaunchNavigationHandleUserData::DispatchLaunchParams(
           pre_existing_contents, std::move(launch_params),
           apps::LaunchContainer::kLaunchContainerWindow,
@@ -1661,7 +1660,7 @@ NavigationCapturingProcess::GetEffectiveClientModeAndBrowser(
                  BrowserWindowInterface::Type::TYPE_NORMAL ||
              (navigation_params_browser_->GetType() ==
                   BrowserWindowInterface::Type::TYPE_APP &&
-              WebAppBrowserController::IsForWebApp(
+              AppBrowserController::IsForWebApp(
                   navigation_params_browser_.get(), app_id)))) {
           std::optional<int> tab_index =
               AppBrowserController::FindTabIndexForApp(
@@ -1689,8 +1688,8 @@ NavigationCapturingProcess::GetEffectiveClientModeAndBrowser(
             !IsBrowserClosing(navigation_params_browser_.get()) &&
             navigation_params_browser_->GetType() ==
                 BrowserWindowInterface::Type::TYPE_APP &&
-            WebAppBrowserController::IsForWebApp(
-                navigation_params_browser_.get(), app_id)) {
+            AppBrowserController::IsForWebApp(navigation_params_browser_.get(),
+                                              app_id)) {
           std::optional<int> tab_index =
               AppBrowserController::FindTabIndexForApp(
                   navigation_params_browser_.get(), app_id, for_focus_existing);
@@ -1769,8 +1768,8 @@ NavigationCapturingProcess::GetEffectiveClientModeAndBrowser(
       // opening two app windows and prioritizing the one that gets passed in
       // NavigateParams.
       if (CanReparentWebContentsIntoBrowser(navigation_params_browser_.get()) &&
-          WebAppBrowserController::IsForWebApp(navigation_params_browser_.get(),
-                                               app_id)) {
+          AppBrowserController::IsForWebApp(navigation_params_browser_.get(),
+                                            app_id)) {
         result.browser = navigation_params_browser_.get();
         break;
       }
@@ -2011,13 +2010,13 @@ NavigationCapturingProcess::CapturedNavigateExisting(
     CHECK(disposition_ == ui::mojom::WindowOpenDisposition::kNewForegroundTab ||
           disposition_ == ui::mojom::WindowOpenDisposition::kCurrentTab);
 
-    CHECK(WebAppBrowserController::IsWebApp(app_browser));
+    CHECK(AppBrowserController::IsWebApp(app_browser));
     initial_nav_handling_result_ =
         NavigationCapturingInitialResult::kNavigateExistingAppWindow;
   } else {
     CHECK_EQ(disposition_, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
     initial_nav_handling_result_ =
-        WebAppBrowserController::IsWebApp(app_browser)
+        AppBrowserController::IsWebApp(app_browser)
             ? NavigationCapturingInitialResult::kNavigateExistingAppWindow
             : NavigationCapturingInitialResult::kNavigateExistingAppBrowserTab;
   }
@@ -2043,13 +2042,14 @@ NavigationCapturingProcess::CapturedFocusExisting(
   FocusAppContainer(browser, browser_tab);
 
   CHECK(!time_navigation_started_.is_null());
-  bool is_current_container_window = WebAppBrowserController::IsWebApp(browser);
+  bool is_current_container_window = AppBrowserController::IsWebApp(browser);
 
   webapps::LaunchParams launch_params;
   launch_params.set_app_id(app_id);
   launch_params.set_target_url(url);
   launch_params.set_time_navigation_started_for_enqueue(
       time_navigation_started_);
+  launch_params.set_user_initiated(is_user_initiated_);
   WebAppLaunchNavigationHandleUserData::DispatchLaunchParams(
       contents, std::move(launch_params),
       apps::LaunchContainer::kLaunchContainerWindow,

@@ -685,33 +685,19 @@ config("compiler") {
     }
   }
 
-  # C11/C++11 compiler flags setup.
+  # C23/C++ compiler flags setup.
   # ---------------------------
   if (is_linux || is_chromeos || is_android || current_os == "aix") {
-    if (is_clang) {
-      standard_prefix = "c"
+    # Since builds use -std=c* and not -std=gnu*, _GNU_SOURCE will not be
+    # defined by the compiler.  However, lots of code relies on the
+    # non-standard features that _GNU_SOURCE enables, so define it manually.
+    defines += [ "_GNU_SOURCE" ]
+  }
 
-      # Since we build with -std=c* and not -std=gnu*, _GNU_SOURCE will not be
-      # defined by the compiler.  However, lots of code relies on the
-      # non-standard features that _GNU_SOURCE enables, so define it manually.
-      defines += [ "_GNU_SOURCE" ]
-    } else {
-      # Gcc does not support ##__VA_ARGS__ when in standards-conforming mode,
-      # but we use this feature in several places in Chromium.
-      # TODO(thomasanderson): Replace usages of ##__VA_ARGS__ with the
-      # standard-compliant __VA_OPT__ added by C++20, and switch the gcc build
-      # to -std=c*.
-      standard_prefix = "gnu"
-    }
-
-    cflags_c += [ "-std=${standard_prefix}11" ]
-    if (use_cxx23) {
-      cflags_cc += [ "-std=${standard_prefix}++23" ]
-    } else {
-      cflags_cc += [ "-std=${standard_prefix}++20" ]
-    }
-  } else if (is_win) {
-    cflags_c += [ "/std:c11" ]
+  if (is_win) {
+    # clang-cl doesn't accept /std:c23, so use /std:clatest, which maps to
+    # C23 with the current toolchain.
+    cflags_c += [ "/std:clatest" ]
     if (use_cxx23) {
       cflags_cc += [ "/std:c++23preview" ]
     } else {
@@ -724,7 +710,7 @@ config("compiler") {
       cflags_cc += [ "/Zc:__cplusplus" ]
     }
   } else {
-    cflags_c += [ "-std=c11" ]
+    cflags_c += [ "-std=c23" ]
 
     if (use_cxx23) {
       cflags_cc += [ "-std=c++23" ]
@@ -1885,7 +1871,10 @@ config("tot_warnings") {
   # Entries should generally require both is_clang and llvm_force_head_revision,
   # but may have additional constraints as well (e.g. only some OSes)
   if (is_clang && llvm_force_head_revision) {
-    cflags += []
+    cflags += [
+      # TODO(crbug.com/587465567): Clean up violations and remove.
+      "-Wno-unsequenced-volatile",
+    ]
   }
 }
 
@@ -1897,6 +1886,7 @@ config("tot_warnings") {
 config("default_warnings") {
   cflags = []
   cflags_cc = []
+  cflags_objcc = []
   ldflags = []
   configs = []
 
@@ -1998,11 +1988,10 @@ config("default_warnings") {
       ]
     }
 
-    cflags_cc += [
-      # Disables for C++ only
-      "-Wno-invalid-offsetof",  # offsetof on non-standard-layout type
-                                # (crbug.com/40285259)
-    ]
+    # Offsetof on non-standard-layout type (see crbug.com/40285259).
+    # C++ and Objective-C++ only; GCC rejects this flag for C.
+    cflags_cc += [ "-Wno-invalid-offsetof" ]
+    cflags_objcc += [ "-Wno-invalid-offsetof" ]
   }
 
   if (is_clang) {

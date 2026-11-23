@@ -55,6 +55,10 @@ class OSExchangeData;
 struct OwnedWindowAnchor;
 }  // namespace ui
 
+namespace base {
+class TickClock;
+}  // namespace base
+
 namespace views {
 
 class Button;
@@ -288,6 +292,7 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
 
   // Only used for testing.
   bool IsCancelAllTimerRunningForTest();
+  void SetPrefixSelectorTickClockForTesting(const base::TickClock* clock);
 
   // Only used for testing.
   static void TurnOffMenuSelectionHoldForTest();
@@ -406,6 +411,7 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   struct MenuPart;
 
   class MenuScrollTask;
+  class MenuPrefixDelegate;
 
   struct SelectByCharDetails;
 
@@ -487,7 +493,8 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   // accessibility state follow in OnWillChangeFocus() and OnDidChangeFocus().
   void FocusTextfield(Textfield* text_input);
 
-  // Clears focus from any focused Textfield inside the menu.
+  // Clears focus from any focused Textfield inside the menu, after confirming
+  // its IME composition (the composing text stays in the Textfield).
   void ClearFocusedTextfield();
 
   // Routes a key press the menu did not handle to the focused `text_input`.
@@ -760,10 +767,22 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   // Updates the current |hot_button_| and its hot tracked state.
   void SetHotTrackedButton(Button* new_hot_button);
 
-  // Returns whether typing a new character will continue the existing prefix
-  // selection. If this returns false, typing a new character will start a new
-  // prefix selection, and some characters (such as Space) will be treated as
-  // commands instead of parts of the prefix.
+  // Returns `hot_button_` if it is still hot-tracked and is inside `item`,
+  // otherwise null.
+  Button* GetHotTrackedButtonIn(const MenuItemView* item) const;
+
+  // Selects `item` and hot-tracks `button` within it. Passing a null `button`
+  // clears any hot-tracked button. Safe if selecting `item` destroys the menu.
+  void SelectItemAndHotTrackButton(MenuItemView* item, Button* button);
+
+  // Returns the hot-trackable buttons inside `item` in forward focus order,
+  // using the same traversal as arrow-key navigation.
+  static std::vector<Button*> GetFocusableButtonsIn(MenuItemView* item);
+
+  // Returns whether typing a new character will continue the existing
+  // prefix selection. If this returns false, typing a new character will
+  // start a new prefix selection, and some characters (such as Space) will
+  // be treated as commands instead of parts of the prefix.
   bool ShouldContinuePrefixSelection() const;
 
   // Manage alerted MenuItemViews that we are animating.
@@ -842,8 +861,7 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   // When Run is invoked during an active Run, it may be called from a separate
   // MenuControllerDelegate. The stacked delegates are stored here, with the top
   // (back) of the stack being the active delegate.
-  std::list<raw_ptr<internal::MenuControllerDelegate, CtnExperimental>>
-      delegate_stack_;
+  std::list<raw_ptr<internal::MenuControllerDelegate>> delegate_stack_;
 
   // Returns the current delegate (the top element of `delegate_stack_`), or
   // nullptr if the stack is empty.
@@ -908,6 +926,7 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   // Task for scrolling the menu via scroll button. If non-null, indicates a
   // scroll is currently underway.
   std::unique_ptr<MenuScrollTask> scroll_task_;
+  std::unique_ptr<MenuPrefixDelegate> prefix_delegate_;
 
   // The lock to keep the menu button pressed while a menu is visible.
   std::unique_ptr<MenuButtonController::PressedLock> pressed_lock_;
@@ -971,7 +990,7 @@ class VIEWS_EXPORT MenuController final : public gfx::AnimationDelegate,
   gfx::ThrobAnimation alert_animation_;
 
   // Currently showing alerted menu items. Updated when submenus open and close.
-  base::flat_set<raw_ptr<MenuItemView, CtnExperimental>> alerted_items_;
+  base::flat_set<raw_ptr<MenuItemView>> alerted_items_;
 
   // The rounded corners of the context menu.
   std::optional<gfx::RoundedCornersF> rounded_corners_ = std::nullopt;

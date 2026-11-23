@@ -20,6 +20,7 @@
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "build/build_config.h"
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
 #include "components/autofill/core/browser/data_manager/addresses/test_address_data_manager.h"
 #include "components/autofill/core/browser/data_manager/test_personal_data_manager.h"
@@ -101,8 +102,6 @@ class AddressSuggestionGeneratorTest : public testing::Test {
         .test_address_data_manager();
   }
 
-  const std::string& app_locale() { return address_data().app_locale(); }
-
   TestAutofillClient* autofill_client() { return &autofill_client_; }
 
   std::vector<Suggestion> GetSuggestionsForProfiles(
@@ -176,6 +175,7 @@ class AddressSuggestionGeneratorTest : public testing::Test {
   syncer::TestSyncService sync_service_;
 };
 
+#if !BUILDFLAG(IS_IOS)
 // Tests that `SuggestionType::AddressEntryOnTyping` suggestions are returned
 // when the triggering field contents matches profile data.
 TEST_F(AddressSuggestionGeneratorTest,
@@ -234,6 +234,72 @@ TEST_F(AddressSuggestionGeneratorTest,
                                    u"4398 Wallaby Way"),
                   EqualsSuggestion(SuggestionType::kSeparator),
                   EqualsSuggestion(SuggestionType::kManageAddress)));
+}
+
+// Tests that `SuggestionType::kAddressEntryOnTyping` suggestions are offered
+// when `should_autocomplete` is false (`autocomplete="off"`) only if
+// `kAutofillOnTypingIgnoresAutocompleteOff` is enabled.
+TEST_F(AddressSuggestionGeneratorTest,
+       GetSuggestionsOnTypingForProfile_AutocompleteOff) {
+  AddProfileWithValues({{NAME_FULL, u"Sundar pichai"}}, /*use_count=*/1);
+
+  FormFieldData field;
+  field.set_value(u"Sund");
+  field.set_should_autocomplete(false);
+  FormData form;
+  test_api(form).Append(field);
+
+  {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitAndDisableFeature(
+        features::kAutofillOnTypingIgnoresAutocompleteOff);
+    EXPECT_THAT(
+        GetSuggestionsOnTypingForProfile(*autofill_client(), form, field),
+        IsEmpty());
+  }
+
+  {
+    base::test::ScopedFeatureList scoped_feature_list{
+        features::kAutofillOnTypingIgnoresAutocompleteOff};
+    EXPECT_THAT(
+        GetSuggestionsOnTypingForProfile(*autofill_client(), form, field),
+        ElementsAre(EqualsSuggestion(SuggestionType::kAddressEntryOnTyping,
+                                     u"Sundar pichai"),
+                    EqualsSuggestion(SuggestionType::kSeparator),
+                    EqualsSuggestion(SuggestionType::kManageAddress)));
+  }
+}
+
+// Tests that `SuggestionType::kAddressEntryOnTyping` suggestions are suppressed
+// on fields with an unrecognized `autocomplete` attribute on desktop, but
+// remain offered on mobile (Android).
+TEST_F(AddressSuggestionGeneratorTest,
+       GetSuggestionsOnTypingForProfile_AutocompleteUnrecognized) {
+  AddProfileWithValues({{NAME_FULL, u"Sundar pichai"}}, /*use_count=*/1);
+
+  FormData form = test::GetFormData(
+      {.fields = {
+           {.value = u"Sund", .autocomplete_attribute = "unrecognized"}}});
+
+  for (const bool ignore_autocomplete_off : {false, true}) {
+    base::test::ScopedFeatureList scoped_feature_list;
+    scoped_feature_list.InitWithFeatureState(
+        features::kAutofillOnTypingIgnoresAutocompleteOff,
+        ignore_autocomplete_off);
+#if BUILDFLAG(IS_ANDROID)
+    EXPECT_THAT(
+        GetSuggestionsForProfiles(form, form.fields()[0].global_id(),
+                                  {UNKNOWN_TYPE}),
+        ElementsAre(EqualsSuggestion(SuggestionType::kAddressEntryOnTyping,
+                                     u"Sundar pichai"),
+                    EqualsSuggestion(SuggestionType::kSeparator),
+                    EqualsSuggestion(SuggestionType::kManageAddress)));
+#else
+    EXPECT_THAT(GetSuggestionsForProfiles(form, form.fields()[0].global_id(),
+                                          {UNKNOWN_TYPE}),
+                IsEmpty());
+#endif
+  }
 }
 
 // Tests that when `kAutofillAddressSuggestionsOnTypingLimitPerFieldType` is
@@ -426,6 +492,15 @@ TEST_F(AddressSuggestionGeneratorTest,
     EXPECT_TRUE(suggestions.empty());
   }
 }
+#else
+// Tests that `SuggestionType::kAddressEntryOnTyping` suggestions are not
+// returned on iOS.
+TEST_F(AddressSuggestionGeneratorTest,
+       GetSuggestionsOnTypingForProfile_NotReturnedOnIos) {
+  AddProfileWithValues({{NAME_FULL, u"Sundar pichai"}}, /*use_count=*/1);
+  EXPECT_THAT(GetSuggestionsOnTypingWithPrefix(u"Sund"), IsEmpty());
+}
+#endif  // !BUILDFLAG(IS_IOS)
 
 // Tests that special characters will be used while prefix matching the user's
 // field input with the available emails to suggest.

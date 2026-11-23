@@ -31,6 +31,7 @@
 #include "base/threading/hang_watcher.h"
 #include "base/timer/elapsed_timer.h"
 #include "build/build_config.h"
+#include "components/services/storage/public/cpp/buckets/bucket_locator.h"
 #include "components/viz/host/gpu_client.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/renderer_host/render_frame_proxy_host.h"
@@ -71,6 +72,7 @@
 #include "content/shell/browser/shell.h"
 #include "content/shell/browser/shell_browser_context.h"
 #include "content/shell/browser/shell_browser_main_parts.h"
+#include "content/shell/common/render_frame_test_helper.mojom.h"
 #include "content/test/content_browser_test_utils_internal.h"
 #include "content/test/storage_partition_test_helpers.h"
 #include "media/base/media_switches.h"
@@ -83,9 +85,15 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "services/network/public/cpp/cross_origin_embedder_policy.h"
+#include "services/network/public/cpp/document_isolation_policy.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/renderer_process_security_state.h"
+#include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/mojom/cache_storage/cache_storage.mojom.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_WIN)
 #include "base/features.h"
@@ -232,6 +240,17 @@ class RenderProcessHostTestBase : public ContentBrowserTest,
   }
 
  protected:
+  bool RendererHasCapability(RenderFrameHost* frame,
+                             blink::RendererProcessCapability capability) {
+    mojo::Remote<mojom::RenderFrameTestHelper> remote;
+    frame->GetRemoteInterfaces()->GetInterface(
+        remote.BindNewPipeAndPassReceiver());
+    base::test::TestFuture<bool> future;
+    remote->HasRendererProcessCapability(static_cast<uint32_t>(capability),
+                                         future.GetCallback());
+    return future.Get();
+  }
+
   void SetProcessExitCallback(RenderProcessHost* rph,
                               base::OnceClosure callback) {
     Observe(rph);
@@ -265,6 +284,76 @@ class RenderProcessHostTestBase : public ContentBrowserTest,
   int host_destructions_ = 0;
   base::OnceClosure process_exit_callback_;
 };
+
+IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
+                       RendererProcessCapabilityGrantsReachRenderer) {
+  ASSERT_TRUE(NavigateToURL(shell(), GURL("data:text/html,capabilities")));
+  RenderFrameHost* frame = shell()->web_contents()->GetPrimaryMainFrame();
+  RenderProcessHost* process = frame->GetProcess();
+
+  EXPECT_FALSE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSAllowedForProcess));
+  process->GrantRendererProcessCapability(
+      blink::RendererProcessCapability::kMojoJSAllowedForProcess);
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSAllowedForProcess));
+
+  EXPECT_FALSE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSTestAllowedForProcess));
+  process->GrantRendererProcessCapability(
+      blink::RendererProcessCapability::kMojoJSTestAllowedForProcess);
+
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSAllowedForProcess));
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSTestAllowedForProcess));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    RenderProcessHostTestBase,
+    RendererProcessCapabilityGrantsPreservedBeforeInitAndAcrossRestart) {
+  RenderProcessHost* process =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_FALSE(process->IsInitializedAndNotDead());
+
+  // Grant a capability before Init() has been called on `process`.
+  process->GrantRendererProcessCapability(
+      blink::RendererProcessCapability::kMojoJSAllowedForProcess);
+
+  ASSERT_TRUE(NavigateToURL(shell(), GURL("data:text/html,before_init_grant")));
+  RenderFrameHost* frame = shell()->web_contents()->GetPrimaryMainFrame();
+  ASSERT_EQ(process, frame->GetProcess());
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSAllowedForProcess));
+  EXPECT_FALSE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSTestAllowedForProcess));
+
+  // Terminate the renderer process, grant another capability while the host is
+  // dead, and re-initialize the same RenderProcessHost.
+  {
+    RenderProcessHostWatcher exit_observer(
+        process, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+    process->Shutdown(0);
+    exit_observer.Wait();
+  }
+  ASSERT_FALSE(process->IsInitializedAndNotDead());
+
+  process->GrantRendererProcessCapability(
+      blink::RendererProcessCapability::kMojoJSTestAllowedForProcess);
+
+  TestNavigationObserver reload_observer(shell()->web_contents());
+  shell()->web_contents()->GetController().Reload(ReloadType::NORMAL,
+                                                  /*check_for_repost=*/false);
+  reload_observer.Wait();
+  ASSERT_TRUE(reload_observer.last_navigation_succeeded());
+
+  frame = shell()->web_contents()->GetPrimaryMainFrame();
+  ASSERT_EQ(process, frame->GetProcess());
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSAllowedForProcess));
+  EXPECT_TRUE(RendererHasCapability(
+      frame, blink::RendererProcessCapability::kMojoJSTestAllowedForProcess));
+}
 
 // A ContentBrowserClient that can wait for calls to
 // `blink::mojom::KeepAliveHandle`.
@@ -3116,7 +3205,6 @@ IN_PROC_BROWSER_TEST_P(RenderProcessHostTest,
   process_b->Cleanup();
 }
 
-#if !BUILDFLAG(IS_ANDROID)
 // Asserts RenderProcessHosts are configured to reflect the embedder's policy
 // defined by `ContentBrowserClient::IsTopChromeWebUIURL()`.
 IN_PROC_BROWSER_TEST_P(RenderProcessHostTest, ForTopChromeWebUIAppliedToHosts) {
@@ -3169,7 +3257,6 @@ IN_PROC_BROWSER_TEST_P(RenderProcessHostTest, ForTopChromeWebUIAppliedToHosts) {
                      base::Unretained(&done)));
   ASSERT_TRUE(done.TimedWait(TestTimeouts::action_timeout()));
 }
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 IN_PROC_BROWSER_TEST_P(RenderProcessHostTest, RendererCheckIsTest) {
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -3224,4 +3311,87 @@ IN_PROC_BROWSER_TEST_F(DiscardFrameBrowserTest,
   watcher.Wait();
   EXPECT_FALSE(process->IsInitializedAndNotDead());
 }
+
+IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase, StartupTimings) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  GURL test_url = embedded_test_server()->GetURL("/simple_page.html");
+  EXPECT_TRUE(NavigateToURL(shell(), test_url));
+  RenderProcessHost* rph =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+  if (!rph->IsReady()) {
+    RenderProcessHostWatcher ready_watcher(
+        rph, RenderProcessHostWatcher::WATCH_FOR_PROCESS_READY);
+    ASSERT_TRUE(ready_watcher.Wait());
+  }
+
+  const RenderProcessHost::StartupTimings& timings = rph->GetStartupTimings();
+  ASSERT_FALSE(timings.init_start.is_null());
+  ASSERT_FALSE(timings.launch_begin.is_null());
+  ASSERT_FALSE(timings.launch_complete.is_null());
+  ASSERT_FALSE(rph->GetProcessLaunchedTime().is_null());
+
+  EXPECT_LE(timings.init_start, timings.launch_begin);
+  EXPECT_LE(timings.launch_begin, timings.launch_complete);
+  EXPECT_LE(timings.launch_complete, rph->GetProcessLaunchedTime());
+
+  if (!RenderProcessHost::run_renderer_in_process()) {
+    const base::TimeTicks first_launched_time = rph->GetProcessLaunchedTime();
+
+    RenderProcessHostWatcher exit_watcher(
+        rph, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+    ASSERT_TRUE(rph->Shutdown(0));
+    exit_watcher.Wait();
+    ASSERT_FALSE(rph->IsInitializedAndNotDead());
+
+    ASSERT_TRUE(rph->Init());
+    EXPECT_TRUE(rph->GetProcessLaunchedTime().is_null());
+    const RenderProcessHost::StartupTimings& pending_timings =
+        rph->GetStartupTimings();
+    EXPECT_FALSE(pending_timings.init_start.is_null());
+    EXPECT_GE(pending_timings.init_start, first_launched_time);
+    EXPECT_TRUE(pending_timings.launch_begin.is_null());
+    EXPECT_TRUE(pending_timings.launch_complete.is_null());
+
+    if (!rph->IsReady()) {
+      RenderProcessHostWatcher respawn_ready_watcher(
+          rph, RenderProcessHostWatcher::WATCH_FOR_PROCESS_READY);
+      ASSERT_TRUE(respawn_ready_watcher.Wait());
+    }
+
+    const RenderProcessHost::StartupTimings& respawn_timings =
+        rph->GetStartupTimings();
+    ASSERT_FALSE(respawn_timings.launch_begin.is_null());
+    ASSERT_FALSE(respawn_timings.launch_complete.is_null());
+    ASSERT_FALSE(rph->GetProcessLaunchedTime().is_null());
+    EXPECT_LE(respawn_timings.init_start, respawn_timings.launch_begin);
+    EXPECT_LE(respawn_timings.launch_begin, respawn_timings.launch_complete);
+    EXPECT_LE(respawn_timings.launch_complete, rph->GetProcessLaunchedTime());
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(RenderProcessHostTestBase,
+                       BindCacheStorageOpaqueStorageKeyDropped) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_test_server()->GetURL("/simple_page.html")));
+
+  RenderProcessHost* rph =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(rph);
+
+  mojo::Remote<blink::mojom::CacheStorage> cache_storage;
+  const storage::BucketLocator opaque_bucket =
+      storage::BucketLocator::ForDefaultBucket(
+          blink::StorageKey::CreateFirstParty(url::Origin()));
+  rph->BindCacheStorage(network::CrossOriginEmbedderPolicy(),
+                        /*coep_reporter_remote=*/mojo::NullRemote(),
+                        network::DocumentIsolationPolicy(),
+                        /*dip_reporter_remote=*/mojo::NullRemote(),
+                        opaque_bucket,
+                        cache_storage.BindNewPipeAndPassReceiver());
+  cache_storage.FlushForTesting();
+  EXPECT_FALSE(cache_storage.is_connected());
+}
+
 }  // namespace content

@@ -8,7 +8,9 @@
 #include <optional>
 #include <utility>
 
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/enterprise/connectors/reporting/extension_actor_attribution_metrics.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "chrome/test/base/testing_profile.h"
@@ -63,6 +65,7 @@ class ExtensionActorTrackerTest : public ChromeRenderViewHostTestHarness {
 };
 
 TEST_F(ExtensionActorTrackerTest, SetAndClearActiveActorLifecycle) {
+  base::HistogramTester histogram_tester;
   EXPECT_EQ(std::nullopt,
             ExtensionActorTracker::GetActiveActor(web_contents()));
 
@@ -99,13 +102,30 @@ TEST_F(ExtensionActorTrackerTest, SetAndClearActiveActorLifecycle) {
   EXPECT_EQ("extension_beta",
             ExtensionActorTracker::GetActiveActor(web_contents()));
 
+  // Replacing the actor is not a clear.
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 0);
+
   ExtensionActorTracker::ClearActiveActor(web_contents());
   EXPECT_EQ(std::nullopt,
+            ExtensionActorTracker::GetActiveActor(web_contents()));
+  histogram_tester.ExpectUniqueSample(kExtensionActorTrackerClearedHistogram,
+                                      ExtensionActorClearReason::kExplicit, 1);
+
+  // Clearing an already-cleared tab records nothing.
+  ExtensionActorTracker::ClearActiveActor(web_contents());
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 1);
+}
+
+TEST_F(ExtensionActorTrackerTest, ScriptInjectionSetsActor) {
+  ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                        "scripting.executeScript");
+  EXPECT_EQ("extension_alpha",
             ExtensionActorTracker::GetActiveActor(web_contents()));
 }
 
 TEST_F(ExtensionActorTrackerTest,
        UserInteractionClearsActorUnlessDebuggerOrScroll) {
+  base::HistogramTester histogram_tester;
   ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
                                         "Runtime.evaluate");
 
@@ -121,15 +141,24 @@ TEST_F(ExtensionActorTrackerTest,
   tracker()->DidGetUserInteraction(scroll_event);
   EXPECT_EQ("extension_alpha",
             ExtensionActorTracker::GetActiveActor(web_contents()));
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 0);
 
   blink::WebMouseEvent mouse_down_event;
   mouse_down_event.SetType(blink::WebInputEvent::Type::kMouseDown);
   tracker()->DidGetUserInteraction(mouse_down_event);
   EXPECT_EQ(std::nullopt,
             ExtensionActorTracker::GetActiveActor(web_contents()));
+  histogram_tester.ExpectUniqueSample(
+      kExtensionActorTrackerClearedHistogram,
+      ExtensionActorClearReason::kUserInteraction, 1);
+
+  // Further interactions without an actor record nothing.
+  tracker()->DidGetUserInteraction(mouse_down_event);
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 1);
 }
 
 TEST_F(ExtensionActorTrackerTest, DidFinishNavigationClearsCrossDocumentOnly) {
+  base::HistogramTester histogram_tester;
   ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
                                         "Runtime.evaluate");
 
@@ -140,6 +169,7 @@ TEST_F(ExtensionActorTrackerTest, DidFinishNavigationClearsCrossDocumentOnly) {
   tracker()->DidFinishNavigation(&same_doc_nav);
   EXPECT_EQ("extension_alpha",
             ExtensionActorTracker::GetActiveActor(web_contents()));
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 0);
 
   NiceMock<content::MockNavigationHandle> cross_doc_nav(web_contents());
   cross_doc_nav.set_has_committed(true);
@@ -148,21 +178,45 @@ TEST_F(ExtensionActorTrackerTest, DidFinishNavigationClearsCrossDocumentOnly) {
   tracker()->DidFinishNavigation(&cross_doc_nav);
   EXPECT_EQ(std::nullopt,
             ExtensionActorTracker::GetActiveActor(web_contents()));
+  histogram_tester.ExpectUniqueSample(
+      kExtensionActorTrackerClearedHistogram,
+      ExtensionActorClearReason::kNonExtensionNavigation, 1);
+
+  // A second non-extension navigation without an actor records nothing.
+  tracker()->DidFinishNavigation(&cross_doc_nav);
+  histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram, 1);
 }
 
 TEST_F(ExtensionActorTrackerTest, BrowserInitiatedNavigationClearsActor) {
-  ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
-                                        "Runtime.evaluate");
+  // Omnibox, Reload button and Back button navigations are user input that
+  // never reaches the page.
+  for (ui::PageTransition transition :
+       {ui::PageTransitionFromInt(ui::PAGE_TRANSITION_TYPED |
+                                  ui::PAGE_TRANSITION_FROM_ADDRESS_BAR),
+        ui::PAGE_TRANSITION_RELOAD,
+        ui::PageTransitionFromInt(ui::PAGE_TRANSITION_LINK |
+                                  ui::PAGE_TRANSITION_FORWARD_BACK)}) {
+    SCOPED_TRACE(transition);
+    base::HistogramTester histogram_tester;
+    ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                          "Runtime.evaluate");
 
-  // A URL typed in the omnibox is user input that never reaches the page.
-  NiceMock<content::MockNavigationHandle> typed_nav(web_contents());
-  typed_nav.set_is_in_primary_main_frame(true);
-  typed_nav.set_is_renderer_initiated(false);
-  typed_nav.set_page_transition(ui::PageTransitionFromInt(
-      ui::PAGE_TRANSITION_TYPED | ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
-  tracker()->DidStartNavigation(&typed_nav);
-  EXPECT_EQ(std::nullopt,
-            ExtensionActorTracker::GetActiveActor(web_contents()));
+    NiceMock<content::MockNavigationHandle> user_nav(web_contents());
+    user_nav.set_is_in_primary_main_frame(true);
+    user_nav.set_is_renderer_initiated(false);
+    user_nav.set_page_transition(transition);
+    tracker()->DidStartNavigation(&user_nav);
+    EXPECT_EQ(std::nullopt,
+              ExtensionActorTracker::GetActiveActor(web_contents()));
+    histogram_tester.ExpectUniqueSample(
+        kExtensionActorTrackerClearedHistogram,
+        ExtensionActorClearReason::kBrowserInitiatedNavigation, 1);
+
+    // A second browser-initiated navigation with no actor records nothing.
+    tracker()->DidStartNavigation(&user_nav);
+    histogram_tester.ExpectTotalCount(kExtensionActorTrackerClearedHistogram,
+                                      1);
+  }
 }
 
 TEST_F(ExtensionActorTrackerTest, ExtensionNavigationStartKeepsActor) {
@@ -208,6 +262,7 @@ TEST_F(ExtensionActorTrackerTest, ExtensionHistoryNavigationKeepsActor) {
       {"tabs.reload", ui::PAGE_TRANSITION_RELOAD},
       {"tabs.goBack", kBackForward},
       {"tabs.goForward", kBackForward},
+      {"Page.navigateToHistoryEntry", kBackForward},
   };
   for (const auto& [command, transition] : kCommands) {
     SCOPED_TRACE(command);
@@ -238,6 +293,97 @@ TEST_F(ExtensionActorTrackerTest, ExtensionHistoryNavigationKeepsActor) {
     tracker()->DidStartNavigation(&typed_nav);
     EXPECT_EQ(std::nullopt,
               ExtensionActorTracker::GetActiveActor(web_contents()));
+  }
+}
+
+TEST_F(ExtensionActorTrackerTest, HistoryNavigationFromAboutBlankKeepsActor) {
+  NavigateAndCommit(GURL("about:blank"));
+  ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                        "tabs.goBack");
+
+  NiceMock<content::MockNavigationHandle> back_nav(web_contents());
+  back_nav.set_is_in_primary_main_frame(true);
+  back_nav.set_is_renderer_initiated(false);
+  back_nav.set_page_transition(ui::PageTransitionFromInt(
+      ui::PAGE_TRANSITION_LINK | ui::PAGE_TRANSITION_FORWARD_BACK));
+  tracker()->DidStartNavigation(&back_nav);
+  EXPECT_EQ("extension_alpha",
+            ExtensionActorTracker::GetActiveActor(web_contents()));
+}
+
+TEST_F(ExtensionActorTrackerTest, FailedExtensionNavigationDoesNotKeepActor) {
+  // A history command that fails before starting a navigation leaves
+  // `is_initial_navigation_` set.
+  ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                        "Page.navigateToHistoryEntry");
+
+  NiceMock<content::MockNavigationHandle> typed_nav(web_contents());
+  typed_nav.set_url(GURL("https://example.com/typed"));
+  typed_nav.set_is_in_primary_main_frame(true);
+  typed_nav.set_is_renderer_initiated(false);
+  typed_nav.set_page_transition(ui::PageTransitionFromInt(
+      ui::PAGE_TRANSITION_TYPED | ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
+  tracker()->DidStartNavigation(&typed_nav);
+  EXPECT_EQ(std::nullopt,
+            ExtensionActorTracker::GetActiveActor(web_contents()));
+
+  // A command during the user's navigation is not kept past its commit.
+  ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                        "Runtime.evaluate");
+  typed_nav.set_has_committed(true);
+  tracker()->DidFinishNavigation(&typed_nav);
+  EXPECT_EQ(std::nullopt,
+            ExtensionActorTracker::GetActiveActor(web_contents()));
+}
+
+TEST_F(ExtensionActorTrackerTest,
+       UserReloadOfExtensionNavigationDoesNotRestoreActor) {
+  // The reload after an interstitial bypass, the Reload button and Back keep
+  // the extension as the initiator of the original navigation.
+  for (ui::PageTransition transition :
+       {ui::PAGE_TRANSITION_RELOAD,
+        ui::PageTransitionFromInt(ui::PAGE_TRANSITION_LINK |
+                                  ui::PAGE_TRANSITION_FORWARD_BACK)}) {
+    SCOPED_TRACE(transition);
+    ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                          "tabs.update");
+
+    NiceMock<content::MockNavigationHandle> user_nav(web_contents());
+    user_nav.set_url(GURL("https://example.com/target"));
+    user_nav.set_is_in_primary_main_frame(true);
+    user_nav.set_is_renderer_initiated(false);
+    user_nav.set_page_transition(transition);
+    user_nav.set_initiator_origin(
+        url::Origin::Create(GURL("chrome-extension://extension_alpha")));
+    tracker()->DidStartNavigation(&user_nav);
+    user_nav.set_has_committed(true);
+    tracker()->DidFinishNavigation(&user_nav);
+    EXPECT_EQ(std::nullopt,
+              ExtensionActorTracker::GetActiveActor(web_contents()));
+  }
+}
+
+TEST_F(ExtensionActorTrackerTest,
+       ExtensionInitiatedNavigationDoesNotKeepActor) {
+  // These commands start navigations with the extension as the initiator, so
+  // if they fail, the user's next Reload or Back is not attributed.
+  for (const char* command : {"tabs.update", "Page.navigate"}) {
+    for (ui::PageTransition transition :
+         {ui::PAGE_TRANSITION_RELOAD,
+          ui::PageTransitionFromInt(ui::PAGE_TRANSITION_LINK |
+                                    ui::PAGE_TRANSITION_FORWARD_BACK)}) {
+      SCOPED_TRACE(testing::Message() << command << " " << transition);
+      ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
+                                            command);
+
+      NiceMock<content::MockNavigationHandle> user_nav(web_contents());
+      user_nav.set_is_in_primary_main_frame(true);
+      user_nav.set_is_renderer_initiated(false);
+      user_nav.set_page_transition(transition);
+      tracker()->DidStartNavigation(&user_nav);
+      EXPECT_EQ(std::nullopt,
+                ExtensionActorTracker::GetActiveActor(web_contents()));
+    }
   }
 }
 
@@ -276,7 +422,7 @@ TEST_F(ExtensionActorTrackerTest, AboutBlankDoesNotConsumeInitialNavigation) {
 
   // Same-document navigations consume `is_initial_navigation_`.
   ExtensionActorTracker::SetActiveActor(web_contents(), "extension_alpha",
-                                        "tabs.update");
+                                        "tabs.goBack");
   NiceMock<content::MockNavigationHandle> hash_nav(web_contents());
   hash_nav.set_url(GURL("https://other.com#section"));
   hash_nav.set_has_committed(true);

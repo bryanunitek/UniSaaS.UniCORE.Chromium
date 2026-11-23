@@ -31,6 +31,7 @@
 #include "base/types/optional_util.h"
 #include "build/build_config.h"
 #include "components/autofill/content/renderer/autofill_renderer_test.h"
+#include "components/autofill/content/renderer/custom_form_control_util.h"
 #include "components/autofill/content/renderer/focus_test_util.h"
 #include "components/autofill/content/renderer/form_autofill_util.h"
 #include "components/autofill/content/renderer/form_cache.h"
@@ -52,6 +53,7 @@
 #include "content/public/test/test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/platform/web_runtime_features.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_autofill_state.h"
 #include "third_party/blink/public/web/web_document.h"
@@ -109,6 +111,19 @@ using ::testing::TestParamInfo;
 using ::testing::Values;
 using ::testing::ValuesIn;
 using ::testing::WithParamInterface;
+
+class ScopedRangeGroupFeature {
+ public:
+  ScopedRangeGroupFeature() {
+    blink::WebRuntimeFeatures::EnableFeatureFromString("RangeGroup", true);
+  }
+  ScopedRangeGroupFeature(const ScopedRangeGroupFeature&) = delete;
+  ScopedRangeGroupFeature& operator=(const ScopedRangeGroupFeature&) = delete;
+
+  ~ScopedRangeGroupFeature() {
+    blink::WebRuntimeFeatures::EnableFeatureFromString("RangeGroup", false);
+  }
+};
 
 struct AutofillFieldUtilCase {
   std::string_view description;
@@ -294,27 +309,31 @@ class FormAutofillUtilsTest : public content::RenderViewTest {
   FormAutofillUtilsTest() {
     scoped_feature_list_.InitWithFeatures(
         /*enabled_features=*/
-        {features::kAutofillExtractShadowDomIframes,
-         features::kAutofillFixIframeOwnership},
+        {features::kAutofillExtractShadowDomIframes},
         /*disabled_features=*/{});
   }
   ~FormAutofillUtilsTest() override = default;
 
   WebDocument GetDocument() { return GetMainFrame()->GetDocument(); }
 
-  std::optional<FormData> ExtractFormData(WebFormElement form) {
-    return form_util::ExtractFormData(GetDocument(), GetFormRendererId(form),
-                                      field_data_manager(),
-                                      kCallTimerStateDummy,
-                                      /*button_titles_cache=*/nullptr);
+  std::optional<FormData> ExtractFormData(
+      WebFormElement form,
+      base::span<const CustomFormControl> custom_controls = {}) {
+    return form_util::ExtractFormData(
+        GetDocument(), GetFormRendererId(form), field_data_manager(),
+        kCallTimerStateDummy,
+        /*button_titles_cache=*/nullptr, custom_controls);
   }
 
   std::optional<FormAndField> FindFormAndFieldForFormControlElement(
       WebFormControlElement control) {
     return form_util::FindFormAndFieldForFormControlElement(
-        control, field_data_manager(), kCallTimerStateDummy,
-        /*button_titles_cache=*/nullptr,
-        /*form_cache=*/{});
+        control, [&](const WebDocument& document, FormRendererId form_id) {
+          return form_util::ExtractFormData(
+              document, form_id, field_data_manager(), kCallTimerStateDummy,
+              /*button_titles_cache=*/nullptr,
+              /*custom_controls=*/{});
+        });
   }
 
   FieldDataManager& field_data_manager() { return *field_data_manager_; }
@@ -328,6 +347,7 @@ class FormAutofillUtilsTest : public content::RenderViewTest {
 // Tests that some form control types are extracted by ExtractFormData() and
 // others are not.
 TEST_F(FormAutofillUtilsTest, ExtractFormData_FormControlTypes) {
+  ScopedRangeGroupFeature scoped_range_group;
   LoadHTML(R"(
     <form id=form-id>
       <!-- These form controls are not extracted. -->
@@ -337,6 +357,7 @@ TEST_F(FormAutofillUtilsTest, ExtractFormData_FormControlTypes) {
       <button type=kButtonReset>Foo</button>
       <button type=kButtonPopover>Foo</button>
       <fieldset></fieldset>
+      <rangegroup></rangegroup>
       <input type=button>
       <input type=checkbox>
       <input type=color>
@@ -1184,30 +1205,6 @@ TEST_F(FormAutofillUtilsTest, GetAriaDescriptionFallback) {
   EXPECT_EQ(GetAriaDescriptionForTesting(doc, element), u"aria description");
 }
 
-// Tests IsOwnedByFrame().
-TEST_F(FormAutofillUtilsTest, IsOwnedByFrame) {
-  LoadHTML(R"(
-    <body>
-      <div id="div"></div>
-      <iframe id="child_frame"></iframe>
-    </body>
-  )");
-
-  WebDocument doc = GetDocument();
-  content::RenderFrame* main_frame = GetMainRenderFrame();
-  content::RenderFrame* child_frame = GetIframeById(doc, "child_frame");
-  WebElement div = GetElementById(doc, "div");
-
-  EXPECT_FALSE(IsOwnedByFrame(WebElement(), /*frame=*/nullptr));
-  EXPECT_FALSE(IsOwnedByFrame(WebElement(), main_frame));
-  EXPECT_FALSE(IsOwnedByFrame(div, /*frame=*/nullptr));
-  EXPECT_FALSE(IsOwnedByFrame(div, child_frame));
-  EXPECT_TRUE(IsOwnedByFrame(div, main_frame));
-  ExecuteJavaScriptForTests(R"(document.getElementById('div').remove();)");
-  content::RunAllTasksUntilIdle();
-  EXPECT_TRUE(IsOwnedByFrame(div, main_frame));
-}
-
 TEST_F(FormAutofillUtilsTest, ExtractFormData_IsActionEmptyFalse) {
   LoadHTML(
       "<body><form id='form1' action='done.html'><input "
@@ -1468,10 +1465,7 @@ TEST_F(FormAutofillUtilsTest,
   WebFormControlElement control_element = GetFormControlElementById(doc, "i0");
 
   std::optional<FormAndField> form_and_field =
-      form_util::FindFormAndFieldForFormControlElement(
-          control_element, field_data_manager(), kCallTimerStateDummy,
-          /*button_titles_cache=*/nullptr,
-          /*form_cache=*/{});
+      FindFormAndFieldForFormControlElement(control_element);
 
   ASSERT_TRUE(form_and_field);
   const FormData& fallback_form = form_and_field->form;
@@ -2737,6 +2731,62 @@ TEST_F(FormAutofillUtilsTest, ExtractFormData_UnownedForm) {
                       Property(&FormFieldData::name, u"select_input")))));
 }
 
+// Tests that `ExtractFormData()` integrates all custom form controls provided
+// as a parameter into the `FormData`.
+TEST_F(FormAutofillUtilsTest, ExtractFormData_CustomFormControls) {
+  LoadHTML(R"(
+      <form id="form">
+        <iframe id="f1"></iframe>
+        <div id="custom1"></div>
+        <iframe id="f2"></iframe>
+        <input id="input1">
+        <iframe id="f3"></iframe>
+        <div id="custom2"></div>
+        <iframe id="f4"></iframe>
+      </form>)");
+  WebDocument doc = GetDocument();
+  std::optional<FormData> form = ExtractFormData(
+      GetFormElementById(doc, "form"),
+      {CustomFormControl{.canonical_dom_node = GetElementById(doc, "custom2")},
+       CustomFormControl{.canonical_dom_node =
+                             GetElementById(doc, "custom1")}});
+  ASSERT_TRUE(form);
+  EXPECT_THAT(form->fields(),
+              ElementsAre(Property(&FormFieldData::name, u"custom1"),
+                          Property(&FormFieldData::name, u"input1"),
+                          Property(&FormFieldData::name, u"custom2")));
+  EXPECT_THAT(
+      form->child_frames(),
+      ElementsAre(AllOf(Field(&FrameTokenWithPredecessor::token,
+                              GetFrameToken(doc, "f1")),
+                        Field(&FrameTokenWithPredecessor::predecessor, -1)),
+                  AllOf(Field(&FrameTokenWithPredecessor::token,
+                              GetFrameToken(doc, "f2")),
+                        Field(&FrameTokenWithPredecessor::predecessor, 0)),
+                  AllOf(Field(&FrameTokenWithPredecessor::token,
+                              GetFrameToken(doc, "f3")),
+                        Field(&FrameTokenWithPredecessor::predecessor, 1)),
+                  AllOf(Field(&FrameTokenWithPredecessor::token,
+                              GetFrameToken(doc, "f4")),
+                        Field(&FrameTokenWithPredecessor::predecessor, 2))));
+}
+
+// Tests that when custom form controls are provided to `ExtractFormData()`,
+// a `FormData` is returned even if there are no standard form controls.
+TEST_F(FormAutofillUtilsTest, ExtractFormData_OnlyCustomFormControls) {
+  LoadHTML(R"(
+      <form id="form">
+        <div id="custom"></div>
+      </form>)");
+  WebDocument doc = GetDocument();
+  std::optional<FormData> form = ExtractFormData(
+      GetFormElementById(doc, "form"),
+      {CustomFormControl{.canonical_dom_node = GetElementById(doc, "custom")}});
+  ASSERT_TRUE(form);
+  EXPECT_THAT(form->fields(),
+              ElementsAre(Property(&FormFieldData::name, u"custom")));
+}
+
 // Tests that GetOwnedFormControls() doesn't return disconnected elements.
 TEST_F(FormAutofillUtilsTest, GetOwnedFormControlsRequiresConnectedness) {
   LoadHTML(R"(
@@ -3337,10 +3387,12 @@ FormData FindForm(const blink::WebFormControlElement& element) {
   };
 
   if (auto p = form_util::FindFormAndFieldForFormControlElement(
-          element, *base::MakeRefCounted<FieldDataManager>(),
-          kExtractFormDataCallTimerStateDummy,
-          /*button_titles_cache=*/nullptr,
-          /*form_cache=*/{})) {
+          element, [&](const WebDocument& document, FormRendererId form_id) {
+            return form_util::ExtractFormData(
+                document, form_id, *base::MakeRefCounted<FieldDataManager>(),
+                kExtractFormDataCallTimerStateDummy,
+                /*button_titles_cache=*/nullptr, /*custom_controls=*/{});
+          })) {
     return p->form;
   }
   return FormData();
@@ -7677,6 +7729,72 @@ TEST_F(AutofillFocusTest, VerifyFocusAndBlurEventAfterElementRemoved) {
   // Expected Result in order:
   // * Change fname
   EXPECT_EQ(GetFocusLog(), "c0");
+}
+
+// Tests that `DispatchAutofillEvent()` ignores form control elements that
+// belong to another document in the same renderer process.
+TEST_F(FormAutofillUtilsTest,
+       DispatchAutofillEventIgnoresCrossDocumentElements) {
+  blink::WebRuntimeFeatures::EnableFeatureFromString("AutofillEvent", true);
+  LoadHTML(R"(
+    <input id="main_input">
+    <iframe id="iframe"></iframe>
+    <script>
+      const iframeDoc = document.getElementById('iframe').contentDocument;
+      const iframeInput = iframeDoc.createElement('input');
+      iframeInput.id = 'iframe_input';
+      iframeDoc.body.appendChild(iframeInput);
+
+      window.autofillEventCount = 0;
+      window.autofillFieldIds = [];
+      document.addEventListener('autofill', (e) => {
+        ++window.autofillEventCount;
+        window.autofillFieldIds = e.autofillValues.map((v) => v.field.id);
+      });
+    </script>
+  )");
+
+  WebDocument main_doc = GetDocument();
+  WebDocument iframe_doc = GetIframeDocumentById(main_doc, "iframe");
+  WebFormControlElement main_input =
+      GetFormControlElementById(main_doc, "main_input");
+  WebFormControlElement iframe_input =
+      GetFormControlElementById(iframe_doc, "iframe_input");
+  ASSERT_TRUE(main_input);
+  ASSERT_TRUE(iframe_input);
+  ASSERT_NE(main_input.GetDocument(), iframe_input.GetDocument());
+
+  FormFieldData main_field;
+  main_field.set_renderer_id(GetFieldRendererId(main_input));
+  main_field.set_value(u"main_value");
+
+  FormFieldData iframe_field;
+  iframe_field.set_renderer_id(GetFieldRendererId(iframe_input));
+  iframe_field.set_value(u"iframe_value");
+
+  // If all fields belong to another document, no event should be dispatched.
+  DispatchAutofillEvent(main_doc, {FormFieldData::FillData(iframe_field)},
+                        FillId::Create(), /*supports_refill=*/false);
+  int event_count = -1;
+  ASSERT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"window.autofillEventCount",
+                                                 &event_count));
+  EXPECT_EQ(event_count, 0);
+
+  // If both same-document and cross-document fields are passed, only the
+  // same-document field should be exposed in `autofillValues`.
+  DispatchAutofillEvent(main_doc,
+                        {FormFieldData::FillData(main_field),
+                         FormFieldData::FillData(iframe_field)},
+                        FillId::Create(), /*supports_refill=*/false);
+  ASSERT_TRUE(ExecuteJavaScriptAndReturnIntValue(u"window.autofillEventCount",
+                                                 &event_count));
+  EXPECT_EQ(event_count, 1);
+  int matched_only_main = 0;
+  ASSERT_TRUE(ExecuteJavaScriptAndReturnIntValue(
+      u"window.autofillFieldIds.length === 1 && "
+      u"window.autofillFieldIds[0] === 'main_input' ? 1 : 0",
+      &matched_only_main));
+  EXPECT_EQ(matched_only_main, 1);
 }
 
 }  // namespace

@@ -645,7 +645,9 @@ protocol::Response InspectorPageAgent::setAdBlockingEnabled(bool enable) {
 protocol::Response InspectorPageAgent::reload(
     std::optional<bool> optional_bypass_cache,
     std::optional<String> optional_script_to_evaluate_on_load,
-    std::optional<String> loader_id) {
+    std::optional<String> loader_id,
+    std::optional<bool> check_for_repost) {
+  // The browser handles `check_for_repost`.
   if (loader_id.has_value() && inspected_frames_->Root()
                                        ->Loader()
                                        .GetDocumentLoader()
@@ -1253,10 +1255,10 @@ void InspectorPageAgent::LifecycleEvent(LocalFrame* frame,
 
 void InspectorPageAgent::PaintTiming(Document* document,
                                      const char* name,
-                                     double timestamp) {
+                                     base::TimeTicks timestamp) {
   LocalFrame* frame = document->GetFrame();
   DocumentLoader* loader = frame->Loader().GetDocumentLoader();
-  LifecycleEvent(frame, loader, name, timestamp);
+  LifecycleEvent(frame, loader, name, timestamp.since_origin().InSecondsF());
 }
 
 void InspectorPageAgent::Will(const probe::UpdateLayout&) {}

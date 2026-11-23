@@ -72,6 +72,11 @@ class CONTENT_EXPORT RenderFrameDevToolsAgentHost
   // whether DevToolsAgentHost has actually been created.
   static bool ShouldCreateDevToolsForHost(RenderFrameHostImpl* rfh);
 
+  // Whether the embedder allows inspecting `rfh`. Agent hosts aren't created
+  // implicitly, i.e. to list or discover targets, for pages whose main frame
+  // can't be inspected, since clients can't attach to them.
+  static bool IsInspectable(RenderFrameHost* rfh);
+
   // This method is called when new frame is created for an embedded page
   // (fenced frame) or local root navigation.
   static scoped_refptr<RenderFrameDevToolsAgentHost>
@@ -190,7 +195,7 @@ class CONTENT_EXPORT RenderFrameDevToolsAgentHost
   std::unique_ptr<FrameAutoAttacher> auto_attacher_;
   // The active host we are talking to.
   raw_ptr<RenderFrameHostImpl> frame_host_ = nullptr;
-  base::flat_set<raw_ptr<NavigationRequest, CtnExperimental>>
+  base::flat_set<raw_ptr<NavigationRequest, DanglingUntriaged>>
       navigation_requests_;
   bool is_initial_provisional_navigation_ = false;
   bool render_frame_alive_ = false;

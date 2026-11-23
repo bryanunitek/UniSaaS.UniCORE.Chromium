@@ -5,9 +5,12 @@
 #ifndef CHROME_BROWSER_GLIC_PUBLIC_GLIC_INVOKE_OPTIONS_H_
 #define CHROME_BROWSER_GLIC_PUBLIC_GLIC_INVOKE_OPTIONS_H_
 
+#include <concepts>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -79,6 +82,7 @@ struct Floating {
   friend class GlicInstanceImpl;
   friend class GlicInstanceCoordinatorImpl;
   friend class GlicInvokeHandler;
+  friend class GlicInvokePreparationTest;
   Floating() = default;
 };
 
@@ -288,11 +292,13 @@ enum class GlicInvokeError {
   // (ClientLoadErrorReason::kSignIn), and the user had not signed in when the
   // invocation timed out. Not a failure of the client, and not a kTimeout
   // either: nothing the product did ran late. (An invocation that only shows
-  // the panel succeeds at that point instead; see SignInBehavior.) Counted as
-  // ABANDONED, which is what CUI 1 recorded for the sign-in panel before it
-  // was resolved from the invocation.
+  // the panel succeeds at that point instead; see GatePanelBehavior.)
+  // Counted as ABANDONED, which is what CUI 1 recorded for the sign-in panel
+  // before it was resolved from the invocation.
   kSignInRequired = 27,
-  kMaxValue = kSignInRequired,
+  // A browser window is in locked fullscreen mode.
+  kLockedFullscreen = 28,
+  kMaxValue = kLockedFullscreen,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicInvokeResult,//chrome/browser/glic/public/glic_invoke_options.cc:GlicInvokeErrorToString)
 
@@ -449,8 +455,16 @@ struct GlicInvokeOptions {
   FreCompletionWaitMode fre_completion_wait_mode =
       FreCompletionWaitMode::kDefault;
 
-  // Browser-specific callback for when the side panel is opened (and stabilized
-  // if wait_for_panel_open is true).
+  // Browser-specific callback for when the invocation opens a visible panel.
+  // Called asynchronously. Not called for hidden invocations
+  // (`show_panel = false`) or for inactive background-tab side panels that do
+  // not open a visible panel.
+  // - When `wait_for_panel_open` is false (or for floating targets), posted
+  //   right after showing the panel, before waiting for the client to finish
+  //   loading.
+  // - When `wait_for_panel_open` is true for a tab target, posted after client
+  //   readiness and layout stabilization once showing the instance opened the
+  //   panel, even if the panel was subsequently closed or hidden.
   base::OnceClosure on_panel_opened;
 
   // Browser-specific callback for when the invocation successfully completes.
@@ -486,6 +500,57 @@ struct GlicInvokeWithAutoSubmitOptions {
   // Whether or not to show the panel on invocation. Doesn't prevent the panel
   // from being shown later and has no impact if the panel is already showing.
   bool show_panel = true;
+};
+
+// Handle returned by `Invoke()` and `InvokeWithAutoSubmit()` representing an
+// accepted invocation and allowing the caller to cancel only that specific
+// invocation while it remains in flight.
+class GlicInvocationHandle {
+ public:
+  GlicInvocationHandle();
+  // NOLINTNEXTLINE(google-explicit-constructor)
+  GlicInvocationHandle(std::nullptr_t);
+  // Implicit conversion from `base::WeakPtr<GlicInstance>` (or derived types
+  // such as `MockGlicInstance`) keeps test mocks returning
+  // `mock_instance.GetWeakPtr()` ergonomic without cancel plumbing.
+  // TODO(b/582416328): Replace implicit `WeakPtr` conversion with an explicit
+  // `ForTesting` factory once external mock callers are updated.
+  // NOLINTNEXTLINE(google-explicit-constructor)
+  GlicInvocationHandle(base::WeakPtr<GlicInstance> instance);
+  template <typename T>
+    requires(!std::same_as<T, GlicInstance> &&
+             std::convertible_to<T*, GlicInstance*>)
+  // NOLINTNEXTLINE(google-explicit-constructor)
+  GlicInvocationHandle(base::WeakPtr<T> instance)
+      : GlicInvocationHandle(base::WeakPtr<GlicInstance>(std::move(instance))) {
+  }
+  GlicInvocationHandle(base::WeakPtr<GlicInstance> instance,
+                       base::RepeatingClosure cancel_closure);
+  // Copyable so gMock `testing::Return(mock_instance.GetWeakPtr())` satisfies
+  // `WillByDefault()` / `WillRepeatedly()`. `Cancel()` consumes this handle's
+  // closure and synchronously destroys the underlying `GlicInvokeHandler`,
+  // making any subsequent `Cancel()` on copies a no-op as well.
+  GlicInvocationHandle(const GlicInvocationHandle&);
+  GlicInvocationHandle& operator=(const GlicInvocationHandle&);
+  GlicInvocationHandle(GlicInvocationHandle&&) noexcept;
+  GlicInvocationHandle& operator=(GlicInvocationHandle&&) noexcept;
+  ~GlicInvocationHandle();
+
+  // Returns true if the invocation was routed to a live instance; it may
+  // already have finished.
+  explicit operator bool() const { return static_cast<bool>(instance_); }
+
+  base::WeakPtr<GlicInstance> instance() const { return instance_; }
+
+  // Cancels this specific invocation with `GlicInvokeError::kCancelled` if it
+  // is still in flight; no-op once the invocation has finished, been
+  // superseded, or already been cancelled. Destroying the handle without
+  // calling `Cancel()` leaves an in-flight invocation running.
+  void Cancel();
+
+ private:
+  base::WeakPtr<GlicInstance> instance_;
+  base::RepeatingClosure cancel_closure_;
 };
 
 }  // namespace glic

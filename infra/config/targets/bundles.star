@@ -111,7 +111,7 @@ targets.bundle(
     per_test_modifications = {
         "chrome_public_test_apk_tablet": targets.mixin(
             swarming = targets.swarming(
-                shards = 5,
+                shards = 7,
             ),
         ),
     },
@@ -339,7 +339,6 @@ targets.bundle(
         "chrome_public_test_apk",
     ],
     mixins = [
-        "force-desktop-android",
         "has_native_resultdb_integration",
         "linux-jammy",
         "x86-64",
@@ -373,7 +372,6 @@ targets.bundle(
         "video_encode_accelerator_tests",
     ],
     mixins = [
-        "force-desktop-android",
         "has_native_resultdb_integration",
         "linux-jammy",
         "x86-64",
@@ -386,8 +384,6 @@ targets.bundle(
                 # TODO(crbug.com/444753297): Remove this config.
                 "--timeout-scale=2.0",
             ],
-            # Due to the capacity concern, this suite will run as ci_only.
-            ci_only = True,
             swarming = targets.swarming(
                 shards = 30,
             ),
@@ -424,7 +420,6 @@ targets.bundle(
         "android_chrome_wpt_tests",
     ],
     mixins = [
-        "android_desktop_wpt_args",
         "has_native_resultdb_integration",
         "linux-jammy",
         "x86-64",
@@ -1266,7 +1261,7 @@ targets.bundle(
         "cast_receiver_gtests",
     ],
     mixins = [
-        "tangorpro",
+        "panther_on_14",
     ],
 )
 
@@ -2327,8 +2322,22 @@ targets.bundle(
 targets.bundle(
     name = "dawn_chromium_isolated_scripts",
     targets = [
-        "gpu_dawn_common_isolated_scripts",
+        "dawn_chromium_isolated_scripts_hardware",
+        "dawn_chromium_isolated_scripts_software",
+    ],
+)
+
+targets.bundle(
+    name = "dawn_chromium_isolated_scripts_hardware",
+    targets = [
         "gpu_dawn_webgpu_blink_web_tests",
+    ],
+)
+
+targets.bundle(
+    name = "dawn_chromium_isolated_scripts_software",
+    targets = [
+        "gpu_dawn_common_isolated_scripts",
         "gpu_dawn_webgpu_blink_web_tests_force_swiftshader",
     ],
 )
@@ -3533,7 +3542,6 @@ targets.bundle(
 targets.bundle(
     name = "gpu_dawn_compat_telemetry_tests",
     targets = [
-        "gpu_dawn_web_platform_webgpu_cts_force_swiftshader",
         "gpu_dawn_webgpu_compat_cts",
         "gpu_dawn_webgpu_cts",
     ],
@@ -3759,6 +3767,10 @@ targets.bundle(
                     "--use-webgpu-adapter=swiftshader",
                     "--test-filter=*web_platform*",
                 ],
+                linux_args = [
+                    "--xvfb",
+                    "--extra-browser-args=--use-vulkan=swiftshader --use-angle=swiftshader",
+                ],
                 swarming = targets.swarming(
                     shards = 2,
                 ),
@@ -3773,6 +3785,10 @@ targets.bundle(
                     "--use-webgpu-adapter=swiftshader",
                     "--test-filter=*web_platform*",
                     "--enable-dawn-backend-validation",
+                ],
+                linux_args = [
+                    "--xvfb",
+                    "--extra-browser-args=--use-vulkan=swiftshader --use-angle=swiftshader",
                 ],
                 swarming = targets.swarming(
                     shards = 2,
@@ -3797,6 +3813,9 @@ targets.bundle(
                 args = [
                     "--flag-specific=webgpu",
                 ],
+                linux_args = [
+                    "--no-xvfb",
+                ],
             ),
             "webgpu_cts",
         ],
@@ -3806,6 +3825,9 @@ targets.bundle(
                     "--flag-specific=webgpu-with-backend-validation",
                     # Increase the timeout when using backend validation layers (crbug.com/1208253)
                     "--timeout-ms=30000",
+                ],
+                linux_args = [
+                    "--no-xvfb",
                 ],
             ),
             "webgpu_cts",
@@ -3825,6 +3847,10 @@ targets.bundle(
                 args = [
                     "--flag-specific=webgpu-swiftshader",
                 ],
+                linux_args = [
+                    "--additional-driver-flag=--use-vulkan=swiftshader",
+                    "--additional-driver-flag=--use-angle=swiftshader",
+                ],
             ),
             "webgpu_cts",
         ],
@@ -3834,6 +3860,10 @@ targets.bundle(
                     "--flag-specific=webgpu-swiftshader-with-backend-validation",
                     # Increase the timeout when using backend validation layers (crbug.com/1208253)
                     "--timeout-ms=30000",
+                ],
+                linux_args = [
+                    "--additional-driver-flag=--use-vulkan=swiftshader",
+                    "--additional-driver-flag=--use-angle=swiftshader",
                 ],
             ),
             "webgpu_cts",
@@ -5382,7 +5412,21 @@ targets.bundle(
             ],
         ),
         targets.bundle(
-            targets = "ios_screen_size_dependent_tests",
+            targets = targets.bundle(
+                targets = "ios_screen_size_dependent_tests",
+                per_test_modifications = {
+                    "components_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                    "ios_chrome_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                },
+            ),
             mixins = [
                 "ci_only",
                 "mac_26_vm_optional",
@@ -5395,7 +5439,21 @@ targets.bundle(
             ],
         ),
         targets.bundle(
-            targets = "ios_screen_size_dependent_tests",
+            targets = targets.bundle(
+                targets = "ios_screen_size_dependent_tests",
+                per_test_modifications = {
+                    "components_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                    "ios_chrome_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                },
+            ),
             mixins = [
                 "mac_26_vm_optional",
             ],
@@ -5423,12 +5481,33 @@ targets.bundle(
         ),
         targets.bundle(
             targets = [
-                "ios_eg2_tests_all",
                 "ios_web_shell_eg2tests_module",
             ],
             mixins = [
                 "xcodebuild_sim_runner",
                 "mac_26_vm_optional",
+            ],
+            variants = [
+                "SIM_IPAD_PRO_7TH_GEN_18_5",
+                "SIM_IPAD_PRO_7TH_GEN_26_5",
+                "SIM_IPAD_A16_27_0",
+            ],
+        ),
+        # same mixins and variants as the ios_web_shell_eg2tests_module bundle
+        # above except also adding ios_parallel_simulators
+        targets.bundle(
+            targets = [
+                "ios_eg2_tests_all",
+            ],
+            mixins = [
+                "xcodebuild_sim_runner",
+                "mac_26_vm_optional",
+                "ios_parallel_simulators",
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 46,
+                    ),
+                ),
             ],
             variants = [
                 "SIM_IPAD_PRO_7TH_GEN_18_5",
@@ -5494,7 +5573,21 @@ targets.bundle(
             ],
         ),
         targets.bundle(
-            targets = "ios_screen_size_dependent_tests",
+            targets = targets.bundle(
+                targets = "ios_screen_size_dependent_tests",
+                per_test_modifications = {
+                    "components_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                    "ios_chrome_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                },
+            ),
             mixins = [
                 "ci_only",
                 "mac_26_vm_optional",
@@ -5505,7 +5598,21 @@ targets.bundle(
             ],
         ),
         targets.bundle(
-            targets = "ios_screen_size_dependent_tests",
+            targets = targets.bundle(
+                targets = "ios_screen_size_dependent_tests",
+                per_test_modifications = {
+                    "components_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                    "ios_chrome_unittests": targets.mixin(
+                        swarming = targets.swarming(
+                            shards = 3,
+                        ),
+                    ),
+                },
+            ),
             mixins = [
                 "mac_26_vm_optional",
             ],

@@ -68,6 +68,13 @@ bool IsAccessibilityLabeledByEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityLabeledBy);
 }
 
+BASE_FEATURE(kAccessibilityMapToNewClassNames,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityMapToNewClassNamesEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kAccessibilityMapToNewClassNames);
+}
+
 BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsAccessibilityTreeForViewsEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityTreeForViews);
@@ -269,6 +276,13 @@ bool IsAccessibilityAndroidBackgroundThreadEnabled() {
              ::features::kAccessibilityAndroidBackgroundThread);
 }
 
+BASE_FEATURE(kAccessibilitySelectionOffsetTypes,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilitySelectionOffsetTypesEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kAccessibilitySelectionOffsetTypes);
+}
+
 #endif  // BUILDFLAG(IS_ANDROID)
 
 bool IsReadAloudNativeEnabled() {
@@ -287,11 +301,6 @@ bool IsReadAloudServerSynthesizerEnabled() {
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kAXTreeFixing, base::FEATURE_DISABLED_BY_DEFAULT);
-bool IsAXTreeFixingEnabled() {
-  return base::FeatureList::IsEnabled(::features::kAXTreeFixing);
-}
-
 #if !BUILDFLAG(IS_CHROMEOS)
 BASE_FEATURE(kPageColorsSettings, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsPageColorsSettingsEnabled() {
@@ -385,11 +394,6 @@ BASE_FEATURE(kReadAnythingTranslateEntryPoint,
 bool IsReadAnythingTranslateEntryPointEnabled() {
   return base::FeatureList::IsEnabled(
       ::features::kReadAnythingTranslateEntryPoint);
-}
-
-BASE_FEATURE(kReadAnythingLineFocus, base::FEATURE_ENABLED_BY_DEFAULT);
-bool IsReadAnythingLineFocusEnabled() {
-  return base::FeatureList::IsEnabled(::features::kReadAnythingLineFocus);
 }
 
 BASE_FEATURE(kHatsReadingModeSurvey, base::FEATURE_DISABLED_BY_DEFAULT);

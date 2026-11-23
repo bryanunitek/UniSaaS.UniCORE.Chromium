@@ -257,7 +257,7 @@ void FakeLocalFrame::GetScrollPosition(GetScrollPositionCallback callback) {
 
 void FakeLocalFrame::InvokeScriptToolForInspector(
     const blink::ToolInvocationToken& invocation_id,
-    const std::string& tool_name,
+    blink::mojom::ScriptToolSelectorPtr tool,
     const std::string& input_arguments,
     InvokeScriptToolForInspectorCallback callback) {
   std::move(callback).Run(false);
@@ -269,5 +269,13 @@ void FakeLocalFrame::NotifyInspectorOfCrossDocumentScriptToolResult(
 #if BUILDFLAG(IS_ANDROID)
 void FakeLocalFrame::PerformFullContentSpellCheck() {}
 #endif
+
+void FakeLocalFrame::SetWantErrorMessageStackTrace() {}
+
+void FakeLocalFrame::SnapshotAccessibilityTree(
+    blink::mojom::SnapshotAccessibilityTreeParamsPtr params,
+    SnapshotAccessibilityTreeCallback callback) {
+  std::move(callback).Run(ui::AXTreeUpdate());
+}
 
 }  // namespace content

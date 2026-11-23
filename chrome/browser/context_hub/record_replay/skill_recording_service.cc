@@ -9,31 +9,58 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
-#include "base/base64.h"
 #include "base/check_deref.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
-#include "base/strings/strcat.h"
+#include "base/location.h"
+#include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/context_hub/record_replay/record_replay_mes_client.h"
+#include "chrome/browser/context_hub/record_replay/recording_artifacts.h"
+#include "chrome/browser/context_hub/record_replay/skill_audio_capturer.h"
 #include "chrome/browser/context_hub/record_replay/tab_active_observer.h"
 #include "chrome/browser/page_content_annotations/multi_source_page_context_fetcher.h"
 #include "chrome/browser/ui/browser_tab_strip_tracker.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/webui/context_hub/context_hub.mojom.h"
+#include "chrome/browser/ui/webui/context_hub/context_hub.mojom-shared.h"
 #include "components/page_content_annotations/content/page_context_fetcher.h"
 #include "components/page_content_annotations/content/page_context_fetcher_options.h"
+#include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
-#include "url/url_constants.h"
 
 namespace context_hub {
 namespace {
 
 constexpr int32_t kMaxScreenshotWidth = 1280;
 constexpr int32_t kMaxScreenshotHeight = 1280;
+constexpr size_t kMaxRecordedUrlLength = 500;
+
+GURL SanitizeRecordedUrl(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    return GURL();
+  }
+  GURL::Replacements replacements;
+  replacements.ClearUsername();
+  replacements.ClearPassword();
+  replacements.ClearQuery();
+  replacements.ClearRef();
+  GURL sanitized = url.ReplaceComponents(replacements);
+  if (sanitized.spec().size() > kMaxRecordedUrlLength) {
+    GURL::Replacements clear_path;
+    clear_path.ClearPath();
+    sanitized = sanitized.ReplaceComponents(clear_path);
+    if (sanitized.spec().size() > kMaxRecordedUrlLength) {
+      return GURL();
+    }
+  }
+  return sanitized;
+}
 
 BrowserWindowInterface* GetLastActiveBrowser(Profile& profile) {
   ProfileBrowserCollection* collection =
@@ -43,18 +70,31 @@ BrowserWindowInterface* GetLastActiveBrowser(Profile& profile) {
 
 }  // namespace
 
-SkillRecordingService::SkillRecordingService(Profile* profile)
-    : profile_(CHECK_DEREF(profile)) {}
+SkillRecordingService::SkillRecordingService(
+    Profile* profile,
+    optimization_guide::RemoteModelExecutor* model_executor)
+    : profile_(CHECK_DEREF(profile)),
+      mes_client_(model_executor
+                      ? std::make_unique<RecordReplayMesClient>(model_executor)
+                      : nullptr) {}
 
 SkillRecordingService::~SkillRecordingService() {
-  StopRecording();
+  Shutdown();
+}
+
+void SkillRecordingService::AddObserver(Observer* obs) {
+  observers_.AddObserver(obs);
+}
+
+void SkillRecordingService::RemoveObserver(Observer* obs) {
+  observers_.RemoveObserver(obs);
 }
 
 void SkillRecordingService::StartRecording() {
-  if (is_recording()) {
+  if (is_shut_down_ || is_recording()) {
     return;
   }
-  actions_.clear();
+  artifacts_ = RecordingArtifacts();
   start_time_ = base::TimeTicks::Now();
 
   if (ProfileBrowserCollection* collection =
@@ -67,42 +107,51 @@ void SkillRecordingService::StartRecording() {
   browser_tab_strip_tracker_->Init();
 
   ObserveActiveTabInBrowser(GetLastActiveBrowser(*profile_));
+
+  if (!audio_capturer_) {
+    audio_capturer_ = std::make_unique<SkillAudioCapturer>(
+        &profile_.get(),
+        base::BindRepeating(&SkillRecordingService::OnTranscriptUpdate,
+                            base::Unretained(this)));
+  }
+  audio_capturer_->Start();
+
+  if (mes_client_) {
+    mes_client_->CancelPendingRequest();
+  }
 }
 
-browser::context_hub::mojom::SkillRecordingSessionDataPtr
-SkillRecordingService::StopRecording() {
+void SkillRecordingService::StopRecording() {
   if (!is_recording()) {
-    return browser::context_hub::mojom::SkillRecordingSessionData::New();
+    return;
+  }
+  if (audio_capturer_) {
+    audio_capturer_->Stop();
   }
   start_time_.reset();
   browser_collection_observation_.Reset();
   weak_ptr_factory_.InvalidateWeakPtrs();
   tab_observer_.reset();
   browser_tab_strip_tracker_.reset();
-
-  auto session_data =
-      browser::context_hub::mojom::SkillRecordingSessionData::New();
-  session_data->actions = std::exchange(actions_, {});
-  return session_data;
 }
 
 void SkillRecordingService::CaptureAction(
     browser::context_hub::mojom::SkillRecordingActionType type,
     std::string description) {
-  if (!is_recording()) {
+  if (!is_recording() ||
+      artifacts_.actions.size() >= RecordingArtifacts::kMaxRecordedActions) {
     return;
   }
-  auto action = browser::context_hub::mojom::SkillRecordingAction::New();
-  action->type = type;
-  action->description = std::move(description);
-  action->timestamp = base::TimeTicks::Now() - start_time_.value();
-  const size_t action_index = actions_.size();
-  actions_.push_back(std::move(action));
+  const size_t action_index = artifacts_.actions.size();
+  RecordedAction& action = artifacts_.actions.emplace_back(
+      type, std::move(description),
+      base::TimeTicks::Now() - start_time_.value());
 
   if (!tab_observer_ || !tab_observer_->web_contents()) {
     return;
   }
   content::WebContents* web_contents = tab_observer_->web_contents();
+  action.current_url = SanitizeRecordedUrl(web_contents->GetLastCommittedURL());
 
   page_content_annotations::ScreenshotOptions::ScreenshotCollectionOptions
       collection_options;
@@ -123,6 +172,24 @@ void SkillRecordingService::CaptureAction(
       BindScreenshotCapturedCallback(action_index));
 }
 
+void SkillRecordingService::GenerateSkillFromRecording(
+    GenerateSkillCallback callback) {
+  if (is_shut_down_ || is_recording() || !mes_client_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), std::nullopt));
+    return;
+  }
+
+  mes_client_->GenerateSkillFromRecording(artifacts_, std::move(callback));
+}
+
+void SkillRecordingService::OnTranscriptUpdateForTesting(
+    const std::string& text,
+    base::TimeDelta timestamp,
+    bool is_final) {
+  OnTranscriptUpdate(text, timestamp, is_final);
+}
+
 page_content_annotations::FetchPageContextResultCallback
 SkillRecordingService::BindScreenshotCapturedCallbackForTesting(
     size_t action_index) {
@@ -130,7 +197,14 @@ SkillRecordingService::BindScreenshotCapturedCallbackForTesting(
 }
 
 void SkillRecordingService::Shutdown() {
+  if (is_shut_down_) {
+    return;
+  }
+  is_shut_down_ = true;
   StopRecording();
+  artifacts_ = RecordingArtifacts();
+  audio_capturer_.reset();
+  mes_client_.reset();
 }
 
 void SkillRecordingService::OnTabStripModelChanged(
@@ -192,6 +266,25 @@ void SkillRecordingService::OnBrowserClosed(BrowserWindowInterface* browser) {
   ObserveActiveTabInBrowser(last_active != browser ? last_active : nullptr);
 }
 
+void SkillRecordingService::OnTranscriptUpdate(const std::string& text,
+                                               base::TimeDelta timestamp,
+                                               bool is_final) {
+  if (!is_recording()) {
+    return;
+  }
+  if (is_final && artifacts_.transcripts.size() <
+                      RecordingArtifacts::kMaxRecordedTranscripts) {
+    std::string_view trimmed_text =
+        base::TrimWhitespaceASCII(text, base::TRIM_ALL);
+    if (!trimmed_text.empty()) {
+      artifacts_.transcripts.emplace_back(std::string(trimmed_text), timestamp);
+    }
+  }
+  for (Observer& obs : observers_) {
+    obs.OnTranscriptUpdate(text, timestamp, is_final);
+  }
+}
+
 page_content_annotations::FetchPageContextResultCallback
 SkillRecordingService::BindScreenshotCapturedCallback(size_t action_index) {
   return base::BindOnce(&SkillRecordingService::OnScreenshotCaptured,
@@ -201,7 +294,7 @@ SkillRecordingService::BindScreenshotCapturedCallback(size_t action_index) {
 void SkillRecordingService::OnScreenshotCaptured(
     size_t action_index,
     page_content_annotations::FetchPageContextResultCallbackArg result) {
-  if (!is_recording() || action_index >= actions_.size()) {
+  if (!is_recording() || action_index >= artifacts_.actions.size()) {
     return;
   }
   if (!result.has_value() || !result.value() ||
@@ -213,11 +306,8 @@ void SkillRecordingService::OnScreenshotCaptured(
   if (screenshot.screenshot_data.empty() || screenshot.mime_type.empty()) {
     return;
   }
-  GURL data_url(base::StrCat({"data:", screenshot.mime_type, ";base64,",
-                              base::Base64Encode(screenshot.screenshot_data)}));
-  if (data_url.is_valid() && data_url.spec().size() <= url::kMaxURLChars) {
-    actions_[action_index]->screenshot_data_url = std::move(data_url);
-  }
+  artifacts_.actions[action_index].screenshot_jpeg_bytes =
+      std::string(base::as_string_view(screenshot.screenshot_data));
 }
 
 void SkillRecordingService::ObserveActiveTabInBrowser(

@@ -31,6 +31,10 @@ std::optional<ToolDefinition> ToolRequest::GetToolDefinition() {
   return std::nullopt;
 }
 
+const PageToolRequest* ToolRequest::AsPageToolRequest() const {
+  return nullptr;
+}
+
 bool ToolRequest::IsFollowup() const {
   return is_followup_;
 }
@@ -57,6 +61,13 @@ ActorSurfaceHandle ToolRequest::GetActorSurfaceHandle() const {
 
 std::string ToolRequest::JournalEvent() const {
   return std::string(Name());
+}
+
+// Defaults to true because most tools interact with a WebContents.
+// Override to return false if the tool does not use a WebContents,
+// or can run on a crashed tab.
+bool ToolRequest::ActsOnWebContents() const {
+  return true;
 }
 
 bool ToolRequest::RequiresUrlCheckInCurrentTab() const {

@@ -4,8 +4,8 @@
 
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_controller.h"
 
+#import "base/notreached.h"
 #import "components/strings/grit/components_strings.h"
-#import "ios/chrome/browser/intelligence/actor/ui/actuation_header_view.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_intervention_view.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_suggestions_presenter.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_compact_view.h"
@@ -14,6 +14,8 @@
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_mutator.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view.h"
 #import "ios/chrome/browser/intelligence/actor/ui/actuation_worklog_view_data.h"
+#import "ios/chrome/browser/intelligence/ui/intelligence_header_item.h"
+#import "ios/chrome/browser/intelligence/ui/intelligence_header_view.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -21,8 +23,16 @@
 
 namespace {
 
-// Point size for the header close button symbol.
-constexpr CGFloat kCloseButtonPointSize = 14.0;
+// Point size for the header button symbols.
+constexpr CGFloat kHeaderButtonPointSize = 14.0;
+
+// Accessibility label of the header pause button.
+// TODO(crbug.com/573515833): Localize the string.
+NSString* const kPauseButtonTitle = @"Pause";
+
+// Identifiers of the accessory items in `_headerView`.
+NSString* const kCloseHeaderItemIdentifier = @"close";
+NSString* const kPauseHeaderItemIdentifier = @"pause";
 
 // Text used to measure the header as if it displayed a title and a subtitle.
 NSString* const kHeaderSizingPlaceholderText = @"Placeholder";
@@ -30,11 +40,11 @@ NSString* const kHeaderSizingPlaceholderText = @"Placeholder";
 // Returns the header density for `mode`. The minimized header is condensed so
 // that a title and a subtitle fit in about the same height as a title-only
 // header.
-ActuationHeaderDensity HeaderDensityForDisplayMode(
+IntelligenceHeaderDensity HeaderDensityForDisplayMode(
     ActuationWorklogDisplayMode mode) {
   return mode == ActuationWorklogDisplayModeMinimized
-             ? ActuationHeaderDensityCondensed
-             : ActuationHeaderDensityRegular;
+             ? IntelligenceHeaderDensity::kCondensed
+             : IntelligenceHeaderDensity::kRegular;
 }
 
 }  // namespace
@@ -43,12 +53,17 @@ using intelligence::actor::kSpacingLarge;
 
 @interface ActuationWorklogViewController () <
     ActuationInterventionViewDelegate,
-    ActuationWorklogCompactViewDelegate>
+    ActuationWorklogCompactViewDelegate,
+    ActuationWorklogViewDelegate,
+    IntelligenceHeaderViewDelegate>
 @end
 
 @implementation ActuationWorklogViewController {
   // Header view that sits right above the worklog.
-  ActuationHeaderView* _headerView;
+  // TODO(crbug.com/583897274): Move ownership of `_headerView` to
+  // `GeminiContainerViewController` so a single persistent header instance is
+  // shared across container states.
+  IntelligenceHeaderView* _headerView;
   // Current step layout. Visible in `ActuationWorklogDisplayModeCompact`.
   ActuationWorklogCompactView* _compactView;
   // Timeline view embedded inside a scrollview to support vertical growth as
@@ -64,7 +79,11 @@ using intelligence::actor::kSpacingLarge;
   // Mode-specific header content applied to `_headerView`.
   ActuationHeaderContentVariants* _headerContentVariants;
   // Offscreen header for content-independent height calculation.
-  ActuationHeaderView* _sizingHeaderView;
+  IntelligenceHeaderView* _sizingHeaderView;
+  // Action of the header's primary button.
+  ActuationHeaderPrimaryAction _headerPrimaryAction;
+  // Intervention displayed by `_interventionView`, if any.
+  ActuationInterventionData* _intervention;
 
   BOOL _actuationActive;
 }
@@ -75,6 +94,7 @@ using intelligence::actor::kSpacingLarge;
   self = [super initWithNibName:nil bundle:nil];
   if (self) {
     _displayMode = ActuationWorklogDisplayModeCompact;
+    _headerPrimaryAction = ActuationHeaderPrimaryAction::kStop;
     _actuationActive = NO;
   }
   return self;
@@ -120,6 +140,7 @@ using intelligence::actor::kSpacingLarge;
   [self setupConstraints];
   [self updateHeaderContent];
   [self updateVisibility];
+  [self updateIntervention];
 }
 
 #pragma mark - ActuationWorklogConsumer
@@ -129,8 +150,18 @@ using intelligence::actor::kSpacingLarge;
     return;
   }
   _actuationActive = active;
-  _headerView.actuating = active;
+  _fullView.actuating = active;
+  _headerView.activity = active ? IntelligenceHeaderActivity::kActive
+                                : IntelligenceHeaderActivity::kIdle;
   [self updateVisibility];
+}
+
+- (void)setHeaderPrimaryAction:(ActuationHeaderPrimaryAction)action {
+  if (_headerPrimaryAction == action) {
+    return;
+  }
+  _headerPrimaryAction = action;
+  _headerView.primaryItem = [self createPrimaryItem];
 }
 
 - (void)setHeaderContentVariants:(ActuationHeaderContentVariants*)variants {
@@ -159,19 +190,28 @@ using intelligence::actor::kSpacingLarge;
 }
 
 - (void)setIntervention:(ActuationInterventionData*)intervention {
-  [_interventionView configureWithData:intervention];
+  // Configuring `_interventionView` again would redraw its buttons.
+  if (_intervention == intervention) {
+    return;
+  }
+  _intervention = intervention;
+  [self updateIntervention];
   [self notifyHeightDidChange];
 }
 
 - (void)reset {
   _headerContentVariants = nil;
   [_headerView reset];
-  _headerView.primaryItem = [self createCloseItem];
+  _headerPrimaryAction = ActuationHeaderPrimaryAction::kStop;
+  _headerView.primaryItem = [self createPrimaryItem];
   [_compactView reset];
   [_fullView reset];
   [_scrollView setContentOffset:CGPointZero animated:NO];
   _compactHeightConstraint.constant = 0.0;
-  [self setIntervention:nil];
+  // The height must be reported even without an intervention update.
+  _intervention = nil;
+  [self updateIntervention];
+  [self notifyHeightDidChange];
 }
 
 #pragma mark - ActuationWorklogCompactViewDelegate
@@ -185,9 +225,7 @@ using intelligence::actor::kSpacingLarge;
 #pragma mark - ActuationWorklogItemViewDelegate
 
 - (void)worklogItemViewDidTapItem:(ActuationWorklogItemView*)itemView {
-  if (self.displayMode == ActuationWorklogDisplayModeExpanded) {
-    [_fullView handleTapOnView:itemView];
-  }
+  // Compact worklog items are not collapsible.
 }
 
 - (void)worklogItemView:(ActuationWorklogItemView*)itemView
@@ -195,33 +233,57 @@ using intelligence::actor::kSpacingLarge;
   [self.suggestionsPresenter showSuggestionsPickerForAccessory:accessoryItem];
 }
 
+#pragma mark - ActuationWorklogViewDelegate
+
+- (void)worklogView:(ActuationWorklogView*)worklogView
+    didTapAccessoryItem:(ActuationWorklogAccessoryItem*)accessoryItem {
+  [self.suggestionsPresenter showSuggestionsPickerForAccessory:accessoryItem];
+}
+
 #pragma mark - Private
 
-// Handles close button tap to request stopping the active actuation task.
-- (void)stopActuationButtonTapped {
-  [self.mutator stopActuation];
+// Creates the primary button accessory of `_headerView` for
+// `_headerPrimaryAction`.
+- (IntelligenceHeaderItem*)createPrimaryItem {
+  switch (_headerPrimaryAction) {
+    case ActuationHeaderPrimaryAction::kPause:
+      return [self createPauseItem];
+    case ActuationHeaderPrimaryAction::kStop:
+      return [self createCloseItem];
+  }
+}
+
+// Creates the pause button accessory for `_headerView`.
+- (IntelligenceHeaderItem*)createPauseItem {
+  // The mocks use the stop symbol for the pause button.
+  return [IntelligenceHeaderItem
+           itemWithIdentifier:kPauseHeaderItemIdentifier
+                         icon:SymbolWithPointSize(SymbolStopFill,
+                                                  kHeaderButtonPointSize)
+                        title:kPauseButtonTitle
+      accessibilityIdentifier:
+          kActuationHeaderPauseButtonAccessibilityIdentifier];
 }
 
 // Creates the close button accessory for `_headerView`.
-- (ActuationHeaderItem*)createCloseItem {
-  __weak __typeof(self) weakSelf = self;
-  UIAction* closeAction = [UIAction actionWithHandler:^(UIAction*) {
-    [weakSelf stopActuationButtonTapped];
-  }];
-  return [ActuationHeaderItem
-                 itemWithIcon:SymbolWithPointSize(SymbolXMark,
-                                                  kCloseButtonPointSize)
+- (IntelligenceHeaderItem*)createCloseItem {
+  return [IntelligenceHeaderItem
+           itemWithIdentifier:kCloseHeaderItemIdentifier
+                         icon:SymbolWithPointSize(SymbolXMark,
+                                                  kHeaderButtonPointSize)
                         title:l10n_util::GetNSString(IDS_CLOSE)
-      accessibilityIdentifier:kActuationHeaderCloseButtonAccessibilityIdentifier
-                       action:closeAction];
+      accessibilityIdentifier:
+          kActuationHeaderCloseButtonAccessibilityIdentifier];
 }
 
 // Creates the view hierarchy.
 - (void)setupSubviews {
-  _headerView = [[ActuationHeaderView alloc] initWithFrame:CGRectZero];
+  _headerView = [[IntelligenceHeaderView alloc] initWithFrame:CGRectZero];
   _headerView.accessibilityIdentifier = kActuationHeaderAccessibilityIdentifier;
-  _headerView.actuating = _actuationActive;
-  _headerView.primaryItem = [self createCloseItem];
+  _headerView.delegate = self;
+  _headerView.activity = _actuationActive ? IntelligenceHeaderActivity::kActive
+                                          : IntelligenceHeaderActivity::kIdle;
+  _headerView.primaryItem = [self createPrimaryItem];
   _headerView.translatesAutoresizingMaskIntoConstraints = NO;
   [self.view addSubview:_headerView];
 
@@ -241,7 +303,8 @@ using intelligence::actor::kSpacingLarge;
   [self.view addSubview:_scrollView];
 
   _fullView = [[ActuationWorklogView alloc] initWithFrame:CGRectZero];
-  _fullView.itemDelegate = self;
+  _fullView.delegate = self;
+  _fullView.actuating = _actuationActive;
   _fullView.translatesAutoresizingMaskIntoConstraints = NO;
   [_scrollView addSubview:_fullView];
 
@@ -297,6 +360,11 @@ using intelligence::actor::kSpacingLarge;
   _interventionView.accessibilityElementsHidden = minimized;
 }
 
+// Updates `_interventionView` for `_intervention`.
+- (void)updateIntervention {
+  [_interventionView configureWithData:_intervention];
+}
+
 // Calculates current fitting height and notifies the delegate. The reported
 // height always reflects the compact layout, regardless of `_displayMode`,
 // since only the compact layout has a dynamic height.
@@ -312,7 +380,8 @@ using intelligence::actor::kSpacingLarge;
 // without clippping in the minimized display mode.
 - (CGFloat)headerHeightForDisplayMode:(ActuationWorklogDisplayMode)mode {
   if (!_sizingHeaderView) {
-    _sizingHeaderView = [[ActuationHeaderView alloc] initWithFrame:CGRectZero];
+    _sizingHeaderView =
+        [[IntelligenceHeaderView alloc] initWithFrame:CGRectZero];
   }
   ActuationHeaderContent* content =
       [_headerContentVariants contentForDisplayMode:mode];
@@ -359,6 +428,19 @@ using intelligence::actor::kSpacingLarge;
 - (void)interventionView:(ActuationInterventionView*)view
         didTriggerAction:(ActuationInterventionAction*)action {
   [self.mutator didTriggerInterventionAction:action];
+}
+
+#pragma mark - IntelligenceHeaderViewDelegate
+
+- (void)headerView:(IntelligenceHeaderView*)headerView
+    didTriggerItemWithIdentifier:(NSString*)identifier {
+  if ([identifier isEqualToString:kCloseHeaderItemIdentifier]) {
+    [self.mutator stopActuation];
+  } else if ([identifier isEqualToString:kPauseHeaderItemIdentifier]) {
+    [self.mutator pauseActuation];
+  } else {
+    NOTREACHED();
+  }
 }
 
 @end

@@ -26,6 +26,7 @@ namespace actor {
 class Tool;
 class ToolDelegate;
 class ExecutionEngine;
+class PageToolRequest;
 class ToolRequestVisitorFunctor;
 
 // Base class for all tool requests. For tools scoped to a tab (e.g. History
@@ -61,6 +62,13 @@ class ToolRequest {
   // a null handle.
   virtual ActorSurfaceHandle GetActorSurfaceHandle() const;
 
+  // Returns true if this tool interacts with a WebContents.
+  //
+  // Defaults to true. Override to return false if the tool does not use a
+  // WebContents, or can run on a crashed tab (such as navigation or reload
+  // tools).
+  virtual bool ActsOnWebContents() const;
+
   // Returns true if this tool takes action within the page of the current tab
   // and thus requires checking the current tab's URL for safety checks.
   // Typically, most tab scoped tools will return true here but, for example, a
@@ -84,6 +92,8 @@ class ToolRequest {
   // Used by ConvertToVariantFn to convert a polymorphic ToolRequest object into
   // the proper ToolRequestVariant type.
   virtual void Apply(ToolRequestVisitorFunctor&) const = 0;
+
+  virtual const PageToolRequest* AsPageToolRequest() const;
 
   // Returns true if this request was created as a follow-up action.
   bool IsFollowup() const;

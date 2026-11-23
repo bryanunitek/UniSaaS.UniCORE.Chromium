@@ -61,8 +61,9 @@ void OtpTabToFrameOrchestrator::GetOtpSuggestions(
   }
 
   last_queried_otp_field_ = field.global_id();
-  std::move(callback).Run(coordinator_->GetAvailableTokens(
-      BuildOtpTarget(*owner_, form, *autofill_field)));
+  std::move(callback).Run(
+      coordinator_->RenewSubscriptionsAndRetrieveAvailableTokens(
+          BuildOtpTarget(*owner_, form, *autofill_field)));
 }
 
 void OtpTabToFrameOrchestrator::OnAutofillManagerStateChanged(
@@ -142,15 +143,6 @@ void OtpTabToFrameOrchestrator::OnBeforeFocusOnNonFormField(
   if (owner_->driver().IsActive()) {
     coordinator_->OnFocusChanged(owner_->driver().GetFrameToken(), std::nullopt,
                                  std::nullopt);
-  }
-}
-
-void OtpTabToFrameOrchestrator::OnAfterTextFieldValueChanged(
-    AutofillManager& manager,
-    FormGlobalId form_id,
-    FieldGlobalId field_id) {
-  if (owner_->driver().IsActive()) {
-    coordinator_->OnTextFieldValueChanged();
   }
 }
 

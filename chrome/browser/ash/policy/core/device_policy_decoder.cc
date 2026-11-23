@@ -1349,6 +1349,18 @@ void DecodeAutoUpdatePolicies(const em::ChromeDeviceSettingsProto& policy,
                     nullptr);
     }
   }
+
+  if (policy.has_deviceosmigrationtargetdate()) {
+    const em::IntegerPolicyProto& container(
+        policy.deviceosmigrationtargetdate());
+    if (container.has_value()) {
+      if (auto value = DecodeIntegerValue(container.value())) {
+        policies->Set(key::kDeviceOsMigrationTargetDate, POLICY_LEVEL_MANDATORY,
+                      POLICY_SCOPE_MACHINE, POLICY_SOURCE_CLOUD,
+                      std::move(*value), nullptr);
+      }
+    }
+  }
 }
 
 void DecodeAccessibilityPolicies(const em::ChromeDeviceSettingsProto& policy,
@@ -1650,17 +1662,6 @@ void DecodeGenericPolicies(const em::ChromeDeviceSettingsProto& policy,
                       POLICY_SCOPE_MACHINE, POLICY_SOURCE_CLOUD,
                       std::move(*value), nullptr);
       }
-    }
-  }
-
-  if (policy.has_device_system_aec_enabled()) {
-    const em::DeviceSystemAecEnabledProto& container(
-        policy.device_system_aec_enabled());
-    if (container.has_device_system_aec_enabled()) {
-      policies->Set(key::kDeviceSystemAecEnabled, POLICY_LEVEL_MANDATORY,
-                    POLICY_SCOPE_MACHINE, POLICY_SOURCE_CLOUD,
-                    base::Value(container.device_system_aec_enabled()),
-                    nullptr);
     }
   }
 

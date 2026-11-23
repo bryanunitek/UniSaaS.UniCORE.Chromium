@@ -60,9 +60,10 @@ import org.chromium.chrome.tab_ui.R;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
+import org.chromium.chrome.test.transit.Journeys;
 import org.chromium.chrome.test.transit.page.WebPageStation;
-import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.common.ContentUrlConstants;
 import org.chromium.ui.base.DeviceFormFactor;
@@ -90,12 +91,14 @@ public class VerticalTabsTest {
     public AutoResetCtaTransitTestRule mActivityTestRule =
             ChromeTransitTestRules.fastAutoResetCtaActivityRule();
 
+    private WebPageStation mPage;
+
     @Before
     public void setUp() {
         ChromeSharedPreferences.getInstance()
                 .writeBoolean(ChromePreferenceKeys.VERTICAL_TABS_ENABLED, true);
-        WebPageStation page = mActivityTestRule.startOnBlankPage();
-        ChromeTabbedActivity cta = page.getActivity();
+        mPage = mActivityTestRule.startOnBlankPage();
+        ChromeTabbedActivity cta = mPage.getActivity();
         CriteriaHelper.pollUiThread(cta.getTabModelSelectorSupplier().get()::isTabStateInitialized);
     }
 
@@ -154,7 +157,9 @@ public class VerticalTabsTest {
     @DisableFeatures(ChromeFeatureList.TAB_SEARCH_FOR_DESKTOP)
     public void testToolbarButtonsVisibility_TabSearchDisabled() {
         onView(withId(R.id.collapse_button)).check(matches(isDisplayed()));
-        onView(withId(R.id.tab_search_button)).check(matches(withEffectiveVisibility(GONE)));
+        // The grid tab switcher is available on tablets, so the search button falls back to Hub
+        // search and remains visible.
+        onView(withId(R.id.tab_search_button)).check(matches(isDisplayed()));
         onView(withId(R.id.new_tab_button)).check(matches(isDisplayed()));
     }
 
@@ -320,7 +325,7 @@ public class VerticalTabsTest {
         assertNotNull("Tab 1 should exist.", tab1);
         assertNotNull("Tab 2 should exist.", tab2);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
 
         assertTabInGroup(selector, tab1, "Tab 1 should be part of a tab group.");
         assertTabInGroup(selector, tab2, "Tab 2 should be part of a tab group.");
@@ -335,9 +340,7 @@ public class VerticalTabsTest {
         Tab tab1 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
-
-        assertTabInGroup(selector, tab1, "Tab 1 should be part of a group.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
 
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
@@ -365,16 +368,21 @@ public class VerticalTabsTest {
         Tab tab1 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
 
         String testTitle = TEST_GROUP_TITLE;
         ThreadUtils.runOnUiThreadBlocking(
-                () -> selector.getCurrentModel().setTabGroupTitle(tab1.getTabGroupId(), testTitle));
+                () ->
+                        selector.getCurrentModel()
+                                .setTabGroupTitle(
+                                        TabGroupId.fromRawToken(tab1.getTabGroupId()), testTitle));
 
         CriteriaHelper.pollUiThread(
                 () ->
                         testTitle.equals(
-                                selector.getCurrentModel().getTabGroupTitle(tab1.getTabGroupId())),
+                                selector.getCurrentModel()
+                                        .getTabGroupTitle(
+                                                TabGroupId.fromRawToken(tab1.getTabGroupId()))),
                 "Tab group title should match the stored custom title.");
     }
 
@@ -387,19 +395,22 @@ public class VerticalTabsTest {
         Tab tab1 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
 
         @TabGroupColorId int targetColorId = TabGroupColorId.CYAN;
         ThreadUtils.runOnUiThreadBlocking(
                 () ->
                         selector.getCurrentModel()
-                                .setTabGroupColor(tab1.getTabGroupId(), targetColorId));
+                                .setTabGroupColor(
+                                        TabGroupId.fromRawToken(tab1.getTabGroupId()),
+                                        targetColorId));
 
         CriteriaHelper.pollUiThread(
                 () ->
                         targetColorId
                                 == selector.getCurrentModel()
-                                        .getTabGroupColor(tab1.getTabGroupId()),
+                                        .getTabGroupColor(
+                                                TabGroupId.fromRawToken(tab1.getTabGroupId())),
                 "Tab group color ID should match the stored color ID.");
     }
 
@@ -412,20 +423,24 @@ public class VerticalTabsTest {
         Tab tab1 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
-
-        assertTabInGroup(selector, tab1, "Tab 1 should be in a group.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
 
         clickTabItemAtPosition(0);
 
         CriteriaHelper.pollUiThread(
-                () -> selector.getCurrentModel().getTabGroupCollapsed(tab1.getTabGroupId()),
+                () ->
+                        selector.getCurrentModel()
+                                .getTabGroupCollapsed(
+                                        TabGroupId.fromRawToken(tab1.getTabGroupId())),
                 "Tab group should be collapsed after clicking its header in Left Rail.");
 
         clickTabItemAtPosition(0);
 
         CriteriaHelper.pollUiThread(
-                () -> !selector.getCurrentModel().getTabGroupCollapsed(tab1.getTabGroupId()),
+                () ->
+                        !selector.getCurrentModel()
+                                .getTabGroupCollapsed(
+                                        TabGroupId.fromRawToken(tab1.getTabGroupId())),
                 "Tab group should be expanded after clicking its header in Left Rail again.");
     }
 
@@ -750,19 +765,13 @@ public class VerticalTabsTest {
     @MediumTest
     public void testMoveTabIntoGroup() {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
-        TabModelSelector selector = cta.getTabModelSelectorSupplier().get();
 
         Tab tab1 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab3 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab1, tab2));
-
-        assertTabInGroup(selector, tab1, "Tab 1 should be in a group.");
-
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tab3, tab1));
-
-        assertTabInGroup(selector, tab3, "Tab 3 should be merged into Tab 1's group.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab3, tab1);
     }
 
     @Test
@@ -775,15 +784,8 @@ public class VerticalTabsTest {
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab3 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    ChromeTabUtils.mergeTabsToGroup(tab1, tab2);
-                    ChromeTabUtils.mergeTabsToGroup(tab3, tab1);
-                });
-
-        CriteriaHelper.pollUiThread(
-                () -> selector.getCurrentModel().isTabInTabGroup(tab3),
-                "All 3 tabs should be in a group.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab3, tab1);
 
         // 1. Move child Tab 3 UP within the group to index 0.
         ThreadUtils.runOnUiThreadBlocking(
@@ -816,9 +818,7 @@ public class VerticalTabsTest {
         Tab tabB = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tabC = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(() -> ChromeTabUtils.mergeTabsToGroup(tabA, tabB));
-
-        assertTabInGroup(selector, tabA, "Tab A and B should be in a group.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tabA, tabB);
 
         // 1. Move Tab C UP above the Tab Group to index 0.
         ThreadUtils.runOnUiThreadBlocking(
@@ -852,13 +852,8 @@ public class VerticalTabsTest {
         Tab tab2 = createTabOnUiThread(cta, /* incognito= */ false);
         Tab tab3 = createTabOnUiThread(cta, /* incognito= */ false);
 
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    ChromeTabUtils.mergeTabsToGroup(tab1, tab2);
-                    ChromeTabUtils.mergeTabsToGroup(tab3, tab1);
-                });
-
-        assertTabInGroup(selector, tab3, "All 3 tabs should be in a group initially.");
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab1, tab2);
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab3, tab1);
 
         // 1. Simulate dragging Tab 1 UPWARDS out of the group (trailing = false).
         ThreadUtils.runOnUiThreadBlocking(
@@ -1110,14 +1105,14 @@ public class VerticalTabsTest {
         TabModel model = selector.getCurrentModel();
         // Model order from top to bottom: tab4 (index 0), tab3 (index 1), tab2 (index 2), tab1
         // (index 3).
+        Journeys.mergeTabsToGroupProgrammatically(mPage, tab2, tab3);
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    ChromeTabUtils.mergeTabsToGroup(tab2, tab3);
-                    model.setTabGroupCollapsed(tab2.getTabGroupId(), true);
-                });
+                () ->
+                        model.setTabGroupCollapsed(
+                                TabGroupId.fromRawToken(tab2.getTabGroupId()), true));
 
         CriteriaHelper.pollUiThread(
-                () -> model.getTabGroupCollapsed(tab2.getTabGroupId()),
+                () -> model.getTabGroupCollapsed(TabGroupId.fromRawToken(tab2.getTabGroupId())),
                 "Tab group should be collapsed initially.");
 
         // In the Flat RV, position 0 is tab4, position 1 is group header for tab3/tab2, position 2
@@ -1132,7 +1127,7 @@ public class VerticalTabsTest {
         // 3. Verify the tab group is automatically expanded and all 4 tabs are multi-selected.
         CriteriaHelper.pollUiThread(
                 () ->
-                        !model.getTabGroupCollapsed(tab2.getTabGroupId())
+                        !model.getTabGroupCollapsed(TabGroupId.fromRawToken(tab2.getTabGroupId()))
                                 && model.getMultiSelectedTabsCount() == 4
                                 && model.isTabMultiSelected(tab4.getId())
                                 && model.isTabMultiSelected(tab3.getId())

@@ -6,7 +6,6 @@
 
 #include <memory>
 
-#include "base/android/device_info.h"
 #include "base/check_deref.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
@@ -35,6 +34,7 @@
 #include "components/autofill/core/common/autofill_prefs.h"
 
 #if BUILDFLAG(IS_ANDROID)
+#include "base/android/device_info.h"
 #include "base/test/gmock_callback_support.h"
 #include "components/autofill/core/browser/payments/android_bnpl_strategy.h"
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -371,10 +371,6 @@ void TestPaymentsAutofillClient::UpdateOfferNotification(
 
 void TestPaymentsAutofillClient::DismissOfferNotification() {}
 
-bool TestPaymentsAutofillClient::IsTabVisibleForOfferNotification() const {
-  return is_tab_visible_for_offer_notification_;
-}
-
 bool TestPaymentsAutofillClient::ShowTouchToFillCreditCard(
     base::WeakPtr<TouchToFillPaymentMethodDelegate> delegate,
     base::span<const Suggestion> suggestions) {
@@ -494,11 +490,6 @@ BnplStrategy* TestPaymentsAutofillClient::GetBnplStrategy() {
 
 BnplUiDelegate* TestPaymentsAutofillClient::GetBnplUiDelegate() {
   return bnpl_ui_delegate_.get();
-}
-
-WalletReminderNoticeUiDelegate*
-TestPaymentsAutofillClient::GetWalletReminderNoticeUiDelegate() {
-  return wallet_reminder_notice_ui_delegate_.get();
 }
 
 WalletReminderNoticeManager*

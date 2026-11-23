@@ -8,7 +8,6 @@
 #import <optional>
 #import <utility>
 
-#import "base/check_deref.h"
 #import "base/metrics/user_metrics.h"
 #import "base/strings/sys_string_conversions.h"
 #import "components/prefs/pref_service.h"
@@ -147,7 +146,9 @@
                     identityManager:identityManager
                   accountReconcilor:accountReconcilor
                     userPrefService:profile->GetPrefs()
-                        accessPoint:self.accessPoint];
+                        accessPoint:self.accessPoint
+               prepareChangeProfile:_prepareChangeProfile
+               continuationProvider:_continuationProvider];
   self.consistencyPromoSigninMediator.delegate = self;
   // Create ConsistencySheetNavigationController so it can be giving as the base
   // view controller for the account coordinator.
@@ -219,6 +220,7 @@
 - (void)stopAnimated:(BOOL)animated {
   _confirmChangeProfile = nil;
   _prepareChangeProfile = nil;
+  _continuationProvider.Reset();
   [self stopAlertCoordinator];
   [self stopAddAccountCoordinatorAnimated:animated];
   if (self.navigationController) {
@@ -264,7 +266,6 @@
 }
 
 - (void)startReauthFlowWithIdentity:(id<SystemIdentity>)identity {
-  // TODO(crbug.com/391342053): Add logging.
   CoreAccountInfo account;
   account.gaia = identity.gaiaId;
   account.email = base::SysNSStringToUTF8(identity.userEmail);
@@ -678,22 +679,11 @@
                         signinAccount:(const CoreAccountId&)signin_account
                          withCallback:
                              (const base::RepeatingCallback<void(
-                                  signin::WebSigninTracker::Result)>*)callback
+                                  signin::WebSigninTracker::Result)>&)callback
                           withTimeout:
                               (const std::optional<base::TimeDelta>&)timeout {
   return std::make_unique<signin::WebSigninTracker>(
-      identityManager, accountReconcilor, signin_account, CHECK_DEREF(callback),
-      timeout);
-}
-
-- (ChangeProfileContinuation)changeProfileContinuation {
-  if (_prepareChangeProfile) {
-    _prepareChangeProfile();
-  };
-  // TODO(crbug.com/375605572): Store the provider in the mediator.
-  // This currently can’t be done, because OCMock raise exception when a mocked
-  // method gets a parameter whose type is a once or repeating callback.
-  return _continuationProvider.Run();
+      identityManager, accountReconcilor, signin_account, callback, timeout);
 }
 
 #pragma mark - NSObject

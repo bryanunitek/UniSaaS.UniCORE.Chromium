@@ -6,6 +6,7 @@
 
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
+#include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
@@ -35,7 +36,6 @@
 #include "third_party/blink/renderer/core/events/tool_cancel_event.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
-#include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/html/html_script_element.h"
@@ -246,33 +246,39 @@ class ModelContext::ToolFunctionFinishedCallback
 
   void React(ScriptState* script_state, ScriptValue value) {
     if (success_) {
-      std::optional<String> result;
-      if (value.IsObject()) {
+      String result;
+      {
         v8::TryCatch try_catch(script_state->GetIsolate());
-        v8::Local<v8::String> json_string;
-        if (v8::JSON::Stringify(script_state->GetContext(), value.V8Value())
-                .ToLocal(&json_string)) {
-          result = ToBlinkString<String>(script_state->GetIsolate(),
-                                         json_string, kDoNotExternalize);
+        v8::Local<v8::Context> context = script_state->GetContext();
+        v8::Local<v8::String> v8_result;
+        if (value.IsObject()) {
+          // Serializing to JSON runs script and can throw, e.g. for a cyclic
+          // object, a BigInt property, or a throwing getter or toJSON().
+          if (!v8::JSON::Stringify(context, value.V8Value())
+                   .ToLocal(&v8_result)) {
+            CHECK(try_catch.HasCaught());
+            HandleFailure(script_state, ScriptValue(script_state->GetIsolate(),
+                                                    try_catch.Exception()));
+            return;
+          }
         } else {
-          CHECK(try_catch.HasCaught());
-          HandleFailure(script_state, ScriptValue(script_state->GetIsolate(),
-                                                  try_catch.Exception()));
-          return;
+          // `value` is a primitive, and Symbol is the only primitive whose
+          // string conversion throws.
+          if (!value.V8Value()->ToString(context).ToLocal(&v8_result)) {
+            CHECK(try_catch.HasCaught());
+            HandleFailure(script_state, ScriptValue(script_state->GetIsolate(),
+                                                    try_catch.Exception()));
+            return;
+          }
         }
+        result = ToBlinkString<String>(script_state->GetIsolate(), v8_result,
+                                       kDoNotExternalize);
       }
 
-      if (!result) {
-        String temp;
-        if (value.ToString(temp)) {
-          result.emplace(std::move(temp));
-        }
-      }
-
-      if (!result || result->empty()) {
+      if (result.empty()) {
         result = "Operation succeeded";
       }
-      model_context_->OnToolExecuted(invocation_id_, *result);
+      model_context_->OnToolExecuted(invocation_id_, result);
     } else {
       HandleFailure(script_state, value);
     }
@@ -310,57 +316,23 @@ class ModelContext::ToolFunctionFinishedCallback
   const bool success_;
 };
 
-// The wrapper is used to ensure promises passed from contexts with synchronous
-// access to this Document settle if the other context is destroyed.
-class ModelContext::PendingWaitForTools final
-    : public GarbageCollected<PendingWaitForTools>,
-      public ExecutionContextLifecycleObserver {
+class ModelContext::WaitForToolsSettled final
+    : public ThenCallable<IDLAny, WaitForToolsSettled> {
  public:
-  // `other_context` is the context the promise was created in if it isn't the
-  // document's own, and null otherwise.
-  PendingWaitForTools(ModelContext* model_context,
-                      ExecutionContext* other_context)
-      : ExecutionContextLifecycleObserver(other_context),
-        model_context_(model_context) {}
+  explicit WaitForToolsSettled(ModelContext* model_context)
+      : model_context_(model_context) {}
 
-  void Settle() {
-    // A promise from another context can settle and also have its context
-    // destroyed, in either order.
-    if (settled_) {
-      return;
-    }
-    settled_ = true;
-    model_context_->OnWaitForToolsPromiseSettled(this);
+  void React(ScriptState*, ScriptValue) {
+    model_context_->OnWaitForToolsPromiseSettled();
   }
 
-  // ExecutionContextLifecycleObserver:
-  void ContextDestroyed() override { Settle(); }
-
   void Trace(Visitor* visitor) const override {
-    ExecutionContextLifecycleObserver::Trace(visitor);
+    ThenCallable<IDLAny, WaitForToolsSettled>::Trace(visitor);
     visitor->Trace(model_context_);
   }
 
  private:
   Member<ModelContext> model_context_;
-  bool settled_ = false;
-};
-
-class ModelContext::WaitForToolsSettled final
-    : public ThenCallable<IDLAny, WaitForToolsSettled> {
- public:
-  explicit WaitForToolsSettled(PendingWaitForTools* pending)
-      : pending_(pending) {}
-
-  void React(ScriptState*, ScriptValue) { pending_->Settle(); }
-
-  void Trace(Visitor* visitor) const override {
-    ThenCallable<IDLAny, WaitForToolsSettled>::Trace(visitor);
-    visitor->Trace(pending_);
-  }
-
- private:
-  Member<PendingWaitForTools> pending_;
 };
 
 // static
@@ -615,41 +587,19 @@ void ModelContext::waitForToolsUntil(ScriptState* script_state,
     return;
   }
 
-  // If the promise was created in another document, e.g. a same-origin
-  // iframe's, observe that context so the promise stops holding up tools if
-  // that document goes away.
-  ExecutionContext* other_context = nullptr;
-  v8::Local<v8::Context> creation_context;
-  if (promise.V8Promise()
-          ->GetCreationContext(script_state->GetIsolate())
-          .ToLocal(&creation_context)) {
-    ExecutionContext* promise_context =
-        ExecutionContext::From(creation_context);
-    if (promise_context != execution_context) {
-      other_context = promise_context;
-    }
-  }
-  if (other_context && other_context->IsContextDestroyed()) {
-    promise.MarkAsHandled();
-    return;
-  }
-
-  auto* pending =
-      MakeGarbageCollected<PendingWaitForTools>(this, other_context);
-  unsettled_wait_for_tools_promises_.insert(pending);
-  if (unsettled_wait_for_tools_promises_.size() == 1) {
+  ++unsettled_wait_for_tools_promises_;
+  if (unsettled_wait_for_tools_promises_ == 1) {
     model_context_host_remote_->SetScriptToolsReady(/*ready=*/false);
     wait_for_tools_warning_timer_.StartOneShot(kWaitForToolsWarningDelay,
                                                FROM_HERE);
   }
-  auto* settled = MakeGarbageCollected<WaitForToolsSettled>(pending);
+  auto* settled = MakeGarbageCollected<WaitForToolsSettled>(this);
   promise.Then(script_state, settled, settled);
 }
 
-void ModelContext::OnWaitForToolsPromiseSettled(PendingWaitForTools* pending) {
-  CHECK(unsettled_wait_for_tools_promises_.Contains(pending));
-  unsettled_wait_for_tools_promises_.erase(pending);
-  if (!unsettled_wait_for_tools_promises_.empty()) {
+void ModelContext::OnWaitForToolsPromiseSettled() {
+  CHECK_GT(unsettled_wait_for_tools_promises_, 0u);
+  if (--unsettled_wait_for_tools_promises_ > 0) {
     return;
   }
   wait_for_tools_warning_timer_.Stop();
@@ -1237,8 +1187,9 @@ ExecutionContext* ModelContext::GetExecutionContext() const {
 }
 
 const AtomicString& ModelContext::InterfaceName() const {
-  DEFINE_STATIC_LOCAL(AtomicString, name, ("ModelContext"));
-  return name;
+  static base::NoDestructor<AtomicString> name(
+      AtomicString::FromLiteral<"ModelContext">());
+  return *name;
 }
 
 ScriptPromise<IDLSequence<Tool>> ModelContext::getTools(
@@ -1360,24 +1311,6 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
                           kPermissionPolicyNotEnabledErrorMessage));
   }
 
-  KURL expected_url(NullUrl(), tool->origin());
-  if (!expected_url.IsValid()) {
-    return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
-        script_state,
-        MakeGarbageCollected<DOMException>(DOMExceptionCode::kNotSupportedError,
-                                           "The provided origin is invalid."));
-  }
-
-  scoped_refptr<SecurityOrigin> expected_target_origin =
-      SecurityOrigin::Create(expected_url);
-  if (expected_target_origin->IsOpaque()) {
-    return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
-        script_state, MakeGarbageCollected<DOMException>(
-                          DOMExceptionCode::kNotSupportedError,
-                          "Cannot execute tools that live in a document with "
-                          "an opaque origin."));
-  }
-
   // Per Web IDL, an omitted or explicitly-undefined optional argument is
   // "missing", which is represented by `IsEmpty()`. We treat a "missing"
   // optional input object as the empty object.
@@ -1398,11 +1331,11 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
           script_state);
   ScriptPromise promise = resolver->Promise();
 
-  // `window` is null if it was garbage collected, and its frame is missing if
+  // `source` is null if it was garbage collected, and its frame is missing if
   // the window was disconnected, i.e., the registering document was detached or
   // discarded in the gap between tool retrieval and tool execution.
-  DOMWindow* window = tool->window();
-  Frame* target_frame = window ? window->GetFrame() : nullptr;
+  DOMWindow* source = tool->source();
+  Frame* target_frame = source ? source->GetFrame() : nullptr;
   if (!target_frame) {
     resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
                                      kTargetFrameNotAccessibleErrorMessage);
@@ -1445,7 +1378,7 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
   }
 
   model_context_host_remote_->ExecuteRemoteScriptTool(
-      invocation_id, tool->ToolId(), frame_token, expected_target_origin,
+      invocation_id, tool->ToolId(), frame_token, tool->GetSecurityOrigin(),
       input_arguments,
       blink::BindOnce(&ModelContext::OnExecuteScriptToolCompleted,
                       WrapWeakPersistent(this), WrapPersistent(resolver),
@@ -1652,7 +1585,6 @@ void ModelContext::Trace(Visitor* visitor) const {
   visitor->Trace(script_tool_host_remote_);
   visitor->Trace(model_context_host_remote_);
   visitor->Trace(model_context_receiver_);
-  visitor->Trace(unsettled_wait_for_tools_promises_);
   visitor->Trace(wait_for_tools_warning_timer_);
 }
 

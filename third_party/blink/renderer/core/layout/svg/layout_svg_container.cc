@@ -26,6 +26,7 @@
 #include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
 #include "third_party/blink/renderer/core/layout/hit_test_location.h"
 #include "third_party/blink/renderer/core/layout/hit_test_result.h"
+#include "third_party/blink/renderer/core/layout/pointer_events_hit_rules.h"
 #include "third_party/blink/renderer/core/layout/svg/svg_layout_info.h"
 #include "third_party/blink/renderer/core/layout/svg/svg_layout_support.h"
 #include "third_party/blink/renderer/core/layout/svg/svg_resources.h"
@@ -119,17 +120,19 @@ bool LayoutSVGContainer::UpdateAfterSVGLayout(
   }
 
   if (!IsSVGHiddenContainer()) {
-    SetTransformAffectsVectorEffect(false);
+    bool transform_affects_vector_effect = false;
     ClearSVGDescendantMayHaveTransformRelatedOperations();
     for (auto* child = FirstChild(); child; child = child->NextSibling()) {
-      if (child->TransformAffectsVectorEffect())
-        SetTransformAffectsVectorEffect(true);
+      if (child->TransformAffectsVectorEffect()) {
+        transform_affects_vector_effect = true;
+      }
       if (child->Style().HasCurrentTransformRelatedAnimation() ||
           child->SVGDescendantMayHaveTransformRelatedOperations() ||
           child->Style().HasNonIdentityTransformOperation()) {
         SetSVGDescendantMayHaveTransformRelatedOperations();
       }
     }
+    SetTransformAffectsVectorEffect(transform_affects_vector_effect);
   }
 
   return transform_change != SVGTransformChange::kNone;
@@ -258,7 +261,8 @@ bool LayoutSVGContainer::NodeAtPoint(HitTestResult& result,
     // pointer-events: bounding-box makes it possible for containers to be
     // direct targets.
     if ((is_visual_overflow ||
-         Style().UsedPointerEvents() == EPointerEvents::kBoundingBox) &&
+         PointerEventsHitRules::CanHitBoundingBox(
+             result.GetHitTestRequest(), Style().UsedPointerEvents())) &&
         local_location->Intersects(bounds)) {
       UpdateHitTestResult(result, PhysicalOffset::FromPointFRound(
                                       local_location->TransformedPoint()));

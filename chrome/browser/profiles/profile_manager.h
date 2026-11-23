@@ -44,6 +44,7 @@ class GlobalBrowserCollection;
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_ANDROID)
+class ProfileAttributesStorageAndroid;
 class ProfileManagerAndroid;
 #endif
 
@@ -632,6 +633,11 @@ class ProfileManager : public Profile::Delegate {
   std::unique_ptr<ProfileAttributesStorage> profile_attributes_storage_;
 
 #if BUILDFLAG(IS_ANDROID)
+  // Java counterpart of `profile_attributes_storage_`, created with it.
+  // Declared after it, so that it's destroyed first.
+  std::unique_ptr<ProfileAttributesStorageAndroid>
+      profile_attributes_storage_android_;
+
   // Handles the communication with the Java ProfileManager.
   std::unique_ptr<ProfileManagerAndroid> profile_manager_android_;
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -666,7 +672,7 @@ class ProfileManager : public Profile::Delegate {
   std::map<Profile*, int> browser_counts_;
   // On startup we launch the active profiles in the order they became active
   // during the last run. This is why they are kept in a list, not in a set.
-  std::vector<raw_ptr<Profile, VectorExperimental>> active_profiles_;
+  std::vector<raw_ptr<Profile>> active_profiles_;
   bool closing_all_browsers_ = false;
 
   // Tracks whether the list of last opened Profiles has been updated for

@@ -562,13 +562,11 @@ void SkiaOutputSurfaceImplOnGpu::FinishPaintCurrentFrame(
     }
 #endif
 
-    const bool end_semaphores_empty = end_semaphores.empty();
-    auto result = scoped_output_device_paint_->Flush(vulkan_context_provider_,
+    bool result = scoped_output_device_paint_->Flush(vulkan_context_provider_,
                                                      std::move(end_semaphores),
                                                      std::move(on_finished));
 
-    if (result != GrSemaphoresSubmitted::kYes &&
-        !(begin_semaphores.empty() && end_semaphores_empty)) {
+    if (!result) {
       if (!return_release_fence_cb.is_null()) {
         std::move(return_release_fence_cb).Run(gfx::GpuFenceHandle());
         return_release_fence_cb.Reset();
@@ -778,13 +776,14 @@ void SkiaOutputSurfaceImplOnGpu::FinishPaintRenderPass(
       context_state_->progress_reporter());
 
   // This flushes paint ops first, then applies Vulkan transition layouts and
-  // then submit semaphores to signal.
-  gr_context()->flush(surface, {});
+  // then submit semaphores to signal. The first flush is the one that executes
+  // the draw, so its result is checked too. The last flush must always run
+  // since it hands the semaphores and finished callbacks to Skia.
+  bool result = gr_context()->flush(surface, {}).fSuccess;
   scoped_access->ApplyBackendSurfaceEndState();
-  auto result = gr_context()->flush(surface, flush_info, nullptr);
+  result &= gr_context()->flush(surface, flush_info, nullptr).fSuccess;
 
-  if (result != GrSemaphoresSubmitted::kYes &&
-      !(begin_semaphores.empty() && end_semaphores.empty())) {
+  if (!result) {
     if (!return_release_fence_cb.is_null()) {
       std::move(return_release_fence_cb).Run(gfx::GpuFenceHandle());
       return_release_fence_cb.Reset();
@@ -1180,14 +1179,13 @@ bool SkiaOutputSurfaceImplOnGpu::FlushSurface(
     flush_info.fFinishedContext = finished_context;
     gpu::AddVulkanCleanupTaskForSkiaFlush(vulkan_context_provider_,
                                           &flush_info);
-    GrSemaphoresSubmitted flush_result =
+    GrDirectContext::FlushResult flush_result =
         surface ? gr_context()->flush(surface, flush_info)
                 : gr_context()->flush(flush_info);
     if (scoped_write_access) {
       scoped_write_access->ApplyBackendSurfaceEndState();
     }
-    return flush_result == GrSemaphoresSubmitted::kYes ||
-           end_semaphores.empty();
+    return flush_result.fSuccess;
   }
 
   CHECK(graphite_recorder());
@@ -2761,6 +2759,10 @@ void SkiaOutputSurfaceImplOnGpu::DetileOverlay(
       (!is_10bit && vulkan_overlay_adaptor_->GetTileFormat() == media::kMT2T)) {
     vulkan_overlay_adaptor_ = media::VulkanOverlayAdaptor::Create(
         true, is_10bit ? media::kMT2T : media::kMM21);
+    if (!vulkan_overlay_adaptor_) {
+      LOG(ERROR) << "Failed to create VulkanOverlayAdaptor for detiling";
+      return;
+    }
   }
 
   // Note that we don't want to get the device queue from the

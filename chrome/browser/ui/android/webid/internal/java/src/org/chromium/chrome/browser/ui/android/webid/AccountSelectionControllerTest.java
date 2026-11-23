@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -25,7 +26,7 @@ import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionPrope
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.IDP_FOR_DISPLAY;
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.IFRAME_FOR_DISPLAY;
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.IS_MULTIPLE_ACCOUNT_CHOOSER;
-import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.IS_MULTIPLE_IDPS;
+import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.IS_SHOWING_MULTIPLE_IDPS;
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.RP_BRAND_ICON;
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.RP_CONTEXT;
 import static org.chromium.chrome.browser.ui.android.webid.AccountSelectionProperties.HeaderProperties.RP_FOR_DISPLAY;
@@ -131,7 +132,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertNotNull(headerModel.get(HEADER_ICON));
         assertEquals((Integer) mRpMode, headerModel.get(RP_MODE));
         assertFalse(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertFalse(headerModel.get(IS_MULTIPLE_IDPS));
+        assertFalse(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         assertEquals("Incorrect item sheet count", 1, mSheetAccountItems.size());
         testAccount(
                 mSheetAccountItems.get(0).model,
@@ -156,7 +157,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertNotNull(headerModel.get(HEADER_ICON));
         assertEquals((Integer) mRpMode, headerModel.get(RP_MODE));
         assertTrue(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertFalse(headerModel.get(IS_MULTIPLE_IDPS));
+        assertFalse(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         assertEquals("Incorrect item sheet count", 2, mSheetAccountItems.size());
         testAccount(
                 mSheetAccountItems.get(0).model,
@@ -189,7 +190,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertNotNull(headerModel.get(HEADER_ICON));
         assertEquals((Integer) mRpMode, headerModel.get(RP_MODE));
         assertFalse(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertFalse(headerModel.get(IS_MULTIPLE_IDPS));
+        assertFalse(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         assertEquals("Incorrect item sheet count", 1, mSheetAccountItems.size());
         testAccount(
                 mSheetAccountItems.get(0).model,
@@ -920,10 +921,6 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
 
     @Test
     public void testMultipleIdentityProvidersSignInHeader() {
-        if (mRpMode == RpMode.ACTIVE) {
-            // Multiple identity providers are not supported in active mode right now.
-            return;
-        }
         when(mMockBottomSheetController.requestShowContent(any(), anyBoolean())).thenReturn(true);
         mMediator.showAccounts(
                 new RelyingPartyData(
@@ -943,10 +940,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertNull(headerModel.get(HEADER_ICON));
         assertEquals((Integer) mRpMode, headerModel.get(RP_MODE));
         assertTrue(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertTrue(headerModel.get(IS_MULTIPLE_IDPS));
-        // Because of use a different account, size is 4: two accounts, separator, add account
-        // button.
-        assertEquals("Incorrect item sheet count", 4, mSheetAccountItems.size());
+        assertTrue(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         testAccount(
                 mSheetAccountItems.get(0).model,
                 mNewUserAccount,
@@ -957,6 +951,15 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
                 mAnaAccountWithUseDifferentAccount,
                 /* expectClickListener= */ true,
                 /* expectShowIdp= */ true);
+        if (mRpMode == RpMode.ACTIVE) {
+            // TODO(crbug.com/581411351): Active mode has no add account button with multiple
+            // identity providers until there is an IDP picker.
+            assertEquals("Incorrect item sheet count", 2, mSheetAccountItems.size());
+            return;
+        }
+        // Because of use a different account, size is 4: two accounts, separator, add account
+        // button.
+        assertEquals("Incorrect item sheet count", 4, mSheetAccountItems.size());
 
         View sheetContainer = mContentView.findViewById(R.id.sheet_item_list_container);
         RecyclerView sheetItemListView = sheetContainer.findViewById(R.id.sheet_item_list);
@@ -996,7 +999,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertEquals(mTestEtldPlusOne2, headerModel.get(IDP_FOR_DISPLAY));
         assertNotNull(headerModel.get(HEADER_ICON));
         assertFalse(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertFalse(headerModel.get(IS_MULTIPLE_IDPS));
+        assertFalse(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         // Should show continue button with the single account.
         assertEquals("Incorrect item sheet count", 1, mSheetAccountItems.size());
         testAccount(
@@ -1016,7 +1019,7 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertNull(headerModel.get(IDP_FOR_DISPLAY));
         assertNull(headerModel.get(HEADER_ICON));
         assertTrue(headerModel.get(IS_MULTIPLE_ACCOUNT_CHOOSER));
-        assertTrue(headerModel.get(IS_MULTIPLE_IDPS));
+        assertTrue(headerModel.get(IS_SHOWING_MULTIPLE_IDPS));
         assertEquals("Incorrect item sheet count", 4, mSheetAccountItems.size());
         testAccount(
                 mSheetAccountItems.get(0).model,
@@ -1324,6 +1327,68 @@ public class AccountSelectionControllerTest extends AccountSelectionJUnitTestBas
         assertFalse(mMediator.wasDismissed());
         verify(mMockDelegate, never()).onDismissed(anyInt());
         verify(mMockBottomSheetController).hideContent(mBottomSheetContent, true);
+    }
+
+    @Test
+    public void testSignInModalDialogClosedByUserReopensAccountChooserWithoutDismissing() {
+        when(mMockBottomSheetController.requestShowContent(any(), anyBoolean())).thenReturn(true);
+        mMediator.showAccounts(
+                new RelyingPartyData(
+                        mTestEtldPlusOne, /* iframeForDisplay= */ "", /* rpIcon= */ null),
+                Arrays.asList(mAnaAccount, mBobAccount),
+                Arrays.asList(mIdpData),
+                /* newAccounts= */ Collections.emptyList());
+        mMediator.onModalDialogOpened();
+        clearInvocations(mMockBottomSheetController);
+
+        mMediator.onModalDialogClosedByUser();
+
+        verify(mMockDelegate, never()).onDismissed(anyInt());
+        assertEquals(HeaderType.SIGN_IN, mMediator.getHeaderType());
+        assertEquals(2, mSheetAccountItems.size());
+        verify(mMockBottomSheetController).requestShowContent(mBottomSheetContent, true);
+    }
+
+    @Test
+    public void testSignInDismissedDuringOpenModalDismissesRequest() {
+        when(mMockBottomSheetController.requestShowContent(any(), anyBoolean())).thenReturn(true);
+        mMediator.showAccounts(
+                new RelyingPartyData(
+                        mTestEtldPlusOne, /* iframeForDisplay= */ "", /* rpIcon= */ null),
+                Arrays.asList(mAnaAccount, mBobAccount),
+                Arrays.asList(mIdpData),
+                /* newAccounts= */ Collections.emptyList());
+        mMediator.onModalDialogOpened();
+
+        mMediator.getTabObserver().onDidStartNavigationInPrimaryMainFrame(mTab, null);
+
+        assertTrue(mMediator.wasDismissed());
+        verify(mMockDelegate).onDismissed(IdentityRequestDialogDismissReason.OTHER);
+
+        // A subsequent user-close callback after dismissal is a no-op even though a modal was open.
+        clearInvocations(mMockBottomSheetController, mTab, mMockDelegate);
+        mMediator.onModalDialogClosedByUser();
+        verifyNoMoreInteractions(mMockBottomSheetController, mTab, mMockDelegate);
+    }
+
+    @Test
+    public void testModalDialogClosedByUserWithoutOpenModalDismissesRequest() {
+        when(mMockBottomSheetController.requestShowContent(any(), anyBoolean())).thenReturn(true);
+        mMediator.showAccounts(
+                new RelyingPartyData(
+                        mTestEtldPlusOne, /* iframeForDisplay= */ "", /* rpIcon= */ null),
+                Arrays.asList(mAnaAccount, mBobAccount),
+                Arrays.asList(mIdpData),
+                /* newAccounts= */ Collections.emptyList());
+
+        // Without an open modal dialog, onModalDialogClosedByUser() dismisses with OTHER.
+        mMediator.onModalDialogClosedByUser();
+        assertTrue(mMediator.wasDismissed());
+        verify(mMockDelegate, times(1)).onDismissed(IdentityRequestDialogDismissReason.OTHER);
+
+        // Calling onModalDialogClosedByUser() again after dismissal is a no-op.
+        mMediator.onModalDialogClosedByUser();
+        verify(mMockDelegate, times(1)).onDismissed(anyInt());
     }
 
     private void pressBack() {

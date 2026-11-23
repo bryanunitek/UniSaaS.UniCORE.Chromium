@@ -72,6 +72,7 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kWebViewOptInToGmsBindServiceOptimization,
     &features::kWebViewPersistHttpServerProperties,
     &features::kWebViewPrefetchOffTheMainThread,
+    &features::kWebViewPreserveGoogleAccountMirroring,
     &features::kWebViewProfileStoreNotTriggerStartup,
     &features::kWebViewRecordAppCacheHistograms,
     &features::kWebViewReduceUAAndroidVersionDeviceModel,
@@ -83,9 +84,11 @@ const base::Feature* const kFeaturesExposedToJava[] = {
     &features::kWebViewSkipInterceptsForPrefetch,
     &features::kWebViewStaticMethodsNotTriggerStartup,
     &features::kWebViewTestFeature,
+    &features::kWebViewUpdateDisplayObserverOnDisplayChanges,
     &features::kWebViewUseMetricsUploadServiceOnlySdkRuntime,
     &features::kWebViewUseWVLESForLayeredStudy,
     &features::kWebViewWarmupNetworkService,
+    &features::kWebViewWebGraphicsSwitchEnabled,
     // keep-sorted end
 };
 

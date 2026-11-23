@@ -65,6 +65,7 @@
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/scheduled_restart/scheduled_restart_bubble_controller.h"
 #endif
+#include "chrome/browser/ui/webui/customize_buttons/customize_buttons_handler.h"
 #include "chrome/browser/ui/webui/new_tab_footer/new_tab_footer_helper.h"
 #include "chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h"
 #include "chrome/browser/ui/webui/util/webui_util_desktop.h"
@@ -558,6 +559,19 @@ NewTabPageHandler::~NewTabPageHandler() {
     microsoft_auth_service_->RemoveObserver(this);
   }
 #endif
+}
+
+// Defined here rather than in new_tab_page_ui.cc so that `:core`, which owns
+// `GetTrackedElementIds()`, links without `:impl`. The identifier keeps its
+// "NewTabPageUI::kRealboxContextualEntrypointElementId" name because the
+// WebUI and user education tutorials reference it by that name.
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(NewTabPageUI,
+                                      kRealboxContextualEntrypointElementId);
+
+// static
+std::vector<ui::ElementIdentifier> NewTabPageHandler::GetTrackedElementIds() {
+  return {CustomizeButtonsHandler::kCustomizeChromeButtonElementId,
+          NewTabPageUI::kRealboxContextualEntrypointElementId};
 }
 
 // static

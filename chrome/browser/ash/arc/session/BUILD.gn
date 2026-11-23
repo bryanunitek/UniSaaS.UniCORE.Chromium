@@ -140,6 +140,7 @@ static_library("session") {
     "//chromeos/ash/components/dbus/arc",
     "//chromeos/ash/components/dbus/concierge",
     "//chromeos/ash/components/dbus/concierge:concierge_proto",
+    "//chromeos/ash/components/dbus/cryptohome:cryptohome_proto",
     "//chromeos/ash/components/dbus/dlcservice",
     "//chromeos/ash/components/dbus/session_manager",
     "//chromeos/ash/components/dbus/spaced",
@@ -190,6 +191,7 @@ source_set("unit_tests") {
   deps = [
     ":session",
     "//ash/public/cpp",
+    "//ash/strings",
     "//base",
     "//base/test:test_support",
     "//chrome/app/vector_icons",
@@ -211,7 +213,6 @@ source_set("unit_tests") {
     "//chrome/browser/prefs:util",
     "//chrome/browser/signin",
     "//chrome/browser/ui/ash/login:test_support",
-    "//chrome/browser/ui/ash/multi_user",
     "//chrome/test:test_support",
     "//chrome/test/base:testing_browser_process",
     "//chromeos/ash/components/browser_context_helper",

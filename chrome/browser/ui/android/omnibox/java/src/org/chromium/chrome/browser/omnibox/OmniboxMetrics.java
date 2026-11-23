@@ -311,6 +311,7 @@ public class OmniboxMetrics {
                     case AutocompleteRequestType.IMAGE_GENERATION -> ".ImageGeneration";
                     case AutocompleteRequestType.CANVAS -> ".Canvas";
                     case AutocompleteRequestType.DEEP_SEARCH -> ".DeepSearch";
+                    case AutocompleteRequestType.PTM -> ".PTM";
                     default -> ".Search";
                 };
 
@@ -340,16 +341,6 @@ public class OmniboxMetrics {
     public static void recordFocusToOpenTime(long focusToOpenTimeInMillis) {
         RecordHistogram.deprecatedRecordMediumTimesHistogram(
                 "Omnibox.FocusToOpenTimeAnyPopupState3", focusToOpenTimeInMillis);
-    }
-
-    /**
-     * Record whether the used suggestion originates from Cache or Autocomplete subsystem.
-     *
-     * @param isFromCache Whether the suggestion selected by the User comes from suggestion cache.
-     */
-    public static void recordUsedSuggestionFromCache(boolean isFromCache) {
-        RecordHistogram.recordBooleanHistogram(
-                "Android.Omnibox.UsedSuggestionFromCache", isFromCache);
     }
 
     /**

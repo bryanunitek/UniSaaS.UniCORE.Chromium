@@ -26,6 +26,7 @@
 
 #include "third_party/blink/renderer/core/dom/tree_scope.h"
 
+#include "base/no_destructor.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_observable_array_css_style_sheet.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/core/animation/document_animations.h"
@@ -134,12 +135,12 @@ Element* TreeScope::getElementById(const AtomicString& element_id) const {
 const HeapVector<Member<Element>>& TreeScope::GetAllElementsById(
     const AtomicString& element_id) const {
   using Holder = DisallowNewWrapper<HeapVector<Member<Element>>>;
-  DEFINE_STATIC_LOCAL(Persistent<Holder>, empty_holder,
-                      (MakeGarbageCollected<Holder>()));
+  static base::NoDestructor<Persistent<Holder>> empty_holder(
+      MakeGarbageCollected<Holder>());
   if (element_id.empty())
-    return empty_holder->Value();
+    return (*empty_holder)->Value();
   if (!elements_by_id_)
-    return empty_holder->Value();
+    return (*empty_holder)->Value();
   return elements_by_id_->GetAllElementsById(element_id, *this);
 }
 
@@ -589,24 +590,15 @@ Element* TreeScope::FindAnchorWithName(const String& name) {
   // TODO(crbug.com/369219144): Should this be Traversal<HTMLAnchorElementBase>?
   for (HTMLAnchorElement& anchor :
        Traversal<HTMLAnchorElement>::StartsAfter(RootNode())) {
-    if (RootNode().GetDocument().InQuirksMode()) {
-      // Quirks mode: Try case-sensitive matching first to align with Firefox
-      // and Safari, but fall back to case-insensitive for legacy compat.
-      // Count usage to measure impact before removing fallback.
-      // See https://crbug.com/40829784
-      if (anchor.GetName() == name) {
-        UseCounter::Count(RootNode().GetDocument(),
-                          WebFeature::kAnchorCaseSensitiveMatch);
-        return &anchor;
-      } else if (DeprecatedEqualIgnoringCase(anchor.GetName(), name)) {
-        UseCounter::Count(RootNode().GetDocument(),
-                          WebFeature::kAnchorCaseInsensitiveMatch);
-        return &anchor;
-      }
-    } else {
-      // Strict mode, names need to match exactly.
-      if (anchor.GetName() == name)
-        return &anchor;
+    if (anchor.GetName() == name) {
+      return &anchor;
+    }
+    // When the flag is disabled, fall back to case-insensitive matching in
+    // quirks mode for legacy compat. See https://crbug.com/40829784.
+    if (!RuntimeEnabledFeatures::CaseSensitiveAnchorMatchingEnabled() &&
+        RootNode().GetDocument().InQuirksMode() &&
+        DeprecatedEqualIgnoringCase(anchor.GetName(), name)) {
+      return &anchor;
     }
   }
   return nullptr;

@@ -106,7 +106,7 @@ public class CustomTabActivityNavigationControllerTest {
         mNavigationController = env.createNavigationController(mTabController);
         mNavigationController.setFinishHandler(mFinishHandler);
         Tab tab = env.prepareTab();
-        when(tab.getUrl()).thenReturn(new GURL("")); // avoid DomDistillerUrlUtils going to native.
+        when(tab.getUrl()).thenReturn(new GURL("")); // avoid WebDistillerUrlUtils going to native.
         env.tabProvider.setInitialTab(tab, TabCreationMode.DEFAULT);
     }
 
@@ -505,5 +505,25 @@ public class CustomTabActivityNavigationControllerTest {
         histogramWatcher.assertExpected();
 
         verify(mFinishHandler).onFinish(FinishReason.HANDLED_BY_OS, true);
+    }
+
+    @Test
+    public void onStopWithNative_WhenFinishingAndTabbedCctEnabled_RetainsTabs() {
+        when(env.intentDataProvider.isTabbedCctEnabled()).thenReturn(true);
+        mNavigationController.finish(FinishReason.USER_NAVIGATION);
+        mNavigationController.onStopWithNative();
+
+        verify(mTabController).retainTabsOnFinish();
+        verify(mTabController, never()).closeAndForgetTab();
+    }
+
+    @Test
+    public void onStopWithNative_WhenFinishingForOpenInBrowser_ClosesAndForgetsTabs() {
+        when(env.intentDataProvider.isTabbedCctEnabled()).thenReturn(true);
+        mNavigationController.finish(FinishReason.OPEN_IN_BROWSER);
+        mNavigationController.onStopWithNative();
+
+        verify(mTabController).closeAndForgetTab();
+        verify(mTabController, never()).retainTabsOnFinish();
     }
 }

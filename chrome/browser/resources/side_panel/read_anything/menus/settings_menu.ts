@@ -15,7 +15,6 @@ import {WebUiListenerMixinLit} from '//resources/cr_elements/web_ui_listener_mix
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
-import {browserProxyFactory as userEducationProxyFactory} from '//resources/mojo/components/user_education/webui/user_education.mojom-webui.js';
 
 import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
 import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
@@ -27,7 +26,6 @@ import {isActivationKey, isBackwardArrow, isForwardArrow, isVerticalArrow} from 
 import {ReadAnythingSettingsAction} from '../shared/metrics_browser_proxy.js';
 import {ReadAnythingLogger} from '../shared/read_anything_logger.js';
 
-import {LINE_FOCUS_FEATURE_NAME} from './line_focus_menu.js';
 import {SettingsItemType} from './menu_util.js';
 import type {SettingsItem} from './menu_util.js';
 import {getCss} from './settings_menu.css.js';
@@ -227,7 +225,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
   accessor imagesEnabled: boolean = false;
 
   protected accessor options_: SettingsItem[] = [];
-  protected accessor currentOpenId_: string|null = null;
+  private accessor currentOpenId_: string|null = null;
 
   private interceptedEvents_: string[] =
       ['click', 'pointerdown', 'pointermove'];
@@ -236,7 +234,7 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
   // Used to prevent accidental triggers of other submenus after a submenu
   // has recently been opened.
   private lastMenuOpenTime_: number = 0;
-  private lastPointerPosition_: {x: number, y: number} = {x: -1, y: -1};
+  private lastPointerPosition_: {x: number, y: number}|null = null;
   private pointerEventCallback_: (e: Event) => void = () => {};
   private keyDownCallback_: (e: KeyboardEvent) => void = () => {};
   private logger_: ReadAnythingLogger = ReadAnythingLogger.getInstance();
@@ -511,10 +509,13 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
   }
 
   protected onPointerenter_(e: PointerEvent) {
-    this.lastPointerPosition_ = {x: e.clientX, y: e.clientY};
     if (this.$.lazyMenu.get().classList.contains(KEYBOARD_NAV_CLASS)) {
+      if (!this.lastPointerPosition_) {
+        this.lastPointerPosition_ = {x: e.screenX, y: e.screenY};
+      }
       return;
     }
+    this.lastPointerPosition_ = {x: e.screenX, y: e.screenY};
     this.handlePointerEnter_(e.currentTarget as HTMLElement);
   }
 
@@ -638,17 +639,13 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
   }
 
   open(anchor: HTMLElement) {
-    userEducationProxyFactory.getInstance()
-        .handler.maybeShowNewBadgeFor(LINE_FOCUS_FEATURE_NAME)
-        .then(({shouldShow}) => {
-          this.showLineFocusNewBadge = shouldShow;
-        });
     const menu = this.$.lazyMenu.get();
     // Start in keyboard-nav mode so a stationary cursor resting where the menu
     // opens does not trigger hover behavior. This does not impact mouse users
-    // because moving the mouse into the menu immediately exits keyboard-nav
-    // mode, and clicking menu items works regardless.
+    // because moving the mouse exits keyboard-nav mode, and clicking menu
+    // items works regardless.
     menu.classList.add(KEYBOARD_NAV_CLASS);
+    this.lastPointerPosition_ = null;
     openMenu(menu, anchor);
     window.addEventListener('keydown', this.keyDownCallback_, {capture: true});
     this.interceptedEvents_.forEach(eventType => {
@@ -672,13 +669,24 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
           eventType, this.pointerEventCallback_, {capture: true});
     });
     this.currentOpenId_ = null;
+    this.lastPointerPosition_ = null;
     this.fire(ToolbarEvent.SETTINGS_CLOSED);
   }
 
   private handlePointerMove_(e: PointerEvent) {
-    const hasPointerMoved = e.clientX !== this.lastPointerPosition_.x ||
-        e.clientY !== this.lastPointerPosition_.y;
-    this.lastPointerPosition_ = {x: e.clientX, y: e.clientY};
+    // Use screen coordinates so layout or animation shifts (such as the side
+    // panel sliding in) under a stationary cursor are not treated as pointer
+    // movement. Also ignore the first pointermove after opening so a
+    // browser-synthesized move over a stationary cursor does not exit
+    // keyboard-nav mode.
+    const currentPosition = {x: e.screenX, y: e.screenY};
+    if (!this.lastPointerPosition_) {
+      this.lastPointerPosition_ = currentPosition;
+      return;
+    }
+    const hasPointerMoved = currentPosition.x !== this.lastPointerPosition_.x ||
+        currentPosition.y !== this.lastPointerPosition_.y;
+    this.lastPointerPosition_ = currentPosition;
     if (!hasPointerMoved) {
       return;
     }

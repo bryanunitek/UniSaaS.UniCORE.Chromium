@@ -30,6 +30,7 @@
 #import "components/omnibox/browser/omnibox_pref_names.h"
 #import "components/omnibox/browser/omnibox_prefs.h"
 #import "components/omnibox/common/omnibox_features.h"
+#import "components/policy/core/common/policy_pref_names.h"
 #import "components/prefs/ios/pref_observer_bridge.h"
 #import "components/prefs/pref_change_registrar.h"
 #import "components/prefs/pref_service.h"
@@ -38,6 +39,7 @@
 #import "components/signin/public/base/signin_switches.h"
 #import "components/signin/public/identity_manager/objc/identity_manager_observer_bridge.h"
 #import "components/strings/grit/components_strings.h"
+#import "components/subscription_eligibility/ai_subscription_tier_names.h"
 #import "components/subscription_eligibility/objc/subscription_eligibility_observer_bridge.h"
 #import "components/subscription_eligibility/subscription_eligibility_service.h"
 #import "ios/chrome/browser/aim/model/ai_mode_button_service_ios.h"
@@ -512,6 +514,9 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
       [self.consumer setOmniboxInBottomPosition:_bottomOmniboxEnabled.value];
     }
   }
+  if (_consumer) {
+    [self updateIncognitoAvailability];
+  }
 }
 
 - (void)setScrollConsumer:(id<NewTabPageScrollConsumer>)scrollConsumer {
@@ -534,9 +539,7 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
 
 - (void)setComposeboxInputStateManager:
     (ComposeboxInputStateManager*)composeboxInputStateManager {
-  AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-  if (arm != AimButtonRefactorArm::kImageGenerationQuickAction &&
-      arm != AimButtonRefactorArm::kAttachImageQuickAction) {
+  if (!AreAimMerchandisingQuickActionsEnabled()) {
     return;
   }
 
@@ -670,13 +673,13 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
   _backgroundCustomizationService = nullptr;
   _imageFetcherService = nullptr;
   self.placeholderService = nullptr;
-  AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-  if (arm == AimButtonRefactorArm::kImageGenerationQuickAction ||
-      arm == AimButtonRefactorArm::kAttachImageQuickAction) {
+
+  if (AreAimMerchandisingQuickActionsEnabled()) {
     [self.composeboxInputStateManager disconnect];
     self.composeboxInputStateManager.delegate = nil;
     self.composeboxInputStateManager = nil;
   }
+
   _fullscreenBrowserAgentObserverBridge.reset();
   _fullscreenBrowserAgent = nullptr;
   [_bottomOmniboxEnabled stop];
@@ -770,8 +773,7 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
   _signedInIdentity = self.authService->GetPrimaryIdentity();
   [self updateAccountImage];
   [self updateAccountErrorBadge];
-  if (GetAimButtonRefactorArm() ==
-      AimButtonRefactorArm::kImageGenerationQuickAction) {
+  if (IsImageGenerationQuickActionEnabled()) {
     [self updateAIMQuickActionsAvailability];
   }
 }
@@ -814,6 +816,9 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
       preferenceName == ntp_tiles::prefs::kMagicStackHomeModuleEnabled) {
     [self updateModuleVisibilityForConsumer];
     [self.NTPContentDelegate updateModuleVisibility];
+  } else if (preferenceName ==
+             policy::policy_prefs::kIncognitoModeAvailability) {
+    [self updateIncognitoAvailability];
   }
 }
 
@@ -897,9 +902,7 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
     aimAllowed = _aiModeButtonServiceIOS->IsButtonAvailable();
   }
 
-  AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-  if (arm == AimButtonRefactorArm::kImageGenerationQuickAction ||
-      arm == AimButtonRefactorArm::kAttachImageQuickAction) {
+  if (AreAimMerchandisingQuickActionsEnabled()) {
     [self updateAIMQuickActionsAvailability];
   } else {
     BOOL fuseboxEligible = NO;
@@ -935,9 +938,7 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
 // Updates the availability of the AI Mode buttons in the Quick Actions row
 // based on tool and input state availability.
 - (void)updateAIMQuickActionsAvailability {
-  AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-  CHECK(arm == AimButtonRefactorArm::kImageGenerationQuickAction ||
-        arm == AimButtonRefactorArm::kAttachImageQuickAction);
+  CHECK(AreAimMerchandisingQuickActionsEnabled());
 
   BOOL fuseboxEligible = [self.composeboxInputStateManager isEligibleToAIM];
 
@@ -945,10 +946,8 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
       [self.composeboxInputStateManager computeUIInputStateWithFavicon:nil
                                                    attachedWebStateIDs:{}];
   BOOL imageGenerationAllowed =
-      arm == AimButtonRefactorArm::kAttachImageQuickAction
-          ? NO
-          : _signedInIdentity &&
-                [inputState isToolAvailable:ComposeboxMode::kImageGeneration];
+      IsImageGenerationQuickActionEnabled() && _signedInIdentity &&
+      [inputState isToolAvailable:ComposeboxMode::kImageGeneration];
   BOOL attachImagesAllowed =
       [inputState isAttachmentAvailable:ComposeboxAttachmentOption::kGallery] &&
       inputState.remainingNumberOfImagesAllowed > 0;
@@ -970,7 +969,9 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
 
     BOOL hasAITier =
         IsAiSubscriptionAvatarRingIOSEnabled() &&
-        _subscriptionEligibilityService->GetAiSubscriptionTier() > 0;
+        subscription_eligibility::GetAiSubscriptionTierDisplayInfo(
+            _subscriptionEligibilityService->GetAiSubscriptionTier())
+            .show_decoration;
     [self.imageUpdater updateAccountWithName:_signedInIdentity.userFullName
                                        email:_signedInIdentity.userEmail
                                  avatarImage:avatarImage
@@ -997,6 +998,14 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
       _prefService->GetBoolean(ntp_tiles::prefs::kMagicStackHomeModuleEnabled);
 }
 
+// Updates the consumer with whether incognito mode is allowed.
+- (void)updateIncognitoAvailability {
+  if (!_prefService) {
+    return;
+  }
+  [self.consumer setIncognitoAllowed:!IsIncognitoModeDisabled(_prefService)];
+}
+
 // Starts observing some prefs.
 - (void)startObservingPrefs {
   _prefChangeRegistrar = std::make_unique<PrefChangeRegistrar>();
@@ -1009,6 +1018,11 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
       _prefChangeRegistrar.get());
   _prefObserverBridge->ObserveChangesForPreference(
       ntp_tiles::prefs::kMagicStackHomeModuleEnabled,
+      _prefChangeRegistrar.get());
+
+  // Observe incognito availability policy/parental control changes.
+  _prefObserverBridge->ObserveChangesForPreference(
+      policy::policy_prefs::kIncognitoModeAvailability,
       _prefChangeRegistrar.get());
 }
 
@@ -1272,9 +1286,7 @@ void CleanupImageFetcherCacheIfNeeded(PrefService* pref_service,
 
 - (void)inputStateManagerDidUpdateUIState:
     (ComposeboxInputStateManager*)manager {
-  AimButtonRefactorArm arm = GetAimButtonRefactorArm();
-  if (arm != AimButtonRefactorArm::kImageGenerationQuickAction &&
-      arm != AimButtonRefactorArm::kAttachImageQuickAction) {
+  if (!AreAimMerchandisingQuickActionsEnabled()) {
     return;
   }
   [self updateAIMQuickActionsAvailability];

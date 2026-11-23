@@ -18,7 +18,6 @@ import androidx.test.filters.MediumTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
-import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -63,6 +62,7 @@ import org.chromium.ui.test.util.RenderTestRule;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Test that the screenshot was successfully taken when navigating as expected. */
@@ -101,6 +101,10 @@ public class ScreenshotCaptureTest {
                             + "</body>"
                             + "</html>");
 
+    // Screenshot readback after navigating to chrome://gpu can take 5-6s on device, exceeding
+    // CallbackHelper's default 5s timeout.
+    private static final long SCREENSHOT_READ_BACK_TIMEOUT_SECONDS = 15;
+
     private EmbeddedTestServer mTestServer;
     private Bitmap mCapturedBitmap;
     private ScreenshotCaptureTestHelper mScreenshotCaptureTestHelper;
@@ -114,11 +118,6 @@ public class ScreenshotCaptureTest {
     @BeforeClass
     public static void setUpBeforeActivityLaunched() {
         ChromeNightModeTestUtils.setUpNightModeBeforeChromeActivityLaunched();
-    }
-
-    @AfterClass
-    public static void tearDownAfterActivityDestroyed() {
-        ChromeNightModeTestUtils.tearDownNightModeAfterChromeActivityDestroyed();
     }
 
     @Before
@@ -259,7 +258,10 @@ public class ScreenshotCaptureTest {
 
         mActivityTestRule.loadUrl(UrlConstants.GPU_URL);
 
-        callbackHelper.waitForOnly();
+        callbackHelper.waitForOnly(
+                "Timed out waiting for NTP screenshot readback.",
+                SCREENSHOT_READ_BACK_TIMEOUT_SECONDS,
+                TimeUnit.SECONDS);
         mRenderTestRule.compareForResult(mCapturedBitmap, "navigate_away_from_ntp_to_webui_page");
     }
 

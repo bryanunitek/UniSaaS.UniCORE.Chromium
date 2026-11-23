@@ -4,11 +4,11 @@
 
 #include "chrome/browser/ui/views/app_menu/action_app_menu.h"
 
+#include <optional>
 #include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
@@ -16,7 +16,6 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
-#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/app_menu/action_app_menu_manager.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_action_item.h"
@@ -30,7 +29,9 @@
 #include "chrome/browser/ui/views/app_menu/app_menu_search_controller.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_zoom_view.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
+#include "ui/actions/action_id.h"
 #include "ui/actions/actions.h"
+#include "ui/base/class_property.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
@@ -59,6 +60,9 @@
 #include "ui/views/widget/widget.h"
 
 namespace {
+
+// If non-zero, overrides the maximum width of a menu item's submenu.
+DEFINE_UI_CLASS_PROPERTY_KEY(int, kSubmenuMaxWidthKey, 0)
 
 bool ShouldRoundBottomCorners(size_t index,
                               const actions::ActionListVector& items) {
@@ -196,31 +200,27 @@ actions::ActionInvocationContext BuildActionInvocationContext(
       .Build();
 }
 
+// Cut, copy and paste act on whichever view has focus in the browser window.
+bool ActsOnFocusedView(const actions::ActionItem& action) {
+  const std::optional<actions::ActionId> action_id = action.GetActionId();
+  return action_id == actions::kActionCut ||
+         action_id == actions::kActionCopy ||
+         action_id == actions::kActionPaste;
+}
+
+bool IsRepeatableAction(std::optional<actions::ActionId> action_id) {
+  return action_id == kActionZoomMinus || action_id == kActionZoomPlus;
+}
+
 }  // namespace
-
-ActionAppMenu::ScopedCloseGuard::ScopedCloseGuard(ActionAppMenu* menu)
-    : menu_(menu) {
-  ++menu_->close_guard_depth_;
-}
-
-ActionAppMenu::ScopedCloseGuard::~ScopedCloseGuard() {
-  if (--menu_->close_guard_depth_ == 0 &&
-      std::exchange(menu_->close_deferred_, false)) {
-    menu_->OnMenuClosed(/*menu=*/nullptr);
-  }
-}
 
 ActionAppMenu::ActionAppMenu(BrowserWindowInterface* browser_window_interface,
                              base::RepeatingClosure on_menu_closed_callback)
     : browser_window_interface_(browser_window_interface),
       on_menu_closed_callback_(std::move(on_menu_closed_callback)),
-      menu_manager_(std::make_unique<ActionAppMenuManager>(
-          browser_window_interface,
-          /*drag_and_drop_host=*/this,
-          // Unretained is safe because `this` owns `menu_manager_`.
-          base::BindRepeating(&ActionAppMenu::RebuildSubmenu,
-                              base::Unretained(this),
-                              kActionOtherDeviceTabsSubmenu))) {
+      menu_manager_(
+          std::make_unique<ActionAppMenuManager>(browser_window_interface,
+                                                 /*drag_and_drop_host=*/this)) {
   menu_manager_->CreateMenuHierarchy();
 }
 
@@ -233,7 +233,6 @@ ActionAppMenu::~ActionAppMenu() {
   search_bar_ = nullptr;
   command_to_action_map_.clear();
   search_controller_.reset();
-  old_search_results_.reset();
   menu_manager_.reset();
 }
 
@@ -309,17 +308,6 @@ void ActionAppMenu::RunMenu(views::Widget* parent,
     }
     metrics_.RecordMenuHeightPercentage(menu_height, screen_height);
   }
-
-  // Temporary code to test search functionality while the key event routing
-  // design is aligned on. Prefills the search bar with the query from the
-  // `kChroMenuSearchQuery` feature param. Done once the menu is shown so the
-  // results go through the same path as a typed query.
-  if (search_bar_ && IsShowing()) {
-    const std::string query = features::kChroMenuSearchQuery.Get();
-    if (!query.empty()) {
-      search_bar_->SetText(base::UTF8ToUTF16(query));
-    }
-  }
 }
 
 void ActionAppMenu::UpdateMenuItem(actions::BaseAction* action,
@@ -330,7 +318,6 @@ void ActionAppMenu::UpdateMenuItem(actions::BaseAction* action,
   actions::BaseAction* old_parent_action = action->GetParent();
   CHECK(old_parent_action);
 
-  ScopedCloseGuard close_guard(this);
   views::MenuItemView* moved_item = GetMenuItemForAction(action);
   std::unique_ptr<actions::BaseAction> owned_action =
       old_parent_action->RemoveChild(action);
@@ -407,6 +394,29 @@ void ActionAppMenu::UpdateMenuItem(actions::BaseAction* action,
   new_parent_menu->ChildrenChanged();
 }
 
+void ActionAppMenu::RebuildSubmenu(actions::ActionId submenu_id) {
+  auto it = command_to_action_map_.find(submenu_id);
+  if (it == command_to_action_map_.end()) {
+    return;
+  }
+  actions::BaseAction* const submenu_action = it->second;
+  CHECK(submenu_action->HasPopulateChildActionsCallback());
+  views::MenuItemView* const menu_item = root_->GetMenuItemByID(submenu_id);
+  CHECK(menu_item && menu_item->HasSubmenu());
+
+  views::SubmenuView* const submenu = menu_item->GetSubmenu();
+  // Rows not built yet; WillShowMenu() builds them from the new actions.
+  if (submenu->GetMenuItems().empty() && !submenu->IsShowing()) {
+    submenu_action->PopulateChildItems();
+  } else {
+    RemoveSubmenuActionsFromMap(menu_item);
+    menu_item->RemoveAllMenuItems();
+    submenu_action->PopulateChildItems();
+    PopulateMenu(menu_item, submenu_action);
+    menu_item->ChildrenChanged();
+  }
+}
+
 void ActionAppMenu::CloseMenu() {
   if (menu_runner_) {
     menu_runner_->Cancel();
@@ -434,6 +444,12 @@ void ActionAppMenu::ExecuteCommand(int id, int mouse_event_flags) {
 
   metrics_.LogMenuAction(base_action);
 
+  // A row's action runs before OnMenuClosed() gives the browser window its
+  // focus back, which is too late for an action that needs that focus.
+  if (focus_controller_ && ActsOnFocusedView(*action_ptr)) {
+    focus_controller_->RestoreOwnerFocus();
+  }
+
   action_ptr->InvokeAction(
       BuildActionInvocationContext(base_action, mouse_event_flags));
 }
@@ -446,17 +462,11 @@ bool ActionAppMenu::ShouldExecuteCommandWithoutClosingMenu(int id,
   if (action_iterator == command_to_action_map_.end()) {
     return false;
   }
-  const std::optional<actions::ActionId> action_id =
-      action_iterator->second->GetActionItem()->GetActionId();
-  return action_id == kActionZoomMinus || action_id == kActionZoomPlus;
+  return IsRepeatableAction(
+      action_iterator->second->GetActionItem()->GetActionId());
 }
 
 void ActionAppMenu::OnMenuClosed(views::MenuItemView* menu) {
-  if (close_guard_depth_ > 0) {
-    close_deferred_ = true;
-    return;
-  }
-
   actions::ActionItem* action_to_execute = nullptr;
   actions::ActionInvocationContext action_context;
   if (action_to_execute_on_close_) {
@@ -476,6 +486,7 @@ void ActionAppMenu::OnMenuClosed(views::MenuItemView* menu) {
   search_bar_ = nullptr;
   menu_width_lock_.RunAndReset();
   has_notification_header_ = false;
+  showing_search_results_ = false;
   action_to_execute_on_close_.reset();
   command_to_action_map_.clear();
   section_header_count_ = 0;
@@ -488,10 +499,15 @@ void ActionAppMenu::OnMenuClosed(views::MenuItemView* menu) {
   // ActionItems, so execute the action first and reset search_controller
   // to avoid dangling pointers.
   if (action_to_execute) {
+    // The action may synchronously destroy `this` (for example, when entering
+    // immersive fullscreen).
+    base::WeakPtr<ActionAppMenu> weak_this = weak_ptr_factory_.GetWeakPtr();
     action_to_execute->InvokeAction(std::move(action_context));
+    if (!weak_this) {
+      return;
+    }
   }
   search_controller_.reset();
-  old_search_results_.reset();
 
   menu_manager_->OnMenuClosed();
 }
@@ -509,7 +525,6 @@ void ActionAppMenu::WillShowMenu(views::MenuItemView* menu) {
   }
 
   if (base_action && base_action->HasPopulateChildActionsCallback()) {
-    ScopedCloseGuard close_guard(this);
     PopulateMenu(menu, base_action);
   }
 }
@@ -546,6 +561,14 @@ const gfx::FontList* ActionAppMenu::GetLabelFontList(int id) const {
                                                    views::style::STYLE_BODY_4);
 }
 
+const gfx::FontList* ActionAppMenu::GetSecondaryLabelFontList(int id) const {
+  if (!command_to_action_map_.contains(id)) {
+    return nullptr;
+  }
+  return &views::TypographyProvider::Get().GetFont(views::style::CONTEXT_LABEL,
+                                                   views::style::STYLE_BODY_5);
+}
+
 std::optional<SkColor> ActionAppMenu::GetLabelColor(int id) const {
   auto action_iterator = command_to_action_map_.find(id);
   if (action_iterator == command_to_action_map_.end() || !root_ ||
@@ -573,6 +596,9 @@ std::optional<SkColor> ActionAppMenu::GetLabelColor(int id) const {
 int ActionAppMenu::GetMaxWidthForMenu(views::MenuItemView* menu) {
   if (menu == root_ && menu_width_lock_) {
     return menu->GetSubmenu()->GetScrollViewContainer()->width();
+  }
+  if (const int submenu_max_width = menu->GetProperty(kSubmenuMaxWidthKey)) {
+    return submenu_max_width;
   }
   return ChromeLayoutProvider::Get()->GetDistanceMetric(
       DISTANCE_ACTION_APP_MENU_MAX_WIDTH);
@@ -656,11 +682,7 @@ bool ActionAppMenu::ShouldCloseOnDragDropCompleted() {
   return false;
 }
 
-void ActionAppMenu::ShowSearchResults(
-    actions::ActionItem* results,
-    std::unique_ptr<actions::ActionItem> old_results) {
-  ScopedCloseGuard close_guard(this);
-  old_search_results_ = std::move(old_results);
+void ActionAppMenu::ShowSearchResults(actions::ActionItem* results) {
   if (!menu_width_lock_) {
     menu_width_lock_ = LockMenuWidth();
   }
@@ -668,23 +690,20 @@ void ActionAppMenu::ShowSearchResults(
       focus_controller_ ? focus_controller_->PreserveSearchBarFocus()
                         : base::ScopedClosureRunner();
   ClearItemsBelowSearchBar();
+  showing_search_results_ = true;
   PopulateMenu(root_, results);
   root_->ChildrenChanged();
-  old_search_results_.reset();
 }
 
-void ActionAppMenu::RestoreMenu(
-    std::unique_ptr<actions::ActionItem> old_results) {
-  ScopedCloseGuard close_guard(this);
-  old_search_results_ = std::move(old_results);
+void ActionAppMenu::RestoreMenu() {
   base::ScopedClosureRunner preserve_focus =
       focus_controller_ ? focus_controller_->PreserveSearchBarFocus()
                         : base::ScopedClosureRunner();
   ClearItemsBelowSearchBar();
+  showing_search_results_ = false;
   PopulateItemsBelowSearchBar();
   menu_width_lock_.RunAndReset();
   root_->ChildrenChanged();
-  old_search_results_.reset();
 }
 
 bool ActionAppMenu::ShouldDragActivateChildButtons() const {
@@ -742,25 +761,13 @@ void ActionAppMenu::RemoveSubmenuActionsFromMap(
   }
 }
 
-void ActionAppMenu::RebuildSubmenu(actions::ActionId submenu_action_id) {
-  auto action_it = command_to_action_map_.find(submenu_action_id);
-  if (action_it == command_to_action_map_.end()) {
-    return;
+void ActionAppMenu::DispatchMenuCommand(actions::ActionId action_id,
+                                        int mouse_event_flags) {
+  if (IsRepeatableAction(action_id)) {
+    ExecuteCommand(action_id, mouse_event_flags);
+  } else {
+    CancelAndEvaluate(action_id, mouse_event_flags);
   }
-  views::MenuItemView* menu_item = root_->GetMenuItemByID(submenu_action_id);
-  CHECK(menu_item);
-  actions::BaseAction* submenu_action = action_it->second;
-  // Rows not built yet; WillShowMenu() builds them from the new actions.
-  if (menu_item->GetSubmenu()->GetMenuItems().empty() &&
-      !menu_item->GetSubmenu()->IsShowing()) {
-    submenu_action->PopulateChildItems();
-    return;
-  }
-  RemoveSubmenuActionsFromMap(menu_item);
-  menu_item->RemoveAllMenuItems();
-  submenu_action->PopulateChildItems();
-  PopulateMenu(menu_item, submenu_action);
-  menu_item->ChildrenChanged();
 }
 
 void ActionAppMenu::CancelAndEvaluate(actions::ActionId action_id,
@@ -939,6 +946,20 @@ views::MenuItemView* ActionAppMenu::AppendMenuItem(
     menu_item->SetIsPinned(true);
   }
 
+  // Dynamic submenus and their nested submenus list user/web content (e.g.
+  // page titles), so cap their width to elide long titles instead of widening
+  // the submenus. Top-level dynamic submenus also have static rows (e.g. "Show
+  // bookmarks in side panel"), so they get a wider cap than nested submenus.
+  if (has_submenu && (base_action_item->HasPopulateChildActionsCallback() ||
+                      parent_menu_item->GetProperty(kSubmenuMaxWidthKey))) {
+    menu_item->SetProperty(
+        kSubmenuMaxWidthKey,
+        ChromeLayoutProvider::Get()->GetDistanceMetric(
+            parent_menu_item == root_
+                ? DISTANCE_ACTION_APP_MENU_DYNAMIC_SUBMENU_MAX_WIDTH
+                : DISTANCE_ACTION_APP_MENU_NESTED_DYNAMIC_SUBMENU_MAX_WIDTH));
+  }
+
   action_view_controller_.CreateActionViewRelationship(
       menu_item, action_item->GetAsWeakPtr());
 
@@ -971,8 +992,14 @@ void ActionAppMenu::ConfigureMenuItem(views::MenuItemView* menu_item,
     AppMenuChipView::AttachTo(menu_item, *chip_text);
   }
 
+  const AppMenuActionItem::ItemHeight item_height =
+      showing_search_results_
+          ? (menu_item->secondary_title().empty()
+                 ? AppMenuActionItem::ItemHeight::kMedium
+                 : AppMenuActionItem::ItemHeight::kExpanded)
+          : child_base->GetProperty(AppMenuActionItem::kItemHeightKey);
   int target_item_height = 0;
-  switch (child_base->GetProperty(AppMenuActionItem::kItemHeightKey)) {
+  switch (item_height) {
     case AppMenuActionItem::ItemHeight::kCompact:
       target_item_height = provider->GetDistanceMetric(
           DISTANCE_ACTION_APP_MENU_FULL_ITEM_HEIGHT);
@@ -991,8 +1018,13 @@ void ActionAppMenu::ConfigureMenuItem(views::MenuItemView* menu_item,
       break;
   }
 
-  const int content_height =
+  int content_height =
       std::max(default_icon_size, menu_item->GetIconPreferredSize().height());
+  if (!menu_item->secondary_title().empty()) {
+    menu_item->set_secondary_title_vertical_spacing(provider->GetDistanceMetric(
+        DISTANCE_ACTION_APP_MENU_SECONDARY_TITLE_VERTICAL_SPACING));
+    content_height = std::max(content_height, menu_item->GetLabelTextHeight());
+  }
 
   const int vertical_padding = (target_item_height - content_height) / 2;
 
@@ -1003,15 +1035,25 @@ void ActionAppMenu::ConfigureMenuItem(views::MenuItemView* menu_item,
     const ui::ColorId container_color =
         child_base->GetProperty(AppMenuActionItem::kContainerColorKey);
 
-    views::MenuItemView::MenuItemBackground background(
-        container_color, top_radius, bottom_radius,
-        /*horizontal_margin=*/
-        provider->GetDistanceMetric(DISTANCE_ACTION_APP_MENU_CONTAINER_MARGIN));
-    const int padding = provider->GetDistanceMetric(
-        DISTANCE_ACTION_APP_MENU_CONTAINER_VERTICAL_PADDING);
-    background.top_padding = add_top_padding ? padding : 0;
-    background.bottom_padding = add_bottom_padding ? padding : 0;
-    menu_item->SetMenuItemBackground(background);
+    if (showing_search_results_) {
+      // Search results leave a wider gap between the icon and the text.
+      menu_item->SetIconLabelSpacing(provider->GetDistanceMetric(
+          DISTANCE_ACTION_APP_MENU_SEARCH_ICON_LABEL_SPACING));
+      menu_item->SetMenuItemBackground(views::MenuItemView::MenuItemBackground(
+          container_color, /*top_radius=*/0, /*bottom_radius=*/0,
+          /*horizontal_margin=*/0));
+    } else {
+      views::MenuItemView::MenuItemBackground background(
+          container_color, top_radius, bottom_radius,
+          /*horizontal_margin=*/
+          provider->GetDistanceMetric(
+              DISTANCE_ACTION_APP_MENU_CONTAINER_MARGIN));
+      const int padding = provider->GetDistanceMetric(
+          DISTANCE_ACTION_APP_MENU_CONTAINER_VERTICAL_PADDING);
+      background.top_padding = add_top_padding ? padding : 0;
+      background.bottom_padding = add_bottom_padding ? padding : 0;
+      menu_item->SetMenuItemBackground(background);
+    }
 
     // Apply darker hover selection states matching section theme.
     menu_item->SetSelectedColorId(ui::kColorAppMenuRowBackgroundHovered);
@@ -1096,7 +1138,9 @@ void ActionAppMenu::PopulateHeader(views::MenuItemView* view_parent,
     header_menu_item->SetBorder(
         views::CreateEmptyBorder(ChromeLayoutProvider::Get()->GetInsetsMetric(
             INSETS_ACTION_APP_MENU_HEADER)));
-    if (section_header_count_++ > 0) {
+    // Card headers after the first get extra space above them to separate
+    // the card groups; search result headers keep the default margin.
+    if (!showing_search_results_ && section_header_count_++ > 0) {
       header_menu_item->set_top_margin(default_margin * 2);
     }
   }
@@ -1141,7 +1185,7 @@ void ActionAppMenu::PopulateCustomRow(views::MenuItemView* view_parent,
       view_parent->AddChildView(std::make_unique<AppMenuZoomView>(
           browser_window_interface_, &action_view_controller_,
           command_to_action_map_, custom_action_item,
-          base::BindRepeating(&ActionAppMenu::ExecuteCommand,
+          base::BindRepeating(&ActionAppMenu::DispatchMenuCommand,
                               weak_ptr_factory_.GetWeakPtr())));
       break;
 

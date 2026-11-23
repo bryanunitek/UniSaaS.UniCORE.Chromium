@@ -8,21 +8,24 @@
 #include <vector>
 
 #include "base/barrier_closure.h"
+#include "base/byte_size.h"
 #include "base/containers/flat_map.h"
+#include "base/feature_list.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/metrics/field_trial_params.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/trace_event/trace_event.h"
+#include "components/optimization_guide/core/model_execution/manifest_broker/disk_space_status.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_feature_adapter.h"
 #include "components/optimization_guide/core/model_execution/on_device_model_names.h"
 #include "components/optimization_guide/core/model_execution/performance_class.h"
 #include "components/optimization_guide/core/model_execution/usage_tracker.h"
-#include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/core/optimization_guide_logger.h"
 #include "components/optimization_guide/proto/manifest.pb.h"
 #include "components/optimization_guide/proto/model_execution.pb.h"
@@ -43,12 +46,23 @@ const base::FeatureParam<base::TimeDelta> kOnDeviceModelIdleTimeoutParam{
     &kOnDeviceModelIdleTimeout, "on_device_model_idle_timeout",
     base::Minutes(1)};
 
+// TODO(crbug.com/585215282): Remove backend weight-cache fingerprinting once
+// ML Drift validates a backend header and truncates open cache FDs on rebuild.
+const char* GetWeightCacheFingerprint(
+    proto::BaseModelRecipe::BackendType backend_type) {
+  // Keep in sync with `ConvertBackendType`, which falls back to GPU.
+  return backend_type == proto::BaseModelRecipe::BACKEND_TYPE_CPU ? "cpu"
+                                                                  : "gpu";
+}
+
 namespace {
 
 bool CheckCachesExistOnWorkerThread(
     const on_device_model::ModelAssetPaths& paths) {
-  for (const auto& path : {paths.cache, paths.program_cache,
-                           paths.encoder_cache, paths.adapter_cache}) {
+  for (const auto& path :
+       {paths.cache, paths.program_cache, paths.encoder_cache,
+        paths.adapter_cache, paths.mtp_drafter_cache,
+        paths.mtp_drafter_program_cache}) {
     if (!path.empty() && base::GetFileSize(path).value_or(0) > 0) {
       return true;
     }
@@ -436,17 +450,32 @@ on_device_model::ModelAssetPaths ManifestSolutionFactory::GetModelAssetPaths(
   on_device_model::ModelAssetPaths paths;
   // We should not get here unless the asset is available.
   paths.weights = *ResolveFile(recipe.weights_file());
+  const bool enable_speculative_decoding = base::FeatureList::IsEnabled(
+      on_device_model::features::kOnDeviceModelSpeculativeDecoding);
   if (recipe.backend_type() == proto::BaseModelRecipe::BACKEND_TYPE_CPU ||
       base::FeatureList::IsEnabled(
           on_device_model::features::kOnDeviceModelGpuWeightCache)) {
     paths.cache = paths.weights.DirName().Append(kWeightCacheFile);
+    if (enable_speculative_decoding) {
+      paths.mtp_drafter_cache =
+          paths.weights.DirName().Append(kMtpDrafterCacheFile);
+    }
   }
   paths.encoder_cache = paths.weights.DirName().Append(kEncoderCacheFile);
   paths.adapter_cache = paths.weights.DirName().Append(kAdapterCacheFile);
+  // The backend can change for the same weights (e.g. after the performance
+  // class is re-evaluated), so invalidate weight caches written by another
+  // backend.
+  paths.weight_cache_fingerprint =
+      GetWeightCacheFingerprint(recipe.backend_type());
   if (base::FeatureList::IsEnabled(
           on_device_model::features::kOnDeviceModelGpuProgramCache) &&
       recipe.backend_type() == proto::BaseModelRecipe::BACKEND_TYPE_GPU) {
     paths.program_cache = paths.weights.DirName().Append(kProgramCacheFile);
+    if (enable_speculative_decoding) {
+      paths.mtp_drafter_program_cache =
+          paths.weights.DirName().Append(kMtpDrafterProgramCacheFile);
+    }
   }
   return paths;
 }
@@ -694,8 +723,7 @@ ManifestSolutionFactory::CreateSolutionForUseCase(
 
   if (!base_models_.at(base_model_id).has_caches &&
       free_disk_space_.has_value() &&
-      features::IsFreeDiskSpaceTooLowForOnDeviceModelCachesBuild(
-          *free_disk_space_)) {
+      IsFreeDiskSpaceTooLowForOnDeviceModelCachesBuild(*free_disk_space_)) {
     return base::unexpected(
         OnDeviceModelEligibilityReason::kInsufficientDiskSpaceForCaches);
   }
@@ -911,6 +939,8 @@ void ManifestSolutionFactory::LoadPostProcessor(
   on_device_model::ModelAssetPaths paths;
   paths.weights = std::move(full_paths.weights);
   paths.cache = std::move(full_paths.cache);
+  paths.weight_cache_fingerprint =
+      std::move(full_paths.weight_cache_fingerprint);
 
   LogBaseModelInitialization(postprocessor_id, postprocessor_recipe,
                              base_models_.at(postprocessor_id));

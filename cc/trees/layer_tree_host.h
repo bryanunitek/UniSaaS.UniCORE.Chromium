@@ -331,6 +331,15 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
   // Calls SetNeedsAnimate() if there is no main frame already in progress.
   void SetNeedsAnimateIfNotInsideMainFrame();
 
+  // Notifies that we received a frame that did not go through the main thread
+  // commit, such as from an offscreen canvas. This is used to make sure we do
+  // not throttle such frames.
+  void NotifyOutOfBandFrame();
+
+  bool TakeHasOutOfBandFrameForTesting() {
+    return std::exchange(has_out_of_band_frame_for_testing_, false);
+  }
+
   // Requests a main frame update and also ensure that the host pulls layer
   // updates from the client, even if no content might have changed, without
   // forcing a full commit synchronization.
@@ -427,6 +436,12 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
   // frame results in a redraw for the complete viewport when producing the
   // CompositorFrame.
   void SetNeedsCommitWithForcedRedraw();
+
+  // Requests a main frame and ensures that the CompositorFrame produced after
+  // the next activation has non-empty (but minimal) damage, so that it is
+  // drawn and swapped even if nothing visible changed. Unlike
+  // SetNeedsCommitWithForcedRedraw(), this does not stop deferring commits.
+  void SetNeedsCommitWithMinimalDamage();
 
   // Requests a main frame if a composited animation changes a draw property.
   void RequestMainFrameOnCompositorAnimation(
@@ -676,6 +691,10 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
   // the state.
   bool new_local_surface_id_request_for_testing() const {
     return pending_commit_state()->new_local_surface_id_request;
+  }
+
+  bool next_commit_forces_minimal_damage_for_testing() const {
+    return pending_commit_state()->next_commit_forces_minimal_damage;
   }
 
   void SetDisplayColorSpaces(
@@ -931,6 +950,7 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
       PaintWorkletInput::PropertyValue property_value) override {}
 
   bool RunsOnCurrentThread() const override;
+  bool InWillCommit() const override;
 
   void ScrollOffsetAnimationFinished(ElementId element_id) override {}
 
@@ -1170,8 +1190,7 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
 
   scoped_refptr<HeadsUpDisplayLayer> hud_layer_;
 
-  absl::flat_hash_map<ElementId, raw_ptr<Layer, CtnExperimental>>
-      element_layers_map_;
+  absl::flat_hash_map<ElementId, raw_ptr<Layer>> element_layers_map_;
 
   bool in_paint_layer_contents_ = false;
 
@@ -1218,6 +1237,7 @@ class CC_EXPORT LayerTreeHost : public MutatorHostDelegate {
   bool in_composite_for_test_ = false;
 
   bool syncing_deltas_for_test_ = false;
+  bool has_out_of_band_frame_for_testing_ = false;
 
   std::unique_ptr<PropertyTreeDelegate> owned_property_tree_delegate_;
   raw_ptr<PropertyTreeDelegate> property_tree_delegate_;

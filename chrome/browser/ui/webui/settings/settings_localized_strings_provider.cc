@@ -4,7 +4,10 @@
 
 #include "chrome/browser/ui/webui/settings/settings_localized_strings_provider.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/check_deref.h"
 #include "base/command_line.h"
@@ -64,6 +67,7 @@
 #include "chrome/browser/ui/webui/policy_indicator_localized_strings_provider.h"
 #include "chrome/browser/ui/webui/settings/glic_handler.h"
 #include "chrome/browser/ui/webui/settings/reset_settings_handler.h"
+#include "chrome/browser/ui/webui/settings/settings_utils.h"
 #include "chrome/browser/ui/webui/settings/shared_settings_localized_strings_provider.h"
 #include "chrome/browser/ui/webui/version/version_ui.h"
 #include "chrome/common/channel_info.h"
@@ -89,7 +93,6 @@
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/commerce/core/commerce_constants.h"
 #include "components/content_settings/core/common/features.h"
-#include "components/dom_distiller/core/dom_distiller_features.h"
 #include "components/google/core/common/google_util.h"
 #include "components/history/core/common/pref_names.h"
 #include "components/lens/lens_features.h"
@@ -121,6 +124,7 @@
 #include "components/translate/core/common/translate_features.h"
 #include "components/wallet/core/browser/walletable_permission_utils.h"
 #include "components/wallet/core/common/wallet_features.h"
+#include "components/web_distiller/core/web_distiller_features.h"
 #include "components/zoom/page_zoom_constants.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -154,7 +158,6 @@
 #include "chrome/browser/ash/ownership/owner_settings_service_ash_factory.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/common/webui_url_constants.h"
-#include "components/user_manager/user_manager.h"
 #include "ui/chromeos/devicetype_utils.h"
 #else  // !BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/webui/settings/system_handler.h"
@@ -166,8 +169,6 @@
 
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/startup/startup_features.h"
-#include "device/fido/public/features.h"
-#include "device/fido/win/webauthn_api.h"
 #endif  // BUILDFLAG(IS_WIN)
 
 #if BUILDFLAG(IS_LINUX)
@@ -257,14 +258,7 @@ void AddCommonStrings(content::WebUIDataSource* html_source, Profile* profile) {
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
 
-  html_source->AddBoolean(
-      "isGuest",
-#if BUILDFLAG(IS_CHROMEOS)
-      user_manager::UserManager::Get()->IsLoggedInAsGuest() ||
-          user_manager::UserManager::Get()->IsLoggedInAsManagedGuestSession());
-#else
-      profile->IsGuestSession());
-#endif
+  html_source->AddBoolean("isGuest", settings_utils::IsGuest(profile));
 
   html_source->AddBoolean("isChildAccount", profile->IsChild());
 }
@@ -315,8 +309,6 @@ void AddA11yStrings(content::WebUIDataSource* html_source) {
       {"overscrollHistoryNavigationSubtitle",
        IDS_SETTINGS_OVERSCROLL_HISTORY_NAVIGATION_SUBTITLE},
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
-      {"axTreeFixingTitle", IDS_SETTINGS_AX_TREE_FIXING_TITLE},
-      {"axTreeFixingSubtitle", IDS_SETTINGS_AX_TREE_FIXING_SUBTITLE},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
 
@@ -514,9 +506,36 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
       {"onDeviceAiEnabledLabel",
        IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_LABEL},
+      {"onDeviceAiSectionTitle", IDS_SETTINGS_ON_DEVICE_AI_SECTION_TITLE},
       {"onDeviceAiRowSubLabel", IDS_SETTINGS_ON_DEVICE_AI_ROW_SUB_LABEL},
       {"onDeviceAiCapabilitiesLabel",
        IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_LABEL},
+      {"onDeviceAiWhenOnFeatures", IDS_SETTINGS_ON_DEVICE_AI_WHEN_ON_FEATURES},
+      {"onDeviceAiWhenOnAutoUpdates",
+       IDS_SETTINGS_ON_DEVICE_AI_WHEN_ON_AUTO_UPDATES},
+      {"onDeviceAiConsiderWhenOff",
+       IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_WHEN_OFF},
+      {"onDeviceAiConsiderStorage", IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_STORAGE},
+      {"onDeviceAiTurnOffDialogTitle",
+       IDS_SETTINGS_ON_DEVICE_AI_TURN_OFF_DIALOG_TITLE},
+      {"onDeviceAiTurnOffDialogBody",
+       IDS_SETTINGS_ON_DEVICE_AI_TURN_OFF_DIALOG_BODY},
+      {"onDeviceAiTurnOffDialogConfirmButton",
+       IDS_SETTINGS_ON_DEVICE_AI_TURN_OFF_DIALOG_CONFIRM_BUTTON},
+      {"onDeviceAiModelsHeader", IDS_SETTINGS_ON_DEVICE_AI_MODELS_HEADER},
+      {"onDeviceAiModelsDescription",
+       IDS_SETTINGS_ON_DEVICE_AI_MODELS_DESCRIPTION},
+      {"onDeviceAiNoModels", IDS_SETTINGS_ON_DEVICE_AI_NO_MODELS},
+      {"onDeviceAiModelExpandA11yLabel",
+       IDS_SETTINGS_ON_DEVICE_AI_MODEL_EXPAND_A11Y_LABEL},
+      {"onDeviceAiModelDeleteA11yLabel",
+       IDS_SETTINGS_ON_DEVICE_AI_MODEL_DELETE_A11Y_LABEL},
+      {"onDeviceAiModelMetadata", IDS_SETTINGS_ON_DEVICE_AI_MODEL_METADATA},
+      {"onDeviceAiModelRemovedToastLabel",
+       IDS_SETTINGS_ON_DEVICE_AI_MODEL_REMOVED_TOAST_LABEL},
+      {"onDeviceAiModelDownloading",
+       IDS_SETTINGS_ON_DEVICE_AI_MODEL_DOWNLOADING},
+      {"onDeviceAiModelUpdating", IDS_SETTINGS_ON_DEVICE_AI_MODEL_UPDATING},
 #endif
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
@@ -559,6 +578,12 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
       "onDeviceAiEnabledSubLabel",
       l10n_util::GetStringFUTF16(
           IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_SUB_LABEL,
+          chrome::kOnDeviceAiLearnMoreUrl,
+          l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB)));
+  html_source->AddString(
+      "onDeviceAiCapabilitiesSubLabel",
+      l10n_util::GetStringFUTF16(
+          IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_SUB_LABEL,
           chrome::kOnDeviceAiLearnMoreUrl,
           l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB)));
 #endif
@@ -804,16 +829,10 @@ void AddClearBrowsingDataStrings(content::WebUIDataSource* html_source,
 void AddDefaultBrowserStrings(content::WebUIDataSource* html_source) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       {"defaultBrowser", IDS_SETTINGS_DEFAULT_BROWSER},
-      {"defaultBrowserDefault", IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT},
-
-      {"defaultBrowserDefaultThankYou",
-       IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT_THANK_YOU},
-      {"defaultBrowserMakeDefault", IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT},
-      {"defaultBrowserMakeDefaultUserValue",
+      {"defaultBrowserDefault", IDS_SETTINGS_DEFAULT_BROWSER_DEFAULT_THANK_YOU},
+      {"defaultBrowserMakeDefault",
        IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_USER_VALUE},
       {"defaultBrowserMakeDefaultAndPin",
-       IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_AND_PIN},
-      {"defaultBrowserMakeDefaultAndPinUserValue",
        IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_AND_PIN_USER_VALUE},
       {"defaultBrowserMakeDefaultButton",
        IDS_SETTINGS_DEFAULT_BROWSER_MAKE_DEFAULT_BUTTON},
@@ -1033,12 +1052,14 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
        IDS_SETTINGS_GLIC_INLINE_CUE_MENU_PREVIEW},
       {"siteSettingsInlineCueMenuPreviewText",
        IDS_SETTINGS_GLIC_INLINE_CUE_MENU_PREVIEW_TEXT},
-      {"siteSettingsInlineCueMenuPreviewPill",
-       IDS_SETTINGS_GLIC_INLINE_CUE_MENU_PREVIEW_PILL},
       {"siteSettingsInlineCueMenuToggleLabel",
        IDS_SETTINGS_GLIC_INLINE_CUE_MENU},
       {"siteSettingsInlineCueMenuToggleSublabel",
        IDS_SETTINGS_GLIC_INLINE_CUE_MENU_TOGGLE_SUBLABEL},
+      {"siteSettingsInlineCueMenuExplainToggle",
+       IDS_SETTINGS_GLIC_INLINE_CUE_MENU_EXPLAIN_TOGGLE},
+      {"siteSettingsInlineCueMenuExplainToggleSublabel",
+       IDS_SETTINGS_GLIC_INLINE_CUE_MENU_EXPLAIN_TOGGLE_SUBLABEL},
       {"glicHotkeyGlobalScopeDescription",
        IDS_SETTINGS_GLIC_HOTKEY_GLOBAL_SCOPE_DESCRIPTION},
   };
@@ -1098,6 +1119,8 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
                     features::kGlicExtensionsManagementUrl.Get());
   add_localized_url("glicWebActuationToggleLearnMoreUrl",
                     features::kGlicWebActuationToggleLearnMoreURL.Get());
+  const bool use_disclosure_country_variant =
+      glic::GlicEnabling::ShouldUseWebActuationDisclosureCountryVariant();
   if (base::FeatureList::IsEnabled(features::kGlicSettingsA11yContextFix)) {
     html_source->AddString(
         "glicWebActuationToggleSublabelV2",
@@ -1110,7 +1133,9 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
     html_source->AddString(
         "glicWebActuationToggleConsider2V2",
         l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2,
+            use_disclosure_country_variant
+                ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2_COUNTRY_VARIANT
+                : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2,
             base::EscapeForHTML(base::UTF8ToUTF16(
                 features::kGlicWebActuationToggleConsiderSafelyURL.Get())),
             base::EscapeForHTML(base::UTF8ToUTF16(
@@ -1129,7 +1154,9 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
     html_source->AddString(
         "glicWebActuationToggleConsider2V2",
         l10n_util::GetStringFUTF16(
-            IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2,
+            use_disclosure_country_variant
+                ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_COUNTRY_VARIANT
+                : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2,
             base::EscapeForHTML(base::UTF8ToUTF16(
                 features::kGlicWebActuationToggleConsiderSafelyURL.Get())),
             base::EscapeForHTML(base::UTF8ToUTF16(
@@ -1224,7 +1251,8 @@ void AddGlicStrings(content::WebUIDataSource* html_source, Profile* profile) {
       GlicHandler::ShouldShowExperimentalTriggeringToggle(profile));
   html_source->AddBoolean(
       "showGlicShakeTrigger",
-      base::FeatureList::IsEnabled(features::kGlicShakeTrigger));
+      base::FeatureList::IsEnabled(features::kGlicShakeTrigger) &&
+          features::kGlicShakeTriggerShouldTrigger.Get());
 }
 
 void AddResetStrings(content::WebUIDataSource* html_source, Profile* profile) {
@@ -1669,397 +1697,372 @@ std::u16string GetManageCreditCardsLabel() {
       manage_instruments_url);
 }
 
+constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
+    {"autofillPageTitle", IDS_SETTINGS_AUTOFILL_AND_PASSWORDS},
+    {"yourSavedInfoPageDescription", IDS_SETTINGS_YOUR_SAVED_INFO_DESCRIPTION},
+    {"yourSavedInfoAutofillSettingsLabel",
+     IDS_SETTINGS_YOUR_SAVED_INFO_AUTOFILL_SETTINGS_LABEL},
+    {"yourSavedInfoAutofillSettingsDescription",
+     IDS_SETTINGS_YOUR_SAVED_INFO_AUTOFILL_SETTINGS_DESCRIPTION},
+    {"yourSavedInfoRelatedServicesTitle", IDS_SETTINGS_RELATED_SERVICES_TITLE},
+    {"passwordManagerSublabel",
+     IDS_SETTINGS_YOUR_SAVED_INFO_PASSWORD_MANAGER_SUBLABEL},
+    {"contactInfoSublabel", IDS_SETTINGS_YOUR_SAVED_INFO_CONTACT_INFO_SUBLABEL},
+    {"identityDocsSublabel",
+     IDS_SETTINGS_YOUR_SAVED_INFO_IDENTITY_DOCS_SUBLABEL},
+    {"travelSublabel", IDS_SETTINGS_YOUR_SAVED_INFO_TRAVEL_SUBLABEL},
+    {"shoppingSublabel", IDS_SETTINGS_YOUR_SAVED_INFO_SHOPPING_SUBLABEL},
+    {"identityDocsCardTitle", IDS_AUTOFILL_IDENTITY_DOCS_TITLE},
+    {"identityDocsOptInToggleLabel",
+     IDS_AUTOFILL_IDENTITY_DOCS_OPT_IN_TOGGLE_LABEL},
+    {"identityDocsOptInToggleSubLabel",
+     IDS_AUTOFILL_IDENTITY_DOCS_OPT_IN_TOGGLE_SUB_LABEL},
+    {"travelOptInToggleLabel", IDS_AUTOFILL_TRAVEL_OPT_IN_TOGGLE_LABEL},
+    {"travelOptInToggleSubLabel", IDS_AUTOFILL_TRAVEL_OPT_IN_TOGGLE_SUB_LABEL},
+    {"yourSavedInfoDriverLicenseChip", IDS_AUTOFILL_AI_DRIVERS_LICENSES_TITLE},
+    {"yourSavedInfoNationalIdsChip", IDS_AUTOFILL_AI_NATIONAL_IDS_TITLE},
+    {"yourSavedInfoPassportChip", IDS_AUTOFILL_AI_PASSPORTS_TITLE},
+    {"travelCardTitle", IDS_AUTOFILL_TRAVEL_TITLE},
+    {"yourSavedInfoVehiclesChip", IDS_AUTOFILL_AI_VEHICLES_TITLE},
+    {"yourSavedInfoTravelInfoChip", IDS_AUTOFILL_AI_TRAVEL_INFO_TITLE},
+    {"yourSavedInfoFlightReservationsChip",
+     IDS_AUTOFILL_AI_FLIGHT_RESERVATIONS_TITLE},
+    {"shoppingCardTitle", IDS_AUTOFILL_SHOPPING_TITLE},
+    {"offersAndLoyaltyCardsCardTitle",
+     IDS_AUTOFILL_OFFERS_AND_LOYALTY_CARDS_TITLE},
+    {"offersAndLoyaltyCardsSublabel",
+     IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL},
+    {"yourSavedInfoOrdersChip", IDS_AUTOFILL_AI_ORDERS_TITLE},
+    {"yourSavedInfoShipmentsChip", IDS_AUTOFILL_AI_SHIPMENTS_TITLE},
+    {"shoppingOptInToggleLabel", IDS_AUTOFILL_SHOPPING_OPT_IN_TOGGLE_LABEL},
+    {"shoppingOptInToggleSubLabel",
+     IDS_AUTOFILL_SHOPPING_OPT_IN_TOGGLE_SUB_LABEL},
+    {"passwordsDescription", IDS_SETTINGS_PASSWORD_MANAGER_DESCRIPTION},
+    {"genericCreditCard", IDS_AUTOFILL_CC_GENERIC},
+    {"creditCards", IDS_AUTOFILL_PAYMENT_METHODS},
+    {"paymentsTitle", IDS_AUTOFILL_PAYMENTS_TITLE},
+    {"paymentsMethodsTableAriaLabel",
+     IDS_AUTOFILL_PAYMENT_METHODS_TABLE_ARIA_LABEL},
+    {"noPaymentMethodsFound", IDS_SETTINGS_PAYMENT_METHODS_NONE},
+    {"googlePayments", IDS_SETTINGS_GOOGLE_PAYMENTS},
+    {"googleWallet", IDS_SETTINGS_GOOGLE_WALLET},
+    {"enableProfilesLabel", IDS_AUTOFILL_ENABLE_PROFILES_TOGGLE_LABEL},
+    {"enableProfilesSublabel", IDS_AUTOFILL_ENABLE_PROFILES_TOGGLE_SUBLABEL},
+    {"enableGmailOtpFillingTitle", IDS_AUTOFILL_GMAIL_OTP_FILLING_TOGGLE_TITLE},
+    {"gmailOtpFillingLearnMoreA11yLabel",
+     IDS_AUTOFILL_GMAIL_OTP_OPT_IN_LEARN_MORE_A11Y_NAME},
+    {"gmailOtpRequiredTitle", IDS_AUTOFILL_GMAIL_OTP_REQUIRED_TITLE},
+    {"emailVerificationLabel", IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_LABEL},
+    {"emailVerificationSectionTitle",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_SECTION_TITLE},
+    {"emailVerificationEmptyLabel",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_EMPTY_LABEL},
+    {"emailVerificationWhenOnConfirm",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_WHEN_ON_CONFIRM},
+    {"emailVerificationConsiderSupportedSites",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_SUPPORTED_SITES},
+    {"emailVerificationConsiderPerEmail",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_PER_EMAIL},
+    {"emailVerificationConsiderSignedIn",
+     IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_SIGNED_IN},
+    {"enableCreditCardsLabel", IDS_AUTOFILL_ENABLE_CREDIT_CARDS_TOGGLE_LABEL},
+    {"enableCreditCardsSublabel",
+     IDS_AUTOFILL_ENABLE_CREDIT_CARDS_TOGGLE_SUBLABEL},
+    {"enableCvcStorageLabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_LABEL},
+    {"enableCvcStorageAriaLabelForNoCvcSaved",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_ARIA_LABEL_FOR_NO_CVC_SAVED},
+    {"enableCvcStorageSublabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_SUBLABEL},
+    {"enableCvcStorageDeleteDataSublabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_WITH_DELETE_LINK_SUBLABEL},
+    {"enableMandatoryAuthToggleLabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_PAYMENT_METHOD_MANDATORY_REAUTH_LABEL},
+    {"enableMandatoryAuthToggleSublabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_PAYMENT_METHOD_MANDATORY_REAUTH_SUBLABEL},
+    {"bulkRemoveCvcConfirmationTitle",
+     IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_TITLE},
+    {"bulkRemoveCvcConfirmationDescription",
+     IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_DESCRIPTION},
+    {"bulkRemoveCvcFromWalletConfirmationDescription",
+     IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_FROM_WALLET_DESCRIPTION},
+    {"addresses", IDS_AUTOFILL_ADDRESSES},
+    {"addressesTableAriaLabel", IDS_AUTOFILL_ADDRESSES_TABLE_ARIA_LABEL},
+    {"addressesTitle", IDS_AUTOFILL_ADDRESSES_SETTINGS_TITLE},
+    {"contactInfoTitle", IDS_AUTOFILL_CONTACT_INFO_TITLE},
+    {"addAddressTitle", IDS_SETTINGS_AUTOFILL_ADDRESSES_ADD_TITLE},
+    {"editAddressTitle", IDS_SETTINGS_AUTOFILL_ADDRESSES_EDIT_TITLE},
+    {"localAddressIconA11yLabel", IDS_AUTOFILL_LOCAL_ADDRESS_ICON_A11Y_LABEL},
+    {"newAccountAddressRecordTypeNotice",
+     IDS_AUTOFILL_ADDRESS_WILL_BE_SAVED_IN_ACCOUNT_RECORD_TYPE_NOTICE},
+    {"editAccountAddressRecordTypeNotice",
+     IDS_AUTOFILL_ADDRESS_ALREADY_SAVED_IN_ACCOUNT_RECORD_TYPE_NOTICE},
+    {"deleteAccountAddressRecordTypeNotice",
+     IDS_AUTOFILL_DELETE_ACCOUNT_ADDRESS_RECORD_TYPE_NOTICE},
+    {"addressCountry", IDS_SETTINGS_AUTOFILL_ADDRESSES_COUNTRY},
+    {"addressPhone", IDS_SETTINGS_AUTOFILL_ADDRESSES_PHONE},
+    {"addressEmail", IDS_SETTINGS_AUTOFILL_ADDRESSES_EMAIL},
+    {"creditCardDescription", IDS_SETTINGS_AUTOFILL_CARD_DESCRIPTION},
+    {"creditCardA11yLabeled", IDS_SETTINGS_AUTOFILL_CARD_A11Y_LABELED},
+    {"creditCardExpDateA11yLabeled",
+     IDS_SETTINGS_AUTOFILL_CARD_EXP_DATE_A11Y_LABELED},
+    {"moreActionsForAddress", IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_ADDRESS},
+    {"moreActionsForCreditCard",
+     IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_CREDIT_CARD},
+    {"moreActionsForCreditCardWithCvc",
+     IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_CREDIT_CARD_WITH_CVC},
+    {"removeAddress", IDS_SETTINGS_ADDRESS_REMOVE},
+    {"removeVerifiedEmailPermission",
+     IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION},
+    {"removeVerifiedEmailPermissionTitle",
+     IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION_TITLE},
+    {"removeVerifiedEmailPermissionBody",
+     IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION_BODY},
+    {"removeAddressConfirmationTitle",
+     IDS_SETTINGS_ADDRESS_REMOVE_CONFIRMATION_TITLE},
+    {"removeSyncAddressConfirmationDescription",
+     IDS_AUTOFILL_DELETE_SYNC_ADDRESS_RECORD_TYPE_NOTICE},
+    {"removeLocalAddressConfirmationDescription",
+     IDS_AUTOFILL_DELETE_LOCAL_ADDRESS_RECORD_TYPE_NOTICE},
+    {"removeLocalCreditCardConfirmationTitle",
+     IDS_SETTINGS_LOCAL_CARD_REMOVE_CONFIRMATION_TITLE},
+    {"removeLocalPaymentMethodConfirmationDescription",
+     IDS_SETTINGS_LOCAL_PAYMENT_METHOD_REMOVE_CONFIRMATION_DESCRIPTION},
+    {"addressRemovedMessage", IDS_SETTINGS_ADDRESS_REMOVED_MESSAGE},
+    {"editAddressRequiredFieldError",
+     IDS_AUTOFILL_EDIT_ADDRESS_REQUIRED_FIELD_FORM_ERROR},
+    {"editAddressRequiredFieldsError",
+     IDS_AUTOFILL_EDIT_ADDRESS_REQUIRED_FIELDS_FORM_ERROR},
+    {"creditAndDebitCardTitle", IDS_SETTINGS_CREDIT_AND_DEBIT_CARD_TITLE},
+    {"creditCardExpiration", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_DATE},
+    {"creditCardName", IDS_SETTINGS_NAME_ON_CREDIT_CARD},
+    {"creditCardNickname", IDS_SETTINGS_CREDIT_CARD_NICKNAME},
+    {"creditCardNicknameInvalid", IDS_SETTINGS_CREDIT_CARD_NICKNAME_INVALID},
+    {"creditCardNumberInvalid",
+     IDS_PAYMENTS_CARD_NUMBER_INVALID_VALIDATION_MESSAGE},
+    {"creditCardCvcInputTitle", IDS_SETTINGS_CREDIT_CARD_CVC_TITLE},
+    {"creditCardCvcImageTitle", IDS_SETTINGS_CREDIT_CARD_CVC_IMAGE_TITLE},
+    {"creditCardCvcAmexImageTitle",
+     IDS_SETTINGS_CREDIT_CARD_CVC_IMAGE_TITLE_AMEX},
+    {"creditCardCvcInputPlaceholder", IDS_SETTINGS_CREDIT_CARD_CVC_PLACEHOLDER},
+    {"creditCardNumber", IDS_SETTINGS_CREDIT_CARD_NUMBER},
+    {"creditCardExpirationMonth", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_MONTH},
+    {"creditCardExpirationYear", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_YEAR},
+    {"creditCardExpired", IDS_SETTINGS_CREDIT_CARD_EXPIRED},
+    {"editCreditCardTitle", IDS_SETTINGS_EDIT_CREDIT_CARD_TITLE},
+    {"addCreditCardTitle", IDS_SETTINGS_ADD_CREDIT_CARD_TITLE},
+    {"addPaymentMethods", IDS_SETTINGS_ADD_PAYMENT_METHODS},
+    {"addPaymentMethodCreditOrDebitCard",
+     IDS_SETTINGS_ADD_PAYMENT_METHOD_CREDIT_OR_DEBIT_CARD},
+    {"addPaymentMethodIban", IDS_SETTINGS_ADD_PAYMENT_METHOD_IBAN},
+    {"ibanTitle", IDS_AUTOFILL_IBANS_TITLE},
+    {"ibanSavedToThisDeviceOnly", IDS_SETTINGS_IBAN_SAVED_TO_THIS_DEVICE_ONLY},
+    {"addIbanTitle", IDS_SETTINGS_ADD_IBAN_TITLE},
+    {"editIbanTitle", IDS_SETTINGS_EDIT_IBAN_TITLE},
+    {"ibanInvalid", IDS_SETTINGS_IBAN_INVALID_VALIDATION_MESSAGE},
+    {"ibanNickname", IDS_IBAN_NICKNAME},
+    {"moreActionsForIban", IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_IBAN},
+    {"a11yIbanDescription", IDS_SETTINGS_AUTOFILL_A11Y_IBAN_DESCRIPTION},
+    {"editIban", IDS_SETTINGS_IBAN_EDIT},
+    {"removeLocalIbanConfirmationTitle",
+     IDS_SETTINGS_LOCAL_IBAN_REMOVE_CONFIRMATION_TITLE},
+    {"loyaltyCardsTitle", IDS_AUTOFILL_LOYALTY_CARDS_SUBMENU_TITLE},
+    {"remotePaymentMethodsLinkLabel",
+     IDS_SETTINGS_REMOTE_PAYMENT_METHODS_LINK_LABEL},
+    {"remotePaymentMethodsWalletLinkLabel",
+     IDS_SETTINGS_REMOTE_PAYMENT_METHODS_WALLET_LINK_LABEL},
+    {"remoteWalletPassesLinkLabel",
+     IDS_SETTINGS_REMOTE_WALLET_PASSES_LINK_LABEL},
+    {"canMakePaymentToggleLabel", IDS_SETTINGS_CAN_MAKE_PAYMENT_TOGGLE_LABEL},
+    {"autofillDetail", IDS_SETTINGS_AUTOFILL_DETAIL},
+    {"autofillDropdownNoOptionSelected",
+     IDS_SETTINGS_AUTOFILL_DROPDOWN_NO_OPTION_SELECTED},
+    {"passwords", IDS_SETTINGS_PASSWORD_MANAGER},
+    {"passwordsLeakDetectionLabel",
+     IDS_SETTINGS_PASSWORDS_LEAK_DETECTION_LABEL},
+    {"passwordsLeakDetectionGeneralDescription",
+     IDS_PASSWORD_MANAGER_LEAK_HELP_MESSAGE},
+    {"passwordsLeakDetectionSignedOutEnabledDescription",
+     IDS_SETTINGS_PASSWORDS_LEAK_DETECTION_SIGNED_OUT_ENABLED_DESC},
+    {"passwordsLabel", IDS_SETTINGS_SAFETY_CHECK_PASSWORDS_PRIMARY_LABEL},
+    {"passkeysLabel", IDS_AUTOFILL_PASSKEYS_TITLE},
+    {"editPasskeySiteLabel", IDS_SETTINGS_PASSKEYS_SITE_LABEL},
+    {"editPasskeyUsernameLabel",
+     IDS_SETTINGS_SECURITY_KEYS_CREDENTIAL_USERNAME_LABEL},
+    {"benefitsTermsAriaLabel",
+     IDS_AUTOFILL_SETTINGS_PAGE_BENEFITS_TERMS_ARIA_LABEL},
+    {"googleWalletTitle", IDS_AUTOFILL_GOOGLE_WALLET_TITLE},
+#if BUILDFLAG(IS_MAC)
+    {"passkeyLengthError", IDS_SETTINGS_PASSKEYS_LENGTH_ERROR},
+    {"editPasskeyDialogTitle", IDS_SETTINGS_PASSKEYS_DIALOG_TITLE},
+    {"passkeyEditDialogFootnote", IDS_SETTINGS_PASSKEYS_EDIT_DIALOG_FOOTNOTE},
+#endif
+    {"noAddressesFound", IDS_SETTINGS_ADDRESS_NONE},
+    {"noSearchResults", IDS_SEARCH_NO_RESULTS},
+    {"searchResultsPlural", IDS_SEARCH_RESULTS_PLURAL},
+    {"searchResultsSingular", IDS_SEARCH_RESULTS_SINGULAR},
+    {"addVirtualCard", IDS_AUTOFILL_ADD_VIRTUAL_CARD},
+    {"savedToThisDeviceOnly", IDS_SETTINGS_PAYMENTS_SAVED_TO_THIS_DEVICE_ONLY},
+    {"localPasswordManager", IDS_PASSWORD_MANAGER_BRAND_NAME},
+    {"removeVirtualCard", IDS_AUTOFILL_REMOVE_VIRTUAL_CARD},
+    {"editServerCard", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD},
+    {"editServerCardInWallet", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD_IN_WALLET},
+    {"virtualCardTurnedOn", IDS_AUTOFILL_VIRTUAL_CARD_TURNED_ON_LABEL},
+    {"unenrollVirtualCardDialogTitle",
+     IDS_AUTOFILL_VIRTUAL_CARD_UNENROLL_DIALOG_TITLE},
+    {"unenrollVirtualCardDialogConfirm",
+     IDS_AUTOFILL_VIRTUAL_CARD_UNENROLL_DIALOG_CONFIRM_BUTTON_LABEL},
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+    {"managePasskeysLabel", IDS_AUTOFILL_MANAGE_PASSKEYS_LABEL},
+    {"managePasskeysTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_TITLE},
+    {"managePasskeysSearch", IDS_AUTOFILL_MANAGE_PASSKEYS_SEARCH},
+    {"managePasskeysNoSupport", IDS_AUTOFILL_MANAGE_PASSKEYS_NO_SUPPORT},
+    {"managePasskeysCannotDeleteTitle",
+     IDS_AUTOFILL_MANAGE_PASSKEYS_CANNOT_DELETE_TITLE},
+    {"managePasskeysCannotDeleteBody",
+     IDS_AUTOFILL_MANAGE_PASSKEYS_CANNOT_DELETE_BODY},
+    {"managePasskeysDeleteConfirmationTitle",
+     IDS_AUTOFILL_MANAGE_PASSKEYS_DELETE_CONFIRMATION_TITLE},
+    {"managePasskeysDeleteConfirmationDescription",
+     IDS_AUTOFILL_MANAGE_PASSKEYS_DELETE_CONFIRMATION_DESCRIPTION},
+    {"managePasskeysMoreActionsLabel",
+     IDS_AUTOFILL_MANAGE_PASSKEYS_MORE_ACTIONS_LABEL},
+#endif
+#if BUILDFLAG(IS_MAC)
+    {"managePasskeysSubTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_SUB_TITLE_MAC},
+#elif BUILDFLAG(IS_WIN)
+    {"managePasskeysSubTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_SUB_TITLE_WIN},
+#endif
+    {"cvcTagForCreditCardListEntry",
+     IDS_AUTOFILL_SETTINGS_PAGE_CVC_TAG_FOR_CREDIT_CARD_LIST_ENTRY},
+    {"benefitsTermsTagForCreditCardListEntry",
+     IDS_AUTOFILL_SETTINGS_PAGE_BENEFITS_TERMS_TAG_FOR_CREDIT_CARD_LIST_ENTRY},
+    {"cardBenefitsLabel", IDS_AUTOFILL_SETTINGS_PAGE_CARD_BENEFITS_LABEL},
+    {"autofillAiAuthenticationToggleTitle",
+     IDS_SETTINGS_AUTOFILL_AI_AUTHENTICATION_TOGGLE_TITLE},
+    {"autofillAiAuthenticationToggleSubtitle",
+     IDS_SETTINGS_AUTOFILL_AI_AUTHENTICATION_TOGGLE_SUBTITLE},
+    {"autofillAiManageYourInfo", IDS_AUTOFILL_MANAGE_YOUR_INFO_LINK},
+    {"autofillAiWhenOnSavedInfo", IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_SAVED_INFO},
+    {"autofillAiWhenOnCanFillDifficultFields",
+     IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_CAN_FILL_DIFFICULT_FIELDS},
+    {"autofillAiWhenOnUseToFill", IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_USE_TO_FILL},
+
+    {"autofillAiEntityInstancesNone",
+     IDS_SETTINGS_AUTOFILL_AI_ENTITY_INSTANCES_NONE},
+    {"autofillAiMoreActionsForEntityInstance",
+     IDS_SETTINGS_AUTOFILL_AI_MORE_ACTIONS_FOR_ENTITY_INSTANCE},
+    {"autofillAiDeleteEntityInstanceDialogText",
+     IDS_SETTINGS_AUTOFILL_AI_DELETE_ENTITY_INSTANCE_DIALOG_TEXT},
+    {"autofillAiAccessibilityLabelMonthDropdown",
+     IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_MONTH_DROPDOWN},
+    {"autofillAiAccessibilityLabelDayDropdown",
+     IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_DAY_DROPDOWN},
+    {"autofillAiAccessibilityLabelYearDropdown",
+     IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_YEAR_DROPDOWN},
+    {"autofillAiMonthDropdownNoOptionSelected",
+     IDS_SETTINGS_AUTOFILL_AI_MONTH_DROPDOWN_NO_OPTION_SELECTED},
+    {"autofillAiDayDropdownNoOptionSelected",
+     IDS_SETTINGS_AUTOFILL_AI_DAY_DROPDOWN_NO_OPTION_SELECTED},
+    {"autofillAiYearDropdownNoOptionSelected",
+     IDS_SETTINGS_AUTOFILL_AI_YEAR_DROPDOWN_NO_OPTION_SELECTED},
+    {"autofillAiAddOrEditDialogDateValidationError",
+     IDS_SETTINGS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_DATE_VALIDATION_ERROR},
+    {"autofillAiAddOrEditDialogValidationError",
+     IDS_SETTINGS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_VALIDATION_ERROR},
+    {"autofillAiAddOrEditDialogRequiredFieldError",
+     IDS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_REQUIRED_FIELD_ERROR},
+    {"saveInfoToWalletAccountNotice",
+     IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE},
+    {"saveInfoToWalletSettingsAccountNotice",
+     IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE_NEW},
+    {"saveInfoToWalletPrivatePassAccountNotice",
+     IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE_PRIVATE_PASS},
+    {"autofillAiHowThisInfoIsUsedAcrossGoogle",
+     IDS_AUTOFILL_HOW_THIS_INFO_IS_USED_ACROSS_GOOGLE_LINK},
+    {"autofillAiPrivacyPolicy", IDS_AUTOFILL_PRIVACY_POLICY_LINK},
+    {"autofillAiSubpageSublabelLoggingManagedDisabled",
+     IDS_SETTINGS_AUTOFILL_AI_ENTERPRISE_LOGGING_MANAGED_DISABLED},
+    {"autofillPayOverTimeSettingsLabel", IDS_AUTOFILL_BNPL_SETTINGS_LABEL},
+    {"editAddressInAccount", IDS_SETTINGS_HOME_AND_WORK_ADDRESS_EDIT},
+    {"removeFromChrome", IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVE},
+    {"homeAddressIconA11yLabel", IDS_AUTOFILL_HOME_ADDRESS_ICON_A11Y_LABEL},
+    {"workAddressIconA11yLabel", IDS_AUTOFILL_WORK_ADDRESS_ICON_A11Y_LABEL},
+    {"homeWorkAddressAccessiblityLabel",
+     IDS_AUTOFILL_HOME_WORK_ADDRESS_EDIT_A11Y_LABEL},
+    {"removeHomeAddressConfirmationTitle",
+     IDS_SETTINGS_HOME_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
+    {"removeWorkAddressConfirmationTitle",
+     IDS_SETTINGS_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
+    {"removeNameEmailAddressConfirmationTitle",
+     IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
+    {"deleteHomeAddressNotice",
+     IDS_SETTINGS_HOME_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
+    {"deleteWorkAddressNotice",
+     IDS_SETTINGS_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
+    {"deleteNameEmailAddressNotice",
+     IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
+    {"moreOptionsForHomeAddress",
+     IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_HOME_ADDRESS},
+    {"moreOptionsForWorkAddress",
+     IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_WORK_ADDRESS},
+    {"removeAddressFromChrome",
+     IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_ACTION_OK},
+    {"homeAndWorkAddressRemovedMessage",
+     IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVED_MESSAGE},
+    {"nameEmailAddressRemovedMessage",
+     IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVED_MESSAGE},
+    {"saveToWalletLoadingStateA11y",
+     IDS_AUTOFILL_AI_WALLET_UPLOAD_THROBBER_ACCESSIBLE_NAME},
+    {"walletablePassDetectionToggleLabel",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TOGGLE_LABEL},
+    {"walletablePassDetectionToggleSubLabel",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TOGGLE_SUB_LABEL},
+    {"walletablePassDetectionWhenOnSavedInfo",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_WHEN_ON_SAVED_INFO},
+    {"walletablePassDetectionWhenOnNotifications",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_WHEN_ON_NOTIFICATIONS},
+    {"walletablePassDetectionToConsiderDataUsage",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TO_CONSIDER_DATA_USAGE},
+    {"walletablePassDetectionToConsiderDataStorage",
+     IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TO_CONSIDER_DATA_STORAGE},
+    {"autofillAiSaveOrUpdateLocalEntitySourceNotice",
+     IDS_AUTOFILL_AI_SAVE_OR_UPDATE_LOCAL_ENTITY_SOURCE_NOTICE},
+    {"autofillPersonalContextSettingsToggleTitle",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TOGGLE_TITLE},
+    {"autofillPersonalContextSettingsTitle",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TITLE},
+    {"autofillPersonalContextSettingsSummary",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_SUMMARY},
+    {"autofillPersonalContextSettingsSubpageSummary",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_SUBPAGE_SUMMARY},
+    {"autofillPersonalContextSettingsToggleSummary",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TOGGLE_SUMMARY},
+    {"autofillPersonalContextSettingsManageConnectedAppsTitle",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_MANAGE_CONNECTED_APPS_TITLE},
+    {"autofillPersonalContextSettingsManageConnectedAppsSummary",
+     IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_MANAGE_CONNECTED_APPS_SUMMARY}};
+
 void AddAutofillStrings(content::WebUIDataSource* html_source,
                         Profile* profile,
                         content::WebContents* web_contents) {
-  static constexpr webui::LocalizedString kLocalizedStrings[] = {
-      {"atMemoryTriggerSettingInputAreaLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_SETTING_INPUT_AREA_LABEL},
-      {"atMemoryTriggerSettingEditButtonLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_SETTING_EDIT_BUTTON_LABEL},
-      {"atMemoryTriggerSettingClearButtonLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_SETTING_CLEAR_BUTTON_LABEL},
-#if BUILDFLAG(IS_MAC)
-      {"atMemoryTriggerLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_LABEL_MAC},
-#else
-      {"atMemoryTriggerLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_LABEL_NON_MAC},
-#endif
-      {"atMemoryTriggerSubLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_TRIGGER_SUB_LABEL},
-      {"atMemoryShortcutLabel", IDS_SETTINGS_AUTOFILL_AT_MEMORY_SHORTCUT_LABEL},
-      {"atMemoryShortcutSubLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_SHORTCUT_SUB_LABEL},
-      {"atMemoryShortcutInputAreaLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_SHORTCUT_INPUT_AREA_LABEL},
-      {"atMemoryShortcutEditButtonLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_SHORTCUT_EDIT_BUTTON_LABEL},
-      {"atMemoryShortcutClearButtonLabel",
-       IDS_SETTINGS_AUTOFILL_AT_MEMORY_SHORTCUT_CLEAR_BUTTON_LABEL},
-      {"autofillPageTitle", IDS_SETTINGS_AUTOFILL_AND_PASSWORDS},
-      {"yourSavedInfoPageDescription",
-       IDS_SETTINGS_YOUR_SAVED_INFO_DESCRIPTION},
-      {"yourSavedInfoAutofillSettingsLabel",
-       IDS_SETTINGS_YOUR_SAVED_INFO_AUTOFILL_SETTINGS_LABEL},
-      {"yourSavedInfoAutofillSettingsDescription",
-       IDS_SETTINGS_YOUR_SAVED_INFO_AUTOFILL_SETTINGS_DESCRIPTION},
-      {"yourSavedInfoRelatedServicesTitle",
-       IDS_SETTINGS_RELATED_SERVICES_TITLE},
-      {"identityDocsCardTitle", IDS_AUTOFILL_IDENTITY_DOCS_TITLE},
-      {"identityDocsOptInToggleLabel",
-       IDS_AUTOFILL_IDENTITY_DOCS_OPT_IN_TOGGLE_LABEL},
-      {"identityDocsOptInToggleSubLabel",
-       IDS_AUTOFILL_IDENTITY_DOCS_OPT_IN_TOGGLE_SUB_LABEL},
-      {"travelOptInToggleLabel", IDS_AUTOFILL_TRAVEL_OPT_IN_TOGGLE_LABEL},
-      {"travelOptInToggleSubLabel",
-       IDS_AUTOFILL_TRAVEL_OPT_IN_TOGGLE_SUB_LABEL},
-      {"yourSavedInfoDriverLicenseChip",
-       IDS_AUTOFILL_AI_DRIVERS_LICENSES_TITLE},
-      {"yourSavedInfoNationalIdsChip", IDS_AUTOFILL_AI_NATIONAL_IDS_TITLE},
-      {"yourSavedInfoPassportChip", IDS_AUTOFILL_AI_PASSPORTS_TITLE},
-      {"travelCardTitle", IDS_AUTOFILL_TRAVEL_TITLE},
-      {"yourSavedInfoVehiclesChip", IDS_AUTOFILL_AI_VEHICLES_TITLE},
-      {"yourSavedInfoTravelInfoChip", IDS_AUTOFILL_AI_TRAVEL_INFO_TITLE},
-      {"yourSavedInfoFlightReservationsChip",
-       IDS_AUTOFILL_AI_FLIGHT_RESERVATIONS_TITLE},
-      {"shoppingCardTitle", IDS_AUTOFILL_SHOPPING_TITLE},
-      {"yourSavedInfoOrdersChip", IDS_AUTOFILL_AI_ORDERS_TITLE},
-      {"yourSavedInfoShipmentsChip", IDS_AUTOFILL_AI_SHIPMENTS_TITLE},
-      {"shoppingOptInToggleLabel", IDS_AUTOFILL_SHOPPING_OPT_IN_TOGGLE_LABEL},
-      {"shoppingOptInToggleSubLabel",
-       IDS_AUTOFILL_SHOPPING_OPT_IN_TOGGLE_SUB_LABEL},
-      {"passwordsDescription", IDS_SETTINGS_PASSWORD_MANAGER_DESCRIPTION},
-      {"genericCreditCard", IDS_AUTOFILL_CC_GENERIC},
-      {"creditCards", IDS_AUTOFILL_PAYMENT_METHODS},
-      {"paymentsTitle", IDS_AUTOFILL_PAYMENTS_TITLE},
-      {"paymentsMethodsTableAriaLabel",
-       IDS_AUTOFILL_PAYMENT_METHODS_TABLE_ARIA_LABEL},
-      {"noPaymentMethodsFound", IDS_SETTINGS_PAYMENT_METHODS_NONE},
-      {"googlePayments", IDS_SETTINGS_GOOGLE_PAYMENTS},
-      {"googleWallet", IDS_SETTINGS_GOOGLE_WALLET},
-      {"enableProfilesLabel", IDS_AUTOFILL_ENABLE_PROFILES_TOGGLE_LABEL},
-      {"enableProfilesSublabel", IDS_AUTOFILL_ENABLE_PROFILES_TOGGLE_SUBLABEL},
-      {"enableGmailOtpFillingTitle",
-       IDS_AUTOFILL_GMAIL_OTP_FILLING_TOGGLE_TITLE},
-      {"gmailOtpFillingLearnMoreA11yLabel",
-       IDS_AUTOFILL_GMAIL_OTP_OPT_IN_LEARN_MORE_A11Y_NAME},
-      {"gmailOtpRequiredTitle", IDS_AUTOFILL_GMAIL_OTP_REQUIRED_TITLE},
-      {"emailVerificationLabel",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_LABEL},
-      {"emailVerificationSectionTitle",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_SECTION_TITLE},
-      {"emailVerificationEmptyLabel",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_EMPTY_LABEL},
-      {"emailVerificationWhenOnConfirm",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_WHEN_ON_CONFIRM},
-      {"emailVerificationConsiderSupportedSites",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_SUPPORTED_SITES},
-      {"emailVerificationConsiderPerEmail",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_PER_EMAIL},
-      {"emailVerificationConsiderSignedIn",
-       IDS_AUTOFILL_SETTINGS_EMAIL_VERIFICATION_CONSIDER_SIGNED_IN},
-      {"enableCreditCardsLabel", IDS_AUTOFILL_ENABLE_CREDIT_CARDS_TOGGLE_LABEL},
-      {"enableCreditCardsSublabel",
-       IDS_AUTOFILL_ENABLE_CREDIT_CARDS_TOGGLE_SUBLABEL},
-      {"enableCvcStorageLabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_LABEL},
-      {"enableCvcStorageAriaLabelForNoCvcSaved",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_ARIA_LABEL_FOR_NO_CVC_SAVED},
-      {"enableCvcStorageSublabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_SUBLABEL},
-      {"enableCvcStorageDeleteDataSublabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_CVC_STORAGE_WITH_DELETE_LINK_SUBLABEL},
-      {"enableMandatoryAuthToggleLabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_PAYMENT_METHOD_MANDATORY_REAUTH_LABEL},
-      {"enableMandatoryAuthToggleSublabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_ENABLE_PAYMENT_METHOD_MANDATORY_REAUTH_SUBLABEL},
-      {"bulkRemoveCvcConfirmationTitle",
-       IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_TITLE},
-      {"bulkRemoveCvcConfirmationDescription",
-       IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_DESCRIPTION},
-      {"bulkRemoveCvcFromWalletConfirmationDescription",
-       IDS_AUTOFILL_SETTINGS_PAGE_BULK_REMOVE_CVC_FROM_WALLET_DESCRIPTION},
-      {"addresses", IDS_AUTOFILL_ADDRESSES},
-      {"addressesTableAriaLabel", IDS_AUTOFILL_ADDRESSES_TABLE_ARIA_LABEL},
-      {"addressesTitle", IDS_AUTOFILL_ADDRESSES_SETTINGS_TITLE},
-      {"contactInfoTitle", IDS_AUTOFILL_CONTACT_INFO_TITLE},
-      {"addAddressTitle", IDS_SETTINGS_AUTOFILL_ADDRESSES_ADD_TITLE},
-      {"editAddressTitle", IDS_SETTINGS_AUTOFILL_ADDRESSES_EDIT_TITLE},
-      {"localAddressIconA11yLabel", IDS_AUTOFILL_LOCAL_ADDRESS_ICON_A11Y_LABEL},
-      {"newAccountAddressRecordTypeNotice",
-       IDS_AUTOFILL_ADDRESS_WILL_BE_SAVED_IN_ACCOUNT_RECORD_TYPE_NOTICE},
-      {"editAccountAddressRecordTypeNotice",
-       IDS_AUTOFILL_ADDRESS_ALREADY_SAVED_IN_ACCOUNT_RECORD_TYPE_NOTICE},
-      {"deleteAccountAddressRecordTypeNotice",
-       IDS_AUTOFILL_DELETE_ACCOUNT_ADDRESS_RECORD_TYPE_NOTICE},
-      {"addressCountry", IDS_SETTINGS_AUTOFILL_ADDRESSES_COUNTRY},
-      {"addressPhone", IDS_SETTINGS_AUTOFILL_ADDRESSES_PHONE},
-      {"addressEmail", IDS_SETTINGS_AUTOFILL_ADDRESSES_EMAIL},
-      {"creditCardDescription", IDS_SETTINGS_AUTOFILL_CARD_DESCRIPTION},
-      {"creditCardA11yLabeled", IDS_SETTINGS_AUTOFILL_CARD_A11Y_LABELED},
-      {"creditCardExpDateA11yLabeled",
-       IDS_SETTINGS_AUTOFILL_CARD_EXP_DATE_A11Y_LABELED},
-      {"moreActionsForAddress", IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_ADDRESS},
-      {"moreActionsForCreditCard",
-       IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_CREDIT_CARD},
-      {"moreActionsForCreditCardWithCvc",
-       IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_CREDIT_CARD_WITH_CVC},
-      {"removeAddress", IDS_SETTINGS_ADDRESS_REMOVE},
-      {"removeVerifiedEmailPermission",
-       IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION},
-      {"removeVerifiedEmailPermissionTitle",
-       IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION_TITLE},
-      {"removeVerifiedEmailPermissionBody",
-       IDS_AUTOFILL_SETTINGS_REMOVE_VERIFIED_EMAIL_PERMISSION_BODY},
-      {"removeAddressConfirmationTitle",
-       IDS_SETTINGS_ADDRESS_REMOVE_CONFIRMATION_TITLE},
-      {"removeSyncAddressConfirmationDescription",
-       IDS_AUTOFILL_DELETE_SYNC_ADDRESS_RECORD_TYPE_NOTICE},
-      {"removeLocalAddressConfirmationDescription",
-       IDS_AUTOFILL_DELETE_LOCAL_ADDRESS_RECORD_TYPE_NOTICE},
-      {"removeLocalCreditCardConfirmationTitle",
-       IDS_SETTINGS_LOCAL_CARD_REMOVE_CONFIRMATION_TITLE},
-      {"removeLocalPaymentMethodConfirmationDescription",
-       IDS_SETTINGS_LOCAL_PAYMENT_METHOD_REMOVE_CONFIRMATION_DESCRIPTION},
-      {"addressRemovedMessage", IDS_SETTINGS_ADDRESS_REMOVED_MESSAGE},
-      {"editAddressRequiredFieldError",
-       IDS_AUTOFILL_EDIT_ADDRESS_REQUIRED_FIELD_FORM_ERROR},
-      {"editAddressRequiredFieldsError",
-       IDS_AUTOFILL_EDIT_ADDRESS_REQUIRED_FIELDS_FORM_ERROR},
-      {"creditAndDebitCardTitle", IDS_SETTINGS_CREDIT_AND_DEBIT_CARD_TITLE},
-      {"creditCardExpiration", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_DATE},
-      {"creditCardName", IDS_SETTINGS_NAME_ON_CREDIT_CARD},
-      {"creditCardNickname", IDS_SETTINGS_CREDIT_CARD_NICKNAME},
-      {"creditCardNicknameInvalid", IDS_SETTINGS_CREDIT_CARD_NICKNAME_INVALID},
-      {"creditCardNumberInvalid",
-       IDS_PAYMENTS_CARD_NUMBER_INVALID_VALIDATION_MESSAGE},
-      {"creditCardCvcInputTitle", IDS_SETTINGS_CREDIT_CARD_CVC_TITLE},
-      {"creditCardCvcImageTitle", IDS_SETTINGS_CREDIT_CARD_CVC_IMAGE_TITLE},
-      {"creditCardCvcAmexImageTitle",
-       IDS_SETTINGS_CREDIT_CARD_CVC_IMAGE_TITLE_AMEX},
-      {"creditCardCvcInputPlaceholder",
-       IDS_SETTINGS_CREDIT_CARD_CVC_PLACEHOLDER},
-      {"creditCardNumber", IDS_SETTINGS_CREDIT_CARD_NUMBER},
-      {"creditCardExpirationMonth", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_MONTH},
-      {"creditCardExpirationYear", IDS_SETTINGS_CREDIT_CARD_EXPIRATION_YEAR},
-      {"creditCardExpired", IDS_SETTINGS_CREDIT_CARD_EXPIRED},
-      {"editCreditCardTitle", IDS_SETTINGS_EDIT_CREDIT_CARD_TITLE},
-      {"addCreditCardTitle", IDS_SETTINGS_ADD_CREDIT_CARD_TITLE},
-      {"addPaymentMethods", IDS_SETTINGS_ADD_PAYMENT_METHODS},
-      {"addPaymentMethodCreditOrDebitCard",
-       IDS_SETTINGS_ADD_PAYMENT_METHOD_CREDIT_OR_DEBIT_CARD},
-      {"addPaymentMethodIban", IDS_SETTINGS_ADD_PAYMENT_METHOD_IBAN},
-      {"ibanTitle", IDS_AUTOFILL_IBANS_TITLE},
-      {"ibanSavedToThisDeviceOnly",
-       IDS_SETTINGS_IBAN_SAVED_TO_THIS_DEVICE_ONLY},
-      {"addIbanTitle", IDS_SETTINGS_ADD_IBAN_TITLE},
-      {"editIbanTitle", IDS_SETTINGS_EDIT_IBAN_TITLE},
-      {"ibanInvalid", IDS_SETTINGS_IBAN_INVALID_VALIDATION_MESSAGE},
-      {"ibanNickname", IDS_IBAN_NICKNAME},
-      {"moreActionsForIban", IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_IBAN},
-      {"a11yIbanDescription", IDS_SETTINGS_AUTOFILL_A11Y_IBAN_DESCRIPTION},
-      {"editIban", IDS_SETTINGS_IBAN_EDIT},
-      {"removeLocalIbanConfirmationTitle",
-       IDS_SETTINGS_LOCAL_IBAN_REMOVE_CONFIRMATION_TITLE},
-      {"loyaltyCardsTitle", IDS_AUTOFILL_LOYALTY_CARDS_SUBMENU_TITLE},
-      {"remotePaymentMethodsLinkLabel",
-       IDS_SETTINGS_REMOTE_PAYMENT_METHODS_LINK_LABEL},
-      {"remotePaymentMethodsWalletLinkLabel",
-       IDS_SETTINGS_REMOTE_PAYMENT_METHODS_WALLET_LINK_LABEL},
-      {"remoteWalletPassesLinkLabel",
-       IDS_SETTINGS_REMOTE_WALLET_PASSES_LINK_LABEL},
-      {"canMakePaymentToggleLabel", IDS_SETTINGS_CAN_MAKE_PAYMENT_TOGGLE_LABEL},
-      {"autofillDetail", IDS_SETTINGS_AUTOFILL_DETAIL},
-      {"autofillDropdownNoOptionSelected",
-       IDS_SETTINGS_AUTOFILL_DROPDOWN_NO_OPTION_SELECTED},
-      {"passwords", IDS_SETTINGS_PASSWORD_MANAGER},
-      {"passwordsLeakDetectionLabel",
-       IDS_SETTINGS_PASSWORDS_LEAK_DETECTION_LABEL},
-      {"passwordsLeakDetectionGeneralDescription",
-       IDS_PASSWORD_MANAGER_LEAK_HELP_MESSAGE},
-      {"passwordsLeakDetectionSignedOutEnabledDescription",
-       IDS_SETTINGS_PASSWORDS_LEAK_DETECTION_SIGNED_OUT_ENABLED_DESC},
-      {"passwordsLabel", IDS_SETTINGS_SAFETY_CHECK_PASSWORDS_PRIMARY_LABEL},
-      {"passkeysLabel", IDS_AUTOFILL_PASSKEYS_TITLE},
-      {"editPasskeySiteLabel", IDS_SETTINGS_PASSKEYS_SITE_LABEL},
-      {"editPasskeyUsernameLabel",
-       IDS_SETTINGS_SECURITY_KEYS_CREDENTIAL_USERNAME_LABEL},
-      {"benefitsTermsAriaLabel",
-       IDS_AUTOFILL_SETTINGS_PAGE_BENEFITS_TERMS_ARIA_LABEL},
-      {"googleWalletTitle", IDS_AUTOFILL_GOOGLE_WALLET_TITLE},
-#if BUILDFLAG(IS_MAC)
-      {"passkeyLengthError", IDS_SETTINGS_PASSKEYS_LENGTH_ERROR},
-      {"editPasskeyDialogTitle", IDS_SETTINGS_PASSKEYS_DIALOG_TITLE},
-      {"passkeyEditDialogFootnote", IDS_SETTINGS_PASSKEYS_EDIT_DIALOG_FOOTNOTE},
-#endif
-      {"noAddressesFound", IDS_SETTINGS_ADDRESS_NONE},
-      {"noSearchResults", IDS_SEARCH_NO_RESULTS},
-      {"searchResultsPlural", IDS_SEARCH_RESULTS_PLURAL},
-      {"searchResultsSingular", IDS_SEARCH_RESULTS_SINGULAR},
-      {"addVirtualCard", IDS_AUTOFILL_ADD_VIRTUAL_CARD},
-      {"savedToThisDeviceOnly",
-       IDS_SETTINGS_PAYMENTS_SAVED_TO_THIS_DEVICE_ONLY},
-      {"localPasswordManager", IDS_PASSWORD_MANAGER_BRAND_NAME},
-      {"removeVirtualCard", IDS_AUTOFILL_REMOVE_VIRTUAL_CARD},
-      {"editServerCard", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD},
-      {"editServerCardInWallet",
-       IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD_IN_WALLET},
-      {"virtualCardTurnedOn", IDS_AUTOFILL_VIRTUAL_CARD_TURNED_ON_LABEL},
-      {"unenrollVirtualCardDialogTitle",
-       IDS_AUTOFILL_VIRTUAL_CARD_UNENROLL_DIALOG_TITLE},
-      {"unenrollVirtualCardDialogConfirm",
-       IDS_AUTOFILL_VIRTUAL_CARD_UNENROLL_DIALOG_CONFIRM_BUTTON_LABEL},
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
-      {"managePasskeysLabel", IDS_AUTOFILL_MANAGE_PASSKEYS_LABEL},
-      {"managePasskeysTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_TITLE},
-      {"managePasskeysSearch", IDS_AUTOFILL_MANAGE_PASSKEYS_SEARCH},
-      {"managePasskeysNoSupport", IDS_AUTOFILL_MANAGE_PASSKEYS_NO_SUPPORT},
-      {"managePasskeysCannotDeleteTitle",
-       IDS_AUTOFILL_MANAGE_PASSKEYS_CANNOT_DELETE_TITLE},
-      {"managePasskeysCannotDeleteBody",
-       IDS_AUTOFILL_MANAGE_PASSKEYS_CANNOT_DELETE_BODY},
-      {"managePasskeysDeleteConfirmationTitle",
-       IDS_AUTOFILL_MANAGE_PASSKEYS_DELETE_CONFIRMATION_TITLE},
-      {"managePasskeysDeleteConfirmationDescription",
-       IDS_AUTOFILL_MANAGE_PASSKEYS_DELETE_CONFIRMATION_DESCRIPTION},
-      {"managePasskeysMoreActionsLabel",
-       IDS_AUTOFILL_MANAGE_PASSKEYS_MORE_ACTIONS_LABEL},
-#endif
-#if BUILDFLAG(IS_MAC)
-      {"managePasskeysSubTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_SUB_TITLE_MAC},
-#elif BUILDFLAG(IS_WIN)
-      {"managePasskeysSubTitle", IDS_AUTOFILL_MANAGE_PASSKEYS_SUB_TITLE_WIN},
-#endif
-      {"cvcTagForCreditCardListEntry",
-       IDS_AUTOFILL_SETTINGS_PAGE_CVC_TAG_FOR_CREDIT_CARD_LIST_ENTRY},
-      {"benefitsTermsTagForCreditCardListEntry",
-       IDS_AUTOFILL_SETTINGS_PAGE_BENEFITS_TERMS_TAG_FOR_CREDIT_CARD_LIST_ENTRY},
-      {"cardBenefitsLabel", IDS_AUTOFILL_SETTINGS_PAGE_CARD_BENEFITS_LABEL},
-      {"autofillAiAuthenticationToggleTitle",
-       IDS_SETTINGS_AUTOFILL_AI_AUTHENTICATION_TOGGLE_TITLE},
-      {"autofillAiAuthenticationToggleSubtitle",
-       IDS_SETTINGS_AUTOFILL_AI_AUTHENTICATION_TOGGLE_SUBTITLE},
-      {"autofillAiManageYourInfo", IDS_AUTOFILL_MANAGE_YOUR_INFO_LINK},
-      {"suggestionsFromGeminiQualityLoggingTitle",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_QUALITY_LOGGING_TITLE},
-      {"suggestionsFromGeminiQualityLoggingSubtitle",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_QUALITY_LOGGING_SUBTITLE},
-      {"suggestionsFromGeminiWhenUsed1",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_WHEN_USED_1},
-      {"suggestionsFromGeminiWhenUsed2",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_WHEN_USED_2},
-      {"suggestionsFromGeminiConsider1",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_CONSIDER_1},
-      {"suggestionsFromGeminiConsider2",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_CONSIDER_2},
-      {"suggestionsFromGeminiConsider3",
-       IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_CONSIDER_3},
-      {"autofillAiWhenOnSavedInfo",
-       IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_SAVED_INFO},
-      {"autofillAiWhenOnCanFillDifficultFields",
-       IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_CAN_FILL_DIFFICULT_FIELDS},
-      {"autofillAiWhenOnUseToFill",
-       IDS_SETTINGS_AUTOFILL_AI_WHEN_ON_USE_TO_FILL},
-
-      {"autofillAiEntityInstancesNone",
-       IDS_SETTINGS_AUTOFILL_AI_ENTITY_INSTANCES_NONE},
-      {"autofillAiMoreActionsForEntityInstance",
-       IDS_SETTINGS_AUTOFILL_AI_MORE_ACTIONS_FOR_ENTITY_INSTANCE},
-      {"autofillAiDeleteEntityInstanceDialogText",
-       IDS_SETTINGS_AUTOFILL_AI_DELETE_ENTITY_INSTANCE_DIALOG_TEXT},
-      {"autofillAiAccessibilityLabelMonthDropdown",
-       IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_MONTH_DROPDOWN},
-      {"autofillAiAccessibilityLabelDayDropdown",
-       IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_DAY_DROPDOWN},
-      {"autofillAiAccessibilityLabelYearDropdown",
-       IDS_SETTINGS_AUTOFILL_AI_ACCESSIBILITY_LABEL_YEAR_DROPDOWN},
-      {"autofillAiMonthDropdownNoOptionSelected",
-       IDS_SETTINGS_AUTOFILL_AI_MONTH_DROPDOWN_NO_OPTION_SELECTED},
-      {"autofillAiDayDropdownNoOptionSelected",
-       IDS_SETTINGS_AUTOFILL_AI_DAY_DROPDOWN_NO_OPTION_SELECTED},
-      {"autofillAiYearDropdownNoOptionSelected",
-       IDS_SETTINGS_AUTOFILL_AI_YEAR_DROPDOWN_NO_OPTION_SELECTED},
-      {"autofillAiAddOrEditDialogDateValidationError",
-       IDS_SETTINGS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_DATE_VALIDATION_ERROR},
-      {"autofillAiAddOrEditDialogValidationError",
-       IDS_SETTINGS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_VALIDATION_ERROR},
-      {"autofillAiAddOrEditDialogRequiredFieldError",
-       IDS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_REQUIRED_FIELD_ERROR},
-      {"saveInfoToWalletAccountNotice",
-       IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE},
-      {"saveInfoToWalletSettingsAccountNotice",
-       IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE_NEW},
-      {"autofillAiSubpageSublabelLoggingManagedDisabled",
-       IDS_SETTINGS_AUTOFILL_AI_ENTERPRISE_LOGGING_MANAGED_DISABLED},
-      {"autofillPayOverTimeSettingsLabel", IDS_AUTOFILL_BNPL_SETTINGS_LABEL},
-      {"editAddressInAccount", IDS_SETTINGS_HOME_AND_WORK_ADDRESS_EDIT},
-      {"removeFromChrome", IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVE},
-      {"homeAddressIconA11yLabel", IDS_AUTOFILL_HOME_ADDRESS_ICON_A11Y_LABEL},
-      {"workAddressIconA11yLabel", IDS_AUTOFILL_WORK_ADDRESS_ICON_A11Y_LABEL},
-      {"homeWorkAddressAccessiblityLabel",
-       IDS_AUTOFILL_HOME_WORK_ADDRESS_EDIT_A11Y_LABEL},
-      {"removeHomeAddressConfirmationTitle",
-       IDS_SETTINGS_HOME_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
-      {"removeWorkAddressConfirmationTitle",
-       IDS_SETTINGS_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
-      {"removeNameEmailAddressConfirmationTitle",
-       IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVE_CONFIRMATION_DIALOG_TITLE},
-      {"deleteHomeAddressNotice",
-       IDS_SETTINGS_HOME_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
-      {"deleteWorkAddressNotice",
-       IDS_SETTINGS_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
-      {"deleteNameEmailAddressNotice",
-       IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE},
-      {"moreOptionsForHomeAddress",
-       IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_HOME_ADDRESS},
-      {"moreOptionsForWorkAddress",
-       IDS_SETTINGS_AUTOFILL_MORE_ACTIONS_FOR_WORK_ADDRESS},
-      {"removeAddressFromChrome",
-       IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVE_CONFIRMATION_DIALOG_ACTION_OK},
-      {"homeAndWorkAddressRemovedMessage",
-       IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVED_MESSAGE},
-      {"nameEmailAddressRemovedMessage",
-       IDS_SETTINGS_NAME_EMAIL_ADDRESS_REMOVED_MESSAGE},
-      {"saveToWalletLoadingStateA11y",
-       IDS_AUTOFILL_AI_WALLET_UPLOAD_THROBBER_ACCESSIBLE_NAME},
-      {"walletablePassDetectionToggleLabel",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TOGGLE_LABEL},
-      {"walletablePassDetectionToggleSubLabel",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TOGGLE_SUB_LABEL},
-      {"walletablePassDetectionWhenOnSavedInfo",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_WHEN_ON_SAVED_INFO},
-      {"walletablePassDetectionWhenOnNotifications",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_WHEN_ON_NOTIFICATIONS},
-      {"walletablePassDetectionToConsiderDataUsage",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TO_CONSIDER_DATA_USAGE},
-      {"walletablePassDetectionToConsiderDataStorage",
-       IDS_SETTINGS_WALLETABLE_PASS_DETECTION_TO_CONSIDER_DATA_STORAGE},
-      {"autofillAiSaveOrUpdateLocalEntitySourceNotice",
-       IDS_AUTOFILL_AI_SAVE_OR_UPDATE_LOCAL_ENTITY_SOURCE_NOTICE},
-      {"autofillPersonalContextSettingsToggleTitle",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TOGGLE_TITLE},
-      {"autofillPersonalContextSettingsTitle",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TITLE},
-      {"autofillPersonalContextSettingsSummary",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_SUMMARY},
-      {"autofillPersonalContextSettingsSubpageSummary",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_SUBPAGE_SUMMARY},
-      {"autofillPersonalContextSettingsToggleSummary",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_TOGGLE_SUMMARY},
-      {"autofillPersonalContextSettingsManageConnectedAppsTitle",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_MANAGE_CONNECTED_APPS_TITLE},
-      {"autofillPersonalContextSettingsManageConnectedAppsSummary",
-       IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_MANAGE_CONNECTED_APPS_SUMMARY}};
-
   html_source->AddString("manageAddressesUrl",
                          autofill::payments::GetManageAddressesUrl().spec());
   html_source->AddString("manageCreditCardsLabel", GetManageCreditCardsLabel());
+  // When enabled, loyalty cards are managed in their own settings leaf, so the
+  // payments sublabel should not mention them.
+  html_source->AddLocalizedString(
+      "paymentsSublabel",
+      base::FeatureList::IsEnabled(
+          autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings)
+          ? IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_LOYALTY_CARDS
+          : IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL);
   html_source->AddString("managePaymentMethodsUrl",
                          autofill::payments::GetManageInstrumentsUrl().spec());
   html_source->AddString("managePrivatePassesUrl",
                          chrome::kWalletPrivatePassHelpCenterURL);
   html_source->AddString("managePublicPassesUrl", chrome::kWalletPassesPageURL);
+  html_source->AddString("googlePrivacyPolicyUrl", chrome::kPrivacyPolicyURL);
   html_source->AddString("addressesAndPaymentMethodsLearnMoreURL",
                          chrome::kAddressesAndPaymentMethodsLearnMoreURL);
   html_source->AddString("cardBenefitsToggleLearnMoreUrl",
@@ -2125,7 +2128,7 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
               autofill::payments::GetVirtualCardEnrollmentSupportUrl()
                   .spec())));
 
-  html_source->AddLocalizedStrings(kLocalizedStrings);
+  html_source->AddLocalizedStrings(kAutofillLocalizedStrings);
   html_source->AddLocalizedString(
       "autofillAiPageTitle",
       base::FeatureList::IsEnabled(
@@ -2146,9 +2149,15 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
   html_source->AddBoolean(
       "emailVerificationProtocolEnabled",
       base::FeatureList::IsEnabled(features::kEmailVerificationProtocol));
-  html_source->AddBoolean("autofillGmailOtpFillingEnabled",
-                          base::FeatureList::IsEnabled(
-                              features::kGlicActorAutofillOneTimePassword));
+  // The Gmail OTP filling opt-in is shared by Actor OTP filling and Autofill
+  // Gmail OTP suggestions. Show it when either feature is enabled so that the
+  // two features don't depend on each other for launch.
+  html_source->AddBoolean(
+      "autofillGmailOtpFillingEnabled",
+      base::FeatureList::IsEnabled(
+          features::kGlicActorAutofillOneTimePassword) ||
+          base::FeatureList::IsEnabled(
+              autofill::features::kAutofillShowGmailOtpSuggestions));
   html_source->AddString(
       "enableGmailOtpFillingDescription",
       l10n_util::GetStringFUTF16(
@@ -2190,6 +2199,10 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
       "isAutofillAiWalletPassBranding2026Enabled",
       base::FeatureList::IsEnabled(
           autofill::features::kAutofillAiWalletPassBranding2026));
+  html_source->AddBoolean(
+      "isAutofillRegionalizedPrivatePassesUxRefineEnabled",
+      base::FeatureList::IsEnabled(
+          autofill::features::kAutofillRegionalizedPrivatePassesUxRefine));
   html_source->AddBoolean("isWalletServerStorageEnabled",
                           IsWalletServerStorageEnabled());
   html_source->AddBoolean("AutofillSettingsEnterprisePolicyEnabled",
@@ -2271,10 +2284,7 @@ void AddSignOutDialogStrings(content::WebUIDataSource* html_source,
 
 void AddSyncAccountControlStrings(content::WebUIDataSource* html_source) {
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
-      {"signedInTo", IDS_SETTINGS_PEOPLE_SIGNED_IN_TO_ACCOUNT},
       {"syncingTo", IDS_SETTINGS_PEOPLE_SYNCING_TO_ACCOUNT},
-      {"turnOnSync",
-       IDS_SETTINGS_TURN_ON_SYNC_BUTTON_UPDATE_SETTINGS_UI_ENABLED},
       {"peopleSignInNoAccountAwareness", IDS_PROFILE_MENU_SIGNIN_PROMO_BUTTON},
       {"syncPaused", IDS_SETTINGS_PEOPLE_SYNC_PAUSED},
       {"turnOffSync", IDS_SETTINGS_PEOPLE_SYNC_TURN_OFF},
@@ -2292,17 +2302,13 @@ void AddSyncAccountControlStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_ACCOUNT_AWARE_SIGNIN_BUTTON_LABEL},
       {"accountAwareRowTitle",
        IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_TITLE},
+      {"accountAwareRowSubtitle",
+       IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_SUBTITLE_WITH_EMAIL_SIMPLE},
       {"pendingStateAvatarRowSubtitle", IDS_SETTINGS_PENDING_STATE_DESCRIPTION},
       {"pendingSecondaryButton", IDS_PROFILES_ACCOUNT_REMOVAL_TITLE},
   };
 
   html_source->AddLocalizedStrings(kLocalizedStrings);
-
-  html_source->AddLocalizedString(
-      "accountAwareRowSubtitle",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_SUBTITLE_WITH_EMAIL_SIMPLE
-          : IDS_SETTINGS_PEOPLE_ACCOUNT_AWARE_SIGNIN_ACCOUNT_ROW_SUBTITLE_WITH_EMAIL);
 }
 
 void AddPersonalizationOptionsStrings(content::WebUIDataSource* html_source) {
@@ -2314,6 +2320,7 @@ void AddPersonalizationOptionsStrings(content::WebUIDataSource* html_source) {
       {"spellingPref", IDS_SETTINGS_SPELLING_PREF},
 #if !BUILDFLAG(IS_CHROMEOS)
       {"signinAllowedTitle", IDS_SETTINGS_SIGNIN_ALLOWED},
+      {"signinAllowedDescription", IDS_SETTINGS_SIGNIN_ALLOWED_DESC_2},
 #endif
       {"enablePersonalizationLogging", IDS_SETTINGS_ENABLE_LOGGING_PREF},
       {"enablePersonalizationLoggingDesc",
@@ -2343,14 +2350,6 @@ void AddPersonalizationOptionsStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_CHROME_SIGNIN_OPTION_SAVED_TOAST_LABEL},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
-
-#if !BUILDFLAG(IS_CHROMEOS)
-  html_source->AddLocalizedString(
-      "signinAllowedDescription",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_SIGNIN_ALLOWED_DESC_2
-          : IDS_SETTINGS_SIGNIN_ALLOWED_DESC);
-#endif
 }
 
 void AddBrowserSyncPageStrings(content::WebUIDataSource* html_source) {
@@ -2383,19 +2382,14 @@ void AddBrowserSyncPageStrings(content::WebUIDataSource* html_source) {
       {"cookiesCheckboxLabel", IDS_SETTINGS_COOKIES_CHECKBOX_LABEL},
       {"peopleSignInSyncPagePromptSecondaryWithNoAccount",
        IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT},
+#else
+      {"peopleSignInSyncPagePromptSecondaryWithNoAccount",
+       IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS},
 #endif
       {"passwordsCheckboxLabel",
        IDS_SETTINGS_PASSWORDS_AND_PASSKEYS_CHECKBOX_LABEL},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
-
-#if !BUILDFLAG(IS_CHROMEOS)
-  html_source->AddLocalizedString(
-      "peopleSignInSyncPagePromptSecondaryWithNoAccount",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS
-          : IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT);
-#endif
 
   html_source->AddString("activityControlsUrl",
                          chrome::kGoogleAccountActivityControlsURL);
@@ -2479,9 +2473,7 @@ std::string GetPeopleSignInPromptSecondaryWithAccount(Profile* profile) {
   }
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
   return l10n_util::GetStringUTF8(
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS
-          : IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT);
+      IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS);
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
@@ -2515,6 +2507,11 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
        IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT},
 #else
       {"editPerson", IDS_SETTINGS_CUSTOMIZE_PROFILE},
+      {"profileNameAndPicture", IDS_SETTINGS_CUSTOMIZE_PROFILE},
+      {"peopleSignInPrompt",
+       IDS_SETTINGS_PEOPLE_SIGNIN_SECTION_SIGNED_OUT_TITLE},
+      {"peopleSignInPromptSecondaryWithNoAccount",
+       IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS},
 #endif
 
   // Manage profile strings:
@@ -2549,29 +2546,28 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
        IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITH_COUNTS_PLURAL},
       {"deleteProfileWarningWithoutCounts",
        IDS_SETTINGS_SYNC_DISCONNECT_DELETE_PROFILE_WARNING_WITHOUT_COUNTS},
+      {"deviceTabVisibilityTitle", IDS_SETTINGS_DEVICE_TAB_VISIBILITY_TITLE},
+      {"deviceTabVisibilitySublabel",
+       IDS_SETTINGS_DEVICE_TAB_VISIBILITY_SUBLABEL},
+      {"deviceTabVisibilityNoDevices",
+       IDS_SETTINGS_DEVICE_TAB_VISIBILITY_NO_DEVICES},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
 
+  html_source->AddString(
+      "deviceTabVisibilityDescription",
+      l10n_util::GetStringFUTF8(IDS_SETTINGS_DEVICE_TAB_VISIBILITY_DESCRIPTION,
+                                base::ASCIIToUTF16(std::string_view(
+                                    chrome::kGoogleAccountDeviceActivityURL))));
+  html_source->AddBoolean(
+      "enableDeviceTabVisibilitySettings",
+      base::FeatureList::IsEnabled(syncer::kDeviceTabVisibilitySettings));
+
 #if !BUILDFLAG(IS_CHROMEOS)
-  html_source->AddLocalizedString(
-      "peopleSignInPrompt",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_PEOPLE_SIGNIN_SECTION_SIGNED_OUT_TITLE
-          : IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT);
   // Provided as a static string since it should not change when switching
   // accounts in the dropdown.
   html_source->AddString("peopleSignInPromptSecondaryWithAccount",
                          GetPeopleSignInPromptSecondaryWithAccount(profile));
-  html_source->AddLocalizedString(
-      "peopleSignInPromptSecondaryWithNoAccount",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS
-          : IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT);
-  html_source->AddLocalizedString(
-      "profileNameAndPicture",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? IDS_SETTINGS_CUSTOMIZE_PROFILE
-          : IDS_SETTINGS_CUSTOMIZE_YOUR_CHROME_PROFILE);
 #endif
 
   // Add Google Account URL and include UTM parameter to signal the source of
@@ -2609,9 +2605,6 @@ void AddPeopleStrings(content::WebUIDataSource* html_source, Profile* profile) {
   AddSignOutDialogStrings(html_source, profile);
   AddSyncControlsStrings(html_source);
   AddSyncAccountControlStrings(html_source);
-#if BUILDFLAG(IS_CHROMEOS)
-  AddPasswordPromptDialogStrings(html_source);
-#endif
   AddBrowserSyncPageStrings(html_source);
   AddSharedSyncPageStrings(html_source);
 }
@@ -2825,9 +2818,6 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
 
   html_source->AddString("cookiesSettingsHelpCenterURL",
                          chrome::kCookiesSettingsHelpCenterURL);
-
-  html_source->AddString("relatedWebsiteSetsLearnMoreURL",
-                         chrome::kRelatedWebsiteSetsLearnMoreURL);
 
   html_source->AddString("safeBrowsingHelpCenterURL",
                          chrome::kSafeBrowsingHelpCenterUpdatedURL);
@@ -3594,10 +3584,6 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
        IDS_SETTINGS_SITE_SETTINGS_DELETE_ALL_STORAGE_DIALOG_TITLE},
       {"siteSettingsDeleteDisplayedStorageDialogTitle",
        IDS_SETTINGS_SITE_SETTINGS_DELETE_DISPLAYED_STORAGE_DIALOG_TITLE},
-      {"siteSettingsRelatedWebsiteSetsLearnMore",
-       IDS_SETTINGS_SITE_SETTINGS_RELATED_WEBSITE_SETS_LEARN_MORE},
-      {"siteSettingsRelatedWebsiteSetsLearnMoreAccessibility",
-       IDS_SETTINGS_SITE_SETTINGS_RELATED_WEBSITE_SETS_LEARN_MORE_ACCESSIBILITY},
       {"siteSettingsClearAllStorageDescription",
        IDS_SETTINGS_SITE_SETTINGS_CLEAR_ALL_STORAGE_DESCRIPTION},
       {"siteSettingsClearDisplayedStorageDescription",
@@ -3620,12 +3606,6 @@ void AddSiteSettingsStrings(content::WebUIDataSource* html_source,
        IDS_SETTINGS_SITE_SETTINGS_CLEAR_DISPLAYED_STORAGE_SIGN_OUT},
       {"siteSettingsSiteDetailsSubpageAccessibilityLabel",
        IDS_SETTINGS_SITE_SETTINGS_SITE_DETAILS_SUBPAGE_ACCESSIBILITY_LABEL},
-      {"relatedWebsiteSetsMoreActionsTitle",
-       IDS_SETTINGS_SITE_SETTINGS_RELATED_WEBSITE_SETS_MORE_ACTIONS_TITLE},
-      {"relatedWebsiteSetsShowRelatedSitesButton",
-       IDS_SETTINGS_SITE_SETTINGS_RELATED_WEBSITE_SETS_SHOW_RELATED_SITES_BUTTON},
-      {"relatedWebsiteSetsSiteDeleteStorageButton",
-       IDS_SETTINGS_SITE_SETTINGS_RELATED_WEBSITE_SETS_SITE_DELETE_STORAGE_BUTTON},
       {"siteSettingsSiteClearStorage",
        IDS_SETTINGS_SITE_SETTINGS_SITE_CLEAR_STORAGE},
       {"siteSettingsSiteClearStorageConfirmation",
@@ -4523,16 +4503,12 @@ void AddSecurityKeysStrings(content::WebUIDataSource* html_source) {
        IDS_SETTINGS_SECURITY_KEYS_SAME_PIN_AS_CURRENT},
   };
   html_source->AddLocalizedStrings(kSecurityKeysStrings);
-  bool win_native_api_available = false;
-#if BUILDFLAG(IS_WIN)
-  win_native_api_available =
-      base::FeatureList::IsEnabled(device::kWebAuthUseNativeWinApi) &&
-      device::WinWebAuthnApi::GetDefault()->IsAvailable();
-#endif
+  const bool security_keys_subpage_enabled =
+      settings_utils::IsSecurityKeysSubpageEnabled();
   html_source->AddBoolean("enableSecurityKeysSubpage",
-                          !win_native_api_available);
+                          security_keys_subpage_enabled);
   html_source->AddBoolean("enableSecurityKeysBioEnrollment",
-                          !win_native_api_available);
+                          security_keys_subpage_enabled);
 }
 
 void AddShortcutInputStrings(content::WebUIDataSource* html_source) {
@@ -4552,6 +4528,15 @@ void AddShortcutInputStrings(content::WebUIDataSource* html_source) {
 
 extern void AddPrivacySandboxStrings(content::WebUIDataSource* html_source,
                                      Profile* profile);
+
+std::optional<int> GetAutofillLocalizedStringId(std::string_view name) {
+  auto it = std::ranges::find(kAutofillLocalizedStrings, name,
+                              &webui::LocalizedString::name);
+  if (it == std::end(kAutofillLocalizedStrings)) {
+    return std::nullopt;
+  }
+  return it->id;
+}
 
 void AddAutofillStringsForTesting(content::WebUIDataSource* html_source,
                                   Profile* profile,

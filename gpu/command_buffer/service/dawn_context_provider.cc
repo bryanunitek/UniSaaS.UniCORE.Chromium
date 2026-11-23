@@ -150,25 +150,31 @@ enum class GraphiteDawnError {
 void EmitErrorReport(wgpu::ErrorType error_type, std::string_view message) {
   AppendDawnErrorCrashKey(message);
   std::optional<GraphiteDawnError> uma_error;
+  if (error_type == wgpu::ErrorType::OutOfMemory) {
+    // OOM can result from resource pressure rather than a programming error.
+    // Keep diagnostics without a dump; OnError() still marks the context lost.
+    LOG(ERROR) << message;
+  } else {
 #if BUILDFLAG(IS_WIN)
-  // Errors reported after a DXGI error are generally fallout from device
-  // removal and should not generate additional crash reports.
-  static std::atomic_flag dxgi_error_received = ATOMIC_FLAG_INIT;
-  if (message.find("DXGI_ERROR") != std::string_view::npos) {
-    uma_error = GraphiteDawnError::kDXGIError;
-    if (!dxgi_error_received.test_and_set()) {
-      DumpWithoutCrashingOnDXGIError(error_type, message);
+    // Errors reported after a DXGI error are generally fallout from device
+    // removal and should not generate additional crash reports.
+    static std::atomic_flag dxgi_error_received = ATOMIC_FLAG_INIT;
+    if (message.find("DXGI_ERROR") != std::string_view::npos) {
+      uma_error = GraphiteDawnError::kDXGIError;
+      if (!dxgi_error_received.test_and_set()) {
+        DumpWithoutCrashingOnDXGIError(error_type, message);
+      }
+    } else if (!dxgi_error_received.test()) {
+      if (message.find("The D3D11 debug layer") != std::string_view::npos) {
+        DumpWithoutCrashingOnD3D11DebugLayerError(error_type, message);
+      } else {
+        DumpWithoutCrashingOnGenericError(error_type, message);
+      }
     }
-  } else if (!dxgi_error_received.test()) {
-    if (message.find("The D3D11 debug layer") != std::string_view::npos) {
-      DumpWithoutCrashingOnD3D11DebugLayerError(error_type, message);
-    } else {
-      DumpWithoutCrashingOnGenericError(error_type, message);
-    }
-  }
 #else
-  DumpWithoutCrashingOnGenericError(error_type, message);
+    DumpWithoutCrashingOnGenericError(error_type, message);
 #endif
+  }
 
   // Emit only the 1st error to UMA.
   static std::atomic_flag uma_error_emitted = ATOMIC_FLAG_INIT;
@@ -630,6 +636,12 @@ class DawnSharedContext : public base::RefCountedThreadSafe<DawnSharedContext>,
 
   std::optional<error::ContextLostReason> GetResetStatus() const;
 
+  void SetErrorExitCallback(
+      base::RepeatingCallback<void(std::string_view)> callback) {
+    base::AutoLock auto_lock(context_lost_lock_);
+    error_exit_cb_ = std::move(callback);
+  }
+
   std::unique_ptr<GraphiteSharedContext> CreateGraphiteSharedContext(
       const skgpu::graphite::ContextOptions& options,
       GpuProcessShmCount* use_shader_cache_shm_count,
@@ -652,6 +664,7 @@ class DawnSharedContext : public base::RefCountedThreadSafe<DawnSharedContext>,
     return std::make_unique<GraphiteSharedContext>(
         std::move(graphite_context), use_shader_cache_shm_count, is_thread_safe,
         features::SkiaGraphiteMaxPendingRecordings(),
+        features::SkiaGraphiteMaxPendingCommands(),
         features::SkiaGraphiteMaxTimeBetweenSubmits(),
         // DawnSharedContext is guaranteed to outlive GraphiteSharedContext.
         this);
@@ -810,6 +823,8 @@ class DawnSharedContext : public base::RefCountedThreadSafe<DawnSharedContext>,
   mutable base::Lock context_lost_lock_;
   std::optional<error::ContextLostReason> context_lost_reason_
       GUARDED_BY(context_lost_lock_);
+  base::RepeatingCallback<void(std::string_view)> error_exit_cb_
+      GUARDED_BY(context_lost_lock_);
 
   THREAD_CHECKER(main_thread_checker_);
 };
@@ -827,6 +842,7 @@ DawnSharedContext::~DawnSharedContext() {
           ->UnregisterDumpProvider(this);
     }
     device_.SetLoggingCallback([](wgpu::LoggingType, wgpu::StringView) {});
+    SetErrorExitCallback({});
 
     // Destroy GraphiteSharedContext and skgpu::graphite::Context before
     // device_, on which skgpu::graphite::Context is created.
@@ -1153,9 +1169,17 @@ std::optional<error::ContextLostReason> DawnSharedContext::GetResetStatus()
 }
 
 void DawnSharedContext::MarkContextLost(error::ContextLostReason reason) {
-  base::AutoLock auto_lock(context_lost_lock_);
-  if (!context_lost_reason_.has_value()) {
-    context_lost_reason_ = reason;
+  base::RepeatingCallback<void(std::string_view)> error_exit_cb;
+  {
+    base::AutoLock auto_lock(context_lost_lock_);
+    if (!context_lost_reason_.has_value()) {
+      context_lost_reason_ = reason;
+    }
+    error_exit_cb = error_exit_cb_;
+  }
+  if (error_exit_cb) {
+    error_exit_cb.Run(base::StringPrintf("Dawn context lost with reason: %d",
+                                         static_cast<int>(reason)));
   }
 }
 
@@ -1438,6 +1462,11 @@ bool DawnContextProvider::SupportsFeature(wgpu::FeatureName feature) {
 std::optional<error::ContextLostReason> DawnContextProvider::GetResetStatus()
     const {
   return dawn_shared_context_->GetResetStatus();
+}
+
+void DawnContextProvider::SetErrorExitCallback(
+    base::RepeatingCallback<void(std::string_view)> callback) {
+  dawn_shared_context_->SetErrorExitCallback(std::move(callback));
 }
 
 GraphiteSharedContext* DawnContextProvider::GetGraphiteSharedContext() const {

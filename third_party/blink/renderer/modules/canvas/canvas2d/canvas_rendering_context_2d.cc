@@ -103,7 +103,6 @@
 #include "third_party/blink/renderer/platform/geometry/path_builder.h"
 #include "third_party/blink/renderer/platform/geometry/physical_offset.h"
 #include "third_party/blink/renderer/platform/geometry/stroke_data.h"
-#include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
 #include "third_party/blink/renderer/platform/graphics/canvas_hibernation_handler.h"
 #include "third_party/blink/renderer/platform/graphics/canvas_resource.h"
 #include "third_party/blink/renderer/platform/graphics/gpu/canvas_utils.h"
@@ -211,7 +210,6 @@ CanvasRenderingContext2D::CanvasRenderingContext2D(
       canvas->GetDocument().GetSettings()->GetAntialiasedClips2dCanvasEnabled())
     clip_antialiasing_ = kAntiAliased;
   SetShouldAntialias(true);
-  FlushForImageListener::Get()->AddObserver(this);
 }
 
 V8RenderingContext* CanvasRenderingContext2D::AsV8RenderingContext() {
@@ -241,7 +239,7 @@ bool CanvasRenderingContext2D::IsComposited() const {
     return false;
   }
 
-  if (!GetSharedImageProvider()) {
+  if (!HasSharedImagePool()) {
     return false;
   }
 
@@ -704,14 +702,6 @@ void CanvasRenderingContext2D::ResourceContentChanged(SVGResource*) {
   GetState().ClearResolvedFilter();
 }
 
-int CanvasRenderingContext2D::Width() const {
-  return Host()->Size().width();
-}
-
-int CanvasRenderingContext2D::Height() const {
-  return Host()->Size().height();
-}
-
 const std::optional<cc::PaintRecord>&
 CanvasRenderingContext2D::GetLastRecording() {
   return last_recording_;
@@ -793,15 +783,6 @@ void CanvasRenderingContext2D::FinalizeFrame(FlushReason reason) {
   }
 }
 
-CanvasRenderingContextHost*
-CanvasRenderingContext2D::GetCanvasRenderingContextHost() const {
-  return Host();
-}
-
-ExecutionContext* CanvasRenderingContext2D::GetTopExecutionContext() const {
-  return Host()->GetTopExecutionContext();
-}
-
 bool CanvasRenderingContext2D::IsPaintable() const {
   return canvas() && BaseRenderingContext2D::IsPaintable();
 }
@@ -827,11 +808,9 @@ void CanvasRenderingContext2D::PageVisibilityChanged() {
 
   bool page_is_visible = element->IsPageVisible();
 
-  // If the canvas is backed by a SharedImage resource provider, toggle
-  // whether resource recycling is enabled based on page visibility.
-  if (GetSharedImageProvider()) {
-    GetSharedImageProvider()->SetResourceRecyclingEnabled(page_is_visible);
-  }
+  // If the canvas is backed by a SharedImage pool, toggle whether resource
+  // recycling is enabled based on page visibility.
+  SetResourceRecyclingEnabled(page_is_visible);
 
   // Conserve memory.
   SetAggressivelyFreeSharedGpuContextResourcesIfPossible(!page_is_visible);
@@ -990,7 +969,7 @@ void CanvasRenderingContext2D::UpdateElementAccessibility(const Path& path,
 void CanvasRenderingContext2D::DisableAcceleration() {
   canvas()->OnAccelerationDisabled();
 
-  // Create and configure an unaccelerated CanvasResourceProvider.
+  // Switch to CPU raster and recreate the backing.
   canvas()->SetPreferred2DRasterMode(RasterModeHint::kPreferCPU);
 
   DropAndRecreateExistingBacking();
@@ -1020,10 +999,6 @@ RespectImageOrientationEnum CanvasRenderingContext2D::RespectImageOrientation()
 
 HTMLCanvasElement* CanvasRenderingContext2D::HostAsHTMLCanvasElement() const {
   return canvas();
-}
-
-UniqueFontSelector* CanvasRenderingContext2D::GetFontSelector() const {
-  return canvas()->GetFontSelector();
 }
 
 void CanvasRenderingContext2D::Reshape(gfx::Size old_size, gfx::Size new_size) {
@@ -1060,11 +1035,8 @@ CanvasHibernationHandler* CanvasRenderingContext2D::GetHibernationHandler()
 }
 
 void CanvasRenderingContext2D::Dispose() {
-  FlushForImageListener::Get()->RemoveObserver(this);
   hibernation_handler_ = nullptr;
-  ResetBacking();
-  ResetRecorder();
-  CanvasRenderingContext::Dispose();
+  BaseRenderingContext2D::Dispose();
 }
 
 void CanvasRenderingContext2D::CreateBacking() {
@@ -1077,7 +1049,7 @@ void CanvasRenderingContext2D::CreateBacking() {
   const bool use_gpu_raster = canvas()->ShouldTryToUseGpuRaster() &&
                               canvas()->ShouldAccelerate2dContext();
 
-  // If using GPU compositing, try to create a SharedImage-backed provider if
+  // If using GPU compositing, try to create a SharedImage pool if
   // either (a) using GPU raster or (b) using CPU raster and want to use
   // mappable SharedImage for Canvas2D.
   // The content=drawable check is so that html-in-canvas uses the shared image
@@ -1105,14 +1077,13 @@ void CanvasRenderingContext2D::CreateBacking() {
       }
     }
 
-    CreateSharedImageProvider(raster_mode, shared_image_usage_flags);
+    CreateSharedImagePool(raster_mode, shared_image_usage_flags);
   } else if (!is_gpu_compositing_enabled) {
-    // Create a CanvasResourceProvider that uses a SharedImage backed by a
-    // shared-memory buffer that can be written by canvas SW raster and read by
-    // the SW compositor.
-    CreateSharedImageProviderForSoftwareCompositor();
+    // Create a SharedImage pool backed by a shared-memory buffer that can be
+    // written by canvas SW raster and read by the SW compositor.
+    CreateSharedImagePoolForSoftwareCompositor();
   }
-  if (!GetSharedImageProvider()) {
+  if (!HasBacking()) {
     // The final fallback is to raster into a bitmap that will then either be
     // uploaded into GPU memory (for GPU compositing) or copied into the Viz
     // process (for software compositing).
@@ -1132,18 +1103,6 @@ base::ByteSize CanvasRenderingContext2D::AllocatedBufferSize() const {
 
 bool CanvasRenderingContext2D::IsBackingValid() const {
   return canvas() && BaseRenderingContext2D::IsBackingValid();
-}
-
-bool CanvasRenderingContext2D::IsBackingAccelerated() const {
-  return GetSharedImageProvider() && GetSharedImageProvider()->IsAccelerated();
-}
-
-bool CanvasRenderingContext2D::HasBacking() const {
-  return BaseRenderingContext2D::HasBacking();
-}
-
-scoped_refptr<StaticBitmapImage> CanvasRenderingContext2D::Snapshot() {
-  return BaseRenderingContext2D::Snapshot();
 }
 
 bool CanvasRenderingContext2D::InitializeBacking() {

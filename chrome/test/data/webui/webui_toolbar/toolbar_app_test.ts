@@ -10,11 +10,10 @@ import type {HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestSearchboxBrowserProxy} from 'chrome://webui-test/cr_components/searchbox/test_searchbox_browser_proxy.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {SearchboxBrowserProxy} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
-import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, ContentSettingImageType, createDefaultLocationBarState, INVALID_FOCUS_REQUEST_HANDLE, PageActionAnimationStyle, PageActionId, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import type {GlicActorTaskIconElement, GlicButtonElement} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
+import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, COLOR_PROVIDER_CHANGED, ColorChangeUpdater, ContentSettingImageType, createDefaultLocationBarState, INVALID_FOCUS_REQUEST_HANDLE, PageActionAnimationStyle, PageActionId, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {FocusRequestListener, ToolbarAppElement, ToolbarStateListener} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {TestToolbarBrowserProxy as BaseTestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
@@ -179,7 +178,6 @@ suite('ToolbarAppTest', () => {
 
     browserProxy = new TestToolbarBrowserProxy();
     BrowserProxyImpl.setInstance(browserProxy);
-    SearchboxBrowserProxy.setInstance(new TestSearchboxBrowserProxy());
 
     loadTimeData.overrideValues({
       enableReloadButton: true,
@@ -194,6 +192,7 @@ suite('ToolbarAppTest', () => {
       splitTabsIndicatorWidth: 10,
       splitTabsIndicatorHeight: 10,
       splitTabsIndicatorSpacing: 10,
+      webUIToolbarFullyEnabled: false,
     });
   });
 
@@ -273,7 +272,7 @@ suite('ToolbarAppTest', () => {
     assertEquals(9, startTrackingCalls.length);
 
     // Verify initial boot snapshot captures the correct values
-    const snapshot = (app as any).initialBootSnapshot_;
+    const snapshot = app.initialBootSnapshotForTesting;
     assertTrue(snapshot.initializedSync);
     assertFalse(snapshot.isNavigationLoading);
     assertTrue(snapshot.backButtonEnabled);
@@ -684,12 +683,77 @@ suite('ToolbarAppTest', () => {
     await checkLinearGradientRing(true);
   });
 
-  test('GetAvailableWidth', async () => {
+  // Tests getAvailableWidth(), toolbarWidthFitsInWindow() and
+  // toolbarWidthMatchesWindowWidth() with real element sizes, by adding a
+  // spacer of a known width to the toolbar.
+  test('AvailableWidth', async () => {
+    // These methods are only used when the toolbar is fully enabled, which
+    // also sizes the toolbar to its contents, so the spacer's width affects the
+    // toolbar's width. Disable all optional controls, so the toolbar's own
+    // layout logic only resizes the location bar, which is always present when
+    // fully enabled.
+    loadTimeData.overrideValues({
+      webUIToolbarFullyEnabled: true,
+      enableReloadButton: false,
+      enableSplitTabsButton: false,
+      enableHomeButton: false,
+      enableBackForwardButtons: false,
+      enablePinnedToolbarActions: false,
+      enableAvatarButton: false,
+    });
     app = document.createElement('toolbar-app');
     document.body.appendChild(app);
     await microtasksFinished();
 
-    assertEquals(window.innerWidth - app.clientWidth, app.getAvailableWidth());
+    // Everything below is synchronous, so the toolbar's own layout logic,
+    // which runs asynchronously, can't interfere. It may already have run,
+    // sizing the location bar to fill the window, so shrink the location bar
+    // to make the toolbar narrower than the window.
+    app.shadowRoot.querySelector('location-bar')!.setToMinWidth();
+
+    // Since the spacer is added with no width, the gap before it is included
+    // in `initialAvailableWidth`, and changing the spacer's width changes the
+    // available width by exactly the same amount.
+    const spacer = document.createElement('div');
+    spacer.style.flexShrink = '0';
+    spacer.style.width = '0px';
+    app.shadowRoot.appendChild(spacer);
+
+    const initialAvailableWidth = app.getAvailableWidth();
+    assertEquals(
+        window.innerWidth - app.getBoundingClientRect().width,
+        initialAvailableWidth);
+    assertTrue(
+        initialAvailableWidth >= 1,
+        `Toolbar must be narrower than the window: ${initialAvailableWidth}`);
+
+    // Layout may round widths to a fraction of a pixel (currently 1/64 in
+    // Blink, though this test do not depend on that), so the available width
+    // may differ slightly from the requested one. Only assume that the rounding
+    // error is well under LAYOUT_TOLERANCE_PX, and use values that are either
+    // well within or well outside of the tolerance.
+    const MAX_ROUNDING_ERROR_PX = 0.02;
+    const testCases = [
+      {availableWidth: 0, fits: true, matches: true},
+      // Well within LAYOUT_TOLERANCE_PX of 0.
+      {availableWidth: 0.01, fits: true, matches: true},
+      {availableWidth: -0.01, fits: true, matches: true},
+      // Well outside LAYOUT_TOLERANCE_PX of 0.
+      {availableWidth: 0.25, fits: true, matches: false},
+      {availableWidth: -0.25, fits: false, matches: false},
+      {availableWidth: 1, fits: true, matches: false},
+      {availableWidth: -1, fits: false, matches: false},
+    ];
+    for (const {availableWidth, fits, matches} of testCases) {
+      spacer.style.width = `${initialAvailableWidth - availableWidth}px`;
+      const message = `Requested available width: ${availableWidth}`;
+      assertTrue(
+          Math.abs(app.getAvailableWidth() - availableWidth) <
+              MAX_ROUNDING_ERROR_PX,
+          `${message}, actual: ${app.getAvailableWidth()}`);
+      assertEquals(fits, app.toolbarWidthFitsInWindow(), message);
+      assertEquals(matches, app.toolbarWidthMatchesWindowWidth(), message);
+    }
   });
 
   test('AvatarButtonAnchorHighlightDoesNotPulse', async () => {
@@ -732,9 +796,11 @@ suite('ToolbarAppTest', () => {
     avatarButton.hasHelpBubble = true;
     await microtasksFinished();
 
+    const prefersReducedMotion =
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     assertTrue(innerChip.classList.contains('help-anchor-highlight'));
     assertEquals(
-        'pulse',
+        prefersReducedMotion ? 'none' : 'pulse',
         window.getComputedStyle(visualTarget, '::before').animationName);
     assertEquals(
         '1', window.getComputedStyle(visualTarget, '::before').opacity);
@@ -802,7 +868,7 @@ suite('ToolbarAppTest', () => {
     await microtasksFinished();
 
     const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
-    const textSpan = avatarButton.shadowRoot.querySelector('#text')!;
+    const textSpan = avatarButton.$.text;
 
     assertTrue(avatarButton.classList.contains('initial-load'));
 
@@ -852,7 +918,7 @@ suite('ToolbarAppTest', () => {
     await microtasksFinished();
 
     const avatarButton = app.shadowRoot.querySelector('avatar-button')!;
-    const textSpan = avatarButton.shadowRoot.querySelector('#text')!;
+    const textSpan = avatarButton.$.text;
 
     assertTrue(avatarButton.classList.contains('initial-load'));
 
@@ -920,7 +986,7 @@ suite('ToolbarAppTest', () => {
     browserProxy.fireToolbarStateListener([], navState);
     await microtasksFinished();
 
-    assertFalse(avatarButton.hasAttribute('has-label'));
+    assertEquals('no-text', avatarButton.getAttribute('label-mode'));
     assertFalse(appMenuButton.hasAttribute('has-label'));
     assertEquals(
         '0px', window.getComputedStyle(appMenuButton).marginInlineStart);
@@ -933,7 +999,7 @@ suite('ToolbarAppTest', () => {
     browserProxy.fireToolbarStateListener([], appMenuExpandedState);
     await microtasksFinished();
 
-    assertFalse(avatarButton.hasAttribute('has-label'));
+    assertEquals('no-text', avatarButton.getAttribute('label-mode'));
     assertTrue(appMenuButton.hasAttribute('has-label'));
     assertEquals(
         '3px', window.getComputedStyle(appMenuButton).marginInlineStart);
@@ -948,15 +1014,47 @@ suite('ToolbarAppTest', () => {
     browserProxy.fireToolbarStateListener([], bothExpandedState);
     await microtasksFinished();
 
-    assertTrue(avatarButton.hasAttribute('has-label'));
+    assertEquals('text', avatarButton.getAttribute('label-mode'));
     assertTrue(appMenuButton.hasAttribute('has-label'));
     assertEquals(
         '0px', window.getComputedStyle(appMenuButton).marginInlineStart);
 
-    // 4. If avatar button is overflowed/hidden, appMenuButton's leading margin
-    // uncollapses to 3px.
-    avatarButton.classList.add('overflow-display-none');
+    // 4. Avatar label collapsed due to lack of space, but the avatar button is
+    // still visible, since overflow is prevented. The avatar button keeps its
+    // 3px trailing margin, so appMenuButton's leading margin stays collapsed to
+    // 0px.
+    const avatarCollapsedState = createMockToolbarState();
+    avatarCollapsedState.avatarControlState.text = 'Paused';
+    avatarCollapsedState.appMenuControlState.labelText = 'Update';
+    browserProxy.fireToolbarStateListener([], {
+      ...avatarCollapsedState,
+      avatarControlState: {
+        ...avatarCollapsedState.avatarControlState,
+        preventOverflow: true,
+      },
+    });
     await microtasksFinished();
+    avatarButton.setToMinWidth();
+
+    assertEquals('collapsed', avatarButton.getAttribute('label-mode'));
+    assertFalse(avatarButton.classList.contains('overflow-display-none'));
+    assertTrue(appMenuButton.hasAttribute('has-label'));
+    assertEquals(
+        '3px', window.getComputedStyle(avatarButton.$.button).marginInlineEnd);
+    assertEquals(
+        '0px', window.getComputedStyle(appMenuButton).marginInlineStart);
+
+    // 5. If avatar button is overflowed/hidden, appMenuButton's leading margin
+    // uncollapses to 3px.
+    const avatarHiddenState = createMockToolbarState();
+    avatarHiddenState.avatarControlState.text = 'Paused';
+    avatarHiddenState.appMenuControlState.labelText = 'Update';
+    browserProxy.fireToolbarStateListener([], avatarHiddenState);
+    await microtasksFinished();
+    avatarButton.setToMinWidth();
+
+    assertEquals('collapsed', avatarButton.getAttribute('label-mode'));
+    assertTrue(avatarButton.classList.contains('overflow-display-none'));
     assertEquals(
         '3px', window.getComputedStyle(appMenuButton).marginInlineStart);
   });
@@ -996,6 +1094,7 @@ suite('ToolbarAppTest', () => {
           'avatar',
           'split-tabs',
           'glic-button',
+          'glic-actor-task-icon',
           'forward',
           'home',
           'pinnedToolbarActions',
@@ -1055,6 +1154,41 @@ suite('ToolbarAppTest', () => {
         'App menu without a label should not be in getResponsiveControls()');
   });
 
+  // Overflowed buttons should be able to report their ElementIdentifiers
+  // without having been registered with the TrackedElementManager, so the
+  // overflow menu doesn't depend on registration having happened before
+  // layout. `mockManager` never tags elements with IDs, so if the IDs came
+  // from the TrackedElementManager, getOverflowedMenuItems() would fail.
+  test('OverflowedMenuItemsDoNotDependOnTrackedElementManager', async () => {
+    loadTimeData.overrideValues({webUIToolbarFullyEnabled: true});
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+
+    const state = createMockToolbarState();
+    state.homeControlState.shouldBeShown = true;
+    browserProxy.fireToolbarStateListener([], state);
+    await microtasksFinished();
+
+    // Make it so nothing fits, so all buttons that can overflow do.
+    app.getAvailableWidth = () => -10;
+    (app as any).layoutResponsiveControls();
+    await microtasksFinished();
+
+    const overflowButton = app.shadowRoot.querySelector('#overflow')!;
+    assertFalse(overflowButton.hasAttribute('hidden'));
+
+    const ids =
+        app.getOverflowedMenuItems().map(item => item.id.elementIdentifier);
+    for (const expectedId
+             of ['kToolbarAvatarButtonElementId',
+                 'kToolbarForwardButtonElementId',
+                 'kToolbarHomeButtonElementId']) {
+      assertTrue(ids.includes(expectedId), `Missing ${expectedId}`);
+    }
+    assertFalse(ids.includes(undefined));
+  });
+
   test('GlicButtonResizingDisabledFlag', async () => {
     loadTimeData.overrideValues({
       enableAppMenuButton: true,
@@ -1084,8 +1218,62 @@ suite('ToolbarAppTest', () => {
         'Glic button should be excluded from responsive controls when resizing flag is disabled');
   });
 
+  test('GlicSplitButtonAndActorTaskIconStatePropagation', async () => {
+    loadTimeData.overrideValues({enableGlicButton: true});
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+
+    const state = createMockToolbarState();
+    state.glicButtonState.shouldShow = true;
+    browserProxy.fireToolbarStateListener([], state);
+    await microtasksFinished();
+
+    const glicButton =
+        app.shadowRoot.querySelector<GlicButtonElement>('#glic-button')!;
+    const actorIcon = app.shadowRoot.querySelector<GlicActorTaskIconElement>(
+        '#glic-actor-task-icon')!;
+    assertEquals(actorIcon, glicButton.nextElementSibling);
+    assertTrue(
+        startTrackingCalls.some(c => c[1] === 'kGlicActorTaskIconElementId'));
+    assertFalse(glicButton.hidden);
+    assertTrue(actorIcon.hidden);
+    assertEquals(null, glicButton.$.button.flatEdge);
+
+    const splitState = createMockToolbarState();
+    splitState.glicButtonState.shouldShow = true;
+    splitState.glicButtonState.isSplit = true;
+    splitState.glicActorTaskIconState.shouldShow = true;
+    splitState.glicActorTaskIconState.nudgeLabel = 'Check task';
+    browserProxy.fireToolbarStateListener([], splitState);
+    await microtasksFinished();
+    assertFalse(glicButton.hidden);
+    assertFalse(actorIcon.hidden);
+    assertEquals('end', glicButton.$.button.flatEdge);
+    assertEquals('Check task', actorIcon.state.nudgeLabel);
+    // Like Views, the actor task icon starts right after the 41px collapsed
+    // Glic button, whatever the toolbar gap (0 in touch mode).
+    for (const gap of ['2px', '0px']) {
+      app.style.setProperty('--toolbar-icon-default-margin', gap);
+      assertEquals(
+          41,
+          actorIcon.getBoundingClientRect().left -
+              glicButton.getBoundingClientRect().left);
+    }
+
+    browserProxy.fireToolbarStateListener([], state);
+    await microtasksFinished();
+    assertFalse(glicButton.hidden);
+    assertTrue(actorIcon.hidden);
+    assertEquals(null, glicButton.$.button.flatEdge);
+    assertEquals(null, actorIcon.state.nudgeLabel);
+  });
+
   test('ControlsAppearInactive', async () => {
-    loadTimeData.overrideValues({enableAppMenuButton: true});
+    loadTimeData.overrideValues({
+      enableAppMenuButton: true,
+      enableGlicButton: true,
+    });
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty('--color-toolbar-button-icon', 'rgb(1, 2, 3)');
     rootStyle.setProperty(
@@ -1094,6 +1282,10 @@ suite('ToolbarAppTest', () => {
     app = document.createElement('toolbar-app');
     document.body.appendChild(app);
     const state = createMockToolbarState();
+    // An active actor task shows the icon next to the split Glic button.
+    state.glicButtonState.shouldShow = true;
+    state.glicButtonState.isSplit = true;
+    state.glicActorTaskIconState.shouldShow = true;
     browserProxy.fireToolbarStateListener([], state);
     await microtasksFinished();
 
@@ -1101,6 +1293,8 @@ suite('ToolbarAppTest', () => {
         app.shadowRoot.querySelector('reload-button')!.$.button;
     const appMenuChip = app.shadowRoot.querySelector('app-menu-button')!
                             .shadowRoot.querySelector('toolbar-chip-button')!;
+    const actorIcon = app.shadowRoot.querySelector('glic-actor-task-icon')!
+                          .shadowRoot.querySelector<HTMLElement>('#icon')!;
     function getFillColor(): string {
       return getComputedStyle(reloadIconButton)
           .getPropertyValue('--cr-icon-button-fill-color')
@@ -1109,6 +1303,7 @@ suite('ToolbarAppTest', () => {
     assertFalse(app.hasAttribute('controls-appear-inactive'));
     assertEquals('rgb(1, 2, 3)', getFillColor());
     assertEquals('rgb(1, 2, 3)', getComputedStyle(appMenuChip).color);
+    assertEquals('rgb(1, 2, 3)', getComputedStyle(actorIcon).color);
 
     state.controlsAppearInactive = true;
     browserProxy.fireToolbarStateListener([], {...state});
@@ -1116,6 +1311,7 @@ suite('ToolbarAppTest', () => {
     assertTrue(app.hasAttribute('controls-appear-inactive'));
     assertEquals('rgb(4, 5, 6)', getFillColor());
     assertEquals('rgb(4, 5, 6)', getComputedStyle(appMenuChip).color);
+    assertEquals('rgb(4, 5, 6)', getComputedStyle(actorIcon).color);
 
     state.controlsAppearInactive = false;
     browserProxy.fireToolbarStateListener([], {...state});
@@ -1123,6 +1319,7 @@ suite('ToolbarAppTest', () => {
     assertFalse(app.hasAttribute('controls-appear-inactive'));
     assertEquals('rgb(1, 2, 3)', getFillColor());
     assertEquals('rgb(1, 2, 3)', getComputedStyle(appMenuChip).color);
+    assertEquals('rgb(1, 2, 3)', getComputedStyle(actorIcon).color);
 
     rootStyle.removeProperty('--color-toolbar-button-icon');
     rootStyle.removeProperty('--color-toolbar-button-icon-inactive');
@@ -1132,6 +1329,7 @@ suite('ToolbarAppTest', () => {
     loadTimeData.overrideValues({
       enableAvatarButton: true,
       enableAppMenuButton: true,
+      enableGlicButton: true,
     });
     const disabledLabelColor = 'rgb(7, 8, 9)';
     const rootStyle = document.documentElement.style;
@@ -1143,6 +1341,10 @@ suite('ToolbarAppTest', () => {
     const state = createMockToolbarState();
     state.avatarControlState.text = 'Paused';
     state.appMenuControlState.labelText = 'Update';
+    state.glicButtonState.shouldShow = true;
+    state.glicButtonState.isSplit = true;
+    state.glicActorTaskIconState.shouldShow = true;
+    state.glicActorTaskIconState.nudgeLabel = 'Needs review';
     state.locationBarState.selectedKeyword = {
       shortName: 'Bookmarks',
       fullName: 'Search Bookmarks',
@@ -1181,8 +1383,10 @@ suite('ToolbarAppTest', () => {
     const root = app.shadowRoot;
     const locationBar = root.querySelector('location-bar')!.shadowRoot;
     const labels = [
-      root.querySelector('avatar-button')!.shadowRoot.querySelector('#text')!,
+      root.querySelector('avatar-button')!.$.text,
       root.querySelector('app-menu-button')!.shadowRoot.querySelector('#text')!,
+      root.querySelector('glic-actor-task-icon')!.shadowRoot.querySelector(
+          '#text')!,
       locationBar.querySelector('selected-keyword')!.shadowRoot.querySelector(
           '#text-wrap')!,
       locationBar.querySelector('content-settings-icons')!.shadowRoot
@@ -1260,35 +1464,13 @@ suite('ToolbarAppTest', () => {
     dataTransfer.setData('text/plain', 'some text');
     await dropOnToolbar(dataTransfer);
 
+    await browserProxy.toolbarUIHandler.whenCalled('onToolbarDropUrl');
     assertEquals(
-        'https://example.com/',
-        await browserProxy.toolbarUIHandler.whenCalled('onToolbarDropUrl'));
+        0, browserProxy.toolbarUIHandler.getCallCount('onToolbarDropText'));
   });
 
-  // A type can be present with empty data, e.g. a leading newline.
-  test('DropEmptyUrlOnToolbar', async () => {
-    const dataTransfer = new DataTransfer();
-    dataTransfer.setData('text/uri-list', '\nhttps://example.com/');
-    await dropOnToolbar(dataTransfer);
-    await microtasksFinished();
-
-    assertEquals(
-        0, browserProxy.toolbarUIHandler.getCallCount('onToolbarDropUrl'));
-  });
-
-  // `text/uri-list` separates URLs with CRLF.
-  test('DropUrlListWithCrlfOnToolbar', async () => {
-    const dataTransfer = new DataTransfer();
-    dataTransfer.setData(
-        'text/uri-list', 'https://example.com/\r\nhttps://other.com/');
-    await dropOnToolbar(dataTransfer);
-
-    assertEquals(
-        'https://example.com/',
-        await browserProxy.toolbarUIHandler.whenCalled('onToolbarDropUrl'));
-  });
-
-  test('DropUrlListWithCrlfOnHomeButton', async () => {
+  // Dispatches a drop of `dataTransfer` on the home button.
+  async function dropOnHomeButton(dataTransfer: DataTransfer) {
     app = document.createElement('toolbar-app');
     document.body.appendChild(app);
     browserProxy.fireToolbarStateListener([], createMockToolbarState());
@@ -1298,19 +1480,70 @@ suite('ToolbarAppTest', () => {
     assertTrue(!!homeButton);
     const button = homeButton.shadowRoot!.querySelector('#button');
     assertTrue(!!button);
-    const dataTransfer = new DataTransfer();
-    dataTransfer.setData(
-        'text/uri-list', 'https://example.com/\r\nhttps://other.com/');
     button.dispatchEvent(new DragEvent('drop', {
       bubbles: true,
       cancelable: true,
       composed: true,
       dataTransfer,
     }));
+    await microtasksFinished();
+  }
+
+  // The browser uses the first valid URL of the list, which skips empty lines,
+  // so a leading line break does not make the URL empty.
+  test('DropUrlListWithLeadingCrlfOnToolbar', async () => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/uri-list', '\r\nhttps://example.com/');
+    await dropOnToolbar(dataTransfer);
+    await microtasksFinished();
 
     assertEquals(
-        'https://example.com/',
-        await browserProxy.toolbarUIHandler.whenCalled('onHomeButtonDropUrl'));
+        1, browserProxy.toolbarUIHandler.getCallCount('onToolbarDropUrl'));
+  });
+
+  // A type can be present with empty data, e.g. setData(type, ''). Like native
+  // Views, which ignores a drop's empty URLs, the drop then falls back to its
+  // plain text.
+  test('DropEmptyUrlAndTextOnToolbar', async () => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/uri-list', '');
+    dataTransfer.setData('text/plain', 'some text');
+    await dropOnToolbar(dataTransfer);
+    await microtasksFinished();
+
+    assertEquals(
+        0, browserProxy.toolbarUIHandler.getCallCount('onToolbarDropUrl'));
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('onToolbarDropText'));
+    assertEquals(
+        'some text',
+        browserProxy.toolbarUIHandler.getArgs('onToolbarDropText')[0]);
+  });
+
+  // See DropUrlListWithLeadingCrlfOnToolbar.
+  test('DropUrlListWithLeadingCrlfOnHomeButton', async () => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/uri-list', '\r\nhttps://example.com/');
+    await dropOnHomeButton(dataTransfer);
+
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('onHomeButtonDropUrl'));
+  });
+
+  // See DropEmptyUrlAndTextOnToolbar.
+  test('DropEmptyUrlAndTextOnHomeButton', async () => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/uri-list', '');
+    dataTransfer.setData('text/plain', 'some text');
+    await dropOnHomeButton(dataTransfer);
+
+    assertEquals(
+        0, browserProxy.toolbarUIHandler.getCallCount('onHomeButtonDropUrl'));
+    assertEquals(
+        1, browserProxy.toolbarUIHandler.getCallCount('onHomeButtonDropText'));
+    assertEquals(
+        'some text',
+        browserProxy.toolbarUIHandler.getArgs('onHomeButtonDropText')[0]);
   });
 
   test('DropTextOnToolbar', async () => {
@@ -1331,5 +1564,350 @@ suite('ToolbarAppTest', () => {
     assertDeepEquals(
         {x: 10, y: 20},
         await browserProxy.toolbarUIHandler.whenCalled('onToolbarDropFile'));
+  });
+
+  test('UnboundApplyBoundProfileUpdatesColorsAndButtons', async () => {
+    loadTimeData.overrideValues({
+      enableGlicButton: true,
+      enableAvatarButton: true,
+      enableHomeButton: true,
+    });
+    document.adoptedStyleSheets = [];
+
+    // With `isUnbound` unset (flag off), no global bind hook is installed.
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: false,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertEquals(undefined, window.__webuiToolbarApplyBoundProfile);
+    document.body.removeChild(app);
+
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      backButtonEnabled: false,
+      forwardButtonEnabled: false,
+      homeButtonShouldBeShown: false,
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+      isUnbound: true,
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertEquals('function', typeof window.__webuiToolbarApplyBoundProfile);
+
+    assertFalse(!!app.shadowRoot.querySelector('#glic-button'));
+    assertFalse(!!app.shadowRoot.querySelector('#avatar'));
+    const homeBefore = app.shadowRoot.querySelector<HTMLElement>('#home');
+    assertTrue(!!homeBefore);
+    assertTrue(homeBefore.hidden);
+
+    let scheduleLayoutCalls = 0;
+    const appInternal = app as unknown as {
+      scheduleLayoutResponsiveControls_: () => void,
+    };
+    const origSchedule = appInternal.scheduleLayoutResponsiveControls_;
+    appInternal.scheduleLayoutResponsiveControls_ = function() {
+      scheduleLayoutCalls++;
+      origSchedule.call(app);
+    };
+
+    // Apply `colorsCss` and button diffs first on the fresh unbound element so
+    // the `!this.isColorChangeUpdaterStarted_` branch runs and the adopted
+    // sheet stays installed across `updateComplete` until
+    // `COLOR_PROVIDER_CHANGED` fires.
+    window.__webuiToolbarApplyBoundProfile!({
+      colorsCss: ':root { --test-bound-toolbar-color: rgb(12, 34, 56); }',
+      isProfileEligibleForGlic: true,
+      canShowAvatarForProfile: true,
+      homeButtonShouldBeShown: true,
+    });
+    assertEquals(1, document.adoptedStyleSheets.length);
+    assertEquals(1, scheduleLayoutCalls);
+    assertEquals(
+        'rgb(12, 34, 56)',
+        getComputedStyle(document.documentElement)
+            .getPropertyValue('--test-bound-toolbar-color')
+            .trim());
+    await app.updateComplete;
+    assertEquals(1, document.adoptedStyleSheets.length);
+
+    assertTrue(!!app.shadowRoot.querySelector('#glic-button'));
+    assertTrue(!!app.shadowRoot.querySelector('#avatar'));
+    const homeAfter = app.shadowRoot.querySelector<HTMLElement>('#home');
+    assertTrue(!!homeAfter);
+    assertFalse(homeAfter.hidden);
+
+    // Next ColorChangeUpdater refresh removes the temporary adopted sheet.
+    ColorChangeUpdater.forDocument().eventTarget.dispatchEvent(
+        new CustomEvent(COLOR_PROVIDER_CHANGED));
+    assertEquals(0, document.adoptedStyleSheets.length);
+
+    // Empty or unchanged values do no stylesheet or responsive-controls work.
+    scheduleLayoutCalls = 0;
+    window.__webuiToolbarApplyBoundProfile!({});
+    window.__webuiToolbarApplyBoundProfile!({
+      isProfileEligibleForGlic: true,
+      canShowAvatarForProfile: true,
+      homeButtonShouldBeShown: true,
+    });
+    assertEquals(0, document.adoptedStyleSheets.length);
+    assertEquals(0, scheduleLayoutCalls);
+
+    // Resetting `adoptedStyleSheets` externally does not block re-applying the
+    // same `colorsCss` string.
+    const repeatedCss =
+        ':root { --test-bound-toolbar-color: rgb(78, 90, 12); }';
+    window.__webuiToolbarApplyBoundProfile!({colorsCss: repeatedCss});
+    assertEquals(1, document.adoptedStyleSheets.length);
+    document.adoptedStyleSheets = [];
+    window.__webuiToolbarApplyBoundProfile!({colorsCss: repeatedCss});
+    assertEquals(1, document.adoptedStyleSheets.length);
+    ColorChangeUpdater.forDocument().eventTarget.dispatchEvent(
+        new CustomEvent(COLOR_PROVIDER_CHANGED));
+    assertEquals(0, document.adoptedStyleSheets.length);
+
+    // Added buttons get help bubble anchors, and removed ones lose them.
+    await microtasksFinished();
+    assertTrue(app.canShowHelpBubble('kGlicButtonElementId'));
+    assertTrue(app.canShowHelpBubble('kToolbarAvatarButtonElementId'));
+    window.__webuiToolbarApplyBoundProfile!({
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+    });
+    await app.updateComplete;
+    await microtasksFinished();
+    assertFalse(!!app.shadowRoot.querySelector('#glic-button'));
+    assertFalse(app.canShowHelpBubble('kGlicButtonElementId'));
+    assertFalse(app.canShowHelpBubble('kToolbarAvatarButtonElementId'));
+
+    // Once the window's ToolbarState arrives, it owns the home button.
+    browserProxy.fireToolbarStateListener([], createMockToolbarState());
+    await app.updateComplete;
+    window.__webuiToolbarApplyBoundProfile!({homeButtonShouldBeShown: true});
+    await app.updateComplete;
+    assertTrue(app.shadowRoot.querySelector<HTMLElement>('#home')!.hidden);
+  });
+
+  test('UnboundAppliesStashedBoundProfile', async () => {
+    loadTimeData.overrideValues({
+      enableGlicButton: true,
+      enableAvatarButton: true,
+      enableHomeButton: true,
+    });
+    document.adoptedStyleSheets = [];
+    // The browser stashes the bound state when it binds before this script
+    // installs the bind hook.
+    window.__webuiToolbarBoundProfile = {
+      colorsCss: ':root { --test-stashed-color: rgb(1, 2, 3); }',
+      isProfileEligibleForGlic: true,
+    };
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+      isUnbound: true,
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+
+    assertEquals(undefined, window.__webuiToolbarBoundProfile);
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals(1, document.adoptedStyleSheets.length);
+    assertEquals(
+        'rgb(1, 2, 3)',
+        getComputedStyle(document.documentElement)
+            .getPropertyValue('--test-stashed-color')
+            .trim());
+    assertTrue(!!app.shadowRoot.querySelector('#glic-button'));
+    assertFalse(!!app.shadowRoot.querySelector('#avatar'));
+
+    document.body.removeChild(app);
+    assertEquals(0, document.adoptedStyleSheets.length);
+  });
+
+  test('BoundBeforeCommitAppliesColorsCssWithoutGate', async () => {
+    loadTimeData.overrideValues({
+      enableGlicButton: true,
+      enableAvatarButton: true,
+      enableHomeButton: true,
+    });
+    document.adoptedStyleSheets = [];
+    // A window that binds the spare before commit overwrites `initialState`
+    // with its bound values, without `isUnbound`.
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      backButtonEnabled: false,
+      forwardButtonEnabled: false,
+      homeButtonShouldBeShown: true,
+      isProfileEligibleForGlic: true,
+      canShowAvatarForProfile: true,
+      colorsCss: ':root { --test-pre-dcl-color: rgb(90, 80, 70); }',
+    });
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals(1, document.adoptedStyleSheets.length);
+    assertEquals(
+        'rgb(90, 80, 70)',
+        getComputedStyle(document.documentElement)
+            .getPropertyValue('--test-pre-dcl-color')
+            .trim());
+    assertTrue(!!app.shadowRoot.querySelector('#glic-button'));
+    assertTrue(!!app.shadowRoot.querySelector('#avatar'));
+
+    // Simulate `DidFinishNavigation()` running `kApplyBoundProfileFn` at
+    // commit: a page that read the overwritten `initialState` ignores it
+    // without leaking `window.__webuiToolbarBoundProfile`.
+    const fallbackApply =
+        (state: NonNullable<Window['__webuiToolbarBoundProfile']>) => {
+          window.__webuiToolbarBoundProfile = state;
+        };
+    (window.__webuiToolbarApplyBoundProfile ?? fallbackApply)({
+      colorsCss: ':root { --test-pre-dcl-color: rgb(1, 2, 3); }',
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+      homeButtonShouldBeShown: false,
+    });
+    assertEquals(undefined, window.__webuiToolbarBoundProfile);
+    assertEquals(1, document.adoptedStyleSheets.length);
+    assertEquals(
+        'rgb(90, 80, 70)',
+        getComputedStyle(document.documentElement)
+            .getPropertyValue('--test-pre-dcl-color')
+            .trim());
+    assertTrue(!!app.shadowRoot.querySelector('#glic-button'));
+    assertTrue(!!app.shadowRoot.querySelector('#avatar'));
+
+    ColorChangeUpdater.forDocument().eventTarget.dispatchEvent(
+        new CustomEvent(COLOR_PROVIDER_CHANGED));
+    assertEquals(0, document.adoptedStyleSheets.length);
+
+    // Reconnecting after a theme change does not re-apply stale `colorsCss`
+    // from `initialState`.
+    document.body.removeChild(app);
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertEquals(0, document.adoptedStyleSheets.length);
+    document.body.removeChild(app);
+
+    // Pre-commit bind with no `colorsCss` (`isFallbackPrewarming` only) also
+    // clears any pre-connect stashed diff and ignores commit-time sends.
+    window.__webuiToolbarBoundProfile = {isProfileEligibleForGlic: false};
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      backButtonEnabled: false,
+      forwardButtonEnabled: false,
+      homeButtonShouldBeShown: false,
+      isProfileEligibleForGlic: true,
+      canShowAvatarForProfile: false,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals(undefined, window.__webuiToolbarBoundProfile);
+    assertTrue(!!app.shadowRoot.querySelector('#glic-button'));
+    (window.__webuiToolbarApplyBoundProfile ?? fallbackApply)({});
+    assertEquals(undefined, window.__webuiToolbarBoundProfile);
+  });
+
+  test('UnboundGateHidesContentUntilBind', async () => {
+    // A toolbar that did not start unbound has no gate.
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: false,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals('1', getComputedStyle(app).opacity);
+    document.body.removeChild(app);
+
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+      isUnbound: true,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertTrue(app.hasAttribute('awaiting-bind'));
+    assertTrue(app.inert);
+    assertEquals('0', getComputedStyle(app).opacity);
+    // The content is rendered, only hidden.
+    assertTrue(!!app.shadowRoot.querySelector('#reload'));
+
+    // A bind message with no differing field still lifts the gate, before the
+    // next frame.
+    window.__webuiToolbarApplyBoundProfile!({});
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals('1', getComputedStyle(app).opacity);
+
+    // Reattaching after the bind does not hide the content again.
+    document.body.removeChild(app);
+    document.body.appendChild(app);
+    await app.updateComplete;
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+  });
+
+  test('UnboundToolbarStateBeforeBindKeepsBoundColorsCss', async () => {
+    document.adoptedStyleSheets = [];
+    browserProxy.setInitialState({
+      initialWebUISurfaceSyncEnabled: true,
+      isFallbackPrewarming: true,
+      isNavigationLoading: false,
+      isProfileEligibleForGlic: false,
+      canShowAvatarForProfile: false,
+      isUnbound: true,
+    });
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await app.updateComplete;
+
+    // Receiving initial `ToolbarState` while still unbound does not start
+    // `ColorChangeUpdater` early, so the bind message's adopted sheet stays
+    // until `COLOR_PROVIDER_CHANGED`.
+    browserProxy.fireToolbarStateListener([], createMockToolbarState());
+    await app.updateComplete;
+    assertTrue(app.hasAttribute('awaiting-bind'));
+    assertTrue(app.inert);
+
+    window.__webuiToolbarApplyBoundProfile!({
+      colorsCss: ':root { --test-late-bind-color: rgb(10, 20, 30); }',
+    });
+    assertFalse(app.hasAttribute('awaiting-bind'));
+    assertFalse(app.inert);
+    assertEquals(1, document.adoptedStyleSheets.length);
+
+    ColorChangeUpdater.forDocument().eventTarget.dispatchEvent(
+        new CustomEvent(COLOR_PROVIDER_CHANGED));
+    assertEquals(0, document.adoptedStyleSheets.length);
   });
 });

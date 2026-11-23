@@ -39,7 +39,6 @@
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/clipboard_types.h"
 #include "content/public/browser/commit_deferring_condition.h"
-#include "content/public/browser/digital_identity_interstitial_type.h"
 #include "content/public/browser/digital_identity_provider.h"
 #include "content/public/browser/file_system_access_permission_context.h"
 #include "content/public/browser/frame_tree_node_id.h"
@@ -375,8 +374,10 @@ class CONTENT_EXPORT ContentBrowserClient {
   // "startup" the embedder has in mind). This may be called on any thread.
   // Note: prefer to simply post a task with BEST_EFFORT priority. This will
   // delay the task until higher priority tasks are finished, which includes
-  // critical startup tasks. The BrowserThread::PostBestEffortTask() helper can
-  // post a BEST_EFFORT task to an arbitrary task runner.
+  // critical startup tasks. If a task must run on an existing non-BEST_EFFORT
+  // TaskRunner, bounce it through a BEST_EFFORT TaskRunner first. For example:
+  // `base::ThreadPool::PostTask(FROM_HERE, {base::TaskPriority::BEST_EFFORT},
+  // base::BindPostTask(task_runner, ...))`.
   virtual void PostAfterStartupTask(
       const base::Location& from_here,
       const scoped_refptr<base::SequencedTaskRunner>& task_runner,
@@ -754,13 +755,6 @@ class CONTENT_EXPORT ContentBrowserClient {
       network::mojom::URLResponseHead* response_head,
       const std::optional<FrameTreeNodeId>& frame_tree_node);
 
-  // Returns whether a new process should be created or an existing one should
-  // be reused based on the URL we want to load. This should return false,
-  // unless there is a good reason otherwise.
-  virtual bool ShouldTryToUseExistingProcessHost(
-      BrowserContext* browser_context,
-      const GURL& url);
-
   // Returns whether or not embedded frames (subframes or embedded main frames)
   // of |outermost_main_frame| should try to aggressively reuse existing
   // processes, even when below process limit.  This gets called when navigating
@@ -856,11 +850,9 @@ class CONTENT_EXPORT ContentBrowserClient {
       BrowserContext* browser_context,
       const GURL& url);
 
-#if !BUILDFLAG(IS_ANDROID)
   // Returns true if the given |url| is for the initial WebUI scheme used
   // by features like the WebUI reload button.
   virtual bool IsInitialWebUIURL(const GURL& url);
-#endif  // !BUILDFLAG(IS_ANDROID)
 
   // Returns true if the given `url` hosts a Top Chrome WebUI.
   // This allows the embedder to identify WebUIs that are part of the browser
@@ -895,8 +887,7 @@ class CONTENT_EXPORT ContentBrowserClient {
 
   // Allow the embedder to control the maximum renderer process count. Only
   // applies if it is set to a non-zero value.  Once this limit is exceeded,
-  // existing processes will be reused whenever possible, see
-  // `ShouldTryToUseExistingProcessHost()`.
+  // existing processes will be reused whenever possible.
   virtual size_t GetMaxRendererProcessCountOverride();
 
   // Indicates whether a file path should be accessible via file URL given a
@@ -1225,10 +1216,11 @@ class CONTENT_EXPORT ContentBrowserClient {
   virtual std::string GetWebUIHostnameForCodeCacheMetrics(
       const GURL& webui_url) const;
 
-  // Returns true if WebUI bundled code caching is supported for
-  // `webui_lock_url`.
-  virtual bool IsWebUIBundledCodeCachingEnabled(
-      const GURL& webui_lock_url) const;
+  // Returns true if WebUI bundled code caching is supported for `site_url`.
+  // This is evaluated once per renderer process, using the site URL the
+  // process was locked with. WebUIs that share a process lock (see
+  // `WebUIConfig::process_lock_host()`) must therefore return the same value.
+  virtual bool IsWebUIBundledCodeCachingEnabled(const GURL& site_url) const;
 
   // Gets a mapping from the WebUI resource URL to its corresponding bundled
   // bytecode cache resource ID. These mappings are used at load-time in
@@ -1668,8 +1660,13 @@ class CONTENT_EXPORT ContentBrowserClient {
   CreateProcessSelectionDeferringConditionsForNavigation(
       NavigationHandle& navigation_handle);
 
-  // Called at the start of the navigation to get opaque data the embedder
-  // wants to see passed to the corresponding URLRequest on the IO thread.
+  // Called in `NavigationRequest::WillStartRequest()` when no upfront
+  // `NavigationUIData` was supplied for the navigation, to get opaque data the
+  // embedder wants to see passed to the corresponding `NavigationURLLoader`.
+  // Not called if upfront `NavigationUIData` was already provided (in which
+  // case `NavigationUIData::PopulateFromNavigationHandle()` is called in
+  // `NavigationRequest::StartNavigation()` instead) or if the navigation does
+  // not require a `NavigationURLLoader`.
   virtual std::unique_ptr<NavigationUIData> GetNavigationUIData(
       NavigationHandle* navigation_handle);
 
@@ -1687,9 +1684,6 @@ class CONTENT_EXPORT ContentBrowserClient {
   // Returns true if (and only if) CreateAudioManager() is implemented and
   // returns a non-null value.
   virtual bool OverridesAudioManager();
-
-  // Returns true if the system audio echo cancellation shall be enforced.
-  virtual bool EnforceSystemAudioEchoCancellation();
 
   // Populates |mappings| with all files that need to be mapped before launching
   // a child process.
@@ -2066,7 +2060,11 @@ class CONTENT_EXPORT ContentBrowserClient {
       bool is_for_network_service);
 
   // Returns true when the embedder wants to intercept a websocket connection.
-  virtual bool WillInterceptWebSocket(RenderFrameHost* frame);
+  // `frame` is null for connections from service workers and shared workers.
+  // `browser_context` is the context of the frame or worker that initiated the
+  // connection, and is never null.
+  virtual bool WillInterceptWebSocket(RenderFrameHost* frame,
+                                      BrowserContext* browser_context);
 
   struct CONTENT_EXPORT WebSocketOptions {
     WebSocketOptions();
@@ -3252,7 +3250,6 @@ class CONTENT_EXPORT ContentBrowserClient {
       BrowsingDataRemover::DATA_TYPE_PRIVACY_SANDBOX |
       BrowsingDataRemover::DATA_TYPE_CACHE |
       BrowsingDataRemover::DATA_TYPE_DOWNLOADS |
-      BrowsingDataRemover::DATA_TYPE_RELATED_WEBSITE_SETS_PERMISSIONS |
       BrowsingDataRemover::DATA_TYPE_DEVICE_BOUND_SESSIONS |
       BrowsingDataRemover::DATA_TYPE_PREFETCH_CACHE |
       BrowsingDataRemover::DATA_TYPE_PRERENDER_CACHE |
@@ -3387,10 +3384,6 @@ class CONTENT_EXPORT ContentBrowserClient {
   virtual std::optional<std::vector<std::u16string>>
   GetClipboardTypesIfPolicyApplied(
       const ui::ClipboardSequenceNumberToken& seqno);
-
-  // Returns true if PrefetchPrerenderIntegration should be allowed, this
-  // allows a prerender fall back to prefetch if available.
-  virtual bool UsePrefetchPrerenderIntegration();
 
 #if !BUILDFLAG(IS_ANDROID)
   // Gives the content embedder a chance to disallow a credential request,

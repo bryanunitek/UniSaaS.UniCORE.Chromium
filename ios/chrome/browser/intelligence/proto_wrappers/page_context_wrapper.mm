@@ -47,7 +47,7 @@
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_config.h"
 #import "ios/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_metrics.h"
 #import "ios/chrome/browser/snapshots/model/snapshot_tab_helper.h"
-#import "ios/public/provider/chrome/browser/bwg/gemini_api.h"
+#import "ios/public/provider/chrome/browser/intelligence/proto_wrappers/page_context_wrapper_api.h"
 #import "ios/web/find_in_page/find_in_page_java_script_feature.h"
 #import "ios/web/public/js_messaging/content_world.h"
 #import "ios/web/public/js_messaging/web_frame.h"
@@ -105,6 +105,13 @@ constexpr const char kLinkTextDictKey[] = "linkText";
 
 // The key for the remote frame token.
 constexpr const char kRemoteFrameTokenKey[] = "remoteToken";
+
+// The current version of `AnnotatedPageContent` produced by Chrome.
+// LINT.IfChange(AnnotatedPageContentVersion)
+constexpr optimization_guide::proto::AnnotatedPageContentVersion
+    kAnnotatedPageContentVersion = optimization_guide::proto::
+        AnnotatedPageContentVersion::ANNOTATED_PAGE_CONTENT_VERSION_1_0;
+// LINT.ThenChange(//components/optimization_guide/core/optimization_guide_proto_util.h:AnnotatedPageContentVersion)
 
 // The JavaScript to be executed on each WebState's WebFrames, which retrieves
 // the innerText of the document body, and recursively traverses through
@@ -732,9 +739,7 @@ const NSUInteger kMaxPDFByteLimit = 64 * 1024 * 1024;
   // Create the root node of the APC tree and its first root ContentNode.
   _rootAPCNode =
       std::make_unique<optimization_guide::proto::AnnotatedPageContent>();
-  _rootAPCNode->set_version(
-      optimization_guide::proto::AnnotatedPageContentVersion::
-          ANNOTATED_PAGE_CONTENT_VERSION_1_0);
+  _rootAPCNode->set_version(kAnnotatedPageContentVersion);
   if (_config->use_rich_extraction_with_actionable()) {
     _rootAPCNode->set_mode(optimization_guide::proto::AnnotatedPageContentMode::
                                ANNOTATED_PAGE_CONTENT_MODE_ACTIONABLE_ELEMENTS);
@@ -778,7 +783,7 @@ const NSUInteger kMaxPDFByteLimit = 64 * 1024 * 1024;
       PopulateAutofillInformation(_webState.get(), autofillInformation);
     }
 
-    if (ios::provider::IsProtectedUrl(mainFrame->GetUrl().spec())) {
+    if (ios::provider::IsProtectedUrl(mainFrame->GetUrl())) {
       _forceDetachPageContext = YES;
       annotatedPageContentBarrier.Run();
     } else {
@@ -791,7 +796,7 @@ const NSUInteger kMaxPDFByteLimit = 64 * 1024 * 1024;
     // Execute the JavaScript on each other WebFrame and pass in the callback
     // (which executes the barrier when run).
     for (web::WebFrame* webFrame : webFrames) {
-      if (ios::provider::IsProtectedUrl(webFrame->GetUrl().spec())) {
+      if (ios::provider::IsProtectedUrl(webFrame->GetUrl())) {
         _forceDetachPageContext = YES;
       }
 
@@ -846,7 +851,7 @@ const NSUInteger kMaxPDFByteLimit = 64 * 1024 * 1024;
     // If the page is not protected, execute the JavaScript on the main
     // WebFrame first and pass in the callback (which executes the barrier
     // when run).
-    if (ios::provider::IsProtectedUrl(mainFrame->GetUrl().spec())) {
+    if (ios::provider::IsProtectedUrl(mainFrame->GetUrl())) {
       _forceDetachPageContext = YES;
       annotatedPageContentBarrier.Run();
     } else {
@@ -861,7 +866,7 @@ const NSUInteger kMaxPDFByteLimit = 64 * 1024 * 1024;
     // Execute the JavaScript on each other WebFrame and pass in the callback
     // (which executes the barrier when run).
     for (web::WebFrame* webFrame : webFrames) {
-      if (ios::provider::IsProtectedUrl(webFrame->GetUrl().spec())) {
+      if (ios::provider::IsProtectedUrl(webFrame->GetUrl())) {
         _forceDetachPageContext = YES;
       }
 

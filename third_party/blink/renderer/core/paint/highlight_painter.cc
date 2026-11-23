@@ -203,6 +203,7 @@ TextPaintStyle TextPaintStyleForTextMatch(const TextMatchMarker& marker,
           /*theme_info=*/
           {.color_provider = document.GetColorProviderForPainting(color_scheme),
            .color_scheme = color_scheme,
+           .in_forced_colors = document.InForcedColorsMode(),
            .can_expose_system_accent_color =
                document.IsInWebAppScope() && document.IsInitialProfile()});
   // Comparing against the value of the 'color' property doesn't always make
@@ -481,8 +482,7 @@ HighlightPainter::HighlightPainter(
                                            fragment_dom_offsets_->start,
                                            fragment_dom_offsets_->end);
         }
-        if (RuntimeEnabledFeatures::SearchTextHighlightPseudoEnabled() &&
-            !fragment_item_.IsSvgText()) {
+        if (!fragment_item_.IsSvgText()) {
           search_ = controller.MarkersFor(
               *text_node, DocumentMarker::kTextMatch,
               fragment_dom_offsets_->start, fragment_dom_offsets_->end);
@@ -573,8 +573,7 @@ void HighlightPainter::PaintNonCssMarkers(Phase phase) {
 
     switch (marker->GetType()) {
       case DocumentMarker::kTextMatch: {
-        if (RuntimeEnabledFeatures::SearchTextHighlightPseudoEnabled() &&
-            !fragment_item_->IsSvgText()) {
+        if (!fragment_item_->IsSvgText()) {
           break;
         }
         const Document& document = node_->GetDocument();
@@ -588,6 +587,7 @@ void HighlightPainter::PaintNonCssMarkers(Phase phase) {
                   {.color_provider = document.GetColorProviderForPainting(
                        originating_style_.UsedColorScheme()),
                    .color_scheme = originating_style_.UsedColorScheme(),
+                   .in_forced_colors = document.InForcedColorsMode(),
                    .can_expose_system_accent_color =
                        document.IsInWebAppScope() &&
                        document.IsInitialProfile()});

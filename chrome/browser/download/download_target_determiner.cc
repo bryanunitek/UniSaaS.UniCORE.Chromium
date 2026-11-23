@@ -926,7 +926,9 @@ bool DownloadTargetDeterminer::DetermineIfHandledSafelyHelper(
   }
 
 #if BUILDFLAG(ENABLE_PLUGINS)
-  CHECK(!mime_type.empty(), base::NotFatalUntil::M161);
+  // TODO(crbug.com/581721899): CHECK-exclusion: Convert to a CHECK once we are
+  // confident it won't be triggered.
+  DCHECK(!mime_type.empty());
   auto* plugin_service = content::PluginService::GetInstance();
   plugin_service->GetPlugins();
   return plugin_service->HasPlugin(
@@ -1102,8 +1104,7 @@ DownloadTargetDeterminer::Result
   // TODO(crbug.com/570767468): CHECK-exclusion: Convert to a CHECK once we are
   // confident it won't be triggered.
   DCHECK(!virtual_path_.MatchesExtension(kCrdownloadSuffix));
-  CHECK(!local_path_.MatchesExtension(kCrdownloadSuffix),
-        base::NotFatalUntil::M161);
+  DCHECK(!local_path_.MatchesExtension(kCrdownloadSuffix));
 
   next_state_ = STATE_NONE;
 

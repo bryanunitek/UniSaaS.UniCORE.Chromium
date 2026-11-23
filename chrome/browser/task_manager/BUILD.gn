@@ -53,6 +53,7 @@ source_set("task_manager") {
     "sampling/task_group.h",
     "sampling/task_group_sampler.h",
     "sampling/task_manager_impl.h",
+    "sampling/vm_memory_sampler.h",
     "task_manager_interface.h",
     "task_manager_metrics_recorder.h",
     "task_manager_observer.h",
@@ -107,6 +108,7 @@ source_set("task_manager") {
       "providers/web_contents/guest_tag.h",
       "providers/web_contents/guest_task.h",
       "providers/web_contents/guest_task_mparch.h",
+      "task_manager_prefs.h",
     ]
     public_deps += [
       "//extensions/browser",
@@ -225,6 +227,7 @@ source_set("impl") {
       "sampling/arc_shared_sampler.cc",
     ]
     deps += [
+      "//ash/strings",
       "//chrome/app/theme:chrome_unscaled_resources_grit",
       "//chrome/browser/ash/crostini",
       "//chromeos/ash/components/dbus/concierge",
@@ -242,6 +245,7 @@ source_set("impl") {
     sources += [
       "providers/web_contents/background_contents_tag.cc",
       "providers/web_contents/background_contents_task.cc",
+      "task_manager_prefs.cc",
     ]
   }
   if (enable_guest_view) {
@@ -365,6 +369,7 @@ source_set("browser_tests") {
     ":test_support",
     "//base",
     "//chrome/browser/ui/dialogs:browser_dialogs",
+    "//chrome/test/base:chrome_test_path_utils",
     "//chrome/test/base:testing_browser_process",
     "//content/public/browser",
     "//content/test:test_support",
@@ -390,6 +395,8 @@ source_set("browser_tests") {
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/task_manager",
+      "//chrome/browser/ui/web_applications:test_support",
+      "//chrome/browser/ui/web_applications/test:test_support_ui",
       "//chrome/browser/web_applications:web_applications_test_support",
       "//chrome/browser/web_applications/extensions",
       "//chrome/common",
@@ -399,7 +406,6 @@ source_set("browser_tests") {
       "//components/infobars/content",
       "//components/sessions",
       "//content/test:browsertest_support",
-      "//pdf:features",
       "//services/strings",
       "//testing/gmock",
       "//testing/gtest",

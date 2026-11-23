@@ -9,8 +9,11 @@
 #include <vector>
 
 #include "base/containers/flat_set.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/run_loop.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "net/base/features.h"
@@ -74,8 +77,9 @@ class QuicSessionPoolAsyncDnsJobTest : public QuicSessionPoolTestBase,
     return enabled;
   }
 
-  static std::vector<base::test::FeatureRef> DisabledFeatures() {
-    std::vector<base::test::FeatureRef> disabled;
+  static std::vector<base::test::FeatureRef> DisabledFeatures(
+      const std::vector<base::test::FeatureRef>& additional = {}) {
+    std::vector<base::test::FeatureRef> disabled = additional;
     if (!GetParam()) {
       disabled.push_back(features::kAsyncQuicSession);
     }
@@ -3454,6 +3458,281 @@ TEST_P(QuicSessionPoolAsyncDnsJobTest, SlotSwapWhenPrimaryAttemptsIpv4) {
       "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobSucceeded", 2, 1);
 }
 
+// When an attempt fails with ERR_NETWORK_CHANGED while starting, the job fails
+// immediately without trying remaining candidates or waiting for DNS to finish.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       NetworkChangeErrorDuringConnectAbortsJob) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback host_resolution_callback;
+  EXPECT_TRUE(builder.request.WaitForHostResolution(
+      host_resolution_callback.callback()));
+  TestCompletionCallback creation_callback;
+  EXPECT_EQ(
+      builder.request.WaitForQuicSessionCreation(creation_callback.callback()),
+      async_quic_session());
+  TestCompletionCallback attempt_failure_callback;
+  builder.request.WaitForAttemptFailure(attempt_failure_callback.callback());
+
+  // Provide both IPv6 and IPv4 candidates while DNS resolution remains in
+  // flight. Only the first candidate should be attempted.
+  endpoint_request->add_endpoint(
+      MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    EXPECT_THAT(host_resolution_callback.WaitForResult(),
+                IsError(ERR_IO_PENDING));
+    EXPECT_THAT(creation_callback.WaitForResult(),
+                IsError(ERR_NETWORK_CHANGED));
+  } else {
+    EXPECT_THAT(host_resolution_callback.WaitForResult(),
+                IsError(ERR_NETWORK_CHANGED));
+  }
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  FastForwardBy(base::TimeDelta());
+  EXPECT_FALSE(attempt_failure_callback.have_result());
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 1, 1);
+  EXPECT_TRUE(
+      net_log_observer_
+          .GetEntriesWithType(
+              NetLogEventType::
+                  QUIC_SESSION_POOL_ASYNC_DNS_JOB_ATTEMPT_FAILURE_SIGNALED)
+          .empty());
+}
+
+// When DNS resolves synchronously and the first attempt fails with
+// ERR_INTERNET_DISCONNECTED, the job fails immediately without trying the
+// remaining resolved addresses.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       InternetDisconnectedDuringConnectAbortsJobSyncDns) {
+  base::HistogramTester histograms;
+  host_resolver_->set_synchronous_mode(true);
+  host_resolver_->rules()->AddIPLiteralRule(kDefaultServerHostName,
+                                            "192.168.0.1,192.168.0.2", "");
+  Initialize();
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddConnect(SYNCHRONOUS, ERR_INTERNET_DISCONNECTED);
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  int rv = builder.CallRequest();
+  if (async_quic_session()) {
+    EXPECT_THAT(rv, IsError(ERR_IO_PENDING));
+    EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_INTERNET_DISCONNECTED));
+  } else {
+    EXPECT_THAT(rv, IsError(ERR_INTERNET_DISCONNECTED));
+  }
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 1, 1);
+}
+
+// When an in-flight handshake closes with ERR_NETWORK_CHANGED while another
+// connector also has an attempt in flight and untried candidates remain, the
+// job cancels the other connector and fails immediately with
+// ERR_NETWORK_CHANGED.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       NetworkChangeErrorDuringHandshakeCancelsOtherAttemptAndAbortsJob) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddReadPauseForever();
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_data(version_);
+  ipv4_data.AddReadPauseForever();
+  ipv4_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback attempt_failure_callback;
+  builder.request.WaitForAttemptFailure(attempt_failure_callback.callback());
+
+  endpoint_request->add_endpoint(ServiceEndpointBuilder()
+                                     .add_v6(kIpv6Addr1, kDefaultServerPort)
+                                     .add_v6(kIpv6Addr2, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr1, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr2, kDefaultServerPort)
+                                     .endpoint());
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  QuicChromiumClientSession* ipv6_session =
+      GetPendingSession(kDefaultDestination);
+  ASSERT_NE(ipv6_session, nullptr);
+
+  // Fire the slow timer so the secondary connector starts an IPv4 attempt.
+  FastForwardBy(SlowTimerDelay());
+  crypto_client_stream_factory_.WaitForStreams(2);
+
+  ipv6_session->CloseSessionOnError(
+      ERR_NETWORK_CHANGED,
+      quic::QUIC_CONNECTION_MIGRATION_HANDSHAKE_UNCONFIRMED,
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_EQ(builder.net_error_details.connection_info,
+            QuicHttpStream::ConnectionInfoFromQuicVersion(version_));
+  FastForwardBy(base::TimeDelta());
+  EXPECT_FALSE(attempt_failure_callback.have_result());
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+  ipv4_data.ExpectAllReadDataConsumed();
+  ipv4_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 2, 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.Canceled.Second.IPv4", 1);
+}
+
+// When the secondary connector fails with ERR_NETWORK_CHANGED on the slow timer
+// while the primary connector has an attempt in flight, the job cancels the
+// primary connector and fails immediately without trying remaining IPv4
+// candidates.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       SecondaryConnectorNetworkChangeErrorOnSlowTimerAbortsJob) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddReadPauseForever();
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_data(version_);
+  ipv4_data.AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+  ipv4_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->add_endpoint(ServiceEndpointBuilder()
+                                     .add_v6(kIpv6Addr1, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr1, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr2, kDefaultServerPort)
+                                     .endpoint());
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+
+  FastForwardBy(SlowTimerDelay());
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+  ipv4_data.ExpectAllReadDataConsumed();
+  ipv4_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 2, 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.Canceled.First.IPv6", 1);
+}
+
+// When an in-flight attempt fails with a non-aborting error and the next
+// candidate fails with ERR_NETWORK_CHANGED inside TryAdvance(), the job aborts
+// immediately without trying remaining candidates or waiting for DNS.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       NetworkChangeErrorAfterNonAbortingAttemptFailureAbortsJob) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddReadPauseForever();
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_data(version_);
+  ipv4_data.AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+  ipv4_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->add_endpoint(ServiceEndpointBuilder()
+                                     .add_v6(kIpv6Addr1, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr1, kDefaultServerPort)
+                                     .add_v4(kIpv4Addr2, kDefaultServerPort)
+                                     .endpoint());
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  QuicChromiumClientSession* ipv6_session =
+      GetPendingSession(kDefaultDestination);
+  ASSERT_NE(ipv6_session, nullptr);
+
+  ipv6_session->CloseSessionOnError(
+      ERR_CONNECTION_REFUSED, quic::QUIC_INTERNAL_ERROR,
+      quic::ConnectionCloseBehavior::SILENT_CLOSE);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+  ipv4_data.ExpectAllReadDataConsumed();
+  ipv4_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 2, 1);
+}
+
 // A fixture with the slow timer disabled through its feature param. The param
 // must be settled with the rest of the features, before the task environment
 // threads run.
@@ -6613,13 +6892,47 @@ TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsTest,
   socket_data.ExpectAllWriteDataConsumed();
 }
 
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsTest,
+       StaleAttemptNetworkChangeErrorAbortsJob) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData stale_ipv6_data(version_);
+  stale_ipv6_data.AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+  stale_ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  HostCache::EntryStaleness staleness;
+  staleness.expired_by = base::Seconds(10);
+  endpoint_request->set_stale_info(staleness)
+      .set_is_stale_while_refreshing(true)
+      .add_endpoint(MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1))
+      .set_crypto_ready(true)
+      .CallOnServiceEndpointsUpdated();
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  stale_ipv6_data.ExpectAllReadDataConsumed();
+  stale_ipv6_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 1, 1);
+}
+
 class QuicSessionPoolAsyncDnsJobPostHandshakePoolingTest
     : public QuicSessionPoolAsyncDnsJobTest {
  protected:
   QuicSessionPoolAsyncDnsJobPostHandshakePoolingTest()
       : QuicSessionPoolAsyncDnsJobTest(
             EnabledFeatures({features::kPostHandshakeIpPoolingAllEndpoints}),
-            DisabledFeatures(),
+            DisabledFeatures({features::kProactiveIpPoolingForInFlightJobs}),
             {{features::kAsyncDnsQuicJob, {}}}) {}
 };
 
@@ -6815,6 +7128,1881 @@ TEST_P(QuicSessionPoolAsyncDnsJobPostHandshakePoolingTest,
   socket_data1.ExpectAllWriteDataConsumed();
   socket_data2.ExpectAllReadDataConsumed();
   socket_data2.ExpectAllWriteDataConsumed();
+}
+
+// Verifies that when the default network disconnects while dual-stack attempts
+// are in flight, closing the first unconfirmed session with ERR_NETWORK_CHANGED
+// synchronously cancels the other in-flight session (exercising safe session
+// iteration in QuicSessionPool::OnNetworkDisconnected) and aborts the job
+// without falling back to remaining endpoints.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       OnNetworkDisconnectedAbortsDualStackJobWithoutFallback) {
+  quic_params_->migrate_sessions_on_network_change_v2 = true;
+  quic_params_->migrate_sessions_early_v2 = true;
+  scoped_mock_network_change_notifier_ =
+      std::make_unique<ScopedMockNetworkChangeNotifier>();
+  MockNetworkChangeNotifier* mock_ncn =
+      scoped_mock_network_change_notifier_->mock_network_change_notifier();
+  mock_ncn->ForceNetworkHandlesSupported();
+  mock_ncn->SetConnectedNetworksList({kDefaultNetworkForTests});
+
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_socket_data(version_);
+  ipv6_socket_data.AddReadPauseForever();
+  ipv6_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_socket_data(version_);
+  ipv4_socket_data.AddReadPauseForever();
+  ipv4_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1),
+       MakeUsableEndpoint(kIpv4Addr2)});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  FastForwardBy(SlowTimerDelay());
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, QuicSessionPoolPeer::GetNumLiveSessions(pool_.get()));
+
+  mock_ncn->NotifyNetworkDisconnected(kDefaultNetworkForTests);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  ipv6_socket_data.ExpectAllReadDataConsumed();
+  ipv6_socket_data.ExpectAllWriteDataConsumed();
+  ipv4_socket_data.ExpectAllReadDataConsumed();
+  ipv4_socket_data.ExpectAllWriteDataConsumed();
+}
+
+// Verifies that when the default network disconnects, in-flight dual-stack
+// jobs abort with ERR_NETWORK_CHANGED (synchronously canceling their sibling
+// sessions during QuicSessionPool::OnNetworkDisconnected iteration) rather than
+// pooling onto an existing confirmed session via pre-disconnect DNS results.
+TEST_P(
+    QuicSessionPoolAsyncDnsJobTest,
+    OnNetworkDisconnectedAbortsPendingDualStackJobsWithoutPoolingToWaitingSession) {
+  quic_params_->migrate_sessions_on_network_change_v2 = true;
+  quic_params_->migrate_sessions_early_v2 = true;
+  scoped_mock_network_change_notifier_ =
+      std::make_unique<ScopedMockNetworkChangeNotifier>();
+  MockNetworkChangeNotifier* mock_ncn =
+      scoped_mock_network_change_notifier_->mock_network_change_notifier();
+  mock_ncn->ForceNetworkHandlesSupported();
+  mock_ncn->SetConnectedNetworksList({kDefaultNetworkForTests});
+
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request3 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details3 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details4 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details5 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details3);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details4);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details5);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data3(version_);
+  socket_data3.AddReadPauseForever();
+  socket_data3.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data4(version_);
+  socket_data4.AddReadPauseForever();
+  socket_data4.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData active_socket_data(version_);
+  active_socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  active_socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  active_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  const url::SchemeHostPort server2(url::kHttpsScheme, kServer2HostName,
+                                    kDefaultServerPort);
+  RequestBuilder builder2(this);
+  builder2.destination = server2;
+  builder2.url = GURL(kServer2Url);
+  TestCompletionCallback callback2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  const url::SchemeHostPort server3(url::kHttpsScheme, kServer3HostName,
+                                    kDefaultServerPort);
+  RequestBuilder builder3(this);
+  builder3.destination = server3;
+  builder3.url = GURL(kServer3Url);
+  TestCompletionCallback callback3;
+  builder3.callback = callback3.callback();
+  EXPECT_THAT(builder3.CallRequest(), IsError(ERR_IO_PENDING));
+
+  RequestBuilder builder1(this);
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request2->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1)});
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointRequestFinished(OK);
+
+  endpoint_request3->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr2, kIpv4Addr1)});
+  endpoint_request3->set_crypto_ready(true);
+  endpoint_request3->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  FastForwardBy(SlowTimerDelay());
+  crypto_client_stream_factory_.WaitForStreams(4);
+
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+  crypto_client_stream_factory_.WaitForStreams(5);
+  ASSERT_EQ(5u, crypto_client_stream_factory_.streams().size());
+
+  crypto_client_stream_factory_.streams()[4]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  QuicChromiumClientSession* active_session =
+      GetActiveSession(kDefaultDestination);
+  ASSERT_TRUE(active_session);
+  ASSERT_TRUE(active_session->OneRttKeysAvailable());
+  ASSERT_EQ(5u, QuicSessionPoolPeer::GetNumLiveSessions(pool_.get()));
+
+  mock_ncn->SetConnectedNetworksList({});
+  mock_ncn->NotifyNetworkDisconnected(kDefaultNetworkForTests);
+
+  EXPECT_THAT(callback2.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_THAT(callback3.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(server2));
+  EXPECT_FALSE(HasActiveSession(server3));
+  EXPECT_TRUE(QuicSessionPoolPeer::IsLiveSession(pool_.get(), active_session));
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  EXPECT_FALSE(net_log_observer_
+                   .GetEntriesWithType(
+                       NetLogEventType::
+                           QUIC_CONNECTION_MIGRATION_WAITING_FOR_NEW_NETWORK)
+                   .empty());
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+  socket_data3.ExpectAllReadDataConsumed();
+  socket_data3.ExpectAllWriteDataConsumed();
+  socket_data4.ExpectAllReadDataConsumed();
+  socket_data4.ExpectAllWriteDataConsumed();
+  active_socket_data.ExpectAllReadDataConsumed();
+  active_socket_data.ExpectAllWriteDataConsumed();
+}
+
+// A fresh attempt fails with an ordinary error while DNS is still in flight.
+// When the resolver then finishes with ERR_NETWORK_CHANGED, the job fails with
+// the resolver's error instead of the earlier attempt failure.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       ResolverNetworkChangeAfterAttemptFailureAbortsJob) {
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddConnect(SYNCHRONOUS, ERR_CONNECTION_REFUSED);
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback host_resolution_callback;
+  EXPECT_TRUE(builder.request.WaitForHostResolution(
+      host_resolution_callback.callback()));
+  TestCompletionCallback creation_callback;
+  EXPECT_EQ(
+      builder.request.WaitForQuicSessionCreation(creation_callback.callback()),
+      async_quic_session());
+
+  // Only the AAAA answer has arrived. Its single candidate fails.
+  endpoint_request->add_endpoint(MakeUsableV6Endpoint(kIpv6Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    EXPECT_THAT(host_resolution_callback.WaitForResult(),
+                IsError(ERR_IO_PENDING));
+    EXPECT_THAT(creation_callback.WaitForResult(),
+                IsError(ERR_CONNECTION_REFUSED));
+  } else {
+    EXPECT_THAT(host_resolution_callback.WaitForResult(),
+                IsError(ERR_CONNECTION_REFUSED));
+  }
+  // The job keeps waiting for the remaining DNS answers.
+  FastForwardBy(base::TimeDelta());
+  EXPECT_FALSE(callback_.have_result());
+
+  endpoint_request->CallOnServiceEndpointRequestFinished(ERR_NETWORK_CHANGED);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  std::vector<NetLogEntry> entries = net_log_observer_.GetEntriesWithType(
+      NetLogEventType::
+          QUIC_SESSION_POOL_ASYNC_DNS_JOB_SERVICE_ENDPOINT_REQUEST_FINISHED);
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries[0].params.FindBool("ignored_late_error"), false);
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+}
+
+// The resolver finishes with ERR_NETWORK_CHANGED while a fresh attempt is in
+// flight. The job cancels the attempt and fails with the resolver's error.
+TEST_P(QuicSessionPoolAsyncDnsJobTest,
+       ResolverNetworkChangeCancelsInFlightAttemptAndAbortsJob) {
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  // The attempt is canceled before the handshake makes progress, so no write
+  // is expected.
+  MockQuicData socket_data(version_);
+  socket_data.AddReadPauseForever();
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback host_resolution_callback;
+  EXPECT_TRUE(builder.request.WaitForHostResolution(
+      host_resolution_callback.callback()));
+  TestCompletionCallback creation_callback;
+  if (async_quic_session()) {
+    EXPECT_TRUE(builder.request.WaitForQuicSessionCreation(
+        creation_callback.callback()));
+  }
+
+  endpoint_request->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+  EXPECT_THAT(host_resolution_callback.WaitForResult(),
+              IsError(ERR_IO_PENDING));
+  if (async_quic_session()) {
+    EXPECT_THAT(creation_callback.WaitForResult(), IsError(ERR_IO_PENDING));
+  }
+  ASSERT_TRUE(GetPendingSession(kDefaultDestination));
+
+  endpoint_request->CallOnServiceEndpointRequestFinished(ERR_NETWORK_CHANGED);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsError(ERR_NETWORK_CHANGED));
+  EXPECT_FALSE(HasActiveSession(kDefaultDestination));
+
+  std::vector<NetLogEntry> entries = net_log_observer_.GetEntriesWithType(
+      NetLogEventType::
+          QUIC_SESSION_POOL_ASYNC_DNS_JOB_SERVICE_ENDPOINT_REQUEST_FINISHED);
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries[0].params.FindBool("ignored_late_error"), false);
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+class QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest
+    : public QuicSessionPoolAsyncDnsJobTest {
+ protected:
+  QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest()
+      : QuicSessionPoolAsyncDnsJobTest(
+            EnabledFeatures(),
+            DisabledFeatures(),
+            {{features::kAsyncDnsQuicJob,
+              {{features::kAsyncDnsQuicJobAbortOnNetworkChange.name,
+                "false"}}}}) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "AsyncQuicSession"
+                                             : "SyncQuicSession";
+                         });
+
+// When `kAsyncDnsQuicJobAbortOnNetworkChange` is disabled, an attempt failing
+// with ERR_NETWORK_CHANGED advances to the remaining candidate.
+TEST_P(QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest,
+       NetworkChangeErrorContinuesToNextCandidate) {
+  base::HistogramTester histograms;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_data(version_);
+  ipv4_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+  ipv4_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  ipv4_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1)});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  EXPECT_EQ(ToIPEndPoint(GetActiveSession(kDefaultDestination)->peer_address()),
+            MakeIPEndPoint(kIpv4Addr1));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+  ipv4_data.ExpectAllReadDataConsumed();
+  ipv4_data.ExpectAllWriteDataConsumed();
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobSucceeded", 2, 1);
+}
+
+// When `kAsyncDnsQuicJobAbortOnNetworkChange` is disabled, a resolver that
+// finishes with ERR_NETWORK_CHANGED after an attempt started does not fail the
+// job. The attempt succeeds and the request gets a session.
+TEST_P(QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest,
+       ResolverNetworkChangeIgnoredAfterAttemptStarted) {
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback creation_callback;
+  if (async_quic_session()) {
+    EXPECT_TRUE(builder.request.WaitForQuicSessionCreation(
+        creation_callback.callback()));
+  }
+
+  endpoint_request->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  endpoint_request->CallOnServiceEndpointRequestFinished(ERR_NETWORK_CHANGED);
+  EXPECT_FALSE(callback_.have_result());
+
+  std::vector<NetLogEntry> entries = net_log_observer_.GetEntriesWithType(
+      NetLogEventType::
+          QUIC_SESSION_POOL_ASYNC_DNS_JOB_SERVICE_ENDPOINT_REQUEST_FINISHED);
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries[0].params.FindBool("ignored_late_error"), true);
+
+  if (async_quic_session()) {
+    EXPECT_THAT(creation_callback.WaitForResult(), IsError(ERR_IO_PENDING));
+  }
+  crypto_client_stream_factory_.last_stream()->NotifySessionZeroRttComplete();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  std::unique_ptr<HttpStream> stream = CreateStream(&builder.request);
+  EXPECT_TRUE(stream.get());
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+// Verifies that when the default network disconnects while dual-stack attempts
+// are in flight and `kAsyncDnsQuicJobAbortOnNetworkChange` is disabled, the job
+// falls back to a remaining endpoint using 0-RTT.
+TEST_P(QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest,
+       OnNetworkDisconnectedFallsBackToZeroRttEndpoint) {
+  quic_params_->migrate_sessions_on_network_change_v2 = true;
+  quic_params_->migrate_sessions_early_v2 = true;
+  scoped_mock_network_change_notifier_ =
+      std::make_unique<ScopedMockNetworkChangeNotifier>();
+  MockNetworkChangeNotifier* mock_ncn =
+      scoped_mock_network_change_notifier_->mock_network_change_notifier();
+  mock_ncn->ForceNetworkHandlesSupported();
+  mock_ncn->SetConnectedNetworksList({kDefaultNetworkForTests});
+
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details3 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details3);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_socket_data(version_);
+  ipv6_socket_data.AddReadPauseForever();
+  ipv6_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData ipv4_socket_data(version_);
+  ipv4_socket_data.AddReadPauseForever();
+  ipv4_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData fallback_socket_data(version_);
+  fallback_socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+  fallback_socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  fallback_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1),
+       MakeUsableEndpoint(kIpv4Addr2)});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  FastForwardBy(SlowTimerDelay());
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, QuicSessionPoolPeer::GetNumLiveSessions(pool_.get()));
+
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  mock_ncn->NotifyNetworkDisconnected(kDefaultNetworkForTests);
+
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  EXPECT_TRUE(HasActiveSession(kDefaultDestination));
+  std::unique_ptr<HttpStream> stream = CreateStream(&builder.request);
+  EXPECT_TRUE(stream);
+
+  ipv6_socket_data.ExpectAllReadDataConsumed();
+  ipv6_socket_data.ExpectAllWriteDataConsumed();
+  ipv4_socket_data.ExpectAllReadDataConsumed();
+  ipv4_socket_data.ExpectAllWriteDataConsumed();
+  fallback_socket_data.ExpectAllReadDataConsumed();
+  fallback_socket_data.ExpectAllWriteDataConsumed();
+}
+
+// Verifies that in-flight dual-stack requests pool onto an existing confirmed
+// session waiting for a new network when the default network disconnects and
+// `kAsyncDnsQuicJobAbortOnNetworkChange` is disabled.
+TEST_P(QuicSessionPoolAsyncDnsJobNoAbortOnNetworkChangeTest,
+       OnNetworkDisconnectedPoolsPendingDualStackJobsToWaitingSession) {
+  quic_params_->migrate_sessions_on_network_change_v2 = true;
+  quic_params_->migrate_sessions_early_v2 = true;
+  scoped_mock_network_change_notifier_ =
+      std::make_unique<ScopedMockNetworkChangeNotifier>();
+  MockNetworkChangeNotifier* mock_ncn =
+      scoped_mock_network_change_notifier_->mock_network_change_notifier();
+  mock_ncn->ForceNetworkHandlesSupported();
+  mock_ncn->SetConnectedNetworksList({kDefaultNetworkForTests});
+
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request3 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details3 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details4 = DefaultProofVerifyDetails();
+  ProofVerifyDetailsChromium verify_details5 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details3);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details4);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details5);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data3(version_);
+  socket_data3.AddReadPauseForever();
+  socket_data3.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data4(version_);
+  socket_data4.AddReadPauseForever();
+  socket_data4.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData active_socket_data(version_);
+  active_socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  active_socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  active_socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  const url::SchemeHostPort server2(url::kHttpsScheme, kServer2HostName,
+                                    kDefaultServerPort);
+  RequestBuilder builder2(this);
+  builder2.destination = server2;
+  builder2.url = GURL(kServer2Url);
+  TestCompletionCallback callback2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  const url::SchemeHostPort server3(url::kHttpsScheme, kServer3HostName,
+                                    kDefaultServerPort);
+  RequestBuilder builder3(this);
+  builder3.destination = server3;
+  builder3.url = GURL(kServer3Url);
+  TestCompletionCallback callback3;
+  builder3.callback = callback3.callback();
+  EXPECT_THAT(builder3.CallRequest(), IsError(ERR_IO_PENDING));
+
+  RequestBuilder builder1(this);
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request2->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1)});
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointRequestFinished(OK);
+
+  endpoint_request3->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr2, kIpv4Addr1)});
+  endpoint_request3->set_crypto_ready(true);
+  endpoint_request3->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  FastForwardBy(SlowTimerDelay());
+  crypto_client_stream_factory_.WaitForStreams(4);
+
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+  crypto_client_stream_factory_.WaitForStreams(5);
+  ASSERT_EQ(5u, crypto_client_stream_factory_.streams().size());
+
+  crypto_client_stream_factory_.streams()[4]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  QuicChromiumClientSession* active_session =
+      GetActiveSession(kDefaultDestination);
+  ASSERT_TRUE(active_session);
+  ASSERT_TRUE(active_session->OneRttKeysAvailable());
+  ASSERT_EQ(5u, QuicSessionPoolPeer::GetNumLiveSessions(pool_.get()));
+
+  mock_ncn->SetConnectedNetworksList({});
+  mock_ncn->NotifyNetworkDisconnected(kDefaultNetworkForTests);
+
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+  EXPECT_THAT(callback3.WaitForResult(), IsOk());
+  EXPECT_TRUE(QuicSessionPoolPeer::IsLiveSession(pool_.get(), active_session));
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle3 =
+      builder3.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  ASSERT_TRUE(handle3);
+  EXPECT_TRUE(handle2->SharesSameSession(*handle1));
+  EXPECT_TRUE(handle3->SharesSameSession(*handle1));
+  EXPECT_FALSE(net_log_observer_
+                   .GetEntriesWithType(
+                       NetLogEventType::
+                           QUIC_CONNECTION_MIGRATION_WAITING_FOR_NEW_NETWORK)
+                   .empty());
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+  socket_data3.ExpectAllReadDataConsumed();
+  socket_data3.ExpectAllWriteDataConsumed();
+  socket_data4.ExpectAllReadDataConsumed();
+  socket_data4.ExpectAllWriteDataConsumed();
+  active_socket_data.ExpectAllReadDataConsumed();
+  active_socket_data.ExpectAllWriteDataConsumed();
+}
+
+class QuicSessionPoolAsyncDnsJobProactivePoolingTest
+    : public QuicSessionPoolAsyncDnsJobTest {
+ protected:
+  QuicSessionPoolAsyncDnsJobProactivePoolingTest()
+      : QuicSessionPoolAsyncDnsJobTest(
+            EnabledFeatures({features::kProactiveIpPoolingForInFlightJobs}),
+            DisabledFeatures(),
+            {{features::kAsyncDnsQuicJob, {}}}) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         QuicSessionPoolAsyncDnsJobProactivePoolingTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "AsyncQuicSession"
+                                             : "SyncQuicSession";
+                         });
+
+class QuicSessionPoolAsyncDnsJobOptimisticDnsProactivePoolingTest
+    : public QuicSessionPoolAsyncDnsJobTest {
+ protected:
+  QuicSessionPoolAsyncDnsJobOptimisticDnsProactivePoolingTest()
+      : QuicSessionPoolAsyncDnsJobTest(
+            EnabledFeatures({features::kOptimisticDnsForQuic,
+                             features::kProactiveIpPoolingForInFlightJobs}),
+            DisabledFeatures(),
+            {{features::kAsyncDnsQuicJob, {}}}) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    QuicSessionPoolAsyncDnsJobOptimisticDnsProactivePoolingTest,
+    ::testing::Bool(),
+    [](const ::testing::TestParamInfo<bool>& info) {
+      return info.param ? "AsyncQuicSession" : "SyncQuicSession";
+    });
+
+class QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest
+    : public QuicSessionPoolAsyncDnsJobTest {
+ protected:
+  QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest()
+      : QuicSessionPoolAsyncDnsJobTest(
+            EnabledFeatures({features::kOptimisticDnsForQuic,
+                             features::kPostHandshakeIpPoolingAllEndpoints}),
+            DisabledFeatures({features::kProactiveIpPoolingForInFlightJobs}),
+            {{features::kAsyncDnsQuicJob, {}}}) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+    ::testing::Bool(),
+    [](const ::testing::TestParamInfo<bool>& info) {
+      return info.param ? "AsyncQuicSession" : "SyncQuicSession";
+    });
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+       PostHandshakeStaleAttemptDoesNotPoolAcrossStaleNonPeerEndpoints) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  // `kOrigin2` completes its handshake on `kIpv4Addr2` while its DNS request
+  // is still stale (`IsStaleWhileRefreshing() == true`). It must NOT pool onto
+  // `kOrigin1`'s active session on `kIpv4Addr1` via the stale non-peer IP.
+  client_maker_.Reset();
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data2.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+
+  endpoint_request2->set_is_stale_while_refreshing(true);
+  endpoint_request2->add_endpoint(MakeUsableEndpoint(kIpv4Addr2, kIpv4Addr1));
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Activate `kOrigin1` on `kIpv4Addr1`.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  // Complete `kOrigin2`'s stale attempt on `kIpv4Addr2` before fresh DNS
+  // arrives. `EndpointConnector::GetResolvedIpEndpoints()` must return `{}`
+  // while `IsStaleWhileRefreshing()` is true, falling back to `{peer_address}`
+  // (`kIpv4Addr2`) and activating its own session instead of pooling onto
+  // `kOrigin1`.
+  crypto_client_stream_factory_.streams()[1]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_FALSE(handle1->SharesSameSession(*handle2));
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+       PromotedStaleAttemptUsesFreshDnsAliasesAtConfirmConnection) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  // `kOrigin2`'s stale attempt is promoted when fresh DNS arrives, and then
+  // pools post-handshake onto `kOrigin1` using fresh endpoints + fresh aliases.
+  client_maker_.Reset();
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data2.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket(1));
+  socket_data2.AddWrite(
+      SYNCHRONOUS,
+      client_maker_.Packet(2)
+          .AddConnectionCloseFrame(quic::QUIC_CONNECTION_IP_POOLED,
+                                   "An active session exists for the given IP.")
+          .Build());
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // `kOrigin1` starts handshake on `kIpv4Addr1`.
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_aliases({"stale_unused_origin1.example.org"});
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+
+  // `kOrigin2` starts an optimistic stale attempt on `kIpv4Addr2` with stale
+  // DNS alias `"stale.example.org"`.
+  endpoint_request2->set_is_stale_while_refreshing(true);
+  endpoint_request2->add_endpoint(MakeUsableEndpoint(kIpv4Addr2));
+  endpoint_request2->set_aliases({"stale.example.org"});
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Fresh DNS arrives for `kOrigin2` while `kOrigin1` is still in handshake,
+  // promoting the `kIpv4Addr2` attempt into `fresh_state_.primary_connector`
+  // with fresh endpoints `{kIpv4Addr2, kIpv4Addr1}` and fresh alias
+  // `"fresh.example.org"`.
+  endpoint_request2->set_is_stale_while_refreshing(false);
+  endpoint_request2->set_endpoints(
+      {MakeUsableEndpoint(kIpv4Addr2, kIpv4Addr1)});
+  endpoint_request2->set_aliases({"fresh.example.org"});
+  endpoint_request2->CallOnServiceEndpointRequestFinished(OK);
+
+  // Now `kOrigin1` activates on `kIpv4Addr1`, followed by `kOrigin2`'s promoted
+  // attempt finishing its handshake on `kIpv4Addr2`.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  crypto_client_stream_factory_.streams()[1]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_TRUE(handle1->SharesSameSession(*handle2));
+  EXPECT_THAT(
+      handle2->GetDnsAliasesForSessionKey(builder2.request.session_key()),
+      testing::ElementsAre("fresh.example.org"));
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+       PromotedStaleAttemptActivatesSessionWithFreshDnsAliases) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl(kDefaultUrl);
+  const url::SchemeHostPort kOrigin(kUrl);
+
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  builder.destination = kOrigin;
+  builder.url = kUrl;
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // Start an optimistic stale attempt on `kIpv4Addr1` with
+  // `"stale.example.org"`.
+  endpoint_request->set_is_stale_while_refreshing(true);
+  endpoint_request->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request->set_aliases({"stale.example.org"});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  ASSERT_EQ(1u, crypto_client_stream_factory_.streams().size());
+
+  // Fresh DNS finishes on `kIpv4Addr1` with `"fresh.example.org"`, promoting
+  // the in-flight attempt before `DoConfirmConnection()` activates the session.
+  endpoint_request->set_is_stale_while_refreshing(false);
+  endpoint_request->set_endpoints({MakeUsableEndpoint(kIpv4Addr1)});
+  endpoint_request->set_aliases({"fresh.example.org"});
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle =
+      builder.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle);
+  EXPECT_THAT(handle->GetDnsAliasesForSessionKey(builder.request.session_key()),
+              testing::ElementsAre("fresh.example.org"));
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+       PromotedStaleAttemptClearsStaleDnsAliasesWhenFreshResultHasNoAliases) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl(kDefaultUrl);
+  const url::SchemeHostPort kOrigin(kUrl);
+
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  builder.destination = kOrigin;
+  builder.url = kUrl;
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // Start an optimistic stale attempt on `kIpv4Addr1` with
+  // `"stale.example.org"`.
+  endpoint_request->set_is_stale_while_refreshing(true);
+  endpoint_request->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request->set_aliases({"stale.example.org"});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  ASSERT_EQ(1u, crypto_client_stream_factory_.streams().size());
+
+  // Fresh DNS finishes on `kIpv4Addr1` with an empty alias set (`{}`).
+  // `DoConfirmConnection()` must activate with `{}` rather than falling back to
+  // the outdated `"stale.example.org"` snapshot.
+  endpoint_request->set_is_stale_while_refreshing(false);
+  endpoint_request->set_endpoints({MakeUsableEndpoint(kIpv4Addr1)});
+  endpoint_request->set_aliases({});
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle =
+      builder.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle);
+  EXPECT_THAT(handle->GetDnsAliasesForSessionKey(builder.request.session_key()),
+              testing::IsEmpty());
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsPostHandshakePoolingTest,
+       StaleAttemptIgnoresUnreadyIntermediateDnsAliases) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl(kDefaultUrl);
+  const url::SchemeHostPort kOrigin(kUrl);
+
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  builder.destination = kOrigin;
+  builder.url = kUrl;
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // Start an optimistic stale attempt on `kIpv4Addr1` with
+  // `"stale.example.org"`.
+  endpoint_request->set_is_stale_while_refreshing(true);
+  endpoint_request->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request->set_aliases({"stale.example.org"});
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  ASSERT_EQ(1u, crypto_client_stream_factory_.streams().size());
+
+  // Simulate an intermediate `A`/`AAAA` update clearing
+  // `IsStaleWhileRefreshing` before `HTTPS` finishes (`EndpointsCryptoReady()
+  // == false`). Because the endpoints are not crypto-ready yet,
+  // `GetDnsAliases()` must return `nullptr` rather than exposing unfinalized
+  // intermediate aliases.
+  endpoint_request->set_is_stale_while_refreshing(false);
+  endpoint_request->set_crypto_ready(false);
+  endpoint_request->set_aliases({"unready.example.org"});
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle =
+      builder.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle);
+  EXPECT_THAT(handle->GetDnsAliasesForSessionKey(builder.request.session_key()),
+              testing::ElementsAre("stale.example.org"));
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobProactivePoolingTest,
+       ProactiveIpPoolingCancelsInFlightJobAcrossResolvedEndpoints) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  Initialize();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  // Simulate two domains returning the same Anycast IPs in different orders:
+  // kOrigin1 connects to 192.168.0.1, while kOrigin2 starts connecting to
+  // 192.168.0.2 (and also has 192.168.0.1 in its resolved list).
+  host_resolver_->rules()->AddIPLiteralRuleWithDnsAliases(
+      kOrigin1.host(), "192.168.0.1,192.168.0.2",
+      std::vector<std::string>{"alias1.example.org"});
+  host_resolver_->rules()->AddIPLiteralRuleWithDnsAliases(
+      kOrigin2.host(), "192.168.0.2,192.168.0.1",
+      std::vector<std::string>{"alias2.example.org"});
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  // The second attempt is silently cancelled before its handshake completes, so
+  // no packets are written on the second socket.
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Complete ONLY the first handshake (connected to 192.168.0.1). The second
+  // AsyncDnsJob should proactively cancel its in-flight attempt on 192.168.0.2
+  // and pool onto the newly activated session.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_TRUE(handle1->SharesSameSession(*handle2));
+  EXPECT_THAT(
+      handle1->GetDnsAliasesForSessionKey(builder1.request.session_key()),
+      testing::ElementsAre("alias1.example.org"));
+  EXPECT_THAT(
+      handle2->GetDnsAliasesForSessionKey(builder2.request.session_key()),
+      testing::ElementsAre("alias2.example.org"));
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsProactivePoolingTest,
+       ProactiveIpPoolingWaitsWhileStaleDnsRefreshing) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // `kOrigin1` resolves freshly to `kIpv4Addr1` and starts its handshake.
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+
+  // `kOrigin2` receives STALE cached endpoints (`kIpv4Addr2`, `kIpv4Addr1`)
+  // while fresh DNS is still refreshing, starting an optimistic stale attempt
+  // on `kIpv4Addr2`.
+  endpoint_request2->set_is_stale_while_refreshing(true);
+  endpoint_request2->set_endpoints(
+      {MakeUsableEndpoint(kIpv4Addr2, kIpv4Addr1)});
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Activate `kOrigin1` on `kIpv4Addr1`. Because `endpoint_request2` is still
+  // stale-while-refreshing, `IsEndpointInFreshList()` returns false and
+  // `kOrigin2` waits for fresh DNS rather than proactively pooling via a stale
+  // DNS record.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+  EXPECT_FALSE(callback2.have_result());
+
+  // Once fresh DNS confirms `kIpv4Addr1`, `kOrigin2` pools onto `kOrigin1`'s
+  // active session immediately.
+  ASSERT_TRUE(endpoint_request2);
+  endpoint_request2->set_is_stale_while_refreshing(false);
+  endpoint_request2->set_endpoints(
+      {MakeUsableEndpoint(kIpv4Addr2, kIpv4Addr1)});
+  endpoint_request2->set_aliases({"fresh.example.org"});
+  endpoint_request2->CallOnServiceEndpointRequestFinished(OK);
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_TRUE(handle1->SharesSameSession(*handle2));
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(
+    QuicSessionPoolAsyncDnsJobProactivePoolingTest,
+    ProactiveIpPoolingPreservesServerNetworkStatsAndSkipsHandshakeFailureMetrics) {
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  ServerNetworkStats initial_stats;
+  initial_stats.srtt = base::Milliseconds(42);
+  http_server_properties_->SetServerNetworkStats(
+      kOrigin2, NetworkAnonymizationKey(), initial_stats);
+
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  Initialize();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  host_resolver_->rules()->AddIPLiteralRuleWithDnsAliases(
+      kOrigin1.host(), "192.168.0.1,192.168.0.2",
+      std::vector<std::string>{"alias1.example.org"});
+  host_resolver_->rules()->AddIPLiteralRuleWithDnsAliases(
+      kOrigin2.host(), "192.168.0.2,192.168.0.1",
+      std::vector<std::string>{"alias2.example.org"});
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  base::HistogramTester histograms;
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Activate `kOrigin1` on 192.168.0.1. `kOrigin2`'s AsyncDnsJob cancels its
+  // active EndpointConnector via `CancelForPooling()` with
+  // `QUIC_CONNECTION_IP_POOLED`.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_TRUE(handle1->SharesSameSession(*handle2));
+
+  const ServerNetworkStats* preserved_stats =
+      http_server_properties_->GetServerNetworkStats(kOrigin2,
+                                                     NetworkAnonymizationKey());
+  ASSERT_TRUE(preserved_stats);
+  EXPECT_EQ(base::Milliseconds(42), preserved_stats->srtt);
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.ConnectionCloseErrorCodeClient.HandshakeNotConfirmed",
+      quic::QUIC_CONNECTION_IP_POOLED, 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.IpPooled.First.IPv4", 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.Canceled.First.IPv4", 0);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason", 0);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.CryptoRetransmitCount.HandshakeNotConfirmed", 0);
+  histograms.ExpectTotalCount("Net.QuicHandshakeNotConfirmedNumPacketsReceived",
+                              0);
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobProactivePoolingTest,
+       SameKeySessionActivationCancelsConnectorWithCanceledErrorCode) {
+  class SimpleAttemptDelegate : public QuicSessionAttempt::Delegate {
+   public:
+    SimpleAttemptDelegate(QuicSessionPool* pool,
+                          QuicSessionAliasKey key,
+                          IPEndPoint endpoint)
+        : pool_(pool), key_(std::move(key)), endpoint_(endpoint) {}
+
+    QuicSessionPool* GetQuicSessionPool() override { return pool_; }
+    const QuicSessionAliasKey& GetKey() override { return key_; }
+    const NetLogWithSource& GetNetLog() override { return net_log_; }
+    std::vector<IPEndPoint> GetResolvedIpEndpoints() const override {
+      return {endpoint_};
+    }
+
+   private:
+    raw_ptr<QuicSessionPool> pool_;
+    QuicSessionAliasKey key_;
+    IPEndPoint endpoint_;
+    NetLogWithSource net_log_;
+  };
+
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  Initialize();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl(kDefaultUrl);
+  const url::SchemeHostPort kOrigin(kUrl);
+  const IPEndPoint kEndpoint(*IPAddress::FromIPLiteral("192.168.0.1"),
+                             kOrigin.port());
+  host_resolver_->rules()->AddIPLiteralRule(kOrigin.host(), "192.168.0.1", "");
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+
+  // Socket 1 belongs to a concurrent `QuicSessionAttempt` (started before
+  // `AsyncDnsJob` so `!HasActiveJob(session_key)` holds at
+  // `CreateSessionAttempt()` time) that activates first.
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  // Socket 2 belongs to `AsyncDnsJob`'s in-flight `EndpointConnector` (paused
+  // mid-handshake).
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  base::HistogramTester histograms;
+
+  QuicSessionKey session_key(
+      kOrigin.host(), kOrigin.port(), PRIVACY_MODE_DISABLED,
+      ProxyChain::Direct(), SessionUsage::kDestination, SocketTag(),
+      NetworkAnonymizationKey(), SecureDnsPolicy::kAllow,
+      /*require_dns_https_alpn=*/false,
+      /*disable_cert_verification_network_fetches=*/false,
+      handles::kInvalidNetworkHandle);
+  QuicSessionAliasKey alias_key(kOrigin, session_key);
+  SimpleAttemptDelegate attempt_delegate(pool_.get(), alias_key, kEndpoint);
+  QuicEndpoint quic_endpoint(version_, kEndpoint, ConnectionEndpointMetadata());
+  std::unique_ptr<QuicSessionAttempt> external_attempt =
+      pool_->CreateSessionAttempt(
+          &attempt_delegate, session_key, quic_endpoint,
+          /*cert_verify_flags=*/0, /*dns_resolution_start_time=*/{},
+          /*dns_resolution_end_time=*/{},
+          /*dns_resolution_details=*/std::nullopt,
+          /*use_dns_aliases=*/false, /*dns_aliases=*/{},
+          MultiplexedSessionCreationInitiator::kUnknown,
+          /*connection_management_config=*/std::nullopt, /*is_stale=*/false);
+  TestCompletionCallback attempt_callback;
+  EXPECT_THAT(external_attempt->Start(attempt_callback.callback()),
+              IsError(ERR_IO_PENDING));
+
+  crypto_client_stream_factory_.WaitForStreams(1);
+  ASSERT_EQ(1u, crypto_client_stream_factory_.streams().size());
+
+  RequestBuilder builder(this);
+  builder.destination = kOrigin;
+  builder.url = kUrl;
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+  ASSERT_EQ(session_key, builder.request.session_key());
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Activate the exact-key `external_attempt`. `AsyncDnsJob` completes
+  // immediately via `OnSessionActivatedForIp()`
+  // (`SuccessSource::kActiveSession`) without advancing mock time, so its
+  // in-flight connector must record `AttemptTime.Canceled` +
+  // `QUIC_CONNECTION_CANCELLED` rather than `AttemptTime.IpPooled` +
+  // `QUIC_CONNECTION_IP_POOLED`.
+  const base::TimeTicks before_activation = base::TimeTicks::Now();
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(attempt_callback.WaitForResult(), IsOk());
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  EXPECT_EQ(base::TimeTicks::Now(), before_activation);
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.ConnectionCloseErrorCodeClient.HandshakeNotConfirmed",
+      quic::QUIC_CONNECTION_CANCELLED, 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.Canceled.First.IPv4", 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.IpPooled.First.IPv4", 0);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason", 1);
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobProactivePoolingTest,
+       NonProactiveDnsUpdateIpPoolingPreservesBaselineCancellationMetrics) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request1 =
+      fake_resolver_.AddFakeRequest();
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request2 =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+
+  const GURL kUrl1(kDefaultUrl);
+  const GURL kUrl2(kServer2Url);
+  const url::SchemeHostPort kOrigin1(kUrl1);
+  const url::SchemeHostPort kOrigin2(kUrl2);
+
+  ProofVerifyDetailsChromium verify_details1 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details1);
+  ProofVerifyDetailsChromium verify_details2 = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details2);
+
+  MockQuicData socket_data1(version_);
+  socket_data1.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data1.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data1.AddSocketDataToFactory(socket_factory_.get());
+
+  MockQuicData socket_data2(version_);
+  socket_data2.AddReadPauseForever();
+  socket_data2.AddSocketDataToFactory(socket_factory_.get());
+
+  base::HistogramTester histograms;
+
+  RequestBuilder builder1(this);
+  builder1.destination = kOrigin1;
+  builder1.url = kUrl1;
+  EXPECT_THAT(builder1.CallRequest(), IsError(ERR_IO_PENDING));
+
+  TestCompletionCallback callback2;
+  RequestBuilder builder2(this);
+  builder2.destination = kOrigin2;
+  builder2.url = kUrl2;
+  builder2.callback = callback2.callback();
+  EXPECT_THAT(builder2.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // `kOrigin1` resolves to `kIpv4Addr1` and starts its handshake.
+  endpoint_request1->add_endpoint(MakeUsableEndpoint(kIpv4Addr1));
+  endpoint_request1->set_crypto_ready(true);
+  endpoint_request1->CallOnServiceEndpointRequestFinished(OK);
+
+  // `kOrigin2` initially receives only `kIpv4Addr2` and starts an in-flight
+  // attempt on `kIpv4Addr2`.
+  endpoint_request2->set_endpoints({MakeUsableEndpoint(kIpv4Addr2)});
+  endpoint_request2->set_crypto_ready(true);
+  endpoint_request2->CallOnServiceEndpointsUpdated();
+
+  crypto_client_stream_factory_.WaitForStreams(2);
+  ASSERT_EQ(2u, crypto_client_stream_factory_.streams().size());
+
+  // Activate `kOrigin1` on `kIpv4Addr1`. Because `endpoint_request2` does not
+  // yet contain `kIpv4Addr1`, proactive IP pooling does not match.
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+  EXPECT_FALSE(callback2.have_result());
+
+  // Now `endpoint_request2` finishes DNS with `kIpv4Addr1` added, pooling
+  // eagerly onto `kOrigin1` via `ProcessServiceEndpointResults()` ->
+  // `MaybePoolToExistingSession()` rather than proactive IP pooling. Its
+  // cancelled in-flight connector must record baseline
+  // cancellation metrics (`AttemptTime.Canceled`, `QUIC_CONNECTION_CANCELLED`,
+  // and `HandshakeNotConfirmed.Reason`) rather than `AttemptTime.IpPooled`.
+  ASSERT_TRUE(endpoint_request2);
+  endpoint_request2->set_endpoints(
+      {MakeUsableEndpoint(kIpv4Addr2, kIpv4Addr1)});
+  endpoint_request2->CallOnServiceEndpointRequestFinished(OK);
+  EXPECT_THAT(callback2.WaitForResult(), IsOk());
+
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle1 =
+      builder1.request.ReleaseSessionHandle();
+  std::unique_ptr<QuicChromiumClientSession::Handle> handle2 =
+      builder2.request.ReleaseSessionHandle();
+  ASSERT_TRUE(handle1);
+  ASSERT_TRUE(handle2);
+  EXPECT_TRUE(handle1->SharesSameSession(*handle2));
+
+  histograms.ExpectUniqueSample(
+      "Net.QuicSession.ConnectionCloseErrorCodeClient.HandshakeNotConfirmed",
+      quic::QUIC_CONNECTION_CANCELLED, 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.Canceled.First.IPv4", 1);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.AsyncDnsJob.AttemptTime.IpPooled.First.IPv4", 0);
+  histograms.ExpectTotalCount(
+      "Net.QuicSession.ConnectionClose.HandshakeNotConfirmed.Reason", 1);
+
+  socket_data1.ExpectAllReadDataConsumed();
+  socket_data1.ExpectAllWriteDataConsumed();
+  socket_data2.ExpectAllReadDataConsumed();
+  socket_data2.ExpectAllWriteDataConsumed();
+}
+
+class QuicSessionPoolAsyncDnsJobV6ToV4MigrationTest
+    : public QuicSessionPoolAsyncDnsJobTest {
+ protected:
+  QuicSessionPoolAsyncDnsJobV6ToV4MigrationTest()
+      : QuicSessionPoolAsyncDnsJobTest(
+            EnabledFeatures({features::kEnableQuicV6ToV4Migration}),
+            DisabledFeatures(),
+            {{features::kAsyncDnsQuicJob, {}}}) {}
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         QuicSessionPoolAsyncDnsJobV6ToV4MigrationTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "AsyncQuicSession"
+                                             : "SyncQuicSession";
+                         });
+
+TEST_P(QuicSessionPoolAsyncDnsJobV6ToV4MigrationTest,
+       FallbackIpv4AddressPopulatedWhenARecordArrivesDuringAttempt) {
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddConnect(SYNCHRONOUS, OK);
+  ipv6_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  ipv6_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  // 1. AAAA record arrives first; IPv6 attempt starts without an IPv4 fallback.
+  endpoint_request->add_endpoint(MakeUsableV6Endpoint(kIpv6Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    TestCompletionCallback creation_callback;
+    EXPECT_TRUE(builder.request.WaitForQuicSessionCreation(
+        creation_callback.callback()));
+    EXPECT_THAT(creation_callback.WaitForResult(), IsError(ERR_IO_PENDING));
+  }
+
+  ASSERT_TRUE(GetPendingSession(kDefaultDestination));
+  EXPECT_FALSE(GetPendingSession(kDefaultDestination)
+                   ->fallback_ipv4_peer_address()
+                   .has_value());
+
+  // 2. A record arrives while the IPv6 handshake is still in flight.
+  endpoint_request->set_endpoints(
+      {MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1)});
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  ASSERT_EQ(crypto_client_stream_factory_.streams().size(), 1u);
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  QuicChromiumClientSession* session = GetActiveSession(kDefaultDestination);
+  ASSERT_TRUE(session);
+  EXPECT_EQ(ToIPEndPoint(session->peer_address()), MakeIPEndPoint(kIpv6Addr1));
+  ASSERT_TRUE(session->fallback_ipv4_peer_address().has_value());
+  EXPECT_EQ(ToIPEndPoint(*session->fallback_ipv4_peer_address()),
+            MakeIPEndPoint(kIpv4Addr1));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobV6ToV4MigrationTest,
+       FallbackIpv4AddressPopulatedWhenDualEndpointAvailableAtAttemptStart) {
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData ipv6_data(version_);
+  ipv6_data.AddConnect(SYNCHRONOUS, OK);
+  ipv6_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  ipv6_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  endpoint_request->add_endpoint(
+      MakeUsableDualEndpoint(kIpv6Addr1, kIpv4Addr1));
+  endpoint_request->set_crypto_ready(true);
+  endpoint_request->CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    TestCompletionCallback creation_callback;
+    EXPECT_TRUE(builder.request.WaitForQuicSessionCreation(
+        creation_callback.callback()));
+    EXPECT_THAT(creation_callback.WaitForResult(), IsError(ERR_IO_PENDING));
+  }
+
+  ASSERT_TRUE(GetPendingSession(kDefaultDestination));
+  ASSERT_TRUE(GetPendingSession(kDefaultDestination)
+                  ->fallback_ipv4_peer_address()
+                  .has_value());
+  EXPECT_EQ(ToIPEndPoint(*GetPendingSession(kDefaultDestination)
+                              ->fallback_ipv4_peer_address()),
+            MakeIPEndPoint(kIpv4Addr1));
+
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  ASSERT_EQ(crypto_client_stream_factory_.streams().size(), 1u);
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+  QuicChromiumClientSession* session = GetActiveSession(kDefaultDestination);
+  ASSERT_TRUE(session);
+  EXPECT_EQ(ToIPEndPoint(session->peer_address()), MakeIPEndPoint(kIpv6Addr1));
+  ASSERT_TRUE(session->fallback_ipv4_peer_address().has_value());
+  EXPECT_EQ(ToIPEndPoint(*session->fallback_ipv4_peer_address()),
+            MakeIPEndPoint(kIpv4Addr1));
+
+  ipv6_data.ExpectAllReadDataConsumed();
+  ipv6_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsTest,
+       UsedAnswerAndOptimisticDnsMetrics) {
+  base::HistogramTester histogram_tester;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  MockQuicData socket_data(version_);
+  socket_data.AddConnect(SYNCHRONOUS, OK);
+  socket_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  socket_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  socket_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  HostCache::EntryStaleness staleness;
+  staleness.age = base::Seconds(90);
+  staleness.original_ttl = base::Seconds(60);
+  staleness.expired_by = base::Seconds(30);
+  staleness.network_changes = 1;
+  endpoint_request->set_stale_info(staleness)
+      .set_is_stale_while_refreshing(true)
+      .add_endpoint(MakeUsableEndpoint(kIpv4Addr1))
+      .set_crypto_ready(true)
+      .CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  // Fresh DNS arrives with the same IP while the stale attempt is in flight.
+  endpoint_request->ClearStaleInfo()
+      .set_is_stale_while_refreshing(false)
+      .set_endpoints({MakeUsableEndpoint(kIpv4Addr1)})
+      .CallOnServiceEndpointRequestFinished(OK);
+
+  crypto_client_stream_factory_.last_stream()
+      ->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  histogram_tester.ExpectUniqueSample(
+      "Net.DNS.UsedAnswer.Quic.FreshnessStatus",
+      HostCache::UsedAnswerFreshnessStatus::kExpiredCacheConfirmedByFreshDns,
+      1);
+  histogram_tester.ExpectUniqueTimeSample("Net.DNS.UsedAnswer.Quic.Age",
+                                          base::Seconds(90), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.UsedAnswer.Quic.Age.ExpiredCacheConfirmedByFreshDns",
+      base::Seconds(90), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.UsedAnswer.Quic.ExpiredCache.ExpiredBy", base::Seconds(30), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.UsedAnswer.Quic.ExpiredCache.ExpiredBy.ConfirmedByFreshDns",
+      base::Seconds(30), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Net.DNS.UsedAnswer.Quic.ExpiredCache.NetworkChanges", 1, 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.OptimisticDns.Quic.StaleIpMatchFreshDns.Age.Matched",
+      base::Seconds(90), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.OptimisticDns.Quic.StaleIpMatchFreshDns.ExpiredBy.Matched",
+      base::Seconds(30), 1);
+
+  socket_data.ExpectAllReadDataConsumed();
+  socket_data.ExpectAllWriteDataConsumed();
+}
+
+TEST_P(QuicSessionPoolAsyncDnsJobOptimisticDnsTest,
+       StaggeredFreshDnsPromotesWithoutPrematureDivergence) {
+  base::HistogramTester histogram_tester;
+  base::WeakPtr<FakeServiceEndpointRequest> endpoint_request =
+      fake_resolver_.AddFakeRequest();
+  InitializeWithFakeResolver();
+  pool_->set_has_quic_ever_worked_on_current_network(true);
+  ProofVerifyDetailsChromium verify_details = DefaultProofVerifyDetails();
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.AddProofVerifyDetails(&verify_details);
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ASYNC_ZERO_RTT);
+
+  // Stale IPv6 attempt will succeed.
+  MockQuicData stale_ipv6_data(version_);
+  stale_ipv6_data.AddConnect(SYNCHRONOUS, OK);
+  stale_ipv6_data.AddReadPauseForever();
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_FORWARD_SECURE);
+  stale_ipv6_data.AddWrite(SYNCHRONOUS, ConstructInitialSettingsPacket());
+  stale_ipv6_data.AddSocketDataToFactory(socket_factory_.get());
+  client_maker_.Reset();
+
+  // Fresh IPv4 attempt will hang in handshake and be canceled.
+  MockQuicData fresh_ipv4_data(version_);
+  fresh_ipv4_data.AddConnect(SYNCHRONOUS, OK);
+  fresh_ipv4_data.AddReadPauseForever();
+  fresh_ipv4_data.AddSocketDataToFactory(socket_factory_.get());
+
+  RequestBuilder builder(this);
+  EXPECT_THAT(builder.CallRequest(), IsError(ERR_IO_PENDING));
+
+  HostCache::EntryStaleness staleness;
+  staleness.age = base::Seconds(90);
+  staleness.original_ttl = base::Seconds(60);
+  staleness.expired_by = base::Seconds(30);
+  endpoint_request->set_stale_info(staleness)
+      .set_is_stale_while_refreshing(true)
+      .add_endpoint(MakeUsableV6Endpoint(kIpv6Addr1))
+      .set_crypto_ready(true)
+      .CallOnServiceEndpointsUpdated();
+
+  if (async_quic_session()) {
+    TestCompletionCallback stale_creation_callback;
+    EXPECT_TRUE(builder.request.WaitForQuicSessionCreation(
+        stale_creation_callback.callback()));
+    EXPECT_THAT(stale_creation_callback.WaitForResult(),
+                IsError(ERR_IO_PENDING));
+  }
+
+  // Partial fresh DNS update arrives with only IPv4.
+  endpoint_request->ClearStaleInfo()
+      .set_is_stale_while_refreshing(false)
+      .set_endpoints({MakeUsableEndpoint(kIpv4Addr1)})
+      .CallOnServiceEndpointsUpdated();
+
+  // No divergence metric should have been recorded on the partial update.
+  histogram_tester.ExpectTotalCount(
+      "Net.DNS.OptimisticDns.Quic.StaleIpMatchFreshDns.Age.Diverged", 0);
+
+  // Subsequent fresh DNS update includes the matching IPv6 endpoint.
+  endpoint_request->set_endpoints(
+      {MakeUsableEndpoint(kIpv4Addr1), MakeUsableV6Endpoint(kIpv6Addr1)});
+  endpoint_request->CallOnServiceEndpointRequestFinished(OK);
+
+  if (async_quic_session()) {
+    base::RunLoop run_loop;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  ASSERT_GE(crypto_client_stream_factory_.streams().size(), 2u);
+  crypto_client_stream_factory_.streams()[0]->NotifySessionOneRttKeyAvailable();
+  EXPECT_THAT(callback_.WaitForResult(), IsOk());
+
+  histogram_tester.ExpectTotalCount(
+      "Net.DNS.OptimisticDns.Quic.StaleIpMatchFreshDns.Age.Diverged", 0);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.DNS.OptimisticDns.Quic.StaleIpMatchFreshDns.Age.Matched",
+      base::Seconds(90), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Net.DNS.UsedAnswer.Quic.FreshnessStatus",
+      HostCache::UsedAnswerFreshnessStatus::kExpiredCacheConfirmedByFreshDns,
+      1);
+
+  stale_ipv6_data.ExpectAllReadDataConsumed();
+  stale_ipv6_data.ExpectAllWriteDataConsumed();
+  fresh_ipv4_data.ExpectAllReadDataConsumed();
+  fresh_ipv4_data.ExpectAllWriteDataConsumed();
 }
 
 }  // namespace net::test

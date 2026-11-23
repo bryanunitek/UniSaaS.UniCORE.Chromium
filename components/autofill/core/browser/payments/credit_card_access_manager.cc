@@ -48,7 +48,6 @@
 #include "components/autofill/core/browser/payments/card_unmask_challenge_option.h"
 #include "components/autofill/core/browser/payments/credit_card_cvc_authenticator.h"
 #include "components/autofill/core/browser/payments/credit_card_risk_based_authenticator.h"
-#include "components/autofill/core/browser/payments/full_card_request.h"
 #include "components/autofill/core/browser/payments/mandatory_reauth_manager.h"
 #include "components/autofill/core/browser/payments/multiple_request_payments_network_interface.h"
 #include "components/autofill/core/browser/payments/payments_autofill_client.h"
@@ -286,7 +285,7 @@ void CreditCardAccessManager::GetUnmaskDetailsIfUserIsVerifiable(
     payments_autofill_client().GetPaymentsNetworkInterface()->GetUnmaskDetails(
         base::BindOnce(&CreditCardAccessManager::OnDidGetUnmaskDetails,
                        GetWeakPtr()),
-        payments_data_manager().app_locale());
+        std::string(payments_data_manager().app_locale().tag_string()));
     autofill_metrics::LogCardUnmaskPreflightCalled(
         GetOrCreateFidoAuthenticator()->IsUserOptedIn());
   }
@@ -500,7 +499,8 @@ void CreditCardAccessManager::RetrieveCreditCardForOpaqueToken(
 
   payments::GetDataForAgentRequestDetails request_details;
   request_details.opaque_token = credit_card_opaque_token;
-  request_details.app_locale = payments_data_manager().app_locale();
+  request_details.app_locale =
+      payments_data_manager().app_locale().tag_string();
   // The token is single use, so a failed request is not retried. The response
   // handler does not depend on `this`, so that `callback` is run even if
   // `this` is destroyed while the request is in flight.
@@ -952,6 +952,8 @@ void CreditCardAccessManager::OnFIDOAuthenticationComplete(
   payments_autofill_client().CloseWebauthnDialog();
 #endif
 
+  using FailureType =
+      CreditCardFidoAuthenticator::FidoAuthenticationResponse::FailureType;
   if (response.did_succeed) {
     // Save credit card for caching purpose.
     if (response.card) {
@@ -959,19 +961,17 @@ void CreditCardAccessManager::OnFIDOAuthenticationComplete(
     }
     LogMetricsAndFillFormForServerUnmaskFlows(unmask_auth_flow_type_);
     Reset();
-  } else if (
-      response.failure_type ==
-          payments::FullCardRequest::VIRTUAL_CARD_RETRIEVAL_TRANSIENT_FAILURE ||
-      response.failure_type ==
-          payments::FullCardRequest::VIRTUAL_CARD_RETRIEVAL_PERMANENT_FAILURE) {
+  } else if (response.failure_type ==
+                 FailureType::kVirtualCardRetrievalTransientFailure ||
+             response.failure_type ==
+                 FailureType::kVirtualCardRetrievalPermanentFailure) {
     // If it is an virtual card retrieval error, we don't want to invoke the CVC
     // authentication afterwards. Instead reset all states and invoke the error
     // dialog.
     payments_autofill_client().ShowAutofillErrorDialog(
         AutofillErrorDialogContext::WithVirtualCardPermanentOrTemporaryError(
             /*is_permanent_error=*/response.failure_type ==
-            payments::FullCardRequest::
-                VIRTUAL_CARD_RETRIEVAL_PERMANENT_FAILURE));
+            FailureType::kVirtualCardRetrievalPermanentFailure));
 
     if (card_->record_type() == CreditCard::RecordType::kVirtualCard) {
       autofill_metrics::LogServerCardUnmaskResult(

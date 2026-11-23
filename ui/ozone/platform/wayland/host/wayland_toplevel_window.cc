@@ -4,7 +4,10 @@
 
 #include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "base/logging.h"
 #include "base/nix/xdg_util.h"
@@ -109,7 +112,7 @@ bool WaylandToplevelWindow::CreateXdgToplevel() {
   // must be done now, before the first wl_surface commit. The remaining
   // handling steps are done when the first xdg_surface.configure comes in
   // (see HandleToplevelConfigure and UpdateSessionStateIfNeeded).
-  if (session_ && session_data_->restore_id) {
+  if (IsRestoredFromSession()) {
     toplevel_session_ = session_->TrackToplevel(
         this, session_data_->restore_id.value(), XdgSession::Action::kRestore);
   }
@@ -152,6 +155,17 @@ void WaylandToplevelWindow::DispatchHostWindowDragMovement(
 }
 
 void WaylandToplevelWindow::Show(bool inactive) {
+  if (hide_deferred_) {
+    // Finish the deferred Hide() now and map the window again from scratch, as
+    // configure events have been ignored meanwhile.
+    hide_deferred_ = false;
+    auto weak_this = AsWeakPtr();
+    HideNow();
+    if (!weak_this) {
+      return;
+    }
+  }
+
   if (xdg_toplevel_) {
     return;
   }
@@ -173,6 +187,27 @@ void WaylandToplevelWindow::Show(bool inactive) {
 }
 
 void WaylandToplevelWindow::Hide() {
+  if (!xdg_toplevel_ || hide_deferred_) {
+    return;
+  }
+
+  // If this window is the requestor of an in-flight activation token request
+  // (e.g. it activated another window right before being hidden), keep it
+  // mapped until the token has been used. Some compositors (e.g. Mutter) check
+  // that the requestor surface still has input focus at that point.
+  if (const auto* xdg_activation = connection()->xdg_activation()) {
+    if (xdg_activation->RunAfterTokenRequestFrom(
+            this, base::BindOnce(&WaylandToplevelWindow::OnDeferredHide,
+                                 weak_ptr_factory_.GetWeakPtr()))) {
+      hide_deferred_ = true;
+      return;
+    }
+  }
+
+  HideNow();
+}
+
+void WaylandToplevelWindow::HideNow() {
   if (!xdg_toplevel_) {
     return;
   }
@@ -201,6 +236,8 @@ void WaylandToplevelWindow::Hide() {
   xdg_toplevel_.reset();
   minimize_sync_callback_.reset();
   fullscreen_sync_callback_.reset();
+  last_sent_geometry_size_dip_ = gfx::Size();
+  ClearPendingBoundsSync();
   toplevel_session_.reset();
   appmenu_.reset();
 
@@ -213,7 +250,15 @@ void WaylandToplevelWindow::Hide() {
 bool WaylandToplevelWindow::IsVisible() const {
   // X and Windows return true if the window is minimized. For consistency, do
   // the same.
-  return !!xdg_toplevel_;
+  return xdg_toplevel_ && !hide_deferred_;
+}
+
+void WaylandToplevelWindow::OnDeferredHide() {
+  if (!hide_deferred_) {
+    return;
+  }
+  hide_deferred_ = false;
+  HideNow();
 }
 
 void WaylandToplevelWindow::SetTitle(const std::u16string& title) {
@@ -262,6 +307,7 @@ void WaylandToplevelWindow::SetFullscreen(bool fullscreen,
       return;
     }
     if (fullscreen) {
+      ClearPendingBoundsSync();
       xdg_toplevel_->SetFullscreen(
           GetWaylandOutputForDisplayId(target_display_id));
     } else {
@@ -298,6 +344,7 @@ void WaylandToplevelWindow::Maximize() {
     if (applied_state().window_state == PlatformWindowState::kFullScreen) {
       xdg_toplevel_->UnSetFullscreen();
     }
+    ClearPendingBoundsSync();
     xdg_toplevel_->SetMaximized();
   } else {
     SetWindowState(PlatformWindowState::kMaximized);
@@ -312,6 +359,7 @@ void WaylandToplevelWindow::Minimize() {
   }
 
   if (IsSurfaceConfigured()) {
+    ClearPendingBoundsSync();
     if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
       SendSetMinimized();
       pending_minimize_ = true;
@@ -386,6 +434,12 @@ void WaylandToplevelWindow::ActivateWithToken(std::string token) {
 
 void WaylandToplevelWindow::Activate() {
   if (connection()->xdg_activation()) {
+    // While a session-restored toplevel is not yet configured, leave any
+    // launch token in `base::nix` for a window opened for the launch itself
+    // (if any). Once configured, runtime tokens (e.g. from external links or
+    // notifications) may activate it.
+    const bool restoring_from_session =
+        IsRestoredFromSession() && !IsSurfaceConfigured();
     if (pending_configure_activation_token_.has_value()) {
       if (IsSurfaceConfigured()) {
         connection()->xdg_activation()->Activate(
@@ -393,9 +447,18 @@ void WaylandToplevelWindow::Activate() {
             pending_configure_activation_token_.value());
         pending_configure_activation_token_.reset();
       }
-    } else if (auto token = base::nix::TakeXdgActivationToken()) {
+    } else if (auto token = restoring_from_session
+                                ? std::nullopt
+                                : base::nix::TakeXdgActivationToken()) {
       ActivateWithToken(token.value());
-    } else {
+    } else if (!IsRestoredFromSession() ||
+               connection()->xdg_activation()->HasUserPressSerial()) {
+      // A toplevel restored from a session is placed by the compositor, e.g.
+      // on another workspace. A token requested without a user press serial
+      // (including one with only a wl_pointer.enter serial from mapping under
+      // the cursor) cannot activate it on compositors such as Mutter, which
+      // mark the window as demanding attention instead, so do not request one
+      // until there is a press event.
       connection()->xdg_activation()->RequestNewToken(
           base::BindOnce(&WaylandToplevelWindow::ActivateWithToken,
                          weak_ptr_factory_.GetWeakPtr()));
@@ -453,6 +516,7 @@ void WaylandToplevelWindow::SetUseNativeFrame(bool use_native_frame) {
   }
   use_native_frame_ = use_native_frame;
   if (xdg_toplevel_) {
+    frame_type_changed_ = true;
     OnDecorationModeChanged();
   }
 
@@ -488,12 +552,18 @@ void WaylandToplevelWindow::SetInputRegion(
 
 void WaylandToplevelWindow::UpdateWindowScale(bool update_bounds) {
   auto old_scale = applied_state().window_scale;
+  auto old_ui_scale = applied_state().ui_scale;
+  auto weak_this = AsWeakPtr();
   WaylandWindow::UpdateWindowScale(update_bounds);
-  if (old_scale == applied_state().window_scale) {
+  if (!weak_this) {
+    return;
+  }
+  if (old_scale == applied_state().window_scale &&
+      old_ui_scale == applied_state().ui_scale) {
     return;
   }
 
-  // Update min/max size in DIP if buffer scale is updated.
+  // Update min/max size if buffer or ui scale is updated.
   SizeConstraintsChanged();
 }
 
@@ -543,6 +613,9 @@ void WaylandToplevelWindow::HandleToplevelConfigure(
     int32_t width_dip,
     int32_t height_dip,
     const WindowStates& window_states) {
+  if (hide_deferred_) {
+    return;
+  }
   // HandleToplevelConfigureWithOrigin() calls into the delegate
   // (OnActivationChanged et al.), which the views layer documents may
   // synchronously close the widget and destroy this platform window. See
@@ -595,6 +668,8 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
     window_state = PlatformWindowState::kNormal;
   }
   pending_minimize_ = false;
+  const bool frame_type_changed = frame_type_changed_;
+  frame_type_changed_ = false;
 
   // Update state before notifying delegate.
   bool prev_xdg_active = is_xdg_active_;
@@ -662,21 +737,35 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
   const bool is_stale_fullscreen_configure =
       window_state == PlatformWindowState::kFullScreen &&
       !window_states.is_fullscreen;
+  // The compositor may echo the last committed geometry on state-only
+  // configures. Ignore these during a client-initiated resize via
+  // SetBoundsInDIP() (see OnStateRequestApplied() for the sequence).
+  const bool is_stale_bounds_configure =
+      ShouldSetBounds(window_state) &&
+      window_states.tiled_edges == WindowTiledEdges() &&
+      !window_states.is_resizing &&
+      (pending_bounds_viz_seq_.has_value() || bounds_sync_callback_) &&
+      std::ranges::contains(stale_geometry_sizes_dip_,
+                            gfx::Size(width_dip, height_dip));
   if (window_state == PlatformWindowState::kMinimized ||
+      is_stale_bounds_configure ||
       (is_stale_fullscreen_configure &&
        (!window_states.is_maximized || width_dip <= 1 || height_dip <= 1))) {
     // Keep the current (restored) bounds while minimized. Otherwise the bounds
     // shrink to the no-shadow configure size, the throttled renderer keeps that
     // smaller buffer, and on un-minimize it is briefly shown mismatched against
     // the retained window geometry, shifting the content (Wayland-only).
-    // Likewise, keep current bounds on non-maximized or 0x0 configures that
-    // predate set_fullscreen so bounds_dip does not remain empty or shrink to a
-    // pre-fullscreen no-shadow size; stale maximized configures are still acked
-    // and must obey the configured size (crbug.com/576504456).
+    // Likewise, keep current bounds on configures that echo a pre-resize
+    // geometry before a client-initiated resize has committed and synced, and
+    // on non-maximized or 0x0 configures that predate set_fullscreen so
+    // bounds_dip does not remain empty or shrink to a pre-fullscreen no-shadow
+    // size; stale maximized configures are still acked and must obey the
+    // configured size (crbug.com/576504456).
     bounds_dip = GetBoundsInDIP();
     pending_configure_state_.geometry_size_dip =
         applied_state().geometry_size_dip;
   } else if (width_dip > 1 && height_dip > 1) {
+    ClearPendingBoundsSync();
     // The configured size is the exact window geometry size in Wayland DIP.
     const gfx::Size geometry_size_dip(width_dip, height_dip);
     pending_configure_state_.geometry_size_dip = geometry_size_dip;
@@ -701,6 +790,14 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
       bounds_dip = GetBoundsInDIP();
       pending_configure_state_.geometry_size_dip =
           applied_state().geometry_size_dip;
+      // The frame type changed, so the bounds still have the old frame's
+      // insets. Keep the window geometry size and derive the bounds from it
+      // with the new insets (crbug.com/378939144).
+      if (frame_type_changed && !applied_state().geometry_size_dip.IsEmpty()) {
+        bounds_dip.set_size(GeometrySizeToBoundsSizeDIP(
+            applied_state().geometry_size_dip, window_state,
+            applied_state().ui_scale));
+      }
     }
   } else if (bounds_dip.IsEmpty()) {
     // 0x0 maximized/fullscreen configure with no size from an earlier
@@ -744,13 +841,54 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
   }
 }
 
+void WaylandToplevelWindow::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
+  auto state = GetLatestRequestedState();
+  const bool compositor_sized =
+      state.window_state == PlatformWindowState::kMaximized ||
+      state.window_state == PlatformWindowState::kFullScreen ||
+      (ShouldSetBounds(state.window_state) &&
+       state.tiled_edges != WindowTiledEdges());
+  if (!compositor_sized || !IsSurfaceConfigured() ||
+      state.geometry_size_dip.IsEmpty()) {
+    WaylandWindow::SetBoundsInDIP(bounds_dip);
+    return;
+  }
+
+  // The size of a maximized, fullscreen or tiled window is set by the
+  // compositor, which may keep it at the configured size regardless of the
+  // committed window geometry, and committing a different size while maximized
+  // is a protocol error. Keep the configured size so that a client-initiated
+  // resize (e.g. window.resizeTo()) does not shrink the window inside its tile
+  // or work area (crbug.com/586203821). This matches OnStateRequestApplied(),
+  // which treats any tiled edge as compositor-sized.
+  state.bounds_dip.set_origin(bounds_dip.origin());
+  RequestStateFromClient(state);
+}
+
 void WaylandToplevelWindow::SetOrigin(const gfx::Point& origin) {
   gfx::Rect new_bounds(origin, GetBoundsInDIP().size());
   WaylandWindow::SetBoundsInDIP(new_bounds);
 }
 
 void WaylandToplevelWindow::HandleSurfaceConfigure(uint32_t serial) {
+  if (hide_deferred_) {
+    return;
+  }
   ProcessPendingConfigureState(serial);
+}
+
+void WaylandToplevelWindow::OnCloseRequest() {
+  if (hide_deferred_) {
+    return;
+  }
+  WaylandWindow::OnCloseRequest();
+}
+
+uint32_t WaylandToplevelWindow::DispatchEvent(const PlatformEvent& event) {
+  if (hide_deferred_) {
+    return POST_DISPATCH_STOP_PROPAGATION;
+  }
+  return WaylandWindow::DispatchEvent(event);
 }
 
 void WaylandToplevelWindow::OnSequencePoint(int64_t seq) {
@@ -760,6 +898,15 @@ void WaylandToplevelWindow::OnSequencePoint(int64_t seq) {
 
   ProcessSequencePoint(seq);
   MaybeApplyLatestStateRequest(/*force=*/false);
+}
+
+void WaylandToplevelWindow::OnFrameCommitted(int64_t seq) {
+  WaylandWindow::OnFrameCommitted(seq);
+  if (pending_bounds_viz_seq_.has_value() &&
+      (seq == -1 || seq >= *pending_bounds_viz_seq_)) {
+    pending_bounds_viz_seq_.reset();
+    SendBoundsSync();
+  }
 }
 
 bool WaylandToplevelWindow::OnInitialize(
@@ -819,6 +966,10 @@ bool WaylandToplevelWindow::IsSurfaceConfigured() {
   return xdg_toplevel() ? xdg_toplevel()->IsConfigured() : false;
 }
 
+bool WaylandToplevelWindow::IsRestoredFromSession() const {
+  return session_ && session_data_ && session_data_->restore_id.has_value();
+}
+
 void WaylandToplevelWindow::SetWindowGeometry(
     const PlatformWindowDelegate::State& state) {
   CHECK(connection()->SupportsSetWindowGeometry(), base::NotFatalUntil::M163);
@@ -838,11 +989,11 @@ void WaylandToplevelWindow::SetWindowGeometry(
   }
 
   // `geometry_size_dip` is already in Wayland DIP and excludes the decoration
-  // insets, and is never empty.
-  const auto insets_dip = delegate()->CalculateInsetsInDIP(state.window_state);
-  xdg_toplevel_->SetWindowGeometry(
-      gfx::Rect(gfx::Point(insets_dip.left(), insets_dip.top()),
-                state.geometry_size_dip));
+  // insets, and is never empty. The insets are in UI DIP, so the origin must be
+  // scaled by `ui_scale`.
+  last_sent_geometry_size_dip_ = state.geometry_size_dip;
+  xdg_toplevel_->SetWindowGeometry(gfx::Rect(
+      GetWindowGeometryOriginInWaylandDIP(state), state.geometry_size_dip));
 }
 
 void WaylandToplevelWindow::AckConfigure(uint32_t serial) {
@@ -989,6 +1140,9 @@ void WaylandToplevelWindow::TriggerStateChanges(
   if (window_state != PlatformWindowState::kFullScreen) {
     fullscreen_sync_callback_.reset();
   }
+  if (!ShouldSetBounds(window_state)) {
+    ClearPendingBoundsSync();
+  }
   if (xdg_toplevel_) {
     // A client-initiated state is in applied_state() before any request
     // carries it, so check both for the state being left.
@@ -1107,6 +1261,91 @@ void WaylandToplevelWindow::OnFullscreenSyncDone(void* data,
   self->fullscreen_sync_callback_.reset();
 }
 
+void WaylandToplevelWindow::OnStateRequestApplied(
+    const PlatformWindowDelegate::State& old_state,
+    const PlatformWindowDelegate::State& new_state,
+    int64_t viz_seq,
+    bool from_client) {
+  // A client-initiated resize proceeds as follows:
+  // 1. SetBoundsInDIP() requests the new state.
+  // 2. OnStateRequestApplied() (here) records the pre-resize geometries as
+  //    stale and the viz sequence number of the resized frame. This normally
+  //    runs synchronously from SetBoundsInDIP(), but may be deferred while
+  //    too many earlier requests are in flight.
+  // 3. OnSequencePoint() latches the state and sends the new window geometry,
+  //    then the root surface commit for that frame calls OnFrameCommitted().
+  // 4. OnFrameCommitted() calls SendBoundsSync() to send a wl_display.sync.
+  // 5. OnBoundsSyncDone() runs once the compositor has processed the commit
+  //    carrying the new geometry, and clears the stale geometries.
+  // Until then, HandleToplevelConfigure() ignores configures that echo a
+  // stale geometry.
+  if (!from_client || !xdg_toplevel_) {
+    return;
+  }
+  if (!ShouldSetBounds(new_state.window_state) ||
+      new_state.tiled_edges != WindowTiledEdges()) {
+    ClearPendingBoundsSync();
+    return;
+  }
+  const gfx::Size& new_geometry = new_state.geometry_size_dip;
+  std::erase(stale_geometry_sizes_dip_, new_geometry);
+  auto add_stale_geometry = [&](const gfx::Size& size) {
+    if (!size.IsEmpty() && size != new_geometry &&
+        !std::ranges::contains(stale_geometry_sizes_dip_, size)) {
+      stale_geometry_sizes_dip_.push_back(size);
+    }
+  };
+  if (!last_sent_geometry_size_dip_.IsEmpty()) {
+    add_stale_geometry(last_sent_geometry_size_dip_);
+    if (ShouldSetBounds(old_state.window_state) &&
+        old_state.tiled_edges == WindowTiledEdges()) {
+      add_stale_geometry(old_state.geometry_size_dip);
+    }
+  }
+  if (stale_geometry_sizes_dip_.empty()) {
+    ClearPendingBoundsSync();
+  } else {
+    pending_bounds_viz_seq_ =
+        std::max(pending_bounds_viz_seq_.value_or(-1), viz_seq);
+    bounds_sync_callback_.reset();
+  }
+}
+
+void WaylandToplevelWindow::SendBoundsSync() {
+  if (!xdg_toplevel_) {
+    ClearPendingBoundsSync();
+    return;
+  }
+  // Requests are processed in order, so the sync completes only after the
+  // compositor has processed the wl_surface.commit carrying the updated window
+  // geometry.
+  bounds_sync_callback_.reset(connection()->GetSyncCallback());
+  static constexpr wl_callback_listener kBoundsSyncListener = {
+      .done = &OnBoundsSyncDone,
+  };
+  wl_callback_add_listener(bounds_sync_callback_.get(), &kBoundsSyncListener,
+                           this);
+  connection()->Flush();
+}
+
+// static
+void WaylandToplevelWindow::OnBoundsSyncDone(void* data,
+                                             wl_callback* callback,
+                                             uint32_t time) {
+  auto* self = static_cast<WaylandToplevelWindow*>(data);
+  CHECK_EQ(self->bounds_sync_callback_.get(), callback);
+  self->bounds_sync_callback_.reset();
+  if (!self->pending_bounds_viz_seq_.has_value()) {
+    self->stale_geometry_sizes_dip_.clear();
+  }
+}
+
+void WaylandToplevelWindow::ClearPendingBoundsSync() {
+  stale_geometry_sizes_dip_.clear();
+  pending_bounds_viz_seq_.reset();
+  bounds_sync_callback_.reset();
+}
+
 void WaylandToplevelWindow::UpdatePreviouslyMaximized(
     PlatformWindowState previous_state,
     PlatformWindowState new_state) {
@@ -1133,27 +1372,27 @@ void WaylandToplevelWindow::SetSizeConstraints() {
 
   auto min_size_dip = delegate()->GetMinimumSizeForWindow();
   auto max_size_dip = delegate()->GetMaximumSizeForWindow();
-  const gfx::Insets insets_dip =
-      delegate()->CalculateInsetsInDIP(applied_state().window_state);
+  // Size constraints apply to the window geometry, so convert them like its
+  // size.
+  const PlatformWindowState window_state = applied_state().window_state;
+  const float ui_scale = applied_state().ui_scale;
 
   if (min_size_dip.has_value()) {
-    gfx::Size adjusted_min_size = *min_size_dip;
-    adjusted_min_size.Enlarge(-insets_dip.width(), -insets_dip.height());
-    adjusted_min_size.SetToMax(gfx::Size(1, 1));
+    gfx::Size adjusted_min_size =
+        BoundsSizeToGeometrySizeDIP(*min_size_dip, window_state, ui_scale);
     xdg_toplevel_->SetMinSize(adjusted_min_size.width(),
                               adjusted_min_size.height());
   }
 
   if (max_size_dip.has_value()) {
-    gfx::Size adjusted_max_size = *max_size_dip;
+    gfx::Size adjusted_max_size =
+        BoundsSizeToGeometrySizeDIP(*max_size_dip, window_state, ui_scale);
     // Zero means "no maximum" and should be preserved.
-    if (adjusted_max_size.width() > 0) {
-      adjusted_max_size.set_width(
-          std::max(1, adjusted_max_size.width() - insets_dip.width()));
+    if (max_size_dip->width() == 0) {
+      adjusted_max_size.set_width(0);
     }
-    if (adjusted_max_size.height() > 0) {
-      adjusted_max_size.set_height(
-          std::max(1, adjusted_max_size.height() - insets_dip.height()));
+    if (max_size_dip->height() == 0) {
+      adjusted_max_size.set_height(0);
     }
     xdg_toplevel_->SetMaxSize(adjusted_max_size.width(),
                               adjusted_max_size.height());

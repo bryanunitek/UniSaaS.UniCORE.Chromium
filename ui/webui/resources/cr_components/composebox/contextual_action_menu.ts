@@ -116,13 +116,7 @@ export class ContextualActionMenuElement extends
       inputState: {type: Object},
       smartTabSharingActive: {type: Boolean},
       smartTabSharingVisible: {type: Boolean},
-      enableMultiTabSelection_: {
-        reflect: true,
-        type: Boolean,
-      },
       tabPreviewUrl_: {type: String},
-      tabPreviewsEnabled_: {type: Boolean},
-      showContextMenuHeaders_: {type: Boolean},
       disableAutoReposition: {type: Boolean},
       contextManagementInComposeboxEnabled: {
         reflect: true,
@@ -175,15 +169,13 @@ export class ContextualActionMenuElement extends
     this.fire('share-tabs-flyout-open-changed', {open});
   }
 
-  protected accessor enableMultiTabSelection_: boolean =
-      loadTimeData.getBoolean('composeboxContextMenuEnableMultiTabSelection');
   protected accessor tabPreviewUrl_: string = '';
-  private accessor tabPreviewsEnabled_: boolean =
+  private readonly tabPreviewsEnabled_: boolean =
       loadTimeData.getBoolean('composeboxShowContextMenuTabPreviews');
   private maxFileCount_: number =
       loadTimeData.getInteger('composeboxFileMaxCount');
   private metricsSource_: string = loadTimeData.getString('composeboxSource');
-  protected accessor showContextMenuHeaders_: boolean =
+  protected readonly showContextMenuHeaders_: boolean =
       loadTimeData.getBoolean('ShowContextMenuHeaders');
   private enableTabDeselection_: boolean =
       getLoadTimeBoolean('composeboxContextMenuEnableTabDeselection', false);
@@ -198,7 +190,7 @@ export class ContextualActionMenuElement extends
   protected accessor sharingTabsText_: string = '';
   // Only close menu if the context management flag and the
   // `keepMenuOpenOnTabSelectForRealbox` param are enabled.
-  protected get closeMenuOnSelect(): boolean {
+  private get closeMenuOnSelect(): boolean {
     return this.contextManagementInComposeboxEnabled &&
         !getLoadTimeBoolean('keepMenuOpenOnTabSelectForRealbox', false);
   }
@@ -215,7 +207,7 @@ export class ContextualActionMenuElement extends
   private wasSmartTabSharingOptionShown_: boolean = false;
   private accessor isOpen_: boolean = false;
 
-  protected get supportedTools_(): Map<ToolMode, {
+  private get supportedTools_(): Map<ToolMode, {
     icon: string,
   }> {
     return new Map([
@@ -617,10 +609,6 @@ export class ContextualActionMenuElement extends
     return disabledItems.includes(item);
   }
 
-  protected isToolAllowed_(tool: ToolMode): boolean {
-    return this.isItemAllowed_(tool, this.inputState?.allowedTools);
-  }
-
   protected isToolDisabled_(tool: ToolMode): boolean {
     if (this.isToolActive_(tool)) {
       return false;
@@ -633,10 +621,6 @@ export class ContextualActionMenuElement extends
       return false;
     }
     return this.inputState.activeTool === tool;
-  }
-
-  protected isModelAllowed_(model: ModelMode): boolean {
-    return this.isItemAllowed_(model, this.inputState?.allowedModels);
   }
 
   protected isModelDisabled_(model: ModelMode): boolean {
@@ -835,16 +819,13 @@ export class ContextualActionMenuElement extends
       return true;
     }
 
-    if (this.enableMultiTabSelection_) {
-      const totalSelected = this.nonTabFileNum + this.selectedTabIds.size +
-          (this.contextManagementInComposeboxEnabled ?
-               (this.aimThreadRestoredTabs || []).length :
-               0);
-      const limitReached = totalSelected >= this.getMaxTotalInputs_();
-      // Disable unselected tabs only when the total selected count reaches the limit.
-      return limitReached;
-    }
-    return false; // Default: Do not disable tabs if not in the multi-select limit scenario.
+    const totalSelected = this.nonTabFileNum + this.selectedTabIds.size +
+        (this.contextManagementInComposeboxEnabled ?
+             (this.aimThreadRestoredTabs || []).length :
+             0);
+    // Disable unselected tabs only when the total selected count reaches the
+    // limit.
+    return totalSelected >= this.getMaxTotalInputs_();
   }
 
   protected getSelectedTabs_(): TabInfo[] {
@@ -933,16 +914,14 @@ export class ContextualActionMenuElement extends
       }, FIRST_TAB_DELAY * 5);
     }
 
-
     const isRestored = this.contextManagementInComposeboxEnabled &&
         (this.aimThreadRestoredTabs ||
          []).some(restoredTab => restoredTab.tabId === tabInfo.tabId);
     if (this.isTabSelected_(tabInfo.tabId)) {
       // Allow deselecting the tab if the explicit tab deselection feature is
-      // enabled. If disabled, we only allow deselecting newly-added tabs
-      // (non-restored) when multi-tab selection is enabled.
-      if (this.enableTabDeselection_ ||
-          (this.enableMultiTabSelection_ && !isRestored)) {
+      // enabled. If disabled, only newly-added (non-restored) tabs can be
+      // deselected.
+      if (this.enableTabDeselection_ || !isRestored) {
         if (singleTabType) {
           recordSingleTabMenuItemAction(
               singleTabType === SingleTabType.CURRENT_TAB ?
@@ -984,21 +963,20 @@ export class ContextualActionMenuElement extends
     }
   }
 
-  protected maybeCloseMenuBasedOnEntrypoint_() {
-    if (!this.enableMultiTabSelection_ ||
-        (this.closeMenuOnSelect && this.metricsSource_ === 'NewTabPage') ||
+  private maybeCloseMenuBasedOnEntrypoint_() {
+    if ((this.closeMenuOnSelect && this.metricsSource_ === 'NewTabPage') ||
         this.metricsSource_ === 'Omnibox' || this.unboundedMenuEnabled ||
         this.metricsSource_ === 'OmniboxEverywhere') {
       this.$.menu.close();
     }
   }
 
-  protected deleteTabContext_(tabId: number) {
+  private deleteTabContext_(tabId: number) {
     this.fire('delete-tab-context', {tabId: tabId, fromUserAction: true});
     this.maybeCloseMenuBasedOnEntrypoint_();
   }
 
-  protected addTabContext_(tabInfo: TabInfo, singleTabType?: SingleTabType) {
+  private addTabContext_(tabInfo: TabInfo, singleTabType?: SingleTabType) {
     this.fire('add-tab-context', {
       id: tabInfo.tabId,
       title: tabInfo.title,
@@ -1092,7 +1070,6 @@ export class ContextualActionMenuElement extends
       e.preventDefault();
       e.stopPropagation();
       this.setShareTabsFlyoutOpen_(false);
-
 
       const row =
           this.shadowRoot.querySelector<HTMLElement>('#shareTabsTrigger');
@@ -1228,7 +1205,6 @@ export class ContextualActionMenuElement extends
       flyout.style.maxHeight = `${maxFlyoutHeight}px`;
     });
   }
-
 
   private scheduleCloseTimer_() {
     this.cancelCloseTimer_();

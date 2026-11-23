@@ -64,13 +64,12 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
     private final TabImpl mTab;
     private final ObserverList<Callback<WebContents>> mInitObservers = new ObserverList<>();
     private @Nullable Observer mObserver;
-    private @Nullable GURL mLastUrl;
+    private @Nullable GURL mLastCommittedUrl;
 
     public static TabWebContentsObserver from(Tab tab) {
         TabWebContentsObserver observer = get(tab);
         if (observer == null) {
-            observer = new TabWebContentsObserver(tab);
-            tab.getUserDataHost().setUserData(USER_DATA_KEY, observer);
+            observer = attachToTab(USER_DATA_KEY, new TabWebContentsObserver(tab));
         }
         return observer;
     }
@@ -86,10 +85,12 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
     }
 
     /**
-     * Adds an observer triggered when |initWebContents| is invoked.
-     * <p>A newly created tab adding this observer misses the event because
-     * |TabObserver.onContentChanged| -&gt; |TabWebContentsObserver.initWebContents|
-     * occurs before the observer is added. Manually trigger it here.
+     * Adds an observer triggered when {@code initWebContents} is invoked.
+     *
+     * <p>A newly created tab adding this observer misses the event because {@code
+     * TabObserver.onContentChanged} -&gt; {@code TabWebContentsObserver.initWebContents} occurs
+     * before the observer is added. Manually trigger it here.
+     *
      * @param observer Observer to add.
      */
     public void addInitWebContentsObserver(Callback<WebContents> observer) {
@@ -117,6 +118,14 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
 
     @Override
     public void cleanupWebContents(WebContents webContents) {
+        // Destroying the tab will destroy the webContents - don't unregister
+        // the observer before that happens as we need to continue observing
+        // events until the webContents is destroyed (eg page loads failing).
+        if (mTab.isDestroyed()) return;
+        stopObservingWebContents();
+    }
+
+    public void stopObservingWebContents() {
         if (mObserver != null) {
             mObserver.updateNotificationsForTab();
             mObserver.observe(null);
@@ -325,9 +334,11 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
             if (navigation.errorCode() != NetError.OK) {
                 mTab.didFailPageLoad(navigation.errorCode());
             }
-            mLastUrl = navigation.getUrl();
-
-            if (!navigation.hasCommitted()) {
+            if (navigation.hasCommitted()) {
+                // Only committed documents can hold device access, so only they may be named in
+                // the device-usage notifications sent from updateNotificationsForTab().
+                mLastCommittedUrl = navigation.getUrl();
+            } else {
                 // A navigation that started but never committed (e.g. a same-document
                 // traversal cancelled from the Navigation API's 'navigate' event) must
                 // still tell observers the navigation is over. Otherwise
@@ -410,6 +421,7 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
 
         @Override
         public void viewportFitChanged(@WebContentsObserver.ViewportFitType int value) {
+            if (mTab.isDestroyed()) return;
             DisplayCutoutTabHelper.from(mTab).setViewportFit(value);
             DisplayCutoutTabHelper.from(mTab).setSafeAreaConstraint(value == ViewportFit.CONTAIN);
         }
@@ -432,29 +444,29 @@ public class TabWebContentsObserver extends TabWebContentsUserData {
         }
 
         void updateNotificationsForTab() {
-            assumeNonNull(mLastUrl);
+            assumeNonNull(mLastCommittedUrl);
             MediaCaptureNotificationServiceImpl.updateMediaNotificationForTab(
-                    ContextUtils.getApplicationContext(), mTab.getId(), null, mLastUrl);
+                    ContextUtils.getApplicationContext(), mTab.getId(), null, mLastCommittedUrl);
             BluetoothNotificationManager.updateBluetoothNotificationForTab(
                     ContextUtils.getApplicationContext(),
                     BluetoothNotificationService.class,
                     mTab.getId(),
                     null,
-                    mLastUrl,
+                    mLastCommittedUrl,
                     mTab.isIncognito());
             UsbNotificationManager.updateUsbNotificationForTab(
                     ContextUtils.getApplicationContext(),
                     UsbNotificationService.class,
                     mTab.getId(),
                     null,
-                    mLastUrl,
+                    mLastCommittedUrl,
                     mTab.isIncognito());
             SerialNotificationManager.updateSerialNotificationForTab(
                     ContextUtils.getApplicationContext(),
                     SerialNotificationService.class,
                     mTab.getId(),
                     null,
-                    mLastUrl,
+                    mLastCommittedUrl,
                     mTab.isIncognito());
         }
     }

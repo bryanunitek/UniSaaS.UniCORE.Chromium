@@ -77,8 +77,9 @@ class ScopedLocalSurfaceIdValidator {
 
   ~ScopedLocalSurfaceIdValidator() {
     if (window_) {
-      CHECK_EQ(local_surface_id_, window_->GetLocalSurfaceId(),
-               base::NotFatalUntil::M163);
+      // TODO(crbug.com/583557534): CHECK-exclusion: Convert to a CHECK once we
+      // are confident it won't be triggered.
+      DCHECK_EQ(local_surface_id_, window_->GetLocalSurfaceId());
     }
   }
 
@@ -353,6 +354,10 @@ gfx::Rect WindowTreeHost::GetBoundsInDIP() const {
 
 gfx::Rect WindowTreeHost::GetBoundsInAcceleratedWidgetPixelCoordinates() {
   return gfx::Rect(GetBoundsInPixels().size());
+}
+
+gfx::Insets WindowTreeHost::GetInvisibleFrameInsetsInDIP() const {
+  return gfx::Insets();
 }
 
 std::unique_ptr<ScopedKeyboardHook> WindowTreeHost::CaptureSystemKeyEvents(
@@ -805,7 +810,7 @@ bool WindowTreeHost::ShouldThrottle() const {
 }
 
 // static
-const base::flat_set<raw_ptr<WindowTreeHost, CtnExperimental>>&
+const base::flat_set<raw_ptr<WindowTreeHost>>&
 WindowTreeHost::GetThrottledHostsForTesting() {
   return HostFrameRateThrottler::GetInstance().hosts();
 }

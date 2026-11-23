@@ -22,6 +22,7 @@
 #include "android_webview/browser/aw_renderer_priority.h"
 #include "android_webview/browser/aw_settings.h"
 #include "android_webview/browser/aw_web_contents_delegate.h"
+#include "android_webview/browser/aw_web_download.h"
 #include "android_webview/browser/content_restriction/aw_content_restriction_manager_client.h"
 #include "android_webview/browser/gfx/aw_picture.h"
 #include "android_webview/browser/gfx/browser_view_renderer.h"
@@ -60,9 +61,9 @@
 #include "base/i18n/icubridge/default_icu_locale.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
-#include "base/memory/memory_pressure_listener.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/unsafe_shared_memory_region.h"
+#include "base/memory_coordinator/memory_pressure_source.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/notimplemented.h"
@@ -87,6 +88,8 @@
 #include "components/js_injection/browser/js_communication_host.h"
 #include "components/js_injection/common/enum.mojom.h"
 #include "components/navigation_interception/intercept_navigation_delegate.h"
+#include "components/payments/content/web_payments_observer.h"
+#include "components/payments/core/features.h"
 #include "components/performance_manager/embedder/performance_manager_registry.h"
 #include "components/performance_manager/public/graph/page_node.h"
 #include "components/safe_browsing/core/common/features.h"
@@ -128,6 +131,7 @@
 #include "third_party/blink/public/common/navigation/navigation_params.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/jni_zero/jni_zero.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "third_party/skia/include/core/SkPicture.h"
 #include "ui/gfx/android/java_bitmap.h"
@@ -329,6 +333,12 @@ AwContents::AwContents(std::unique_ptr<WebContents> web_contents)
   permission_request_handler_ =
       std::make_unique<PermissionRequestHandler>(this, web_contents_.get());
 
+  if (base::FeatureList::IsEnabled(
+          payments::features::kThreeDSecureTelemetry)) {
+    web_payments_observer_ =
+        std::make_unique<payments::WebPaymentsObserver>(web_contents_.get());
+  }
+
   content::SynchronousCompositor::SetClientForWebContents(
       web_contents_.get(), &browser_view_renderer_);
   AwContentsLifecycleNotifier::GetInstance().OnWebViewCreated(this);
@@ -462,10 +472,9 @@ AwContents::~AwContents() {
   // Chromium, because the app process may continue to run for a long time
   // without ever using another WebView.
   if (instance_count == 0) {
-    // TODO(timvolodine): consider moving NotifyMemoryPressure to
+    // TODO(timvolodine): consider moving this notification to
     // AwContentsLifecycleNotifier (crbug.com/522988).
-    base::MemoryPressureListener::NotifyMemoryPressure(
-        base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    base::SetMemoryPressureLevel(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
   }
   browser_view_renderer_.SetCurrentCompositorFrameConsumer(nullptr);
   AwContentsLifecycleNotifier::GetInstance().OnWebViewDestroyed(this);
@@ -1704,7 +1713,8 @@ int64_t AwContents::StartPrerendering(
           std::move(preload_pipeline_info),
           /*preloading_attempt=*/nullptr, /*url_match_predicate=*/{},
           /*prerender_navigation_handle_callback=*/{},
-          /*allow_reuse=*/false);
+          /*allow_reuse=*/false,
+          /*navigation_ui_data=*/nullptr);
 
   int64_t host_id = -1;
   if (prerender_handle) {
@@ -1753,6 +1763,32 @@ void AwContents::SetJsOnlineProperty(JNIEnv* env, bool network_up) {
           web_contents_->GetPrimaryMainFrame()->GetProcess());
 
   aw_render_process->SetJsOnlineProperty(network_up);
+}
+
+bool AwContents::HasDownloadHandler() {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  return obj && Java_AwContents_hasDownloadHandler(env, obj);
+}
+
+void AwContents::OnDownloadRequested(std::unique_ptr<AwWebDownload> download,
+                                     const GURL& url,
+                                     const std::string& mime_type,
+                                     int64_t content_length,
+                                     const std::string& suggested_filename) {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  JNIEnv* env = AttachCurrentThread();
+  ScopedJavaLocalRef<jobject> obj = java_ref_.get(env);
+  if (!obj) {
+    return;
+  }
+  // The Java AwWebDownload owns the native object from here on and destroys it
+  // once the download is over, or once it is garbage collected. The Java peer
+  // cancels the download if the handler was cleared in the meantime.
+  Java_AwContents_onDownloadRequested(
+      env, obj, jni_zero::MakeUnique(std::move(download)), url.spec(),
+      mime_type, content_length, suggested_filename);
 }
 
 void AwContents::TrimMemory(JNIEnv* env, int32_t level, bool visible) {

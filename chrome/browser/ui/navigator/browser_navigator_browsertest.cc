@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "base/compiler_specific.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
@@ -48,6 +49,8 @@
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/url_constants.h"
@@ -94,6 +97,8 @@
 #include "ui/display/screen_base.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_conversions.h"
+#include "ui/gfx/text_constants.h"
+#include "ui/views/controls/label.h"
 
 #if BUILDFLAG(ENABLE_CAPTIVE_PORTAL_DETECTION)
 #include "components/captive_portal/content/captive_portal_tab_helper.h"
@@ -2402,6 +2407,7 @@ IN_PROC_BROWSER_TEST_P(BrowserNavigatorPictureInPictureTest,
 
   auto* manager = PictureInPictureWindowManager::GetInstance();
   EXPECT_EQ(nullptr, params.contents_to_insert);
+  EXPECT_EQ(child, params.navigated_or_inserted_contents);
   EXPECT_EQ(tab, manager->GetWebContents());
   ASSERT_EQ(child, manager->GetChildWebContents());
   EXPECT_TRUE(PictureInPictureWindowManager::IsChildWebContents(child));
@@ -2769,6 +2775,11 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
   int modifiers = blink::WebInputEvent::Modifiers::kControlKey |
                   blink::WebInputEvent::Modifiers::kAltKey;
 #endif
+
+  // The renderer drops input while it defers commits or main frame updates
+  // (e.g. paint holding until first contentful paint). Wait for a frame to be
+  // submitted so the click below is not dropped.
+  content::WaitForCopyableViewInWebContents(old_contents);
 
   content::WebContentsAddedObserver new_contents_observer;
   content::SimulateMouseClickAt(old_contents, modifiers,
@@ -3152,6 +3163,173 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTestAlwaysOnTop,
   histogram_tester.ExpectBucketCount(
       "Blink.UseCounter.Features",
       blink::mojom::WebFeature::kWindowOpenAlwaysOnTop, 1);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTestAlwaysOnTop,
+                       AlwaysOnTopPopupMoveAndResizeRestrictions) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL opener_url(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), opener_url));
+
+  HostContentSettingsMapFactory::GetForProfile(browser()->GetProfile())
+      ->SetContentSettingDefaultScope(opener_url, opener_url,
+                                      ContentSettingsType::WINDOW_MANAGEMENT,
+                                      CONTENT_SETTING_ALLOW);
+
+  ui_test_utils::BrowserCreatedObserver observer;
+  ASSERT_TRUE(
+      content::ExecJs(browser()->tab_strip_model()->GetActiveWebContents(),
+                      "window.open('about:blank', 'popup', "
+                      "'alwaysontop=true,width=300,height=200');"));
+  BrowserWindowInterface* popup_browser = observer.Wait();
+  ASSERT_TRUE(popup_browser);
+  ASSERT_EQ(popup_browser->GetType(),
+            BrowserWindowInterface::Type::TYPE_FLOATING);
+
+  content::WebContents* popup_contents =
+      popup_browser->GetActiveTabInterface()->GetContents();
+  ASSERT_TRUE(popup_contents);
+  ASSERT_EQ(true, content::EvalJs(popup_contents, "window.alwaysOnTopPopup",
+                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  // 1. moveTo() and moveBy() must be disabled both without and with user
+  // activation.
+  const gfx::Point initial_origin =
+      popup_browser->GetWindow()->GetBounds().origin();
+  const int target_x = initial_origin.x() > 100 ? 40 : 140;
+  const int target_y = initial_origin.y() > 100 ? 40 : 140;
+  EXPECT_TRUE(content::ExecJs(
+      popup_contents,
+      content::JsReplace("window.moveTo($1, $2); window.moveBy(25, 25);",
+                         target_x, target_y),
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  EXPECT_EQ(initial_origin, popup_browser->GetWindow()->GetBounds().origin());
+
+  EXPECT_TRUE(content::ExecJs(
+      popup_contents,
+      content::JsReplace("window.moveTo($1, $2); window.moveBy(25, 25);",
+                         target_x, target_y)));
+  EXPECT_EQ(initial_origin, popup_browser->GetWindow()->GetBounds().origin());
+
+  // 2. resizeTo() and resizeBy() require and consume transient user activation.
+  const int initial_outer_width =
+      content::EvalJs(popup_contents, "window.outerWidth",
+                      content::EXECUTE_SCRIPT_NO_USER_GESTURE)
+          .ExtractInt();
+  // The window manager may apply a resize in several steps (e.g. on Wayland),
+  // so the first 'resize' event can report an intermediate outerWidth. Wait
+  // for the final width instead.
+  ASSERT_TRUE(content::ExecJs(popup_contents, R"(
+    window.waitForOuterWidth = width => new Promise(resolve => {
+      const check = () => {
+        if (window.outerWidth === width) {
+          resolve(width);
+        } else {
+          setTimeout(check, 10);
+        }
+      };
+      check();
+    });
+  )",
+                              content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  EXPECT_EQ(initial_outer_width + 40,
+            content::EvalJs(
+                popup_contents,
+                content::JsReplace("window.resizeTo($1, window.outerHeight);"
+                                   "navigator.userActivation.isActive ? -1 : "
+                                   "    waitForOuterWidth($1);",
+                                   initial_outer_width + 40)));
+  EXPECT_EQ(
+      "NotAllowedError",
+      content::EvalJs(
+          popup_contents,
+          "try { window.resizeTo(360, 260); 'ok'; } catch (e) { e.name; }",
+          content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  EXPECT_EQ(initial_outer_width + 60,
+            content::EvalJs(
+                popup_contents,
+                content::JsReplace("window.resizeBy(20, 0);"
+                                   "navigator.userActivation.isActive ? -1 : "
+                                   "    waitForOuterWidth($1);",
+                                   initial_outer_width + 60)));
+  EXPECT_EQ("NotAllowedError",
+            content::EvalJs(
+                popup_contents,
+                "try { window.resizeBy(10, 10); 'ok'; } catch (e) { e.name; }",
+                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+}
+
+// Regression test for crbug.com/581893387: Always-on-top popups navigated to
+// blob: or about:blank URLs with attacker-controlled fragments must display
+// the precursor origin's host (and never the fragment or blob UUID), and update
+// the title bar elide behavior when navigating between HTTP/HTTPS and other
+// schemes.
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTestAlwaysOnTop,
+                       AlwaysOnTopPopupTitleBarPreventsBlobFragmentSpoof) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL opener_url(embedded_test_server()->GetURL("/title1.html"));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), opener_url));
+
+  HostContentSettingsMapFactory::GetForProfile(browser()->GetProfile())
+      ->SetContentSettingDefaultScope(opener_url, opener_url,
+                                      ContentSettingsType::WINDOW_MANAGEMENT,
+                                      CONTENT_SETTING_ALLOW);
+
+  content::WebContents* opener_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+
+  ui_test_utils::BrowserCreatedObserver observer;
+  content::TestNavigationObserver nav_observer(nullptr);
+  nav_observer.StartWatchingNewWebContents();
+  ASSERT_TRUE(content::ExecJs(
+      opener_contents,
+      "const b = new Blob(['<h1>hi</h1>'], {type: 'text/html'});"
+      "const u = URL.createObjectURL(b) + "
+      "'#________________________________________accounts.google.com';"
+      "window.open(u, 'spoof_popup', "
+      "'alwaysontop=true,width=340,height=420');"));
+  BrowserWindowInterface* popup_browser = observer.Wait();
+  ASSERT_TRUE(popup_browser);
+  nav_observer.Wait();
+
+  EXPECT_EQ(popup_browser->GetType(),
+            BrowserWindowInterface::Type::TYPE_FLOATING);
+
+  BrowserView* popup_browser_view =
+      BrowserView::GetBrowserViewForBrowser(popup_browser);
+  ASSERT_TRUE(popup_browser_view);
+  auto* pip_frame_view = static_cast<PictureInPictureBrowserFrameView*>(
+      popup_browser_view->browser_widget()->GetFrameView());
+  ASSERT_TRUE(pip_frame_view);
+  views::Label* title_label = pip_frame_view->GetWindowTitleForTesting();
+  ASSERT_TRUE(title_label);
+
+  const std::u16string expected_origin_host = base::UTF8ToUTF16(
+      base::StrCat({opener_url.GetHost(), ":", opener_url.GetPort()}));
+  EXPECT_EQ(expected_origin_host, title_label->GetText());
+  EXPECT_EQ(gfx::ELIDE_HEAD, title_label->GetElideBehavior());
+
+  // Live fragment mutations on the blob: URL must also keep showing only the
+  // precursor host.
+  content::WebContents* popup_contents =
+      popup_browser->GetActiveTabInterface()->GetContents();
+  ASSERT_TRUE(popup_contents);
+  ASSERT_TRUE(content::ExecJs(
+      popup_contents,
+      "location.hash = "
+      "'________________________________________login.microsoftonline.com';"));
+  EXPECT_EQ(expected_origin_host, title_label->GetText());
+  EXPECT_EQ(gfx::ELIDE_HEAD, title_label->GetElideBehavior());
+
+  // Navigating the popup to a standalone about:blank URL with a fragment
+  // (browser-initiated, opaque origin without precursor) must strip the
+  // fragment and switch to tail-elision.
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      popup_browser,
+      GURL("about:blank#________________________________________example.com")));
+  EXPECT_EQ(u"about:blank", title_label->GetText());
+  EXPECT_EQ(gfx::ELIDE_TAIL, title_label->GetElideBehavior());
 }
 
 }  // namespace

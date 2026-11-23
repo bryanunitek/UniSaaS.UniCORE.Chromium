@@ -656,21 +656,6 @@ TEST_F(DevicePolicyDecoderTest,
           device_user_initiated_flex_system_firmware_updates_enabled_value));
 }
 
-TEST_F(DevicePolicyDecoderTest, DeviceSystemAecEnabled) {
-  em::ChromeDeviceSettingsProto device_policy;
-
-  DecodeUnsetDevicePolicyTestHelper(device_policy,
-                                    key::kDeviceSystemAecEnabled);
-
-  base::Value device_system_aec_enabled_value(true);
-  device_policy.mutable_device_system_aec_enabled()
-      ->set_device_system_aec_enabled(
-          device_system_aec_enabled_value.GetBool());
-
-  DecodeDevicePolicyTestHelper(device_policy, key::kDeviceSystemAecEnabled,
-                               std::move(device_system_aec_enabled_value));
-}
-
 TEST_F(DevicePolicyDecoderTest,
        DecodeDeviceLocalAccountsWithoutEphemeralModeField) {
   em::ChromeDeviceSettingsProto device_policy;
@@ -1066,6 +1051,16 @@ TEST_F(DevicePolicyDecoderTest, DeviceMaxUserProfiles) {
   device_policy.mutable_devicemaxuserprofiles()->set_value(5);
   DecodeDevicePolicyTestHelper(device_policy, key::kDeviceMaxUserProfiles,
                                base::Value(5));
+}
+
+TEST_F(DevicePolicyDecoderTest, DeviceOsMigrationTargetDate) {
+  em::ChromeDeviceSettingsProto device_policy;
+  DecodeUnsetDevicePolicyTestHelper(device_policy,
+                                    key::kDeviceOsMigrationTargetDate);
+
+  device_policy.mutable_deviceosmigrationtargetdate()->set_value(1735689600);
+  DecodeDevicePolicyTestHelper(device_policy, key::kDeviceOsMigrationTargetDate,
+                               base::Value(1735689600));
 }
 
 TEST_F(DevicePolicyDecoderTest, DeviceMetricsReportingEnabled) {

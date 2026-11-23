@@ -16,7 +16,7 @@ import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {CredentialsChangedListener} from './password_manager_proxy.js';
 import {PasswordManagerImpl} from './password_manager_proxy.js';
 import type {Route} from './router.js';
-import {Page, RouteObserverMixinLit, Router, UrlParam} from './router.js';
+import {Page, RouteObserverMixin, Router, UrlParam} from './router.js';
 import {getCss} from './side_bar.css.js';
 import {getHtml} from './side_bar.html.js';
 
@@ -46,12 +46,15 @@ enum PasswordCheckReferrer {
 
 export interface PasswordManagerSideBarElement {
   $: {
-    menu: CrMenuSelectorElement,
+    checkup: HTMLAnchorElement,
     compromisedPasswords: HTMLElement,
+    menu: CrMenuSelectorElement,
+    passwords: HTMLAnchorElement,
+    settings: HTMLAnchorElement,
   };
 }
 
-const PasswordManagerSideBarElementBase = RouteObserverMixinLit(CrLitElement);
+const PasswordManagerSideBarElementBase = RouteObserverMixin(CrLitElement);
 
 export class PasswordManagerSideBarElement extends
     PasswordManagerSideBarElementBase {
@@ -170,8 +173,6 @@ export class PasswordManagerSideBarElement extends
         'passwords-icon:settings-old';
   }
 }
-
-export type SideBarElement = PasswordManagerSideBarElement;
 
 declare global {
   interface HTMLElementTagNameMap {

@@ -11,6 +11,7 @@
 
 #include "base/barrier_closure.h"
 #include "base/check.h"
+#include "base/check_deref.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -25,6 +26,8 @@
 #include "chrome/browser/image_fetcher/image_fetcher_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_key.h"
+#include "chrome/browser/resources_util.h"
+#include "chrome/browser/search_engines/template_url_prepopulate_data_resolver_factory.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ui/extensions/controlled_home_dialog_controller.h"
 #include "chrome/browser/ui/extensions/search_override_stack.h"
@@ -39,15 +42,14 @@
 #include "components/image_fetcher/core/image_fetcher.h"
 #include "components/image_fetcher/core/image_fetcher_service.h"
 #include "components/image_fetcher/core/request_metadata.h"
-#include "components/regional_capabilities/regional_capabilities_utils.h"
 #include "components/search_engines/search_engine_utils.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data_util.h"
+#include "components/search_engines/template_url_prepopulate_data_resolver.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/url_formatter/elide_url.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/browser_url_handler.h"
-#include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_pref_value_map.h"
 #include "extensions/browser/extension_pref_value_map_factory.h"
 #include "extensions/browser/extension_registry.h"
@@ -57,9 +59,11 @@
 #include "extensions/common/extension_features.h"
 #include "extensions/common/extension_set.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "skia/ext/image_operations.h"
 #include "third_party/search_engines_data/resources/definitions/prepopulated_engines.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
@@ -102,7 +106,7 @@ std::u16string FormatSearchUrl(const GURL& search_url) {
 // Helper to find the matching built-in prepopulated engine for a search URL,
 // if any, by matching the URL's domain against known prepopulated engines.
 const TemplateURLPrepopulateData::PrepopulatedEngine*
-GetPrepopulatedEngineForSearchUrl(const GURL& search_url) {
+GetPrepopulatedEngineForSearchUrl(const GURL& search_url, Profile* profile) {
   if (!search_url.is_valid()) {
     return nullptr;
   }
@@ -115,17 +119,51 @@ GetPrepopulatedEngineForSearchUrl(const GURL& search_url) {
     return nullptr;
   }
 
-  // Next, locate the corresponding entry in the full list of prepopulated
-  // engines.
-  // TODO(http://crbug.com/562972276): Improve this lookup to disambiguate
-  // regional variants that share the same search engine type.
-  const auto all_engines = regional_capabilities::GetAllPrepopulatedEngines();
-  for (const auto& engine : all_engines) {
-    if (engine->type == engine_type) {
-      return engine.get();
-    }
+  // From the engine type, find the most appropriate prepopulated entry. Use the
+  // prepopulate system for this, rather than attempting a bespoke domain-match,
+  // for consistency and maintainability.
+  return CHECK_DEREF(TemplateURLPrepopulateData::ResolverFactory::GetForProfile(
+                         profile))
+      .GetEngineFromFullList(engine_type);
+}
+
+constexpr extension_misc::ExtensionIcons kDialogIconSize =
+    extension_misc::EXTENSION_ICON_SMALLISH;
+
+// Loads a built-in search engine icon from the resource bundle for the given
+// `image_resource_id`, resized to the dialog icon size.
+ui::ImageModel LoadBuiltinSearchEngineIcon(
+    const std::string& image_resource_id) {
+  const int resource_id = ResourcesUtil::GetThemeResourceId(image_resource_id);
+  CHECK_NE(resource_id, -1);
+  const gfx::ImageSkia* image_skia =
+      ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(resource_id);
+  CHECK(image_skia && !image_skia->isNull());
+  gfx::Size icon_size(kDialogIconSize, kDialogIconSize);
+  return ui::ImageModel::FromImageSkia(
+      gfx::ImageSkiaOperations::CreateResizedImage(
+          *image_skia, skia::ImageOperations::RESIZE_BEST, icon_size));
+}
+
+// Attempts to load a built-in search engine icon for the given search engine.
+// Returns `std::nullopt` if no built-in resource is available (for example, on
+// non-branded builds or for engines without bundled icon assets).
+std::optional<ui::ImageModel> GetBuiltinSearchEngineIcon(
+    const TemplateURL& template_url) {
+  if (!template_url.GetBaseBuiltinResourceId().has_value()) {
+    return std::nullopt;
   }
-  return nullptr;
+  return LoadBuiltinSearchEngineIcon(template_url.GetBuiltinImageResourceId());
+}
+
+std::optional<ui::ImageModel> GetBuiltinSearchEngineIcon(
+    const TemplateURLPrepopulateData::PrepopulatedEngine& engine) {
+  std::optional<std::string> resource_id =
+      TemplateURL::GetBuiltinImageResourceId(engine);
+  if (!resource_id.has_value()) {
+    return std::nullopt;
+  }
+  return LoadBuiltinSearchEngineIcon(*resource_id);
 }
 
 // Returns the number of extensions that are currently enabled that override the
@@ -160,7 +198,11 @@ struct SecondarySearchInfo {
   // The name of the search engine, if available.
   std::u16string name;
 
-  // The favicon URL, if available.
+  // A built-in resource icon for the search engine, if available.
+  std::optional<ui::ImageModel> builtin_icon;
+
+  // The favicon URL to fetch over the network when no built-in icon is
+  // available.
   GURL favicon_url;
 };
 
@@ -227,21 +269,28 @@ SecondarySearchInfo GetSecondarySearchInfo(Profile* profile) {
   if (base::FeatureList::IsEnabled(
           extensions_features::kSearchEngineExplicitChoiceDialog)) {
     if (secondary_extension_search) {
-      // Display the known name and favicon for the secondary extension's
+      // Display the known name and icon for the secondary extension's
       // search, if it is known by the browser. Otherwise, show the formatted
       // search URL and supply no favicon (downstream code can use a fallback
       // icon).
       if (const auto* prepopulated_engine =
-              GetPrepopulatedEngineForSearchUrl(search_url)) {
+              GetPrepopulatedEngineForSearchUrl(search_url, profile)) {
         search_info.name = std::u16string(prepopulated_engine->name);
-        search_info.favicon_url = GURL(prepopulated_engine->favicon_url);
+        search_info.builtin_icon =
+            GetBuiltinSearchEngineIcon(*prepopulated_engine);
+        if (!search_info.builtin_icon) {
+          search_info.favicon_url = GURL(prepopulated_engine->favicon_url);
+        }
       } else {
         search_info.name = FormatSearchUrl(search_url);
         search_info.favicon_url = GURL();
       }
     } else {
       search_info.name = secondary_search->short_name();
-      search_info.favicon_url = secondary_search->favicon_url();
+      search_info.builtin_icon = GetBuiltinSearchEngineIcon(*secondary_search);
+      if (!search_info.builtin_icon) {
+        search_info.favicon_url = secondary_search->favicon_url();
+      }
     }
   } else {
     search_info.name = secondary_search->short_name();
@@ -256,9 +305,6 @@ SecondarySearchInfo GetSecondarySearchInfo(Profile* profile) {
 
   return search_info;
 }
-
-inline constexpr extension_misc::ExtensionIcons kDialogIconSize =
-    extension_misc::EXTENSION_ICON_SMALLISH;
 
 // Creates a fallback icon for a search engine, in case a favicon can't be
 // fetched.
@@ -655,12 +701,6 @@ GetSearchOverriddenParams(Profile* profile) {
             features::kHappinessTrackingSurveysForDesktopSEHijacking)) {
       params->hats_survey_trigger = kHatsSurveyTriggerSEHijacking;
     }
-    // The explicit choice dialog needs to be shown until a choice is made,
-    // so suppress the mechanism that limits the number of times the dialog is
-    // shown. This is Finch-controlled in case it's proven undesirable.
-    params->unlimited_shows =
-        extensions_features::kSearchEngineExplicitChoiceDialogUnlimitedShows
-            .Get();
 
     // Previous search engine before the extension overrode it.
     SettingsOverriddenDialogController::SettingOption& previous_setting =
@@ -668,9 +708,13 @@ GetSearchOverriddenParams(Profile* profile) {
     previous_setting.text = secondary_search.name;
     previous_setting.description = l10n_util::GetStringUTF16(
         IDS_EXTENSION_SEARCH_OVERRIDDEN_DIALOG_PREVIOUS_CHOICE);
-    previous_setting.image = CreateFallbackSearchIcon();
-    if (secondary_search.favicon_url.is_valid()) {
-      previous_setting.favicon_url = secondary_search.favicon_url;
+    if (secondary_search.builtin_icon.has_value()) {
+      previous_setting.image = *secondary_search.builtin_icon;
+    } else {
+      previous_setting.image = CreateFallbackSearchIcon();
+      if (secondary_search.favicon_url.is_valid()) {
+        previous_setting.favicon_url = secondary_search.favicon_url;
+      }
     }
 
     // New search engine from the overriding extension:
@@ -680,13 +724,18 @@ GetSearchOverriddenParams(Profile* profile) {
         IDS_EXTENSION_SEARCH_OVERRIDDEN_DIALOG_RECENT_CHANGE);
     new_setting.image = CreateFallbackSearchIcon();
 
-    // Display the known name and favicon for the extension's search,
+    // Display the known name and icon for the extension's search,
     // if it is known by the browser. Otherwise, show the formatted search URL
     // and a generic fallback icon.
     if (const auto* prepopulated_engine =
-            GetPrepopulatedEngineForSearchUrl(search_url)) {
+            GetPrepopulatedEngineForSearchUrl(search_url, profile)) {
       new_setting.text = prepopulated_engine->name;
-      new_setting.favicon_url = GURL(prepopulated_engine->favicon_url);
+      if (std::optional<ui::ImageModel> builtin_icon =
+              GetBuiltinSearchEngineIcon(*prepopulated_engine)) {
+        new_setting.image = *builtin_icon;
+      } else {
+        new_setting.favicon_url = GURL(prepopulated_engine->favicon_url);
+      }
     } else {
       new_setting.text = FormatSearchUrl(search_url);
     }
@@ -749,14 +798,10 @@ GetSearchOverriddenParams(Profile* profile) {
 }  // namespace
 
 void GetSearchOverriddenParamsThenRun(
-    content::WebContents* web_contents,
+    Profile* profile,
     base::OnceCallback<
         void(std::unique_ptr<ExtensionSettingsOverriddenDialog::Params>)>
         done_callback) {
-  Profile* profile =
-      web_contents
-          ? Profile::FromBrowserContext(web_contents->GetBrowserContext())
-          : nullptr;
   std::unique_ptr<ExtensionSettingsOverriddenDialog::Params> params =
       GetSearchOverriddenParams(profile);
   if (!params || !base::FeatureList::IsEnabled(

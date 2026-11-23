@@ -34,7 +34,6 @@
 #include <ostream>
 #include <utility>
 
-#include "base/auto_reset.h"
 #include "base/containers/span.h"
 #include "base/dcheck_is_on.h"
 #include "base/gtest_prod_util.h"
@@ -988,6 +987,10 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // on an invoking element, if a details relationship should be set up.
   AXObject* GetCommandForElementForDetailsRelation() const;
 
+  // True if this element invokes a popover, either via `commandfor` with a
+  // popover command, or via `popovertarget`.
+  bool IsPopoverInvoker() const;
+
   // Returns the target of this element's `interestfor`, if that target is a
   // rich hint: a popover whose contents are not plain (see IsPlainContent()).
   // Returns null otherwise, including when the target is a plain hint, which
@@ -1299,31 +1302,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // children_dirty_ aka NeedsToUpdateChildren() is true.
   const AXObjectVector& CachedChildrenIncludingIgnored() const {
     return children_;
-  }
-
-  // Range adapter for `AXObject::children_`, sets `AXObject::children_guarded_`
-  // while alive to avoid re-entrant modification of `children_`.
-  class GuardedChildren {
-    STACK_ALLOCATED();
-
-   public:
-    explicit GuardedChildren(AXObject& object)
-        : children_(object.children_),
-          guarded_(&object.children_guarded_, true) {}
-
-    auto begin() const { return children_.begin(); }
-    auto end() const { return children_.end(); }
-
-   private:
-    const AXObjectVector& children_;
-    base::AutoReset<bool> guarded_;
-  };
-
-  // Like CachedChildrenIncludingIgnored(), but holds a reentrancy guard on this
-  // object for the loop, so nested calls can't clear or rebuild its children_
-  // while the loop runs.
-  GuardedChildren GuardedCachedChildrenIncludingIgnored() {
-    return GuardedChildren(*this);
   }
 
   // Sets the parent AXObject directly. If the parent of this object is known,
@@ -1638,8 +1616,6 @@ class MODULES_EXPORT AXObject : public GarbageCollected<AXObject> {
   // When true, actions may use more expensive layout-based computations.
   // e.g. DefaultActionVerb::kClickInHitTest.
   bool use_layout_based_action_ = false;
-  // While true children_ is being walked and must not be cleared or rebuilt.
-  bool children_guarded_ = false;
 
   // The final role, taking into account the ARIA role and native role.
   ax::mojom::blink::Role role_;

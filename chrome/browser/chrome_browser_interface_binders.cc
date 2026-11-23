@@ -27,6 +27,7 @@
 #include "chrome/browser/preloading/prefetch/no_state_prefetch/chrome_no_state_prefetch_processor_impl_delegate.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_selections.h"
 #include "chrome/browser/pwc/pwc_api_binder.h"
 #include "chrome/browser/reader_mode/reader_mode_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
@@ -39,11 +40,6 @@
 #include "chrome/services/speech/buildflags/buildflags.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/credential_management/content_credential_manager.h"
-#include "components/dom_distiller/content/browser/distillability_driver.h"
-#include "components/dom_distiller/content/browser/distiller_javascript_service_impl.h"
-#include "components/dom_distiller/content/common/mojom/distillability_service.mojom.h"
-#include "components/dom_distiller/content/common/mojom/distiller_javascript_service.mojom.h"
-#include "components/dom_distiller/core/dom_distiller_service.h"
 #include "components/language_detection/content/common/language_detection.mojom.h"
 #include "components/live_caption/caption_util.h"
 #include "components/live_caption/pref_names.h"
@@ -58,6 +54,12 @@
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/spellcheck/spellcheck_buildflags.h"
 #include "components/translate/content/common/translate.mojom.h"
+#include "components/web_distiller/content/browser/distillability_driver.h"
+#include "components/web_distiller/content/browser/distiller_javascript_service_impl.h"
+#include "components/web_distiller/content/common/mojom/distillability_service.mojom.h"
+#include "components/web_distiller/content/common/mojom/distiller_javascript_service.mojom.h"
+#include "components/web_distiller/core/url_constants.h"
+#include "components/web_distiller/core/web_distiller_service.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
@@ -65,6 +67,7 @@
 #include "content/public/common/content_features.h"
 #include "content/public/common/url_constants.h"
 #include "mojo/public/cpp/bindings/binder_map.h"
+#include "mojo/public/cpp/bindings/message.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "pdf/buildflags.h"
@@ -82,6 +85,9 @@
 #include "third_party/blink/public/public_buildflags.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/accessibility/ax_mode.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+#include "url/url_constants.h"
 
 #if BUILDFLAG(ENABLE_UNHANDLED_TAP)
 #include "chrome/browser/android/contextualsearch/unhandled_tap_notifier_impl.h"  // nogncheck crbug.com/40147906
@@ -205,23 +211,34 @@ void BindImageAnnotator(
                            ui::AXMode::kLabelImages)) {
     return;
   }
-  AccessibilityLabelsServiceFactory::GetForProfile(
-      Profile::FromBrowserContext(
-          frame_host->GetProcess()->GetBrowserContext()))
-      ->BindImageAnnotator(std::move(receiver));
+  Profile* profile = Profile::FromBrowserContext(
+      frame_host->GetProcess()->GetBrowserContext());
+  url::Origin origin = frame_host->GetLastCommittedOrigin();
+  // Derive a unique opaque origin in two cases:
+  // - Most pages with file:// urls will have paths which are different from
+  //   other local files. However, all file:// urls share the same origin, which
+  //   could lead to cross-origin data leaks if we don't partition them.
+  // - Off the record profiles share the parent profile's
+  //   AccessibilityLabelsService, so use an opaque origin to prevent leaking
+  //   cached results between regular and incognito sessions.
+  if (origin.scheme() == url::kFileScheme || profile->IsOffTheRecord()) {
+    origin = origin.DeriveNewOpaqueOrigin();
+  }
+  AccessibilityLabelsServiceFactory::GetForProfile(profile)->BindImageAnnotator(
+      std::move(receiver), origin);
 }
 
 void BindDistillabilityService(
     content::RenderFrameHost* const frame_host,
-    mojo::PendingReceiver<dom_distiller::mojom::DistillabilityService>
+    mojo::PendingReceiver<web_distiller::mojom::DistillabilityService>
         receiver) {
   auto* web_contents = content::WebContents::FromRenderFrameHost(frame_host);
   if (!web_contents) {
     return;
   }
 
-  dom_distiller::DistillabilityDriver* driver =
-      dom_distiller::DistillabilityDriver::FromWebContents(web_contents);
+  web_distiller::DistillabilityDriver* driver =
+      web_distiller::DistillabilityDriver::FromWebContents(web_contents);
   if (!driver) {
     return;
   }
@@ -237,23 +254,48 @@ void BindDistillabilityService(
 
 void BindDistillerJavaScriptService(
     content::RenderFrameHost* const frame_host,
-    mojo::PendingReceiver<dom_distiller::mojom::DistillerJavaScriptService>
+    mojo::PendingReceiver<web_distiller::mojom::DistillerJavaScriptService>
         receiver) {
+  // Require both a `chrome-distiller://` origin and a `chrome-distiller://`
+  // URL, since neither is sufficient alone:
+  // - A sandboxed `chrome-distiller://` document (or an error page for such a
+  //   URL) has a `chrome-distiller://` committed URL but an opaque origin.
+  // - An `about:blank` document opened by a distilled page inherits the origin
+  //   but does not commit a `chrome-distiller://` URL.
+  if (frame_host->GetParentOrOuterDocument() ||
+      frame_host->GetLastCommittedOrigin().scheme() !=
+          web_distiller::kWebDistillerScheme ||
+      !frame_host->GetLastCommittedURL().SchemeIs(
+          web_distiller::kWebDistillerScheme)) {
+    mojo::ReportBadMessage(
+        "DistillerJavaScriptService requested from an invalid frame");
+    return;
+  }
+  // Non-primary main frames (e.g., prerendering or BackForwardCache) still have
+  // `RenderFrame::IsMainFrame() == true` in the renderer, so an uncompromised
+  // renderer may request this interface; drop it instead of reporting a bad
+  // message.
+  if (!frame_host->IsInPrimaryMainFrame()) {
+    return;
+  }
   auto* web_contents = content::WebContents::FromRenderFrameHost(frame_host);
   if (!web_contents) {
     return;
   }
 
-  dom_distiller::DomDistillerService* dom_distiller_service =
+  web_distiller::WebDistillerService* web_distiller_service =
       reader_mode::ReaderModeServiceFactory::GetForBrowserContext(
           web_contents->GetBrowserContext());
+  if (!web_distiller_service) {
+    return;
+  }
 #if BUILDFLAG(IS_ANDROID)
   static_cast<reader_mode::android::ReaderModeUIHandleAndroid*>(
-      dom_distiller_service->GetDistillerUIHandle())
+      web_distiller_service->GetDistillerUIHandle())
       ->set_render_frame_host(frame_host);
 #endif
-  CreateDistillerJavaScriptService(dom_distiller_service->GetWeakPtr(),
-                                   std::move(receiver));
+  CreateDistillerJavaScriptService(
+      *frame_host, web_distiller_service->GetWeakPtr(), std::move(receiver));
 }
 
 void BindNoStatePrefetchCanceler(
@@ -344,10 +386,13 @@ void BindSpeechRecognitionClientBrowserInterfaceHandler(
     content::RenderFrameHost* frame_host,
     mojo::PendingReceiver<media::mojom::SpeechRecognitionClientBrowserInterface>
         receiver) {
-  if (captions::IsLiveCaptionFeatureSupported()) {
+  Profile* profile = Profile::FromBrowserContext(
+      frame_host->GetProcess()->GetBrowserContext());
+  // A profile with keyed services disabled by default, e.g.
+  // TopChromeWebUIProfile, has no SpeechRecognitionClientBrowserInterface.
+  if (captions::IsLiveCaptionFeatureSupported() &&
+      !AreKeyedServicesDisabledForProfileByDefault(profile)) {
     // Bind in this process.
-    Profile* profile = Profile::FromBrowserContext(
-        frame_host->GetProcess()->GetBrowserContext());
     SpeechRecognitionClientBrowserInterfaceFactory::GetForProfile(profile)
         ->BindReceiver(std::move(receiver), frame_host->GetGlobalId());
   }
@@ -490,10 +535,10 @@ void PopulateChromeFrameBinders(
   map->Add<blink::mojom::LCPCriticalPathPredictorHost>(
       &predictors::LCPCriticalPathPredictorHost::Create);
 
-  map->Add<dom_distiller::mojom::DistillabilityService>(
+  map->Add<web_distiller::mojom::DistillabilityService>(
       &BindDistillabilityService);
 
-  map->Add<dom_distiller::mojom::DistillerJavaScriptService>(
+  map->Add<web_distiller::mojom::DistillerJavaScriptService>(
       &BindDistillerJavaScriptService);
 
   map->Add<prerender::mojom::NoStatePrefetchCanceler>(

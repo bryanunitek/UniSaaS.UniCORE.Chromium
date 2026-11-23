@@ -16,6 +16,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/dictation/dictation_keyed_service.h"
 #include "chrome/browser/dictation/features.h"
 #include "chrome/browser/dictation/hotkey_manager.h"
 #include "chrome/browser/dictation/logging.h"
@@ -27,10 +28,12 @@
 #include "chrome/browser/dictation/target.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/accelerator_table.h"
+#include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/editable_level.h"
 #include "content/public/browser/focused_node_details.h"
 #include "content/public/browser/global_dom_node_id.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/device/public/mojom/wake_lock.mojom.h"
@@ -62,7 +65,10 @@ bool MatchesAccelerator(const blink::WebKeyboardEvent& key_event,
 }  // namespace
 
 SessionController::SessionController(SessionControllerDelegate& delegate)
-    : delegate_(delegate) {
+    : delegate_(delegate),
+      key_press_event_callback_(
+          base::BindRepeating(&SessionController::HandleKeyPressEvent,
+                              base::Unretained(this))) {
   VT_LOG(GetBrowserContext()) << "=== Session Started";
 }
 
@@ -72,6 +78,7 @@ SessionController::~SessionController() {
   if (attached_stream_provider_) {
     EndDictationStream(DictationStreamEndTrigger::kDestructor);
   }
+  UnregisterKeyPressCallback();
   if (is_wake_lock_active_) {
     GetWakeLock()->CancelWakeLock();
     is_wake_lock_active_ = false;
@@ -102,8 +109,9 @@ void SessionController::StartDictationStream(
     auto_session_end_timer_.Stop();
   }
 
-  Observe(content::WebContents::FromRenderFrameHost(
-      target_details.target_id.document.AsRenderFrameHostIfValid()));
+  content::RenderFrameHost* target_rfh =
+      target_details.target_id.document.AsRenderFrameHostIfValid();
+  Observe(content::WebContents::FromRenderFrameHost(target_rfh));
 
   RecordDictationStreamStartTrigger(trigger);
   stream_trigger_time_ = trigger_time;
@@ -113,6 +121,10 @@ void SessionController::StartDictationStream(
   stream_provider->BindToTargetAndConnect(
       std::make_unique<Target>(target_details));
   attached_stream_provider_ = std::move(stream_provider);
+
+  if (target_rfh) {
+    RegisterKeyPressCallback(target_rfh->GetRenderWidgetHost());
+  }
 
   last_used_target_details_ = target_details;
 
@@ -163,15 +175,27 @@ void SessionController::DidGetUserInteraction(
   // instead, so dictation could never be stopped with the hotkey.
   Profile* const profile = Profile::FromBrowserContext(GetBrowserContext());
   CHECK(profile);
-  if (MatchesAccelerator(key_event, GetDictationHotkeyFromPrefs(profile))) {
+  if (MatchesAccelerator(key_event, GetDictationHotkeyFromPrefs(profile)) ||
+      MatchesAccelerator(key_event,
+                         GetDictationPressAndHoldHotkeyFromPrefs(profile))) {
     return;
   }
 
-  // If the user starts typing, end the stream.
-  const bool event_has_text = !base::IsUnicodeControl(key_event.text[0]);
-  if (attached_stream_provider_ && web_contents()->IsFocusedElementEditable() &&
-      event_has_text) {
-    EndDictationStream(DictationStreamEndTrigger::kUserTyping);
+  // While the hotkey hold watcher is active, any non-chord key press is
+  // handled by `HotkeyHoldWatcher` (ending with `kHotkeyHoldAbort`), and
+  // synthetic IME composition events (`VKEY_PROCESSKEY` on macOS during key
+  // auto-repeat while `_hasMarkedText` is true) must not be treated as user
+  // typing.
+  const DictationKeyedService* const service =
+      DictationKeyedService::Get(profile);
+  CHECK(service);
+  if (!service->is_hold_watcher_active()) {
+    // If the user starts typing, end the stream.
+    const bool event_has_text = !base::IsUnicodeControl(key_event.text[0]);
+    if (attached_stream_provider_ &&
+        web_contents()->IsFocusedElementEditable() && event_has_text) {
+      EndDictationStream(DictationStreamEndTrigger::kUserTyping);
+    }
   }
 }
 
@@ -223,12 +247,19 @@ void SessionController::WebContentsDestroyed() {
   EndSessionAsynchronously();
 }
 
+void SessionController::RenderWidgetHostDestroyed(
+    content::RenderWidgetHost* widget_host) {
+  CHECK_EQ(widget_host, render_widget_host_observation_.GetSource());
+  UnregisterKeyPressCallback();
+}
+
 void SessionController::EndDictationStream(DictationStreamEndTrigger trigger) {
   VT_LOG(GetBrowserContext()) << __func__;
   CHECK(attached_stream_provider_);
   CHECK(state_ == SessionState::kStreamInitializing ||
         state_ == SessionState::kTranscribing);
   is_shutting_down_ = true;
+  UnregisterKeyPressCallback();
   attached_stream_provider_->Stop(trigger);
   // TODO(b/525943882): Consider whether an initializing stream should be
   // immediately moved to deletion, rather than finalizing.
@@ -288,6 +319,7 @@ void SessionController::DidUpdateStreamProviderState(
     std::unique_ptr<StreamProvider> provider_to_delete;
     if (is_attached) {
       is_shutting_down_ = true;
+      UnregisterKeyPressCallback();
       provider_to_delete = std::move(attached_stream_provider_);
     } else {
       auto it = std::ranges::find_if(finalizing_stream_providers_,
@@ -471,6 +503,39 @@ void SessionController::PurgeToDeleteStreamProviders() {
 
 content::BrowserContext* SessionController::GetBrowserContext() const {
   return delegate_->GetBrowserContext();
+}
+
+void SessionController::RegisterKeyPressCallback(
+    content::RenderWidgetHost* widget_host) {
+  UnregisterKeyPressCallback();
+  if (!widget_host) {
+    return;
+  }
+  widget_host->AddKeyPressEventCallback(key_press_event_callback_);
+  render_widget_host_observation_.Observe(widget_host);
+}
+
+void SessionController::UnregisterKeyPressCallback() {
+  if (render_widget_host_observation_.IsObserving()) {
+    render_widget_host_observation_.GetSource()->RemoveKeyPressEventCallback(
+        key_press_event_callback_);
+    render_widget_host_observation_.Reset();
+  }
+}
+
+bool SessionController::HandleKeyPressEvent(
+    const input::NativeWebKeyboardEvent& event) {
+  if (!attached_stream_provider_) {
+    return false;
+  }
+
+  if (event.windows_key_code != ui::VKEY_RETURN ||
+      (event.GetModifiers() & blink::WebInputEvent::kKeyModifiers)) {
+    return false;
+  }
+
+  EndDictationStream(DictationStreamEndTrigger::kEnterKey);
+  return true;
 }
 
 }  // namespace dictation

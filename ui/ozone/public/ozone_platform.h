@@ -106,13 +106,6 @@ class COMPONENT_EXPORT(OZONE) OzonePlatform {
     PlatformProperties& operator=(const PlatformProperties& other) = delete;
     ~PlatformProperties();
 
-    // Values to override the value of a property in tests.
-    enum class SupportsForTest {
-      kNotSet,  // The property is not overridden.
-      kYes,     // The platform should return true.
-      kNo,      // The platform should return false.
-    };
-
     // Determines whether we should default to native decorations or the custom
     // frame based on the currently-running window manager.
     bool custom_frame_pref_default = false;
@@ -136,12 +129,6 @@ class COMPONENT_EXPORT(OZONE) OzonePlatform {
     // Wayland only: determines whether windows which are not top level ones
     // should be given parents explicitly.
     bool set_parent_for_non_top_level_windows = false;
-
-    // Allows overriding whether `set_parent_for_non_top_level_windows` is
-    // enabled in tests. This value must be reset at the end of each test to
-    // avoid affecting subsequent tests.
-    static SupportsForTest
-        override_set_parent_for_non_top_level_windows_for_test;
 
     // If true, the platform shows and updates the drag image.
     bool platform_shows_drag_image = true;
@@ -205,6 +192,14 @@ class COMPONENT_EXPORT(OZONE) OzonePlatform {
     // Wayland only: determines whether single pixel buffer protocol is
     // supported.
     bool supports_single_pixel_buffer = false;
+
+    // Whether the system compositor tone maps HDR surfaces using the
+    // client-provided content light level information (CLLI) and mastering
+    // display color volume (MDCV), respectively. Used to decide whether HDR
+    // content can be passed through with its metadata instead of being tone
+    // mapped by Chromium.
+    bool compositor_tone_maps_using_clli = false;
+    bool compositor_tone_maps_using_mdcv = false;
 
     // Indicates whether the platform supports native pixmaps.
     bool supports_native_pixmaps = false;

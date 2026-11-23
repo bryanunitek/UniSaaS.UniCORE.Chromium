@@ -26,7 +26,6 @@ import androidx.test.filters.MediumTest;
 import androidx.test.runner.lifecycle.Stage;
 import androidx.window.layout.WindowMetricsCalculator;
 
-import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -114,12 +113,6 @@ public class SidePanelContainerCoordinatorIntegrationTest {
                 () ->
                         SidePanelContainerCoordinatorIntegrationTestSupport
                                 .clearPersistedPanelWidths(profile));
-    }
-
-    @AfterClass
-    public static void tearDownAfterClass() {
-        ThreadUtils.runOnUiThreadBlocking(
-                ChromeNightModeTestUtils::tearDownNightModeAfterChromeActivityDestroyed);
     }
 
     @Test
@@ -606,8 +599,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
                 dialogFacility
                         .positiveButtonElement
                         .clickTo()
-                        .exitFacilityAnd()
-                        .enterFacility(new UndoSnackbarFacility<>("tabs closed"));
+                        .replaceFacility(new UndoSnackbarFacility<>("tabs closed"));
 
         // Assert: The side panel is closed in the 0-tab GTS state.
         waitForContainerViewClose(coordinator);
@@ -659,8 +651,7 @@ public class SidePanelContainerCoordinatorIntegrationTest {
                 dialogFacility
                         .positiveButtonElement
                         .clickTo()
-                        .exitFacilityAnd()
-                        .enterFacility(new UndoSnackbarFacility<>("tabs closed"));
+                        .replaceFacility(new UndoSnackbarFacility<>("tabs closed"));
 
         // Assert: The side panel is closed in the 0-tab GTS state.
         waitForContainerViewClose(coordinator);

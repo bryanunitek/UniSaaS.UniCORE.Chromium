@@ -64,11 +64,7 @@ class WaylandBufferManagerGpu : public ozone::mojom::WaylandBufferManagerGpu {
       mojo::PendingRemote<ozone::mojom::WaylandBufferManagerHost> remote_host,
       const base::flat_map<::viz::SharedImageFormat, std::vector<uint64_t>>&
           shared_image_formats_with_modifiers,
-      bool supports_dma_buf,
-      bool supports_viewporter,
-      bool supports_acquire_fence,
-      bool supports_overlays,
-      bool supports_single_pixel_buffer) override;
+      ozone::mojom::WaylandBufferManagerCapabilitiesPtr capabilities) override;
 
   // These two calls get the surface, which backs the |widget| and notifies it
   // about the submission and the presentation. After the surface receives the
@@ -164,6 +160,12 @@ class WaylandBufferManagerGpu : public ozone::mojom::WaylandBufferManagerGpu {
   bool supports_single_pixel_buffer() const {
     return supports_single_pixel_buffer_;
   }
+  bool compositor_tone_maps_using_clli() const {
+    return compositor_tone_maps_using_clli_;
+  }
+  bool compositor_tone_maps_using_mdcv() const {
+    return compositor_tone_maps_using_mdcv_;
+  }
   void set_drm_modifiers_filter(
       std::unique_ptr<DrmModifiersFilter> drm_modifiers_filter) {
     drm_modifiers_filter_ = std::move(drm_modifiers_filter);
@@ -189,6 +191,8 @@ class WaylandBufferManagerGpu : public ozone::mojom::WaylandBufferManagerGpu {
   FRIEND_TEST_ALL_PREFIXES(WaylandSurfaceFactoryTest, CreateSurfaceCheckGbm);
   FRIEND_TEST_ALL_PREFIXES(WaylandSurfaceFactoryTest,
                            ConcurrentBufferAllocationFailures);
+  FRIEND_TEST_ALL_PREFIXES(WaylandSurfaceFactoryTest,
+                           ImplicitModifierFallbackWlBufferModifier);
   FRIEND_TEST_ALL_PREFIXES(WaylandSurfaceFactoryTest,
                            GbmSurfacelessWaylandCommitOverlaysCallbacksTest);
   FRIEND_TEST_ALL_PREFIXES(WaylandSurfaceFactoryTest,
@@ -284,6 +288,11 @@ class WaylandBufferManagerGpu : public ozone::mojom::WaylandBufferManagerGpu {
   // protocol.
   bool supports_single_pixel_buffer_ = false;
 
+  // Whether the compositor tone maps using client-provided CLLI and MDCV HDR
+  // metadata, respectively.
+  bool compositor_tone_maps_using_clli_ = false;
+  bool compositor_tone_maps_using_mdcv_ = false;
+
   // Determines whether Wayland server supports Wayland protocols that allow to
   // export wl_buffers backed by dmabuf.
   bool supports_dmabuf_ = true;
@@ -301,7 +310,7 @@ class WaylandBufferManagerGpu : public ozone::mojom::WaylandBufferManagerGpu {
   mojo::AssociatedReceiver<ozone::mojom::WaylandBufferManagerGpu>
       associated_receiver_{this};
 
-  std::map<gfx::AcceleratedWidget, raw_ptr<WaylandSurfaceGpu, CtnExperimental>>
+  std::map<gfx::AcceleratedWidget, raw_ptr<WaylandSurfaceGpu>>
       widget_to_surface_map_;  // Guarded by |lock_|.
 
   // Supported shared imageformats and modifiers sent by the Wayland compositor

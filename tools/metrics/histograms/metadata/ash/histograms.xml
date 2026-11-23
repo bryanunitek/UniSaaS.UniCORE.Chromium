@@ -704,38 +704,47 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthClosedDuringAuth" enum="Boolean"
-    expires_after="2026-06-28">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records when the active session auth dialog closed during authentication. It
     means the user already submitted their password or pin, but didn't wait for
     the result. Recorded when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthClosedWithSuccess"
-    enum="BooleanSuccess" expires_after="2026-06-28">
+    enum="BooleanSuccess" expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records the success outcome of the authentication on the active session auth
     dialog. Recorded when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthFailed" enum="AuthInputType"
-    expires_after="2026-06-28">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records the authentication input type when authentication fails on the
     active session dialog. Recorded when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthFingerprintAttempt" units="attempts"
-    expires_after="2026-11-25">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
@@ -748,7 +757,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthNotAvailable"
-    enum="ActiveSessionAuthControllerReason" expires_after="2026-12-11">
+    enum="ActiveSessionAuthControllerReason" expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
@@ -760,27 +769,33 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthOpenDuration" units="ms"
-    expires_after="2026-06-28">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     The amount of time the active session auth dialog remained opened. Recorded
     when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthPasswordAttempt" units="attempts"
-    expires_after="2026-06-28">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     The number of password attempts while the active session auth dialog was
     opened. Recorded when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthPinAttempt" units="attempts"
-    expires_after="2026-10-26">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
@@ -790,27 +805,33 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthStart" enum="AuthInputType"
-    expires_after="2026-07-12">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records the authentication input type when authentication happened. Recorded
     when the authentication starts on the active session auth dialog.
+
+    Warning: this histogram was expired from 2026-07-12 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionAuthSucceeded" enum="AuthInputType"
-    expires_after="2026-07-12">
+    expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records the authentication input type when authentication succeeded.
     Recorded when the active session auth dialog closes.
+
+    Warning: this histogram was expired from 2026-07-12 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionPasswordlessAuthClosedWithSuccess"
-    units="attempts" expires_after="2026-10-30">
+    units="attempts" expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
@@ -820,12 +841,15 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Auth.ActiveSessionShowReason"
-    enum="ActiveSessionAuthControllerReason" expires_after="2026-06-28">
+    enum="ActiveSessionAuthControllerReason" expires_after="2027-11-18">
   <owner>iscsi@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Records the authentication reason why the active session auth dialog was
     opened. Recorded when the active session auth dialog opens.
+
+    Warning: this histogram was expired from 2026-06-28 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -1193,6 +1217,17 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
+<histogram name="Ash.Boca.Spotlight.FastPollingResult"
+    enum="BocaFastPollingResult" expires_after="2027-07-20">
+  <owner>dorianbrandon@google.com</owner>
+  <owner>cros-edu-eng@google.com</owner>
+  <summary>
+    Records how session fast polling ended after a teacher requested to view a
+    student's screen in a Class Tools session. Recorded once per fast polling
+    run.
+  </summary>
+</histogram>
+
 <histogram name="Ash.Boca.Spotlight.{Request}.ErrorCode" enum="ApiErrorCode"
     expires_after="2027-07-20">
   <owner>caott@google.com</owner>
@@ -1282,7 +1317,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Ash.BrowserContext.UnexpectedGet{UserType}UserProfile.{Timing}.Location"
-    enum="ProfileManagerCallersCodeLocation" expires_after="2027-03-07">
+    enum="ProfileManagerCallersCodeLocation" expires_after="2027-05-09">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@chromium.org</owner>
   <owner>oshima@chromium.org</owner>
@@ -1467,18 +1502,6 @@ chromium-metrics-reviews@google.com.
     <variant name="Keyboard" summary="accelerator (search + c)"/>
     <variant name="TimeView" summary="time view in the status area"/>
   </token>
-</histogram>
-
-<histogram name="Ash.Calendar.TimeToSeeTodaysEventDots" units="ms"
-    expires_after="2025-09-02">
-  <owner>newcomer@google.com</owner>
-  <owner>cros-status-area-eng@google.com</owner>
-  <summary>
-    Measures the time from open of CalendarView, to CalendarDateCellView
-    representing today receives events. Recorded once per lifetime of
-    CalendarViewController (once per show), when todays CalendarDateCellView
-    receives event data.
-  </summary>
 </histogram>
 
 <histogram name="Ash.Calendar.TimeToSeeTodaysEventDotsForMultiCalendar"
@@ -3333,7 +3356,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.EventLatency.{EventType}.TotalLatency.1MinAfterResume"
-    units="microseconds" expires_after="2027-03-07">
+    units="microseconds" expires_after="2027-05-09">
   <owner>kawasin@google.com</owner>
   <owner>baseos-perf@google.com</owner>
   <summary>
@@ -3640,7 +3663,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.FocusMode.DuringSession.ToggleEndSessionSource"
-    enum="FocusModeEndSessionSource" expires_after="2026-11-20">
+    enum="FocusModeEndSessionSource" expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>richui@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
@@ -3651,7 +3674,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.FocusMode.EndingMomentBubbleAction"
-    enum="FocusModeEndingMomentBubbleClosedReason" expires_after="2026-11-20">
+    enum="FocusModeEndingMomentBubbleClosedReason" expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>richui@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
@@ -3757,7 +3780,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.FocusMode.StartSession.InitialDuration" units="minutes"
-    expires_after="2026-11-20">
+    expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>richui@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
@@ -3778,7 +3801,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.FocusMode.StartSession.ToggleSource"
-    enum="FocusModeStartSessionSource" expires_after="2026-11-20">
+    enum="FocusModeStartSessionSource" expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>richui@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
@@ -3801,7 +3824,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.FocusMode.TasksSelected" units="count"
-    expires_after="2026-11-20">
+    expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>richui@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
@@ -4613,13 +4636,16 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.Login.TotalFirstSessionDuration" units="minutes"
-    expires_after="2026-07-12">
+    expires_after="2027-11-18">
   <owner>hidehiko@chromium.org</owner>
   <owner>raging@google.com</owner>
   <owner>cros-lurs@google.com</owner>
   <summary>
     Total user first session time between when the user was added to the device
     and session exit or device shutdown. Reported for primary users only.
+
+    Warning: this histogram was expired from 2026-07-12 to 2026-11-18; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -6291,7 +6317,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Ash.PowerNotification.CriticalNotificationToOutcomeDuration.{Outcome}"
-    units="seconds" expires_after="2027-03-07">
+    units="seconds" expires_after="2027-05-09">
   <owner>jimmyxgong@chromium.org</owner>
   <owner>longbowei@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
@@ -6328,7 +6354,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.PowerSoundsController.PluggedInBatteryLevel" units="%"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>hongyulong@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
   <summary>
@@ -6338,7 +6364,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Ash.PowerSoundsController.UnpluggedBatteryLevel" units="%"
-    expires_after="2026-11-20">
+    expires_after="2027-11-20">
   <owner>hongyulong@chromium.org</owner>
   <owner>chromeos-wm@google.com</owner>
   <summary>
@@ -7198,15 +7224,6 @@ chromium-metrics-reviews@google.com.
     Recorded for both SeaPen VC Background and Wallpaper.
   </summary>
   <token key="TemplateName" variants="SeaPenTemplateName"/>
-</histogram>
-
-<histogram name="Ash.Search.DriveFileSuggestDataValidation.Status"
-    enum="DriveFileSuggestDataValidationStatus" expires_after="2023-08-12">
-  <owner>andrewxu@chromium.org</owner>
-  <summary>
-    The outcome of drive file suggestion data validation. Recorded once per
-    validation.
-  </summary>
 </histogram>
 
 <histogram
@@ -8975,7 +8992,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DemoMode.AppUsageTime.{DemoModeAppName}" units="s"
-    expires_after="2027-01-25">
+    expires_after="2027-05-09">
   <owner>xiqiruan@chromium.org</owner>
   <owner>cros-demo-mode-eng@google.com</owner>
   <summary>

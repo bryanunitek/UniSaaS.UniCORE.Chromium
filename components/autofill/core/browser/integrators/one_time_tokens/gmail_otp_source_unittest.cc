@@ -14,16 +14,23 @@
 #include "base/test/gmock_expected_support.h"
 #include "base/test/task_environment.h"
 #include "base/time/time.h"
+#include "components/affiliations/core/browser/fake_affiliation_service.h"
 #include "components/autofill/core/browser/foundations/test_autofill_client.h"
+#include "components/autofill/core/browser/foundations/test_autofill_driver.h"
+#include "components/autofill/core/browser/foundations/test_browser_autofill_manager.h"
+#include "components/autofill/core/browser/integrators/one_time_tokens/otp_types.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/autofill/core/common/autofill_test_util.h"
 #include "components/autofill/core/common/unique_ids.h"
+#include "components/one_time_tokens/core/browser/fake_gmail_otp_backend.h"
 #include "components/one_time_tokens/core/browser/fake_gmail_otp_service.h"
-#include "components/one_time_tokens/core/browser/gmail_otp_backend.h"
+#include "components/one_time_tokens/core/browser/gmail_otp_sender_domain_matcher.h"
+#include "components/one_time_tokens/core/browser/gmail_otp_service_impl.h"
 #include "components/one_time_tokens/core/browser/one_time_token.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
 #include "components/one_time_tokens/core/browser/one_time_token_type.h"
 #include "components/one_time_tokens/core/common/one_time_token_features.h"
+#include "services/metrics/public/cpp/ukm_builders.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -550,7 +557,7 @@ TEST_F(GmailOtpSourceTest,
 }
 
 // -----------------------------------------------------------------------------
-// 8. `ClearVerifiedCacheForOrigin()` & `ClearAllVerifiedCache()`
+// 8. `ClearVerifiedCacheForOrigin()`
 // -----------------------------------------------------------------------------
 
 TEST_F(GmailOtpSourceTest, ClearVerifiedCacheForOrigin_SingleOrigin) {
@@ -607,37 +614,6 @@ TEST_F(GmailOtpSourceTest, ClearVerifiedCacheForOrigin_OpaqueOrigin) {
       source.GetAvailable(target_a),
       ElementsAre(IsGmailCandidate(target_a.origin, "111111", target_a.frame)));
   EXPECT_THAT(source.GetAvailable(opaque_target), IsEmpty());
-}
-
-TEST_F(GmailOtpSourceTest, ClearAllVerifiedCache_SingleOrigin) {
-  service_->SetCachedTokens({MakeToken("111111", "otp@a.test")});
-
-  GmailOtpSource source(client_);
-  const OtpTarget target = MakeTarget("https://a.test");
-  source.Start(target);
-  task_environment_.RunUntilIdle();
-  ASSERT_EQ(source.GetAvailable(target).size(), 1u);
-
-  source.ClearAllVerifiedCache();
-  EXPECT_THAT(source.GetAvailable(target), IsEmpty());
-  EXPECT_EQ(service_->num_callbacks(), 1u);
-}
-
-TEST_F(GmailOtpSourceTest, ClearAllVerifiedCache_TwoOrigins) {
-  service_->SetCachedTokens(
-      {MakeToken("111111", "otp@a.test"), MakeToken("222222", "otp@b.test")});
-
-  GmailOtpSource source(client_);
-  const OtpTarget target_a = MakeTarget("https://a.test");
-  const OtpTarget target_b = MakeTarget("https://b.test");
-  source.Start(target_a);
-  source.Start(target_b);
-  task_environment_.RunUntilIdle();
-
-  source.ClearAllVerifiedCache();
-  EXPECT_THAT(source.GetAvailable(target_a), IsEmpty());
-  EXPECT_THAT(source.GetAvailable(target_b), IsEmpty());
-  EXPECT_EQ(service_->num_callbacks(), 2u);
 }
 
 // -----------------------------------------------------------------------------
@@ -755,14 +731,17 @@ TEST_F(GmailOtpSourceTest,
 
   source.Start(target);
   EXPECT_EQ(service_->num_callbacks(), 1u);
+  EXPECT_EQ(service_->num_get_freshest_cached_otp_calls(), 1u);
 
   const base::TimeDelta period =
       one_time_tokens::features::kGmailOtpSubscriptionPeriodParam.Get();
 
-  // Repeated `Start()` renews in place without creating a second subscription.
+  // Repeated `Start()` renews in place without creating a second subscription
+  // or re-fetching cached OTPs.
   task_environment_.FastForwardBy(period - base::Seconds(20));
   source.Start(target);
   EXPECT_EQ(service_->num_callbacks(), 1u);
+  EXPECT_EQ(service_->num_get_freshest_cached_otp_calls(), 1u);
 
   // Advancing across multiple expiration periods keeps the subscription alive.
   task_environment_.FastForwardBy(period * 2);
@@ -806,7 +785,7 @@ TEST_F(GmailOtpSourceTest,
 }
 
 // -----------------------------------------------------------------------------
-// 12. Token expiration after `kGmailTokenCacheDuration` (cached & incoming)
+// 12. Token expiration after `kGmailOtpCacheDuration`
 // -----------------------------------------------------------------------------
 
 TEST_F(GmailOtpSourceTest, ExpiresCachedTokenAfterCacheDuration_SingleOrigin) {
@@ -818,8 +797,7 @@ TEST_F(GmailOtpSourceTest, ExpiresCachedTokenAfterCacheDuration_SingleOrigin) {
   task_environment_.RunUntilIdle();
   ASSERT_EQ(source.GetAvailable(target).size(), 1u);
 
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration +
-                                  base::Seconds(1));
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration + base::Seconds(1));
   EXPECT_THAT(source.GetAvailable(target), IsEmpty());
 }
 
@@ -839,9 +817,8 @@ TEST_F(GmailOtpSourceTest, ExpiresCachedTokenAfterCacheDuration_TwoOrigins) {
   task_environment_.RunUntilIdle();
 
   // Advance so `target_a`'s cached token expires while `target_b`'s cached
-  // token is still within `kGmailTokenCacheDuration`.
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration +
-                                  base::Seconds(10));
+  // token is still within `kGmailOtpCacheDuration`.
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration + base::Seconds(10));
   EXPECT_THAT(source.GetAvailable(target_a), IsEmpty());
   EXPECT_THAT(
       source.GetAvailable(target_b),
@@ -854,8 +831,7 @@ TEST_F(GmailOtpSourceTest, ExpiresCachedTokenAfterCacheDuration_OpaqueOrigin) {
   GmailOtpSource source(client_);
   const OtpTarget opaque_target = MakeOpaqueTarget();
   source.Start(opaque_target);
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration +
-                                  base::Seconds(1));
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration + base::Seconds(1));
 
   EXPECT_EQ(service_->num_get_freshest_cached_otp_calls(), 0u);
   EXPECT_THAT(source.GetAvailable(opaque_target), IsEmpty());
@@ -872,8 +848,7 @@ TEST_F(GmailOtpSourceTest,
   task_environment_.RunUntilIdle();
   ASSERT_EQ(source.GetAvailable(target).size(), 1u);
 
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration +
-                                  base::Seconds(1));
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration + base::Seconds(1));
   EXPECT_THAT(source.GetAvailable(target), IsEmpty());
 }
 
@@ -891,9 +866,8 @@ TEST_F(GmailOtpSourceTest, ExpiresIncomingTokenAfterCacheDuration_TwoOrigins) {
   task_environment_.RunUntilIdle();
 
   // Advance so `target_a`'s incoming token expires while `target_b`'s incoming
-  // token is still within `kGmailTokenCacheDuration`.
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration -
-                                  base::Seconds(10));
+  // token is still within `kGmailOtpCacheDuration`.
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration - base::Seconds(10));
   EXPECT_THAT(source.GetAvailable(target_a), IsEmpty());
   EXPECT_THAT(
       source.GetAvailable(target_b),
@@ -906,8 +880,7 @@ TEST_F(GmailOtpSourceTest,
   const OtpTarget opaque_target = MakeOpaqueTarget();
   source.Start(opaque_target);
   service_->ProcessCallbacks(MakeToken("111111", "otp@a.test"));
-  task_environment_.FastForwardBy(one_time_tokens::kGmailTokenCacheDuration +
-                                  base::Seconds(1));
+  task_environment_.FastForwardBy(kGmailOtpCacheDuration + base::Seconds(1));
 
   EXPECT_EQ(service_->num_subscribe_calls(), 0u);
   EXPECT_THAT(source.GetAvailable(opaque_target), IsEmpty());
@@ -926,6 +899,46 @@ TEST_F(GmailOtpSourceTest, ForwardsBackendRetrievalErrorToObserver) {
   EXPECT_EQ(observer_.last_target(), std::nullopt);
   EXPECT_THAT(observer_.last_result(),
               Optional(ErrorIs(OneTimeTokenRetrievalError::kGmailOtpUnknown)));
+}
+
+TEST_F(GmailOtpSourceTest, RecordsSenderDomainMatchUkmAgainstPage) {
+  using UkmEntry = ukm::builders::OneTimeTokens;
+  affiliations::FakeAffiliationService affiliation_service;
+  one_time_tokens::FakeGmailOtpBackend backend;
+  service_ = nullptr;
+  client_.set_gmail_otp_service(
+      std::make_unique<one_time_tokens::GmailOtpServiceImpl>(
+          &backend, &affiliation_service, std::nullopt));
+
+  auto owned_driver = std::make_unique<TestAutofillDriver>(&client_);
+  owned_driver->set_autofill_manager(
+      std::make_unique<TestBrowserAutofillManager>(owned_driver.get()));
+  TestAutofillDriver& driver =
+      client_.GetAutofillDriverFactory().TakeOwnership(std::move(owned_driver));
+
+  {
+    GmailOtpSource source(client_);
+    source.SetObserver(&observer_);
+
+    const OtpTarget target = MakeTarget("https://a.test");
+    source.Start(target);
+    backend.ProcessCallbacks(MakeToken("654321", "otp@mail.a.test"));
+    task_environment_.RunUntilIdle();
+
+    EXPECT_THAT(observer_.last_result(),
+                Optional(ValueIs(IsGmailCandidate(target.origin, "654321"))));
+  }
+
+  auto entries =
+      client_.GetUkmRecorder()->GetEntriesByName(UkmEntry::kEntryName);
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries[0]->source_id, driver.GetPageUkmSourceId());
+  client_.GetUkmRecorder()->ExpectEntryMetric(
+      entries[0],
+      UkmEntry::kGmail_SenderDomainMatchAcceptedMatchType_ReceivedName,
+      std::to_underlying(one_time_tokens::GmailOtpSenderDomainMatchType::kPsl));
+
+  client_.set_gmail_otp_service(nullptr);
 }
 
 }  // namespace

@@ -51,7 +51,7 @@ chrome/browser/android/             # Native TabAndroid (tabs::TabInterface), Ta
 - **Foreground vs. Background vs. Shown / Hidden (`TabLifecycle.show()`, `hide()`, `isHidden()`, `TabInterface::IsVisible()`)**:
   - **Foreground**: Foreground in its window. Historically synonymous with Current/Active, but with split tabs (`crbug.com/480192698`) multiple tabs in a split are foreground simultaneously while only one is Current/Active.
   - **Background**: Not foregrounded in its window.
-  - **Shown vs. Hidden (`!isHidden()` vs. `isHidden()`)**: Tracks whether the tab's view is shown. Distinct from window-level foreground/background because a foreground tab is also hidden (`isHidden() == true`) when the Activity is backgrounded (`TabHidingType.ACTIVITY_HIDDEN`) or when the Tab Switcher / Hub is shown (`TabHidingType.TAB_SWITCHER_SHOWN`). (Note: `TabHidingType.REPARENTED` is unused; reparenting toggles `Tab.isDetachedFromActivity()` rather than `isHidden()`).
+  - **Shown vs. Hidden (`!isHidden()` vs. `isHidden()`)**: Tracks whether the tab's view is shown. Distinct from window-level foreground/background because a foreground tab is also hidden (`isHidden() == true`) when the Activity is backgrounded (`TabHidingType.ACTIVITY_HIDDEN`) or when the Tab Switcher / Hub is shown (`TabHidingType.TAB_SWITCHER_SHOWN`). (Note: `TabHidingType.REPARENTED` is deprecated and unused; reparenting toggles `Tab.isDetachedFromActivity()` rather than `isHidden()`).
   - **Window Occluded (`WindowAndroid.getOcclusionSupplier()`) vs. Obscured (`TabObscuringHandler`) vs. User Interactable (`Tab.isUserInteractable()`)**:
     - **Window Occluded**: OS-level window occlusion (`WindowAndroid.getOcclusionSupplier()`), which transitions `WebContents` to `Visibility.OCCLUDED`.
     - **Obscured**: In-app UI covering tabs/toolbar (`TabObscuringHandler`), which hides views from accessibility (`IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS`), clears accessibility focus (`WebContentsAccessibilityImpl#setObscuredByAnotherView`), and blocks descendant Android view focus traversal on `CompositorViewHolder` (`FOCUS_BLOCK_DESCENDANTS`) while keeping `WebContents` `Visibility.VISIBLE`.
@@ -133,8 +133,9 @@ A `Tab` exists in one of the following mutually distinct runtime states:
    - Recreates `TabWebContentsDelegateAndroid`, `ContextMenuPopulatorFactory`, and `BrowserControlsVisibilityDelegate`, calls `TabAndroid::UpdateDelegates`, rebinds `webContents.setTopLevelNativeWindow(window)`, and **freezes or force-reloads any live `NativePage`** (because `NativePage` views hold strong references to the old `Activity`, whereas `mContentView` is constructed with `getThemedApplicationContext()` and survives reparenting across Activities without recreation).
    - `ReparentingTaskJni.attachTab` flushes any `BackgroundTabManager` history accumulated while detached.
 3. **Window-Only Swap (`window != null && tabDelegateFactory == null`)**:
-   - Updates `WindowAndroid` without replacing `TabDelegateFactory` and **does NOT fire `TabObserver.onActivityAttachmentChanged`**.
+   - Updates `WindowAndroid` without replacing `TabDelegateFactory`. Fires `TabObserver.onActivityAttachmentChanged(tab, window)` **only** when a detached tab regains an `Activity` (e.g. `ReparentingTask#finishAsNoOp()` re-attaching to the original window); an attached tab swapping windows, or a detached tab given a window without an `Activity`, does not notify.
 - **Prewarmed / Hidden Tabs (`HiddenTabHolder`)**: Have a non-null `WindowAndroid` backed by an Application `Context` (`windowHasActivity(window) == false`), so `isDetachedFromActivity()` returns `true` until attached to an Activity.
+- **Detached Spare Tabs (`TabBuilder.createDetachedSpareTab`)**: Get a placeholder `WindowAndroid` that the tab owns. A `TabObserver` added in `createDetachedSpareTab` destroys it when the tab is attached to a different non-null window or destroyed. Detaching (`onActivityAttachmentChanged(tab, null)`) keeps it, so a failed reparent can fall back to it. Callers (`WarmupManager`, `TabReparentingDelegate`, `PopupCreatorImpl`) must not destroy it themselves.
 
 ### F. Additional Non-Obvious Architectural Details
 - **Java Owns Native `TabAndroid` & Static `sTabMap` Scaling**:
@@ -151,7 +152,7 @@ A `Tab` exists in one of the following mutually distinct runtime states:
   - Because `mAttachStateChangeListener` is registered **only** on `mContentView` and `mNativePage.getView()`, presenting a `mCustomView` detaches `mContentView` from its parent `ViewGroup` and causes `TabImpl#isUserInteractable()` to become `false`.
 - **Per-Tab Data Attachment Mechanisms**:
   - `UserDataHost` (`Tab.getUserDataHost()`): Java objects scoped to the `Tab` lifetime (survives unfreezing and discarding).
-  - `TabWebContentsUserData`: Java helpers bound to the `Tab`'s `WebContents` lifecycle (initialized in `TabHelpers.initWebContentsHelpers`).
+  - `TabWebContentsUserData`: Java helpers bound to the `Tab`'s `WebContents` lifecycle via `attachToTab(...)` (initialized in `TabHelpers.initWebContentsHelpers` or lazily on demand).
   - `tabs::TabFeatures` & `UnownedUserDataHost`: C++ cross-platform features scoped to `TabAndroid` / `TabInterface`.
   - `PersistedTabData`: Asynchronously persisted per-tab key-value data (`ShoppingPersistedTabData`, `ArchivePersistedTabData`).
   - `TabStateAttributesRegistry`: Tracks tab persistence dirtiness (`DirtinessState`) with **separate tracking per `StoreKey`** so legacy `TabPersistentStoreImpl` and modern `TabStateStore` can run in shadow/migration mode without clearing each other's dirty bits.

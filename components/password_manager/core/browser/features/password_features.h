@@ -117,10 +117,6 @@ BASE_DECLARE_FEATURE(kIosCleanupHangingPasswordFormExtractionRequests);
 // milliseconds before the form extraction request times out.
 extern const base::FeatureParam<int>
     kIosPasswordFormExtractionRequestsTimeoutMs;
-
-// Enables password generation bottom sheet to be displayed (on iOS) when a user
-// is signed-in and taps on a new password field.
-BASE_DECLARE_FEATURE(kIOSProactivePasswordGenerationBottomSheet);
 #endif  // BUILDFLAG(IS_IOS)
 
 // Marks all submitted credentials as leaked, useful for testing of a password
@@ -171,6 +167,10 @@ BASE_DECLARE_FEATURE(kPasswordManagerLogToTerminal);
 // readiness metrics.
 BASE_DECLARE_FEATURE(kPasswordManagerOnDeviceEncryptionMetricsReporter);
 
+// Killswitch for recording PasswordManager.OnDeviceEncryptionTimeToUnlock.*
+// metrics.
+BASE_DECLARE_FEATURE(kPasswordManagerOnDeviceEncryptionTimeToUnlockMetrics);
+
 // Performs additional security checks wrt. the triggering frame before adding
 // the "Select password" entry to the context menu.
 BASE_DECLARE_FEATURE(kPasswordManualFallbackSecurityChecks);
@@ -187,6 +187,10 @@ inline constexpr int kMinGmsVersionForInFlowZuulRecovery = 263600000;
 extern const base::FeatureParam<int>
     kPasswordSaveInContextErrorResolutionMinGmsVersion;
 #endif
+
+// When enabled, the user can resolve custom passphrase errors in context during
+// a password save flow. Only has an effect on desktop.
+BASE_DECLARE_FEATURE(kPasswordSaveInContextPassphraseErrorResolution);
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
@@ -232,11 +236,6 @@ BASE_DECLARE_FEATURE(kSkipUndecryptablePasswords);
 
 // Starts passwords resync when undecryptable passwords are detected.
 BASE_DECLARE_FEATURE(kTriggerPasswordResyncWhenUndecryptablePasswordsDetected);
-
-// Killswitch: When enabled, unifies the leak checkup dialog variations into a
-// single checkup dialog and removes the check for whether the credential was
-// saved on the current site.
-BASE_DECLARE_FEATURE(kUnifiedPasswordLeakDialog);
 
 // Controls rollout of storing `PasswordString` password values encrypted in
 // memory via `crypto::ProcessBoundU16String`. When disabled, `PasswordString`

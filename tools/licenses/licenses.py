@@ -89,6 +89,7 @@ PRUNE_PATHS = set(
     # Only README.md, not third-party code.
     os.path.join('third_party', 'crubit'),
     # Build files only, not third-party code.
+    os.path.join('third_party', 'tink', 'src', 'third_party', 'wycheproof'),
     os.path.join('third_party', 'widevine'),
     # Only binaries, used during development.
     os.path.join('third_party', 'valgrind'),
@@ -176,6 +177,7 @@ ADDITIONAL_PATHS = (
   os.path.join(
     'third_party', 'devtools-frontend', 'src', 'front_end', 'third_party'
   ),
+  os.path.join('third_party', 'devtools', 'front_end', 'third_party'),
   os.path.join(
     'third_party', 'devtools-frontend-internal', 'front_end', 'third_party'
   ),
@@ -239,7 +241,7 @@ SPECIAL_CASES = {
     "URL": "https://github.com/open-source-parsers/jsoncpp",
     "Shipped": "yes",
     "License": "MIT",
-    "License File": ["//third_party/jsoncpp/LICENSE"],
+    "License File": ["//third_party/jsoncpp/src/LICENSE"],
   },
   os.path.join('third_party', 'pdfium'): {
     "Name": "PDFium",

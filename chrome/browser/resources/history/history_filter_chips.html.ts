@@ -77,6 +77,12 @@ export function getHtml(this: HistoryFilterChipsElement) {
         </select>
       </div>
     ` : ''}
+    ${this.hasActiveDomainFilter_() ? html`
+      <div id="domainFilterChip">
+        <cr-icon icon="cr:check" aria-hidden="true"></cr-icon>
+        ${this.domain}
+      </div>
+    ` : ''}
     ${this.hasActiveFilter_() ? html`
       <cr-button id="clearAllButton" @click="${this.onClearAllClick_}">
         $i18n{resetFilters}

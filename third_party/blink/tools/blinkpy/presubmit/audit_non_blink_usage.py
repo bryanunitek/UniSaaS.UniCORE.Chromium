@@ -163,6 +163,7 @@ _CONFIG = [
             'base::ScopedFD',
             'base::Seconds',
             'base::ShouldRecordSubsampledMetric',
+            'base::ShouldUseStatefulMemoryPressure',
             'base::sequence_manager::TaskTimeObserver',
             'base::sequence_manager::SequenceManager',
             'base::SequencedTaskRunner',
@@ -346,6 +347,7 @@ _CONFIG = [
             # State transition checking
             'base::StateTransitions',
             # Shared memory
+            'base::AtomicSharedMemory',
             'base::MappedReadOnlyRegion',
             'base::ReadOnlySharedMemoryMapping',
             'base::ReadOnlySharedMemoryRegion',
@@ -548,6 +550,18 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/common/navigation/commit_url.cc',
+            'third_party/blink/public/common/navigation/commit_url.h',
+        ],
+        'allowed': [
+            # Shared between content/ and Blink to validate commit URLs.
+            'GURL',
+            'url::kAboutScheme',
+            'url::kMaxURLChars',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/common/navigation/navigation_params.cc',
         ],
         'allowed': [
@@ -594,6 +608,8 @@ _CONFIG = [
             'cc::BeginMainFrameReason',
             'cc::CategorizedWorkerPool',
             'cc::ColorFilter',
+            'cc::DeferredPropertyKey',
+            'cc::DeferredPropertyType',
             'cc::DrawImage',
             'cc::DrawLooper',
             'cc::InspectablePaintRecorder',
@@ -601,6 +617,7 @@ _CONFIG = [
             'cc::NodeId',
             'cc::NodeInfo',
             'cc::PaintCanvas',
+            'cc::PaintColor',
             'cc::PaintFlags',
             'cc::PaintImage',
             'cc::PaintImageBuilder',
@@ -610,6 +627,7 @@ _CONFIG = [
             'cc::PathEffect',
             'cc::RecordPaintCanvas',
             'cc::RefCountedBuffer',
+            'cc::ScopedSubnormalFloatDisabler',
             'cc::UsePaintCache',
             # Chromium geometry types.
             'gfx::DecomposedTransform',
@@ -745,6 +763,7 @@ _CONFIG = [
             "cc::AnimationIdProvider",
             "cc::AnimationTrigger",
             "cc::AnimationTriggerDelegate",
+            "cc::AnimationTriggerEvent",
             "cc::AnimationTimeline",
             "cc::FilterKeyframe",
             "cc::KeyframedFilterAnimationCurve",
@@ -826,6 +845,7 @@ _CONFIG = [
             'cssvalue::.+',
             'date_time_format::.+',
             'element_locator::.+',
+            'element_timing_utils::.+',
             'encoding::.+',
             'encoding_enum::.+',
             'event_handling_util::.+',
@@ -958,6 +978,7 @@ _CONFIG = [
             'ui::AXNodeData',
             'ui::AXRelativeBounds',
             'ui::AXSerializationErrorFlag',
+            'ui::AXSerializationErrorFlagSet',
             'ui::AXTreeChecks',
             'ui::AXTreeData',
             'ui::AXTreeID',
@@ -1010,6 +1031,7 @@ _CONFIG = [
             'base::ProtectedMemory',
             'base::ProtectedMemoryInitializer',
             'base::AutoWritableMemory',
+            'base::subtle::OneShotProtectedPage',
             # Allow Highway SIMD Library and the possible namespace aliases.
             'hwy::HWY_NAMESPACE.*',
             'hw::.+',
@@ -1343,6 +1365,8 @@ _CONFIG = [
         'allowed': [
             'cc::CompositorCommitData',
             'cc::InputHandlerScrollResult',
+            'cc::ScrollTimingBufferConsumer',
+            'cc::ScrollTimingInfo',
             'cc::SwapPromise',
             'stylus_handwriting::win::IsStylusHandwritingWinEnabled',
             'stylus_handwriting::win::ProximateBoundsCollectionHalfLimit',
@@ -1359,6 +1383,7 @@ _CONFIG = [
         ],
         'allowed': [
             'cc::CompositorCommitData',
+            'cc::ScrollTimingBufferConsumer',
             'viz::CompositorFrame',
             'viz::ReturnedResource',
             'viz::TransferableResource',
@@ -1525,6 +1550,17 @@ _CONFIG = [
     },
     {
         'paths': [
+            'third_party/blink/common/manifest/',
+        ],
+        'allowed': [
+            'base::CompareCase',
+            'base::StartsWith',
+            'net::IsValidTopLevelMimeType',
+            'net::ParseMimeTypeWithoutParameter',
+        ],
+    },
+    {
+        'paths': [
             'third_party/blink/public/common/safe_url_pattern.h',
             'third_party/blink/public/common/safe_url_pattern_mojom_traits.h',
         ],
@@ -1541,6 +1577,7 @@ _CONFIG = [
             # For accessibility tree snapshots.
             'ui::AXMode',
             'ui::AXSerializationErrorFlag',
+            'ui::AXSerializationErrorFlagSet',
             'ui::AXTreeUpdate',
         ],
     },
@@ -1861,16 +1898,19 @@ _CONFIG = [
         'allowed': [
             'base::flat_map',
             'display::Display',
+            'gfx::BufferUsage',
             'gl::GpuPreference',
             'gpu::ClientSharedImage',
             'gpu::ContextSupport',
             'gpu::gles2::GLES2Interface',
+            'gpu::ImageInfo',
             'gpu::Mailbox',
             'gpu::raster::RasterInterface',
             'gpu::RasterScopedAccess',
             'gpu::SHARED_IMAGE_USAGE_.+',
             'gpu::SharedImageExportResult',
             'gpu::SharedImageInterface',
+            'gpu::SharedImagePool',
             'gpu::SharedImageTexture',
             'gpu::SharedImageUsageSet',
             'gpu::SyncToken',
@@ -2273,9 +2313,7 @@ _CONFIG = [
         # explicitly blocked. blink::RefCounted and blink::ThreadSafeRefCounted
         # should be used instead.
         # Also, there is a blink-specific version of MemoryConsumerRegistration
-        # that should be used over its base counterpart, and
-        # base::MemoryPressureListener is deprecated in favor of
-        # base::MemoryConsumer.
+        # that should be used over its base counterpart.
         'allowed': ['.+'],
         'inclass_allowed': ['.+'],
         'disallowed': [
@@ -2288,10 +2326,6 @@ _CONFIG = [
             (
                 'base::AsyncMemoryConsumerRegistration',
                 'Use blink::MemoryConsumerRegistration',
-            ),
-            (
-                'base::MemoryPressureListenerRegistration',
-                'Use base::MemoryConsumer with blink::MemoryConsumerRegistration',
             ),
             # TODO(https://crbug.com/1267866): this warning is shown twice for
             # renderer/platform/ violations.
@@ -2805,7 +2839,7 @@ _CONFIG = [
             'base::MEMORY_PRESSURE_LEVEL_CRITICAL',
             'base::MEMORY_PRESSURE_LEVEL_NONE',
             'base::MemoryPressureLevel',
-            'base::MemoryPressureListenerRegistry',
+            'base::SetMemoryPressureLevelFromAnyThread',
         ],
     },
     {
@@ -3203,9 +3237,8 @@ _CONFIG = [
     {
         'paths': [
             'third_party/blink/common/use_counter/webdx_feature_maps.cc',
-            'third_party/blink/public/common/use_counter/webdx_feature_maps.h',
         ],
-        'allowed': ['base::NoDestructor', 'base::flat_map'],
+        'allowed': ['base::MakeFixedFlatMap'],
     },
     {
         'paths': [

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/glic/service/glic_invoke_handler.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -155,6 +156,30 @@ std::string_view ClientLoadErrorReasonToDiagnosticString(
       return "GUEST_API_NOT_ALLOWED";
     case ClientLoadErrorReason::kPendingProviderChange:
       return "PENDING_PROVIDER_CHANGE";
+    case ClientLoadErrorReason::kGuestHttpClientError:
+      return "GUEST_HTTP_CLIENT_ERROR";
+    case ClientLoadErrorReason::kGuestHttpServerError:
+      return "GUEST_HTTP_SERVER_ERROR";
+    case ClientLoadErrorReason::kGuestProcessCrashed:
+      return "GUEST_PROCESS_CRASHED";
+    case ClientLoadErrorReason::kGuestProcessKilled:
+      return "GUEST_PROCESS_KILLED";
+    case ClientLoadErrorReason::kGuestProcessOom:
+      return "GUEST_PROCESS_OOM";
+    case ClientLoadErrorReason::kGuestProcessLaunchFailed:
+      return "GUEST_PROCESS_LAUNCH_FAILED";
+    case ClientLoadErrorReason::kGuestProcessIntegrityFailure:
+      return "GUEST_PROCESS_INTEGRITY_FAILURE";
+    case ClientLoadErrorReason::kClientLoadTimeoutNavigationInProgress:
+      return "CLIENT_LOAD_TIMEOUT_NAVIGATION_IN_PROGRESS";
+    case ClientLoadErrorReason::kClientLoadTimeoutNavigationNotCommitted:
+      return "CLIENT_LOAD_TIMEOUT_NAVIGATION_NOT_COMMITTED";
+    case ClientLoadErrorReason::kClientLoadTimeoutBeforeOnload:
+      return "CLIENT_LOAD_TIMEOUT_BEFORE_ONLOAD";
+    case ClientLoadErrorReason::kClientLoadTimeoutAfterOnload:
+      return "CLIENT_LOAD_TIMEOUT_AFTER_ONLOAD";
+    case ClientLoadErrorReason::kProviderSwitchNotice:
+      return "PROVIDER_SWITCH_NOTICE";
   }
   NOTREACHED();
 }
@@ -392,12 +417,6 @@ void GlicInvokeHandler::Invoke() {
     }
   }
 
-  if (!options_.tab_sharing.tabs_to_pin.empty()) {
-    CHECK(options_.tab_sharing.pin_trigger != GlicPinTrigger::kUnknown);
-    instance_->GetSharingManagerInternal().PinTabs(
-        options_.tab_sharing.tabs_to_pin, options_.tab_sharing.pin_trigger);
-  }
-
   std::vector<std::unique_ptr<GlicInvokeTask>> tasks;
 
   // A clipboard policy task checks a single payload, so only one of prompts and
@@ -452,12 +471,56 @@ void GlicInvokeHandler::Invoke() {
     show_options.fre_override = options_.fre_override;
   }
 
-  if (!auto_submit_passkey_.has_value() || auto_submit_options_.show_panel) {
-    tasks.push_back(
-        std::make_unique<ShowInstanceTask>(*instance_, show_options));
+  if (!options_.tab_sharing.tabs_to_pin.empty()) {
+    CHECK(options_.tab_sharing.pin_trigger != GlicPinTrigger::kUnknown);
+    // When `tabs_to_pin` includes the target tab, bind it before `PinTabs`
+    // (after capturing `show_options` above) so `OnTabPinningStatusEvent` sees
+    // it bound to `instance_` and skips creating an inactive side-panel
+    // embedder for the foreground target tab.
+    if (IsTabTarget() && std::ranges::contains(options_.tab_sharing.tabs_to_pin,
+                                               GetTab().GetHandle())) {
+      instance_->BindTabWithoutShowing(&GetTab(),
+                                       options_.tab_sharing.pin_trigger,
+                                       /*pin_on_bind=*/false);
+    }
+    instance_->GetSharingManagerInternal().PinTabs(
+        options_.tab_sharing.tabs_to_pin, options_.tab_sharing.pin_trigger);
+  }
+
+  const bool should_show_panel =
+      !auto_submit_passkey_.has_value() || auto_submit_options_.show_panel;
+  const bool wait_for_panel_stabilization =
+      should_show_panel && options_.wait_for_panel_open && IsTabTarget();
+  auto maybe_enqueue_on_panel_opened = [&]() {
+    if (!options_.on_panel_opened) {
+      return;
+    }
+    tasks.push_back(std::make_unique<PostCallbackTask>(
+        base::BindOnce(
+            [](base::WeakPtr<GlicInstanceImpl> instance, base::OnceClosure cb) {
+              if (instance) {
+                std::move(cb).Run();
+              }
+            },
+            instance_->GetWeakPtr(), std::move(options_.on_panel_opened)),
+        base::BindOnce(
+            [](base::WeakPtr<GlicInvokeHandler> self) {
+              return self && self->WasPanelOpened();
+            },
+            weak_ptr_factory_.GetWeakPtr())));
+  };
+
+  if (should_show_panel) {
+    tasks.push_back(std::make_unique<ShowInstanceTask>(
+        *instance_, show_options,
+        base::BindOnce(&GlicInvokeHandler::OnShowInstanceCompleted,
+                       weak_ptr_factory_.GetWeakPtr())));
+    if (!wait_for_panel_stabilization) {
+      maybe_enqueue_on_panel_opened();
+    }
   } else if (IsTabTarget()) {
-    tasks.push_back(
-        std::make_unique<SetupHiddenPanelTask>(*instance_, GetTab()));
+    tasks.push_back(std::make_unique<SetupHiddenPanelTask>(
+        *instance_, GetTab().GetHandle()));
   }
   tasks.push_back(std::make_unique<MaybeInitializeHiddenClientTask>(
       &*instance_, options_.GetInvocationSource(), options_.fre_override));
@@ -466,13 +529,20 @@ void GlicInvokeHandler::Invoke() {
   // responsive. Unlike a bare connection wait, this fails the invocation if the
   // client never loads instead of hanging until the invocation times out.
   //
-  // A client stopped on the sign-in panel is the exception: an invocation
-  // that only shows the panel is done at that point, while one that needs the
-  // client waits for the user to sign in (see SignInBehavior and OnTimeout()).
+  // A client stopped on a visible gate panel (sign-in, ineligible account,
+  // location mismatch, disabled by admin) is the exception: an invocation that
+  // only shows the panel is done at that point, while one that needs the client
+  // waits for the user to sign in while the sign-in panel is visible (see
+  // GatePanelBehavior and OnTimeout()). An invocation that reports the client
+  // connection or waits for the FRE after this also needs the client, so a
+  // gate panel must not complete it.
+  const bool needs_ready_client = requires_client_invoke_ ||
+                                  !options_.on_client_connected.is_null() ||
+                                  NeedsFreCompletion();
   tasks.push_back(std::make_unique<WaitForClientReadyTask>(
       instance_->host(),
-      requires_client_invoke_ ? SignInBehavior::kWaits
-                              : SignInBehavior::kCompletes,
+      needs_ready_client ? GatePanelBehavior::kWaits
+                         : GatePanelBehavior::kCompletes,
       base::BindOnce(&GlicInvokeHandler::OnError,
                      weak_ptr_factory_.GetWeakPtr())));
   if (options_.on_client_connected) {
@@ -487,14 +557,10 @@ void GlicInvokeHandler::Invoke() {
   }
   // TODO(b/505086089): Handle client disconnects.
 
-  if (options_.wait_for_panel_open && IsTabTarget()) {
+  if (wait_for_panel_stabilization) {
     tasks.push_back(
         std::make_unique<StabilizationTask>(GetTab().GetContents()));
-  }
-
-  if (options_.on_panel_opened) {
-    tasks.push_back(std::make_unique<PostCallbackTask>(
-        std::move(options_.on_panel_opened)));
+    maybe_enqueue_on_panel_opened();
   }
 
   if (needs_clipboard_policy_check) {
@@ -545,11 +611,19 @@ void GlicInvokeHandler::Invoke() {
           weak_ptr_factory_.GetWeakPtr()));
 
   // The feature mode and embedder type were set on `metrics_` by the
-  // coordinator while resolving this invocation. The client load state is
-  // captured here, before any task has run, so it reflects what the
-  // invocation inherited rather than what it caused.
+  // coordinator while resolving this invocation. The client load state and
+  // FRE state are captured here, before any task has run, so they reflect
+  // what the invocation inherited rather than what it caused.
   client_load_state_at_start_ = instance_->host().client_load_state();
   metrics_->SetClientLoadStateAtStart(*client_load_state_at_start_);
+  metrics_->SetFreStateAtStart(GlicInvokeFreState{
+      .preexisting_fre_status =
+          GlicEnabling::GetCompletedFre(instance_->profile()),
+      .fre_override = options_.fre_override,
+      .wait_mode = options_.fre_completion_wait_mode,
+      .requires_client_invoke = requires_client_invoke_,
+      .waits_for_fre = NeedsFreCompletion(),
+  });
   metrics_->RecordStarted();
   instance_->instance_metrics().SetActiveInvocationId(
       metrics_->GetInvocationId());
@@ -593,12 +667,28 @@ void GlicInvokeHandler::OnConversationInfoChanged(
   conversation_subscription_ = {};
 }
 
+void GlicInvokeHandler::OnShowInstanceCompleted(bool panel_opened) {
+  panel_opened_by_show_ = panel_opened;
+}
+
+bool GlicInvokeHandler::WasPanelOpened() const {
+  return panel_opened_by_show_ || instance_->IsShowing();
+}
+
 void GlicInvokeHandler::OnSuccess() {
   timeout_timer_.Stop();
   if (main_task_) {
     main_task_->NotifySequenceCompleted(/*success=*/true);
   }
 
+  // A show-only invocation completes when the host stops on a gate panel
+  // (`GatePanelBehavior::kCompletes`), leaving the host in `kError` with the
+  // gate as the reason. Record it so the success can be told apart.
+  if (instance_->host().client_load_state() == ClientLoadState::kError &&
+      instance_->host().client_load_error_reason().has_value()) {
+    metrics_->SetClientLoadErrorReason(
+        *instance_->host().client_load_error_reason());
+  }
   metrics_->RecordSuccess(GetLastActiveTaskType());
   instance_->instance_metrics().SetActiveInvocationId(std::nullopt);
 
@@ -613,9 +703,9 @@ void GlicInvokeHandler::OnSuccess() {
 
 void GlicInvokeHandler::OnTimeout() {
   // An invocation that needed the client and spent its time on a visible
-  // sign-in panel (SignInBehavior::kWaits) did not run out of time for anything
-  // the product did; the user did not sign in. Report that rather than a
-  // timeout.
+  // sign-in panel (GatePanelBehavior::kWaits) did not run out of time for
+  // anything the product did; the user did not sign in. Report that rather than
+  // a timeout.
   const Host& host = instance_->host();
   OnError(instance_->IsShowing() &&
                   host.client_load_state() == ClientLoadState::kError &&
@@ -633,6 +723,13 @@ void GlicInvokeHandler::OnError(GlicInvokeError error) {
   }
 
   const std::optional<GlicTaskType> last_active_task = GetLastActiveTaskType();
+  const std::optional<ClientLoadErrorReason> client_load_error_reason =
+      instance_->host().client_load_state() == ClientLoadState::kError
+          ? instance_->host().client_load_error_reason()
+          : std::nullopt;
+  if (client_load_error_reason.has_value()) {
+    metrics_->SetClientLoadErrorReason(*client_load_error_reason);
+  }
   metrics_->RecordError(error, last_active_task);
   instance_->instance_metrics().SetActiveInvocationId(std::nullopt);
 
@@ -641,10 +738,6 @@ void GlicInvokeHandler::OnError(GlicInvokeError error) {
         FROM_HERE, base::BindOnce(std::move(options_.on_error), error));
   }
   if (options_.on_error_with_diagnostics_) {
-    const std::optional<ClientLoadErrorReason> client_load_error_reason =
-        instance_->host().client_load_state() == ClientLoadState::kError
-            ? instance_->host().client_load_error_reason()
-            : std::nullopt;
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
         base::BindOnce(std::move(options_.on_error_with_diagnostics_), error,

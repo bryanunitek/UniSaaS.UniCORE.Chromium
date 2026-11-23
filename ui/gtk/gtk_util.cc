@@ -38,6 +38,7 @@
 #include "ui/gtk/gtk_types.h"
 #include "ui/gtk/gtk_ui.h"
 #include "ui/gtk/gtk_ui_platform.h"
+#include "ui/gtk/nav_button_provider_gtk.h"
 #include "ui/linux/linux_ui.h"
 #include "ui/ozone/public/ozone_platform.h"
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h"
@@ -765,13 +766,39 @@ base::ScopedClosureRunner PrependIconThemeSearchPathForTesting(
   gint n_elements = 0;
   gtk_icon_theme_get_search_path(theme, &search_path, &n_elements);
   gtk_icon_theme_prepend_search_path(theme, path.value().c_str());
+  NavButtonProviderGtk::ClearIconCacheForTesting();  // IN-TEST
   return base::ScopedClosureRunner(base::BindOnce(
       [](GtkIconTheme* theme, gchar** search_path, gint n_elements) {
         gtk_icon_theme_set_search_path(
             theme, const_cast<const gchar**>(search_path), n_elements);
         g_strfreev(search_path);
+        NavButtonProviderGtk::ClearIconCacheForTesting();  // IN-TEST
       },
       theme, search_path, n_elements));
+}
+
+base::ScopedClosureRunner AddGlobalCssForTesting(const std::string& css) {
+  ScopedCssProvider provider = GetCssProvider(css);
+  if (GtkCheckVersion(4)) {
+    gtk_style_context_add_provider_for_display(
+        gdk_display_get_default(), GTK_STYLE_PROVIDER(provider.get()),
+        GTK_STYLE_PROVIDER_PRIORITY_USER);
+    return base::ScopedClosureRunner(base::BindOnce(
+        [](ScopedCssProvider provider) {
+          gtk_style_context_remove_provider_for_display(
+              gdk_display_get_default(), GTK_STYLE_PROVIDER(provider.get()));
+        },
+        std::move(provider)));
+  }
+  gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+                                            GTK_STYLE_PROVIDER(provider.get()),
+                                            GTK_STYLE_PROVIDER_PRIORITY_USER);
+  return base::ScopedClosureRunner(base::BindOnce(
+      [](ScopedCssProvider provider) {
+        gtk_style_context_remove_provider_for_screen(
+            gdk_screen_get_default(), GTK_STYLE_PROVIDER(provider.get()));
+      },
+      std::move(provider)));
 }
 
 void GtkWindowDestroy(GtkWidget* widget) {
@@ -871,7 +898,7 @@ GdkTexture* GetTextureFromRenderNode(GskRenderNode* node) {
     case GSK_TEXTURE_NODE:
       return gsk_texture_node_get_texture(node);
     case GSK_TEXTURE_SCALE_NODE:
-      return gsk_texture_node_get_texture(node);
+      return gsk_texture_scale_node_get_texture(node);
     default:
       break;
   }

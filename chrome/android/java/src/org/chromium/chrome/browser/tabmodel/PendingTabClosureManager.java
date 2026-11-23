@@ -219,7 +219,7 @@ public class PendingTabClosureManager {
          *     this model and not in {@code mTabModel}. {@code null} otherwise.
          */
         public @Nullable Tab getPendingRewindTab(int tabId) {
-            if (mTabModel.getTabById(tabId) != null) return null;
+            if (!hasPendingClosures() || mTabModel.getTabById(tabId) != null) return null;
             for (Tab tab : mRewoundTabs) {
                 if (tab.getId() == tabId) return tab;
             }
@@ -358,9 +358,7 @@ public class PendingTabClosureManager {
         mTabClosureEvents.add(new TabClosureEvent(tabs, undoRunnable, tabClosingSource));
     }
 
-    /**
-     * @return the list of rewindable tabs.
-     */
+    /** Returns the list of rewindable tabs. */
     public TabList getRewoundList() {
         return mRewoundList;
     }

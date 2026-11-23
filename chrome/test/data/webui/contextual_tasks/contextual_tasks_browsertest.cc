@@ -7,6 +7,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_test_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/web_ui_mocha_browser_test.h"
@@ -65,6 +66,11 @@ class ContextualTasksBrowserTest : public WebUIMochaBrowserTest {
         {contextual_tasks::kContextualTasksRearchitecture,
          contextual_tasks::kContextualTasksSidePanelRearchitecture});
     set_test_loader_host(chrome::kChromeUIContextualTasksHost);
+  }
+
+  void SetUp() override {
+    SKIP_IF_CONTEXTUAL_TASKS_UNSUPPORTED();
+    WebUIMochaBrowserTest::SetUp();
   }
 
   void SetUpInProcessBrowserTestFixture() override {
@@ -144,6 +150,20 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
+                       App_ComposeboxHiddenUntilZeroStateKnown) {
+  RunTest("contextual_tasks/app_test.js",
+          "runMochaTest('ContextualTasksAppTest', "
+          "'composebox stays hidden until zero state is known')");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
+                       App_ComposeboxShownOnLoadWhenZeroStateKnown) {
+  RunTest("contextual_tasks/app_test.js",
+          "runMochaTest('ContextualTasksAppTest', "
+          "'composebox is shown on load when zero state is known')");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
                        App_NewThreadClickWhenThreadFrameSrcIsEmpty) {
   RunTest("contextual_tasks/app_test.js",
           "runMochaTest('ContextualTasksAppTest', "
@@ -156,6 +176,13 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
           "runMochaTest('ContextualTasksAppTest', "
           "'new thread click keeps thread when browser moves tab to new "
           "thread')");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest,
+                       App_DarkModeUpdatesToolbarButtonIconColor) {
+  RunTest("contextual_tasks/app_test.js",
+          "runMochaTest('ContextualTasksAppTest', "
+          "'dark mode updates toolbar button icon color token')");
 }
 
 // Run each BasicMode nested suite as a separate test so each group has its own
@@ -308,22 +335,6 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, Composebox_ErrorScrim) {
 }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, LensButton) {
-  RunTest("contextual_tasks/lens_button_test.js", "mocha.run();");
-}
-
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, LensChip) {
-  RunTest("contextual_tasks/lens_chip_test.js", "mocha.run();");
-}
-
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, TabPicker) {
-  RunTest("contextual_tasks/tab_picker_test.js", "mocha.run();");
-}
-
-IN_PROC_BROWSER_TEST_F(ContextualTasksBrowserTest, ContextLibrary) {
-  RunTest("contextual_tasks/context_library_test.js", "mocha.run();");
-}
-
 class ContextualTasksExtensionBrowserTestBase
     : public ContextualTasksBrowserTest {
  protected:
@@ -533,6 +544,23 @@ class ContextualTasksExtensionBrowserTestBase
  private:
   base::test::ScopedFeatureList extension_feature_list_;
 };
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionBrowserTestBase, LensButton) {
+  RunTest("contextual_tasks/lens_button_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionBrowserTestBase, LensChip) {
+  RunTest("contextual_tasks/lens_chip_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionBrowserTestBase, TabPicker) {
+  RunTest("contextual_tasks/tab_picker_test.js", "mocha.run();");
+}
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksExtensionBrowserTestBase,
+                       ContextLibrary) {
+  RunTest("contextual_tasks/context_library_test.js", "mocha.run();");
+}
 
 IN_PROC_BROWSER_TEST_F(
     ContextualTasksExtensionBrowserTestBase,

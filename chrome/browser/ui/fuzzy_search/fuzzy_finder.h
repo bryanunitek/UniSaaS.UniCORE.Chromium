@@ -18,8 +18,13 @@ class FuzzySearchItem;
 // item and associated metadata for UI rendering.
 struct FuzzySearchResult {
   raw_ptr<FuzzySearchItem> item = nullptr;
+  // For FuzzyFind(), the item's match score in [0.0, 1.0] (before
+  // FuzzySearchItem::GetBonusWeight()).
   double score = 0.0;
   std::vector<gfx::Range> match_ranges;
+  // First contiguous case- and accent-insensitive match of the query in
+  // `item->GetTitle()`, or `gfx::Range::InvalidRange()` if none.
+  gfx::Range exact_match_range = gfx::Range::InvalidRange();
 };
 
 // Performs fuzzy search over a collection of FuzzySearchItems (matching against
@@ -27,7 +32,21 @@ struct FuzzySearchResult {
 // for a user query.
 class FuzzyFinder {
  public:
+  // Tunable scoring parameters. All values are clamped to [0.0, 1.0].
+  struct ScoringParams {
+    // Multipliers applied to a field's match score. A higher weight gives that
+    // field more influence on an item's final score.
+    double title = 1.00;
+    double secondary_text = 0.80;
+    double synonym = 0.85;
+    // Minimum final score required for an item to be returned. Results with a
+    // lower score are dropped to filter out weak or low-confidence matches.
+    double min_score = 0.60;
+  };
+
   explicit FuzzyFinder(std::vector<raw_ptr<FuzzySearchItem>> searchable_items);
+  FuzzyFinder(std::vector<raw_ptr<FuzzySearchItem>> searchable_items,
+              ScoringParams params);
 
   FuzzyFinder(const FuzzyFinder&) = delete;
   FuzzyFinder& operator=(const FuzzyFinder&) = delete;
@@ -61,7 +80,8 @@ class FuzzyFinder {
   // secondary text). Any match with score below a minimum confidence threshold
   // is dropped.
   //
-  // Returns up to max_results matching items ordered by descending score.
+  // Returns up to max_results matching items ordered by descending
+  // `score + item->GetBonusWeight()`.
   std::vector<FuzzySearchResult> FuzzyFind(std::u16string_view query,
                                            size_t max_results);
 
@@ -116,6 +136,7 @@ class FuzzyFinder {
                         std::vector<gfx::Range>* match_ranges = nullptr);
 
   std::vector<raw_ptr<FuzzySearchItem>> searchable_items_;
+  ScoringParams params_;
 
   // Alignment matrix scratch buffer, reused across MatchCandidate() calls so
   // that it is only reallocated when a larger matrix is needed.

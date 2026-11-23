@@ -393,6 +393,10 @@ class PasswordManagerClient {
   virtual void StartTrustedVaultKeyRetrieval(
       trusted_vault::TrustedVaultUserActionTriggerForUMA trigger);
 
+  // Opens the UI allowing the user to enter their custom sync passphrase to
+  // decrypt synced data. The default implementation is a no-op.
+  virtual void StartSyncPassphraseDecryption();
+
   // Gets the affiliation service associated with this client.
   virtual affiliations::AffiliationService* GetAffiliationService() = 0;
 
@@ -579,8 +583,9 @@ class PasswordManagerClient {
   // Returns true if the current page is to the new tab page.
   virtual bool IsNewTabPage() const = 0;
 
-  // Returns true if the current page is a Chrome sign-in page.
-  virtual bool IsChromeSigninPage() const;
+  // Returns true if the current page is eligible for inline passkey QR code
+  // sign-in (i.e. a primary Chrome sign-in page).
+  virtual bool IsPageEligibleForInlineQrCodeSignin() const;
 
   // Returns the WebAuthnCredentialsDelegate for the given driver, if available.
   virtual WebAuthnCredentialsDelegate* GetWebAuthnCredentialsDelegateForDriver(

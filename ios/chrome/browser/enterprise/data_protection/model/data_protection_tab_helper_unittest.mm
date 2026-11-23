@@ -12,12 +12,14 @@
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_future.h"
+#import "base/values.h"
 #import "components/enterprise/browser/controller/fake_browser_dm_token_storage.h"
 #import "components/enterprise/connectors/core/connectors_prefs.h"
 #import "components/enterprise/connectors/core/reporting_constants.h"
 #import "components/enterprise/data_controls/core/browser/prefs.h"
 #import "components/enterprise/data_controls/core/browser/test_utils.h"
 #import "components/enterprise/data_protection/data_protection_url_lookup_service.h"
+#import "components/policy/core/common/policy_pref_names.h"
 #import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/testing_pref_service.h"
 #import "components/safe_browsing/core/browser/realtime/chrome_enterprise_url_lookup_service.h"
@@ -25,6 +27,7 @@
 #import "components/safe_browsing/core/browser/realtime/url_lookup_service.h"
 #import "components/safe_browsing/core/browser/realtime/url_lookup_service_base.h"
 #import "components/safe_browsing/core/common/proto/realtimeapi.pb.h"
+#import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "ios/chrome/browser/enterprise/data_controls/model/ios_rules_service.h"
 #import "ios/chrome/browser/enterprise/data_controls/model/ios_rules_service_factory.h"
 #import "ios/chrome/browser/enterprise/data_protection/model/data_protection_tab_helper_observer.h"
@@ -150,12 +153,6 @@ class TestDataProtectionTabHelperObserver
   bool state_changed_called_ = false;
 };
 
-std::unique_ptr<KeyedService> CreateDataProtectionUrlLookupService(
-    ProfileIOS* profile) {
-  return std::make_unique<
-      enterprise_data_protection::DataProtectionUrlLookupService>();
-}
-
 }  // namespace
 
 class DataProtectionTabHelperTest : public PlatformTest {
@@ -170,12 +167,12 @@ class DataProtectionTabHelperTest : public PlatformTest {
     TestProfileIOS::Builder builder;
     builder.AddTestingFactory(
         ChromeEnterpriseRealTimeUrlLookupServiceFactory::GetInstance(),
-        base::BindRepeating(
-            &DataProtectionTabHelperTest::CreateFakeRealTimeUrlLookupService,
-            base::Unretained(this)));
+        base::BindOnce(&std::make_unique<FakeRealTimeUrlLookupService>));
     builder.AddTestingFactory(
         DataProtectionUrlLookupServiceFactory::GetInstance(),
-        base::BindRepeating(&CreateDataProtectionUrlLookupService));
+        base::BindOnce(
+            &std::make_unique<
+                enterprise_data_protection::DataProtectionUrlLookupService>));
     builder.SetSharedURLLoaderFactory(
         test_url_loader_factory_.GetSafeWeakWrapper());
     profile_ = std::move(builder).Build();
@@ -205,11 +202,6 @@ class DataProtectionTabHelperTest : public PlatformTest {
   ~DataProtectionTabHelperTest() override {
     tab_helper()->RemoveObserver(&observer_);
     policy::BrowserDMTokenStorage::SetForTesting(nullptr);
-  }
-
-  std::unique_ptr<KeyedService> CreateFakeRealTimeUrlLookupService(
-      ProfileIOS* profile) {
-    return std::make_unique<FakeRealTimeUrlLookupService>();
   }
 
   DataProtectionTabHelper* tab_helper() {
@@ -254,6 +246,11 @@ class DataProtectionTabHelperTest : public PlatformTest {
                                 ]
                               })",
                                                        url_pattern.c_str())});
+  }
+
+  void SetDisableScreenshotsPolicy(bool disabled) {
+    profile_->GetTestingPrefService()->SetManagedPref(
+        policy::policy_prefs::kDisableScreenshots, base::Value(disabled));
   }
 
   web::WebTaskEnvironment task_environment_;
@@ -342,11 +339,14 @@ TEST_F(DataProtectionTabHelperTest, RealTimeLookupBlock) {
   histogram_tester.ExpectUniqueSample(
       DataProtectionTabHelper::kScreenshotBlockSourceHistogram,
       ScreenshotBlockSource::kRealtimeLookup, 1);
+  histogram_tester.ExpectUniqueSample(
+      DataProtectionTabHelper::kWatermarkTriggeredHistogram, false, 1);
 }
 
 // Tests that the watermark text is correctly updated when the real-time lookup
 // returns a matched rule with a watermark message.
 TEST_F(DataProtectionTabHelperTest, RealTimeLookupWatermark) {
+  base::HistogramTester histogram_tester;
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeature(kEnableEnterpriseWatermarkingIOS);
   GURL protected_url(kProtectedUrl);
@@ -384,6 +384,9 @@ TEST_F(DataProtectionTabHelperTest, RealTimeLookupWatermark) {
   // Verify that the observer was notified with the watermark text.
   EXPECT_THAT(observer_.watermark_text(),
               ::testing::HasSubstr("Test Watermark"));
+
+  histogram_tester.ExpectUniqueSample(
+      DataProtectionTabHelper::kWatermarkTriggeredHistogram, true, 1);
 }
 
 // Tests that watermarking lookups occur even if screenshot protection is
@@ -547,6 +550,8 @@ TEST_F(DataProtectionTabHelperTest, RealTimeLookupFailed) {
       DataProtectionTabHelper::kRealTimeURLLookupSuccessHistogram, false, 1);
   histogram_tester.ExpectTotalCount(
       DataProtectionTabHelper::kScreenshotBlockSourceHistogram, 0);
+  histogram_tester.ExpectTotalCount(
+      DataProtectionTabHelper::kWatermarkTriggeredHistogram, 0);
 }
 
 // Tests that real-time lookup is skipped when no DM token is present.
@@ -620,8 +625,7 @@ TEST_F(DataProtectionTabHelperTest, RealTimeLookupNotSet) {
 
 // Tests that real-time lookup is skipped in Incognito.
 TEST_F(DataProtectionTabHelperTest, IncognitoSkipsRealTimeLookup) {
-  TestProfileIOS* incognito_profile =
-      profile_->CreateOffTheRecordProfileWithTestingFactories({});
+  ProfileIOS* incognito_profile = profile_->GetOffTheRecordProfile();
 
   auto incognito_web_state =
       std::make_unique<web::FakeWebState>(web::WebStateID::NewUnique());
@@ -835,4 +839,92 @@ TEST_F(DataProtectionTabHelperTest, WatermarkObserverNotifiedOnStateChange) {
                                   DataProtectionTabHelper::Enabled{}),
                               "");
   EXPECT_TRUE(observer_.watermark_text().empty());
+}
+
+// Tests that enabling the `DisableScreenshots` policy enables screenshot
+// protection immediately (even on NTP URLs), notifies observers on toggle, and
+// does not trigger real-time lookups or record Data Controls metrics.
+TEST_F(DataProtectionTabHelperTest,
+       DisableScreenshotsPolicyBlocksWithoutNavigationOrMetrics) {
+  base::HistogramTester histogram_tester;
+  EXPECT_FALSE(tab_helper()->IsScreenshotProtectionEnabled());
+
+  SetDisableScreenshotsPolicy(true);
+  EXPECT_TRUE(observer_.Wait());
+  EXPECT_TRUE(tab_helper()->IsScreenshotProtectionEnabled());
+
+  // Navigating to `chrome://newtab` (skipped by Data Controls and real-time
+  // lookups) keeps screenshot protection enabled without recording metrics.
+  std::unique_ptr<web::FakeNavigationContext> ntp_context =
+      CreateNavigationContext(GURL(kChromeUINewTabURL));
+  tab_helper()->DidStartNavigation(web_state_.get(), ntp_context.get());
+  tab_helper()->DidFinishNavigation(web_state_.get(), ntp_context.get());
+  EXPECT_TRUE(tab_helper()->IsScreenshotProtectionEnabled());
+  EXPECT_EQ(fake_rt_lookup_service_->start_lookup_count(), 0u);
+  histogram_tester.ExpectTotalCount(
+      DataProtectionTabHelper::kScreenshotBlockSourceHistogram, 0);
+
+  SetDisableScreenshotsPolicy(false);
+  EXPECT_FALSE(observer_.Wait());
+  EXPECT_FALSE(tab_helper()->IsScreenshotProtectionEnabled());
+}
+
+// Tests that enabling the `DisableScreenshots` policy enables screenshot
+// protection for an Incognito tab and notifies observers on toggle.
+TEST_F(DataProtectionTabHelperTest, DisableScreenshotsPolicyBlocksInIncognito) {
+  ProfileIOS* incognito_profile = profile_->GetOffTheRecordProfile();
+  auto incognito_web_state =
+      std::make_unique<web::FakeWebState>(web::WebStateID::NewUnique());
+  incognito_web_state->SetBrowserState(incognito_profile);
+  OverlayRequestQueue::CreateForWebState(incognito_web_state.get());
+  DataProtectionTabHelper::CreateForWebState(incognito_web_state.get());
+  DataProtectionTabHelper* incognito_tab_helper =
+      DataProtectionTabHelper::FromWebState(incognito_web_state.get());
+  ASSERT_TRUE(incognito_tab_helper);
+
+  TestDataProtectionTabHelperObserver incognito_observer;
+  incognito_tab_helper->AddObserver(&incognito_observer);
+
+  EXPECT_FALSE(incognito_tab_helper->IsScreenshotProtectionEnabled());
+
+  SetDisableScreenshotsPolicy(true);
+  EXPECT_TRUE(observer_.Wait());
+  EXPECT_TRUE(incognito_observer.Wait());
+  EXPECT_TRUE(incognito_tab_helper->IsScreenshotProtectionEnabled());
+
+  SetDisableScreenshotsPolicy(false);
+  EXPECT_FALSE(observer_.Wait());
+  EXPECT_FALSE(incognito_observer.Wait());
+  EXPECT_FALSE(incognito_tab_helper->IsScreenshotProtectionEnabled());
+
+  incognito_tab_helper->RemoveObserver(&incognito_observer);
+}
+
+// Tests that disabling the `DisableScreenshots` policy keeps screenshot
+// protection enabled when the committed URL is still blocked by Data Controls.
+TEST_F(DataProtectionTabHelperTest,
+       DisableScreenshotsPolicyClearedKeepsDataControlsProtection) {
+  SetScreenshotBlockRule(kProtectedUrl);
+  std::unique_ptr<web::FakeNavigationContext> context =
+      CreateNavigationContext(GURL(kProtectedUrl));
+  tab_helper()->DidStartNavigation(web_state_.get(), context.get());
+  tab_helper()->DidFinishNavigation(web_state_.get(), context.get());
+  EXPECT_TRUE(observer_.Wait());
+  EXPECT_TRUE(tab_helper()->IsScreenshotProtectionEnabled());
+
+  SetDisableScreenshotsPolicy(true);
+  EXPECT_TRUE(tab_helper()->IsScreenshotProtectionEnabled());
+
+  SetDisableScreenshotsPolicy(false);
+  EXPECT_TRUE(tab_helper()->IsScreenshotProtectionEnabled());
+}
+
+// Tests that enabling the `DisableScreenshots` policy is a no-op when the
+// `kDisableScreenshotsPolicyIOS` kill switch is disabled.
+TEST_F(DataProtectionTabHelperTest, DisableScreenshotsPolicyKillSwitchOff) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kDisableScreenshotsPolicyIOS);
+
+  SetDisableScreenshotsPolicy(true);
+  EXPECT_FALSE(tab_helper()->IsScreenshotProtectionEnabled());
 }

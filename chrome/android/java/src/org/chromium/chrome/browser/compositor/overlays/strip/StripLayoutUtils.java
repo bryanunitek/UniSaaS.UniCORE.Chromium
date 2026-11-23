@@ -24,12 +24,13 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabModel;
-import org.chromium.chrome.browser.tasks.tab_management.TabHoverCardView;
+import org.chromium.chrome.browser.tasks.tab_management.HoverCardView;
 import org.chromium.chrome.browser.tasks.tab_management.TabOverflowMenuCoordinator;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.LocalizationUtils;
 import org.chromium.ui.util.StyleUtils;
 import org.chromium.ui.widget.RectProvider;
@@ -91,7 +92,8 @@ public class StripLayoutUtils {
             return false;
         }
         return tabModel.isTabInTabGroup(tab)
-                && tabModel.getTabCountForGroup(tab.getTabGroupId()) == 1;
+                && tabModel.getTabCountForGroup(TabGroupId.fromOptionalToken(tab.getTabGroupId()))
+                        == 1;
     }
 
     /**
@@ -103,7 +105,8 @@ public class StripLayoutUtils {
             @Nullable TabModel tabModel, StripLayoutGroupTitle stripLayoutGroupTitle) {
         return tabModel == null
                 ? 0
-                : tabModel.getTabCountForGroup(stripLayoutGroupTitle.getTabGroupId());
+                : tabModel.getTabCountForGroup(
+                        TabGroupId.fromOptionalToken(stripLayoutGroupTitle.getTabGroupId()));
     }
 
     /**
@@ -114,7 +117,8 @@ public class StripLayoutUtils {
     public static boolean isNonTrailingTabInGroup(TabModel tabModel, StripLayoutTab stripTab) {
         Tab tab = assumeNonNull(tabModel.getTabById(stripTab.getTabId()));
         if (tabModel.isTabInTabGroup(tab)) {
-            List<Tab> relatedTabs = tabModel.getTabsInGroup(tab.getTabGroupId());
+            List<Tab> relatedTabs =
+                    tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tab.getTabGroupId()));
             Tab lastTab = relatedTabs.get(relatedTabs.size() - 1);
             return tab.getId() != lastTab.getId();
         }
@@ -491,9 +495,9 @@ public class StripLayoutUtils {
     /**
      * Get the x and y coordinates of the position of the hover card, in px.
      *
-     * @param hoverCardView The {@link TabHoverCardView} being positioned.
-     * @param isSelectedTab Whether the tab is the selected tab, {@code true} if the hovered tab is
-     *     also the selected tab, {@code false} otherwise.
+     * @param hoverCardView The {@link HoverCardView} being positioned.
+     * @param isActiveTab Whether the tab is the active tab, {@code true} if the hovered tab is also
+     *     the active tab, {@code false} otherwise.
      * @param tabX The tab x-position to compute hover card positioning.
      * @param tabWidth The tab width to compute hover card positioning.
      * @param height The height of the strip stack, to determine the y position of the card.
@@ -503,8 +507,8 @@ public class StripLayoutUtils {
      */
     @VisibleForTesting
     public static float[] getHoverCardPosition(
-            TabHoverCardView hoverCardView,
-            boolean isSelectedTab,
+            HoverCardView hoverCardView,
+            boolean isActiveTab,
             float tabX,
             float tabWidth,
             float height,
@@ -517,7 +521,14 @@ public class StripLayoutUtils {
         float windowWidthDp = windowWidthPx / displayDensity;
 
         // 2. Determine the hover card width.
-        float hoverCardWidthPx = TabHoverCardView.getHoverCardWidthPx(context);
+        int maxCardWidthPx = HoverCardView.getHoverCardWidthPx(context);
+        hoverCardView.measure(
+                View.MeasureSpec.makeMeasureSpec(maxCardWidthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        float hoverCardWidthPx =
+                hoverCardView.getMeasuredWidth() > 0
+                        ? hoverCardView.getMeasuredWidth()
+                        : maxCardWidthPx;
         float hoverCardWidthDp = hoverCardWidthPx / displayDensity;
 
         // 3. Determine the horizontal position of the hover card.
@@ -525,7 +536,7 @@ public class StripLayoutUtils {
                 LocalizationUtils.isLayoutRtl() ? (tabX - (hoverCardWidthDp - tabWidth)) : tabX;
         // Adjust the inactive folio tab hover card to align with the tab container
         // edge.
-        if (!isSelectedTab) {
+        if (!isActiveTab) {
             hoverCardXDp +=
                     MathUtils.flipSignIf(
                             context.getResources()

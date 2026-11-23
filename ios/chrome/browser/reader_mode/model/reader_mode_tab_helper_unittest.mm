@@ -93,8 +93,8 @@ class FakeDistillerService : public DistillerService {
 
   // Does not perform any action on page distillation.
   void DistillPage(const GURL& url,
-                   std::unique_ptr<dom_distiller::DistillerPage> distiller_page,
-                   dom_distiller::Distiller::DistillationFinishedCallback
+                   std::unique_ptr<web_distiller::DistillerPage> distiller_page,
+                   web_distiller::Distiller::DistillationFinishedCallback
                        finished_cb) override {}
 };
 
@@ -130,7 +130,7 @@ class ReaderModeTabHelperTest : public ReaderModeTest {
   }
 
   // Returns the heuristic results from the UKM recorder.
-  std::vector<raw_ptr<const ukm::mojom::UkmEntry, VectorExperimental>>
+  std::vector<raw_ptr<const ukm::mojom::UkmEntry, DanglingUntriaged>>
   GetHeuristicResultEntries() {
     return test_ukm_recorder_.GetEntriesByName(
         IOS_ReaderMode_Heuristic_Result::kEntryName);
@@ -332,9 +332,10 @@ TEST_F(ReaderModeTabHelperTest, ReaderModeEligibleForSamePageNavigation) {
   navigation_context.SetIsSameDocument(true);
   navigation_context.SetHasCommitted(true);
   web_state()->OnNavigationStarted(&navigation_context);
+  web_state()->SetCurrentURL(test_url_with_ref);
+  web_state()->OnNavigationFinished(&navigation_context);
   web_state()->LoadSimulatedRequest(test_url_with_ref,
                                     @"<html><body>Content</body></html>");
-  web_state()->OnNavigationFinished(&navigation_context);
 
   ASSERT_TRUE(reader_mode_tab_helper()->CurrentPageIsDistillable());
 
@@ -420,7 +421,7 @@ TEST_F(ReaderModeTabHelperTest, NotifiesObserversOfAvailability) {
       observation(&mock_observer);
   observation.Observe(reader_mode_tab_helper());
 
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -474,7 +475,7 @@ TEST_F(ReaderModeTabHelperTest, NotifiesObserversOfDistillationFailure) {
       observation(&mock_observer);
   observation.Observe(reader_mode_tab_helper());
 
-  // Set an empty DOM Distiller result to simulate failure.
+  // Set an empty Web Distiller result to simulate failure.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -505,7 +506,7 @@ TEST_F(ReaderModeTabHelperTest, DistillationFailureOnIneligiblePage) {
       observation(&mock_observer);
   observation.Observe(reader_mode_tab_helper());
 
-  // Set an empty DOM Distiller result to simulate failure.
+  // Set an empty Web Distiller result to simulate failure.
   GURL test_url("https://www.google.com");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -533,7 +534,7 @@ TEST_F(ReaderModeTabHelperTest, WebViewProxyUpdated) {
   id<CRWWebViewProxy> original_proxy =
       web_view_proxy_tab_helper->GetWebViewProxy();
 
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -570,7 +571,7 @@ TEST_F(ReaderModeTabHelperTest, WebViewProxyUpdated) {
 TEST_F(ReaderModeTabHelperTest, TestTabHelpers) {
   EditMenuTabHelper::CreateForWebState(web_state());
 
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -593,7 +594,7 @@ TEST_F(ReaderModeTabHelperTest, TestTabHelpers) {
 // Tests that when eligible content is displayed, the reader mode state is
 // recorded correctly.
 TEST_F(ReaderModeTabHelperTest, TestEligibleContentIsDisplayed) {
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -688,7 +689,7 @@ TEST_F(ReaderModeTabHelperTest, TestDistillationTimeout) {
   ReaderModeTabHelper::CreateForWebState(web_state(),
                                          fake_distiller_service_.get());
 
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -714,7 +715,7 @@ TEST_F(ReaderModeTabHelperTest, TestDistillationTimeout) {
 
 // Tests that distillation that completes prior to the timeout is recorded.
 TEST_F(ReaderModeTabHelperTest, TestDistillationCompletedAfterTimeout) {
-  // Set a non-empty DOM Distiller result.
+  // Set a non-empty Web Distiller result.
   GURL test_url("https://test.url/");
   LoadWebpage(web_state(), test_url);
   SetReaderModeState(web_state(), test_url,
@@ -1071,6 +1072,71 @@ TEST_F(ReaderModeTabHelperTest, BlurOverlayShownAndNotHiddenBeforeTimeout) {
   reader_mode_tab_helper()->DeactivateReader(
       ReaderModeDeactivationReason::kUserDeactivated);
   EXPECT_OCMOCK_VERIFY(reader_mode_handler);
+}
+
+// Tests that an uncommitted navigation does not deactivate active Reader Mode.
+TEST_F(ReaderModeTabHelperTest, UncommittedNavigationDoesNotDeactivateReader) {
+  MockReaderModeTabHelperObserver mock_observer;
+  base::ScopedObservation<ReaderModeTabHelper, ReaderModeTabHelper::Observer>
+      observation(&mock_observer);
+  observation.Observe(reader_mode_tab_helper());
+
+  // Load an eligible page and activate Reading Mode.
+  GURL test_url("https://test.url/");
+  LoadWebpage(web_state(), test_url);
+  SetReaderModeState(web_state(), test_url,
+                     ReaderModeHeuristicResult::kReaderModeEligible, "Content");
+  WaitForPageLoadDelayAndRunUntilIdle();
+
+  EXPECT_CALL(mock_observer,
+              ReaderModeWebStateDidLoadContent(reader_mode_tab_helper(), _));
+  reader_mode_tab_helper()->ActivateReader(
+      ReaderModeAccessPoint::kContextualChip);
+  ASSERT_TRUE(WaitForAvailableReaderModeContentInWebState(web_state()));
+  ASSERT_TRUE(reader_mode_tab_helper()->IsActive());
+  ASSERT_TRUE(reader_mode_tab_helper()->CurrentPageIsDistillable());
+  testing::Mock::VerifyAndClearExpectations(&mock_observer);
+
+  base::HistogramTester histogram_tester;
+
+  // An uncommitted cross-document navigation (e.g. download or 204 response)
+  // should leave Reading Mode, distillability, and session metrics intact.
+  EXPECT_CALL(mock_observer, ReaderModeWebStateWillBecomeUnavailable(_, _, _))
+      .Times(0);
+  GURL other_url("https://other.url/");
+  web::FakeNavigationContext uncommitted_context;
+  uncommitted_context.SetHasCommitted(false);
+  uncommitted_context.SetIsSameDocument(false);
+  uncommitted_context.SetUrl(other_url);
+  web_state()->OnNavigationStarted(&uncommitted_context);
+  web_state()->OnNavigationFinished(&uncommitted_context);
+  EXPECT_TRUE(reader_mode_tab_helper()->IsActive());
+  EXPECT_TRUE(reader_mode_tab_helper()->CurrentPageIsDistillable());
+  histogram_tester.ExpectTotalCount(kReaderModeDeactivationReasonHistogram, 0);
+  histogram_tester.ExpectTotalCount(kReaderModeTimeSpentHistogram, 0);
+  testing::Mock::VerifyAndClearExpectations(&mock_observer);
+
+  // A subsequent committed cross-document navigation should deactivate
+  // Reading Mode and flush session metrics.
+  EXPECT_CALL(mock_observer,
+              ReaderModeWebStateWillBecomeUnavailable(
+                  reader_mode_tab_helper(), _,
+                  ReaderModeDeactivationReason::kNavigationDeactivated));
+  web::FakeNavigationContext committed_context;
+  committed_context.SetHasCommitted(true);
+  committed_context.SetIsSameDocument(false);
+  committed_context.SetUrl(other_url);
+  web_state()->OnNavigationStarted(&committed_context);
+  web_state()->SetCurrentURL(other_url);
+  web_state()->OnNavigationFinished(&committed_context);
+  EXPECT_FALSE(reader_mode_tab_helper()->IsActive());
+  EXPECT_FALSE(reader_mode_tab_helper()->CurrentPageIsDistillable());
+  // Both `ResetDecision` and `DeactivateReader` flush `kNavigationDeactivated`
+  // when navigating away from an active Reading Mode page.
+  histogram_tester.ExpectUniqueSample(
+      kReaderModeDeactivationReasonHistogram,
+      ReaderModeDeactivationReason::kNavigationDeactivated, 2);
+  histogram_tester.ExpectTotalCount(kReaderModeTimeSpentHistogram, 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(

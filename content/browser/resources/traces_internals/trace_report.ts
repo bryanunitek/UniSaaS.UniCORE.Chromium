@@ -41,8 +41,8 @@ export class TraceReportElement extends CrLitElement {
 
   private traceReportProxy_: BrowserProxy = browserProxyFactory.getInstance();
 
-  protected accessor trace: ClientTraceReport|null = null;
-  protected accessor isHeader: boolean = false;
+  accessor trace: ClientTraceReport|null = null;
+  accessor isHeader: boolean = false;
   protected accessor isLoading: boolean = false;
 
   protected onCopyUuidClick_(): void {
@@ -72,7 +72,7 @@ export class TraceReportElement extends CrLitElement {
     return `${displayedSize.toFixed(2)} ${sizes[i]}`;
   }
 
-  protected getSkipReason_(trace: ClientTraceReport): string {
+  private getSkipReason_(trace: ClientTraceReport): string {
     // Keep this in sync with the values of SkipUploadReason in
     // tracereport.mojom
     const skipReasonMap: string[] = [

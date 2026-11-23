@@ -5,8 +5,11 @@
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
+#include "base/check_op.h"
+#include "base/functional/callback.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -14,6 +17,7 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/animations/focus_mode_animations.h"
 #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+#include "chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.h"
 #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
@@ -21,13 +25,19 @@
 #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
 #include "chrome/browser/ui/views/tabs/common/tab_strip_layout_utils.h"
+#include "chrome/browser/ui/views/tabs/common/tab_strip_utils.h"
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_horizontal_layout.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.h"
 #include "components/tabs/public/tab_group.h"
 #include "content/public/browser/navigation_controller.h"
+#include "ui/base/class_property.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/compositor/layer.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/scoped_canvas.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/layout/layout_types.h"
 #include "ui/views/layout/normalized_geometry.h"
@@ -39,6 +49,46 @@
 #include "ui/views/view_utils.h"
 
 namespace {
+
+// Set on a view while it holds a layer reference for a focus transition fade
+// (see `FadeViewForFocusTransition()` / `UnfadeViewForFocusTransition()`).
+DEFINE_UI_CLASS_PROPERTY_KEY(bool, kFadedForFocusTransitionKey, false)
+
+// All `kFocusMode` sequences persist between motions, so the controller always
+// has a value for them.
+float GetFocusModeValue(const BrowserAnimationController& controller,
+                        BrowserAnimationSequence sequence) {
+  return static_cast<float>(
+      controller.GetCurrentValue(FocusModeAnimations::kFocusMode, sequence)
+          .value());
+}
+
+// The fade helpers walk the container's children(), which can still hold a
+// group view whose node is gone (pending deletion), so `IsValid()` is required.
+bool IsViewForGroup(const views::View& view, tab_groups::TabGroupId group_id) {
+  const auto* group_view = views::AsViewClass<TabGroupView>(&view);
+  return group_view && group_view->IsValid() &&
+         group_view->GetTabGroup().id() == group_id;
+}
+
+void FadeViewForFocusTransition(views::View* view, float opacity) {
+  if (!view->GetProperty(kFadedForFocusTransitionKey)) {
+    view->SetProperty(kFadedForFocusTransitionKey, true);
+    AcquireViewLayer(view);
+  }
+  view->layer()->SetOpacity(opacity);
+}
+
+void UnfadeViewForFocusTransition(views::View* view) {
+  if (!view->GetProperty(kFadedForFocusTransitionKey)) {
+    return;
+  }
+  view->SetProperty(kFadedForFocusTransitionKey, false);
+  // Restore full opacity before releasing; another holder (e.g. a drag) may
+  // keep the layer alive.
+  view->layer()->SetOpacity(1.0f);
+  ReleaseViewLayer(view);
+}
 
 // The following are percentages used to determine the amount that dragged
 // tabs must be peeking into/out of a tab group view in order for the handling
@@ -120,6 +170,7 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
                                         TabCollectionAnimatingLayoutManager>(
           CreateUnpinnedTabContainerViewLayout(orientation_),
           /*delegate=*/*this,
+          *collection_node_->GetController(),
           collection_node->GetController()->animation_coordinator(),
           /*animation_axis=*/
           orientation_ == TabStripOrientation::kHorizontal
@@ -135,6 +186,13 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
   collection_node->set_attach_child_to_node(base::BindRepeating(
       &TabCollectionAnimatingLayoutManager::AnimateAndReparentView,
       base::Unretained(&layout_manager_.get())));
+  // A child reparented to another node must not keep its focus transition fade.
+  collection_node->set_detach_child_from_node(base::BindRepeating(
+      [](UnpinnedTabContainerView* container, views::View* child) {
+        UnfadeViewForFocusTransition(child);
+        return container->RemoveChildViewT(child);
+      },
+      base::Unretained(this)));
 
   node_destroyed_subscription_ = collection_node_->RegisterWillDestroyCallback(
       base::BindOnce(&UnpinnedTabContainerView::ResetCollectionNode,
@@ -160,6 +218,72 @@ UnpinnedTabContainerView::UnpinnedTabContainerView(
 }
 
 UnpinnedTabContainerView::~UnpinnedTabContainerView() = default;
+
+void UnpinnedTabContainerView::Layout(PassKey) {
+  LayoutSuperclass<TabCollectionZOrderManager>(this);
+  if (orientation_ != TabStripOrientation::kHorizontal) {
+    return;
+  }
+  // A group header's separators depend on the slot following the group, which
+  // can change without the group itself changing, e.g. while a tab is dragged
+  // between two groups. Repaint them whenever the children are laid out.
+  for (views::View* child : children()) {
+    if (auto* group_view = views::AsViewClass<TabGroupView>(child)) {
+      group_view->SchedulePaintSeparators();
+    }
+  }
+}
+
+void UnpinnedTabContainerView::OnPaint(gfx::Canvas* canvas) {
+  TabCollectionZOrderManager::OnPaint(canvas);
+  if (orientation_ != TabStripOrientation::kHorizontal) {
+    return;
+  }
+  // Group headers' separators extend past the group's bounds, so they are
+  // painted here, which lets TabGroupView keep clipping its children to its
+  // bounds.
+  for (views::View* child : children()) {
+    auto* group_view = views::AsViewClass<TabGroupView>(child);
+    if (!group_view || !group_view->GetVisible()) {
+      continue;
+    }
+    const TabStyle::SeparatorOpacities opacities =
+        group_view->GetSeparatorOpacities();
+    if (!opacities.left && !opacities.right) {
+      continue;
+    }
+    gfx::Rect reference_bounds = group_view->GetSeparatorReferenceBounds();
+    reference_bounds.Offset(
+        group_view->GetMirroredPosition().OffsetFromOrigin());
+    gfx::ScopedCanvas scoped_canvas(canvas);
+    canvas->Translate(reference_bounds.OffsetFromOrigin());
+    HorizontalTabStyleViews::PaintSeparators(canvas, this, reference_bounds,
+                                             opacities,
+                                             /*stroke_thickness=*/0);
+  }
+}
+
+gfx::Rect UnpinnedTabContainerView::TakeScheduledPaintRectForTesting() {
+  return std::exchange(scheduled_paint_rect_for_testing_, gfx::Rect());
+}
+
+base::CallbackListSubscription
+UnpinnedTabContainerView::RegisterLeadingEdgePaintScheduledCallback(
+    base::RepeatingClosure callback) {
+  CHECK_EQ(orientation_, TabStripOrientation::kHorizontal);
+  return leading_edge_paint_scheduled_callbacks_.Add(std::move(callback));
+}
+
+void UnpinnedTabContainerView::OnDidSchedulePaint(const gfx::Rect& rect) {
+  TabCollectionZOrderManager::OnDidSchedulePaint(rect);
+  scheduled_paint_rect_for_testing_.Union(rect);
+  if (!leading_edge_paint_scheduled_callbacks_.empty() &&
+      GetMirroredRect(
+          gfx::Rect(0, 0, TabStyle::Get()->GetTabOverlap(), height()))
+          .Intersects(rect)) {
+    leading_edge_paint_scheduled_callbacks_.Notify();
+  }
+}
 
 int UnpinnedTabContainerView::LayoutManager::GetUnconstrainedPreferredWidth()
     const {
@@ -320,21 +444,6 @@ UnpinnedTabContainerView::GetLinkDropIndex(const gfx::Point& loc_in_container) {
                                                   std::nullopt);
 }
 
-bool UnpinnedTabContainerView::IsDragging() const {
-  if (!collection_node_ || !collection_node_->GetController()) {
-    return false;
-  }
-  return GetDragHandler().IsDragging();
-}
-
-bool UnpinnedTabContainerView::IsViewDragging(
-    const views::View& child_view) const {
-  if (!collection_node_ || !collection_node_->GetController()) {
-    return false;
-  }
-  return GetDragHandler().IsViewDragging(child_view);
-}
-
 bool UnpinnedTabContainerView::ShouldAnimateOpacityForAddAndRemove(
     const views::View& child_view) const {
   if (orientation_ == TabStripOrientation::kHorizontal) {
@@ -349,13 +458,6 @@ bool UnpinnedTabContainerView::ShouldSnapToTarget(
   return views::IsViewClass<SplitTabView>(&child_view);
 }
 
-bool UnpinnedTabContainerView::ShouldAnimateLayout() {
-  if (!collection_node_) {
-    return false;
-  }
-  return collection_node_->GetController()->ShouldAnimateLayout();
-}
-
 gfx::Size UnpinnedTabContainerView::GetTargetPreferredSize() const {
   return layout_manager_->GetTargetPreferredSize();
 }
@@ -367,6 +469,7 @@ int UnpinnedTabContainerView::GetUnconstrainedPreferredWidth() const {
 }
 
 void UnpinnedTabContainerView::ResetCollectionNode() {
+  ReleaseFocusTransitionFade();
   focus_animation_subscription_ = {};
   collapsed_state_changed_subscription_ = {};
   collection_node_ = nullptr;
@@ -383,11 +486,73 @@ void UnpinnedTabContainerView::OnFocusAnimationUpdated(
   if (!collection_node_) {
     return;
   }
+  switch (status) {
+    case BrowserAnimationUpdate::kStarted:
+      // Children are layered on the first `kProgressed` step instead: the fade
+      // is still at its resting value here, and reduced motion ends the motion
+      // synchronously.
+      break;
+    case BrowserAnimationUpdate::kProgressed:
+      UpdateFocusTransitionFade(*controller);
+      break;
+    case BrowserAnimationUpdate::kEnded:
+    case BrowserAnimationUpdate::kCanceled:
+      ReleaseFocusTransitionFade();
+      break;
+  }
   // Re-lay out from the transition's current progress (see
   // `LayoutManager::CalculateProposedLayout()`). The transitioning group's view
   // invalidates too, but this keeps the container following the motion if that
   // view goes away mid-transition and settles it when the motion ends.
   InvalidateLayout();
+}
+
+void UnpinnedTabContainerView::UpdateFocusTransitionFade(
+    const BrowserAnimationController& controller) {
+  const auto transition =
+      collection_node_->GetController()->GetFocusTransition();
+  if (!transition.has_value()) {
+    return;
+  }
+  if (!transition->previous_group.has_value()) {
+    const float opacity = GetFocusModeValue(
+        controller, FocusModeAnimations::kUnrelatedTabsOpacity);
+    for (views::View* child : children()) {
+      if (IsViewForGroup(*child, transition->target_group)) {
+        UnfadeViewForFocusTransition(child);
+      } else {
+        FadeViewForFocusTransition(child, opacity);
+      }
+    }
+    return;
+  }
+
+  // During a switch only the active group fades: the outgoing group fades out
+  // before the handoff and the incoming group fades in after it.
+  const float progress =
+      GetFocusModeValue(controller, FocusModeAnimations::kProgress);
+  const bool is_incoming_phase =
+      progress >= TabGroupView::kFocusSwitchHandoffProgress;
+  const tab_groups::TabGroupId active_group = is_incoming_phase
+                                                  ? transition->target_group
+                                                  : *transition->previous_group;
+  const float phase_progress =
+      TabGroupView::GetFocusSwitchPhaseProgress(progress, is_incoming_phase);
+  const float opacity =
+      is_incoming_phase ? phase_progress : 1.0f - phase_progress;
+  for (views::View* child : children()) {
+    if (IsViewForGroup(*child, active_group)) {
+      FadeViewForFocusTransition(child, opacity);
+    } else {
+      UnfadeViewForFocusTransition(child);
+    }
+  }
+}
+
+void UnpinnedTabContainerView::ReleaseFocusTransitionFade() {
+  for (views::View* child : children()) {
+    UnfadeViewForFocusTransition(child);
+  }
 }
 
 views::ScrollView* UnpinnedTabContainerView::GetScrollViewForContainer() const {
@@ -425,7 +590,8 @@ DraggedTabsContainer& UnpinnedTabContainerView::GetTabDragTarget(
   const views::ProposedLayout& target_layout = layout_manager_->target_layout();
   const bool is_horizontal = orientation_ == TabStripOrientation::kHorizontal;
   for (const views::ChildLayout& layout : target_layout.child_layouts) {
-    if (!layout.visible || IsViewDragging(*layout.child_view)) {
+    if (!layout.visible ||
+        GetDragHandler().IsViewDragging(*layout.child_view)) {
       continue;
     }
     auto* group_view = views::AsViewClass<TabGroupView>(layout.child_view);

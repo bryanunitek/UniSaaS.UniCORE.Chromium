@@ -29,6 +29,8 @@
 #include <algorithm>
 #include <ranges>
 
+#include "base/check.h"
+#include "base/no_destructor.h"
 #include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/mojom/input/focus_type.mojom-blink.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_get_root_node_options.h"
@@ -72,12 +74,14 @@
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_in_progress_scope.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/template_content_document_fragment.h"
 #include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/dom/text_visitor.h"
 #include "third_party/blink/renderer/core/dom/tree_scope_adopter.h"
 #include "third_party/blink/renderer/core/dom/user_action_element_set.h"
+#include "third_party/blink/renderer/core/dom/user_action_element_traversal.h"
 #include "third_party/blink/renderer/core/editing/editing_behavior.h"
 #include "third_party/blink/renderer/core/editing/editing_utilities.h"
 #include "third_party/blink/renderer/core/editing/editor.h"
@@ -166,6 +170,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
+#include "third_party/blink/renderer/platform/wtf/wtf.h"
 
 #if DUMP_NODE_STATISTICS
 #include "third_party/blink/renderer/core/dom/named_node_map.h"
@@ -204,9 +209,10 @@ static_assert(sizeof(Node) <= sizeof(NotSmallerThanNode),
 #if DUMP_NODE_STATISTICS
 using WeakNodeSet = GCedHeapHashSet<WeakMember<Node>>;
 static WeakNodeSet& LiveNodeSet() {
-  DEFINE_STATIC_LOCAL(Persistent<WeakNodeSet>, set,
-                      (MakeGarbageCollected<WeakNodeSet>()));
-  return *set;
+  DCHECK(IsMainThread());
+  static base::NoDestructor<Persistent<WeakNodeSet>> set(
+      MakeGarbageCollected<WeakNodeSet>());
+  return **set;
 }
 
 void Node::DumpStatistics() {
@@ -788,12 +794,23 @@ void Node::moveBefore(Node* new_child,
   // impossible for nested `moveBefore()` calls to occur. Assert that no atomic
   // move is already in progress.
   DCHECK(!GetDocument().StatePreservingAtomicMoveInProgress());
-  GetDocument().SetStatePreservingAtomicMoveInProgress(true);
+  GetDocument().SetStatePreservingAtomicMoveType(
+      GetTreeScope() == new_child->GetTreeScope()
+          ? Document::AtomicMoveType::kSameTree
+          : Document::AtomicMoveType::kBetweenTrees);
 
   ContainerNode* old_parent = new_child->parentNode();
+  auto* moved_element = DynamicTo<Element>(new_child);
+  Element* focused = GetDocument().FocusedElement();
+  Element* old_focus_within_parent = nullptr;
+  if (focused && moved_element &&
+      moved_element->IsShadowIncludingInclusiveAncestorOf(*focused)) {
+    old_focus_within_parent = UserActionElementTraversal::Next(*moved_element);
+  }
 
   insertBefore(new_child, ref_child, exception_state);
-  GetDocument().SetStatePreservingAtomicMoveInProgress(false);
+  GetDocument().SetStatePreservingAtomicMoveType(
+      Document::AtomicMoveType::kNone);
 
   if (exception_state.HadException()) {
     return;
@@ -801,6 +818,9 @@ void Node::moveBefore(Node* new_child,
 
   DCHECK(old_parent);
   new_child->MovedFrom(*old_parent);
+  if (old_focus_within_parent && old_focus_within_parent->HasFocusWithin()) {
+    moved_element->UpdateFocusWithinAfterMove(old_focus_within_parent);
+  }
 }
 
 Node* Node::replaceChild(Node* new_child,
@@ -2003,6 +2023,12 @@ void Node::AttachLayoutTree(AttachContext& context) {
 }
 
 void Node::DetachLayoutTree(bool performing_reattach) {
+  DetachLayoutTree(performing_reattach,
+                   /*dom_children_already_detached=*/false);
+}
+
+void Node::DetachLayoutTree(bool performing_reattach,
+                            bool dom_children_already_detached) {
   DCHECK(GetDocument().Lifecycle().StateAllowsDetach() ||
          GetDocument().GetStyleEngine().InInterleavedStyleRecalc() ||
          GetDocument().GetStyleEngine().InScrollMarkersAttachment());
@@ -2012,7 +2038,8 @@ void Node::DetachLayoutTree(bool performing_reattach) {
   DocumentLifecycle::DetachScope will_detach(GetDocument().Lifecycle());
 
   if (auto* cache = GetDocument().ExistingAXObjectCache()) {
-    cache->RemoveSubtree(this);
+    cache->RemoveSubtree(this, /*remove_root=*/true, /*notify_parent=*/true,
+                         dom_children_already_detached);
   }
 
   if (performing_reattach) {
@@ -3516,6 +3543,12 @@ DispatchEventResult Node::DispatchDOMActivateEvent(int detail,
 #if DCHECK_IS_ON()
   DCHECK(!EventDispatchForbiddenScope::IsEventDispatchForbidden());
 #endif
+  // Only listeners can observe DOMActivate, so don't dispatch it if there are
+  // none.
+  if (RuntimeEnabledFeatures::SkipDOMActivateWithoutListenersEnabled() &&
+      !GetDocument().HasListenerType(Document::kDOMActivateListener)) {
+    return DispatchEventResult::kNotCanceled;
+  }
   UIEvent& event = *UIEvent::Create();
   // DOMActivate inherits bubbles from the underlying event to prevent
   // activation behavior of parent elements from running when it doesn't bubble.
@@ -3706,21 +3739,14 @@ HTMLSlotElement* Node::AssignedSlot() const {
     return nullptr;
   }
 
-  // TODO(hayato): Node::AssignedSlot() shouldn't be called while
-  // in executing RecalcAssignment(), however, unfortunately,
-  // that could happen as follows:
-  //
-  // 1. RecalcAssignment() can detach a node
-  // 2. Then, DetachLayoutTree() may use FlatTreeTraversal via the hook of
-  // AXObjectCacheImpl::ChildrenChanged().
-  //
-  // Note that using FlatTreeTraversal in detaching layout tree should be banned
-  // in the long term.
-  //
-  // If we can remove such code path, we don't need to check
-  // IsInSlotAssignmentRecalc() here.
-  if (GetDocument().IsInSlotAssignmentRecalc()) {
-    // FlatTreeNodeData is not realiable here. Entering slow path.
+  // FlatTreeNodeData is being recomputed during pass 1 of slot assignment
+  // recalc, so it must not be read then. During pass 2, every shadow root in
+  // the recalc list is clean, so RecalcAssignment() below is a no-op. If this
+  // is reached during pass 1 anyway, use the slow path, since FlatTreeNodeData
+  // is not reliable then.
+  if (SlotAssignmentRecalcInProgressScope::ReportViolationIf(
+          SlotAssignmentRecalcInProgressScope::IsFlatTreeTraversalForbidden(),
+          SlotAssignmentInvariant::kNoFlatTreeAccessWhileForbidden)) {
     return root->AssignedSlotFor(*this);
   }
 
@@ -3743,7 +3769,8 @@ HTMLSlotElement* Node::AssignedSlot() const {
 }
 
 // Used when assignment recalc is forbidden, i.e., DetachLayoutTree().
-// Returned assignedSlot is not guaranteed up to date.
+// Returned assignedSlot is not guaranteed up to date (see "Stale accessors" in
+// slot_assignment.h). It is accurate during pass 2 of slot assignment recalc.
 HTMLSlotElement* Node::AssignedSlotWithoutRecalc() const {
   if (!GetSlotAssignmentRoot()) {
     return nullptr;
@@ -3946,12 +3973,14 @@ void Node::FlatTreeParentChanged() {
   }
   const ComputedStyle* style =
       IsElementNode() ? To<Element>(this)->GetComputedStyle() : nullptr;
+  const bool had_style_or_layout = IsDirtyForStyleRecalc() ||
+                                   ChildNeedsStyleRecalc() || style ||
+                                   GetLayoutObject();
   if (ShouldSkipMarkingStyleDirty()) {
     // If we should not mark the node dirty in the new flat tree position,
     // detach to make sure all computes styles, layout objects, and dirty
     // flags are cleared.
-    if (IsDirtyForStyleRecalc() || ChildNeedsStyleRecalc() || style ||
-        GetLayoutObject()) {
+    if (had_style_or_layout) {
       StyleEngine& engine = GetDocument().GetStyleEngine();
       StyleEngine::DetachLayoutTreeScope detach_scope(engine);
       DetachLayoutTree();
@@ -3984,6 +4013,10 @@ void Node::FlatTreeParentChanged() {
     // We also need to force a layout tree re-attach since the layout tree
     // parent box may have changed.
     SetForceReattachLayoutTree();
+    if (had_style_or_layout) {
+      GetDocument().GetStyleEngine().AddFlatTreeMovedNode(*this);
+      GetDocument().ScheduleLayoutTreeUpdateIfNeeded();
+    }
   }
   if (auto* element = DynamicTo<Element>(this)) {
     bool is_in_canvas_subtree = false;

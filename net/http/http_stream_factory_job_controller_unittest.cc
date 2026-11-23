@@ -15,11 +15,13 @@
 
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_helpers.h"
+#include "base/location.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
@@ -36,6 +38,8 @@
 #include "net/base/proxy_chain.h"
 #include "net/base/proxy_server.h"
 #include "net/base/proxy_string_util.h"
+#include "net/base/reconnect_notifier.h"
+#include "net/base/request_priority.h"
 #include "net/base/schemeful_site.h"
 #include "net/base/session_usage.h"
 #include "net/base/test_proxy_delegate.h"
@@ -539,6 +543,8 @@ class HttpStreamFactoryJobControllerTestBase : public TestWithTaskEnvironment {
                                             bool async_quic_session,
                                             bool expect_broken = false,
                                             std::string alternate_host = "");
+  void TestMainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJob(
+      bool async_quic_session);
   void TestAltJobSucceedsAfterMainJobSucceeded(
       bool alt_job_retried_on_non_default_network,
       bool async_quic_session);
@@ -4181,6 +4187,80 @@ TEST_F(HttpStreamFactoryJobControllerTest,
   TestMainJobSucceedsAfterIgnoredError(ERR_INTERNET_DISCONNECTED, true);
 }
 
+void HttpStreamFactoryJobControllerTestBase::
+    TestMainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJob(
+        bool async_quic_session) {
+  SetAsyncQuicSession(async_quic_session);
+  AddScopedFeatureList().InitAndEnableFeature(features::kAsyncDnsQuicJob);
+  session_deps_.host_resolver->rules()->AddIPLiteralRule(
+      "www.google.com", "192.168.0.1,192.168.0.2", "");
+
+  quic_data_ = std::make_unique<MockQuicData>(version_);
+  quic_data_->AddConnect(SYNCHRONOUS, ERR_NETWORK_CHANGED);
+
+  // If a second QUIC candidate were attempted, it would fail with a brokenable
+  // error and mark the alternative service broken once TCP succeeds.
+  quic_data2_ = std::make_unique<MockQuicData>(version_);
+  quic_data2_->AddConnect(SYNCHRONOUS, ERR_QUIC_PROTOCOL_ERROR);
+
+  SSLSocketDataProvider ssl_data(ASYNC, OK);
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data);
+
+  base::HistogramTester histogram_tester;
+
+  HttpRequestInfo request_info;
+  request_info.method = "GET";
+  request_info.url = GURL("https://www.google.com");
+  job_factory_.set_use_real_jobs();
+  Initialize(request_info);
+
+  // Register TCP data on the dedicated TCP queue after Initialize() so a
+  // second QUIC attempt would consume `quic_data2_` instead of `tcp_data_`.
+  tcp_data_ = std::make_unique<SequencedSocketData>();
+  tcp_data_->set_connect_data(MockConnect(SYNCHRONOUS, OK));
+  session_deps_.socket_factory->AddTcpSocketDataProvider(tcp_data_.get());
+
+  url::SchemeHostPort server(request_info.url);
+  AlternativeService alternative_service(NextProto::kProtoQUIC, server.host(),
+                                         443);
+  SetAlternativeService(request_info, alternative_service);
+
+  request_ = job_controller_->Start(
+      request_delegate_.get(), nullptr, net_log_with_source_,
+      HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_NE(job_controller_->main_job(), nullptr);
+  EXPECT_NE(job_controller_->alternative_job(), nullptr);
+
+  EXPECT_NE(request_delegate_->WaitForHttpStream(), nullptr);
+  FastForwardBy(base::TimeDelta());
+  request_.reset();
+
+  VerifyBrokenAlternateProtocolMapping(request_info,
+                                       /*should_mark_broken=*/false);
+  histogram_tester.ExpectTotalCount("Net.AlternateServiceFailed", 0);
+  histogram_tester.ExpectUniqueSample(
+      "Net.QuicSession.AsyncDnsJob.AttemptsPerJob.JobFailed", 1, 1);
+  EXPECT_TRUE(HttpStreamFactoryPeer::IsJobControllerDeleted(factory_));
+  DestroySession();
+}
+
+// Verifies that with AsyncDnsQuicJob enabled and multiple resolved addresses,
+// ERR_NETWORK_CHANGED on the first candidate aborts the QUIC job immediately
+// without trying subsequent candidates (which could overwrite the error and
+// mark the alternative service broken).
+TEST_F(HttpStreamFactoryJobControllerTest,
+       MainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJob) {
+  TestMainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJob(
+      /*async_quic_session=*/false);
+}
+
+TEST_F(
+    HttpStreamFactoryJobControllerTest,
+    MainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJobAsyncQuicSession) {
+  TestMainJobSucceedsAfterConnectionChangedWithAsyncDnsQuicJob(
+      /*async_quic_session=*/true);
+}
+
 // Verifies that if the alternative job fails due to a DNS failure,
 // then the alternative service is not marked as broken.
 TEST_F(HttpStreamFactoryJobControllerTest, MainJobSucceedsAfterDnsFailure) {
@@ -5160,6 +5240,8 @@ void HttpStreamFactoryJobControllerTest::
 
   tcp_data_ = std::make_unique<SequencedSocketData>();
   tcp_data_->set_connect_data(MockConnect(ASYNC, ERR_IO_PENDING));
+  tcp_data2_ = std::make_unique<SequencedSocketData>();
+  tcp_data2_->set_connect_data(MockConnect(ASYNC, ERR_IO_PENDING));
 
   HttpRequestInfo request_info;
   request_info.method = "GET";
@@ -5835,8 +5917,9 @@ TEST_F(HttpStreamFactoryJobControllerTest,
 
 TEST_F(HttpStreamFactoryJobControllerTest,
        PostHandshakeIpPoolingAcrossAllResolvedEndpoints) {
-  AddScopedFeatureList().InitAndEnableFeature(
-      features::kPostHandshakeIpPoolingAllEndpoints);
+  AddScopedFeatureList().InitWithFeatures(
+      /*enabled_features=*/{features::kPostHandshakeIpPoolingAllEndpoints},
+      /*disabled_features=*/{features::kProactiveIpPoolingForInFlightJobs});
 
   // Simulate two domains returning the same Anycast IPs in different orders:
   // www.example.org connects to 192.168.0.1, while other.example.org connects
@@ -5958,8 +6041,10 @@ TEST_F(HttpStreamFactoryJobControllerTest,
 
 TEST_F(HttpStreamFactoryJobControllerTest,
        PostHandshakeIpPoolingDisabledByFeature) {
-  AddScopedFeatureList().InitAndDisableFeature(
-      features::kPostHandshakeIpPoolingAllEndpoints);
+  AddScopedFeatureList().InitWithFeatures(
+      /*enabled_features=*/{},
+      /*disabled_features=*/{features::kPostHandshakeIpPoolingAllEndpoints,
+                             features::kProactiveIpPoolingForInFlightJobs});
 
   session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
       "www.example.org", "192.168.0.1,192.168.0.2",
@@ -6066,8 +6151,9 @@ TEST_F(HttpStreamFactoryJobControllerTest,
 
 TEST_F(HttpStreamFactoryJobControllerTest,
        PostHandshakeIpPoolingCertificateMismatch) {
-  AddScopedFeatureList().InitAndEnableFeature(
-      features::kPostHandshakeIpPoolingAllEndpoints);
+  AddScopedFeatureList().InitWithFeatures(
+      /*enabled_features=*/{features::kPostHandshakeIpPoolingAllEndpoints},
+      /*disabled_features=*/{features::kProactiveIpPoolingForInFlightJobs});
   base::HistogramTester histogram_tester;
   session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
       "www.example.org", "192.168.0.1,192.168.0.2",
@@ -6230,8 +6316,9 @@ TEST_F(HttpStreamFactoryJobControllerTest,
 
 TEST_F(HttpStreamFactoryJobControllerTest,
        PostHandshakeIpPoolingWakesConcurrentUnthrottledRequest) {
-  AddScopedFeatureList().InitAndEnableFeature(
-      features::kPostHandshakeIpPoolingAllEndpoints);
+  AddScopedFeatureList().InitWithFeatures(
+      /*enabled_features=*/{features::kPostHandshakeIpPoolingAllEndpoints},
+      /*disabled_features=*/{features::kProactiveIpPoolingForInFlightJobs});
   // Cold-start requests (`GetSupportsSpdy() == false`) are unthrottled, so two
   // concurrent requests to `other.example.org` both join `request_set` with
   // `deferred_callbacks` empty. When the first `other.example.org` handshake
@@ -6378,6 +6465,369 @@ TEST_F(HttpStreamFactoryJobControllerTest,
               testing::ElementsAre("alias2.example.org"));
   EXPECT_THAT(stream3->GetDnsAliases(),
               testing::ElementsAre("alias2.example.org"));
+}
+
+TEST_F(HttpStreamFactoryJobControllerTest,
+       ProactiveIpPoolingCancelsInFlightJobAcrossResolvedEndpoints) {
+  AddScopedFeatureList().InitAndEnableFeature(
+      features::kProactiveIpPoolingForInFlightJobs);
+  base::HistogramTester histogram_tester;
+
+  // Simulate two domains returning the same Anycast IPs in different orders:
+  // www.example.org connects to 192.168.0.1, while other.example.org starts
+  // connecting to 192.168.0.2 (and also has 192.168.0.1 in its resolved list).
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "www.example.org", "192.168.0.1,192.168.0.2",
+      std::vector<std::string>{"alias1.example.org"});
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "other.example.org", "192.168.0.2,192.168.0.1",
+      std::vector<std::string>{"alias2.example.org"});
+  session_deps_.host_resolver->set_synchronous_mode(false);
+
+  MockWrite writes1[] = {MockWrite(SYNCHRONOUS, ERR_IO_PENDING, 0)};
+  MockRead reads1[] = {MockRead(SYNCHRONOUS, ERR_IO_PENDING, 1)};
+  SequencedSocketData first_socket(reads1, writes1);
+  first_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&first_socket);
+
+  SSLSocketDataProvider ssl_data1(ASYNC, OK);
+  ssl_data1.next_proto = NextProto::kProtoHTTP2;
+  ssl_data1.ssl_info.cert =
+      ImportCertFromFile(GetTestCertsDirectory(), "wildcard.pem");
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data1);
+
+  SequencedSocketData second_socket;
+  second_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&second_socket);
+
+  // Keep the second SSL handshake paused forever; proactive pooling should
+  // cancel the in-flight ConnectJob as soon as the first HTTP/2 session
+  // activates.
+  MockConnectCompleter ssl_completer2;
+  SSLSocketDataProvider ssl_data2(&ssl_completer2);
+  ssl_data2.next_proto = NextProto::kProtoHTTP2;
+  ssl_data2.ssl_info.cert =
+      ImportCertFromFile(GetTestCertsDirectory(), "wildcard.pem");
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data2);
+
+  HttpRequestInfo request_info1;
+  request_info1.method = "GET";
+  request_info1.url = GURL("https://www.example.org");
+  Initialize(request_info1);
+
+  HttpRequestInfo request_info2;
+  request_info2.method = "GET";
+  request_info2.url = GURL("https://other.example.org");
+
+  std::unique_ptr<HttpStreamRequest> stream_request1 = job_controller_->Start(
+      request_delegate_.get(),
+      /*websocket_handshake_stream_create_helper=*/nullptr, NetLogWithSource(),
+      HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory_.main_job(), Resume()).Times(1).WillOnce([this]() {
+    job_factory_.main_job()->DoResume();
+  });
+
+  MockHttpStreamRequestDelegate request_delegate2;
+  TestJobFactory job_factory2;
+  auto job_controller2 = std::make_unique<HttpStreamFactory::JobController>(
+      factory_, &request_delegate2, session_.get(), &job_factory2,
+      request_info2, /*is_preconnect=*/false, /*is_websocket=*/false,
+      /*enable_ip_based_pooling_for_h2=*/true, enable_alternative_services_,
+      delay_main_job_with_available_spdy_session_,
+      /*allowed_bad_certs=*/std::vector<SSLConfig::CertAndStatus>());
+  auto* job_controller2_ptr = job_controller2.get();
+  HttpStreamFactoryPeer::AddJobController(factory_, std::move(job_controller2));
+  std::unique_ptr<HttpStreamRequest> stream_request2 =
+      job_controller2_ptr->Start(
+          &request_delegate2,
+          /*websocket_handshake_stream_create_helper=*/nullptr,
+          NetLogWithSource(), HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory2.main_job(), Resume()).Times(1).WillOnce([&]() {
+    job_factory2.main_job()->DoResume();
+  });
+
+  std::unique_ptr<HttpStream> stream1 = request_delegate_->WaitForHttpStream();
+  ASSERT_TRUE(stream1);
+
+  // Without completing `ssl_completer2`, request 2 should proactively pool onto
+  // request 1's HTTP/2 session and cancel its in-flight connection attempt.
+  std::unique_ptr<HttpStream> stream2 = request_delegate2.WaitForHttpStream();
+  ASSERT_TRUE(stream2);
+
+  histogram_tester.ExpectUniqueSample("Net.SpdyIPPoolDomainMatch", 1, 1);
+
+  const SpdySessionKey key1(
+      HostPortPair::FromURL(request_info1.url), request_info1.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info1.socket_tag, request_info1.network_anonymization_key,
+      request_info1.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info1.target_network);
+  const SpdySessionKey key2(
+      HostPortPair::FromURL(request_info2.url), request_info2.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info2.socket_tag, request_info2.network_anonymization_key,
+      request_info2.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info2.target_network);
+  base::WeakPtr<SpdySession> session1 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key1, /*enable_ip_based_pooling_for_h2=*/true,
+          /*is_websocket=*/false, NetLogWithSource());
+  base::WeakPtr<SpdySession> session2 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key2, /*enable_ip_based_pooling_for_h2=*/true,
+          /*is_websocket=*/false, NetLogWithSource());
+  ASSERT_TRUE(session1);
+  ASSERT_TRUE(session2);
+  EXPECT_EQ(session1.get(), session2.get());
+  EXPECT_THAT(stream1->GetDnsAliases(),
+              testing::ElementsAre("alias1.example.org"));
+  EXPECT_THAT(stream2->GetDnsAliases(),
+              testing::ElementsAre("alias2.example.org"));
+}
+
+TEST_F(HttpStreamFactoryJobControllerTest,
+       ProactiveIpPoolingSkipsCertificateMismatch) {
+  AddScopedFeatureList().InitAndEnableFeature(
+      features::kProactiveIpPoolingForInFlightJobs);
+  base::HistogramTester histogram_tester;
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "www.example.org", "192.168.0.1,192.168.0.2",
+      std::vector<std::string>{"alias1.example.org"});
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "other.example.org", "192.168.0.2,192.168.0.1",
+      std::vector<std::string>{"alias2.example.org"});
+  session_deps_.host_resolver->set_synchronous_mode(false);
+
+  // `spdy_pooling.pem` covers `www.example.org` (and `mail.example.org`), but
+  // NOT `other.example.org`.
+  scoped_refptr<X509Certificate> cert1 =
+      ImportCertFromFile(GetTestCertsDirectory(), "spdy_pooling.pem");
+  ASSERT_TRUE(cert1);
+  ASSERT_TRUE(cert1->VerifyNameMatch("www.example.org"));
+  ASSERT_FALSE(cert1->VerifyNameMatch("other.example.org"));
+
+  MockWrite writes1[] = {MockWrite(SYNCHRONOUS, ERR_IO_PENDING, 0)};
+  MockRead reads1[] = {MockRead(SYNCHRONOUS, ERR_IO_PENDING, 1)};
+  SequencedSocketData first_socket(reads1, writes1);
+  first_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&first_socket);
+
+  SSLSocketDataProvider ssl_data1(ASYNC, OK);
+  ssl_data1.next_proto = NextProto::kProtoHTTP2;
+  ssl_data1.ssl_info.cert = cert1;
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data1);
+
+  MockWrite writes2[] = {MockWrite(SYNCHRONOUS, ERR_IO_PENDING, 0)};
+  MockRead reads2[] = {MockRead(SYNCHRONOUS, ERR_IO_PENDING, 1)};
+  SequencedSocketData second_socket(reads2, writes2);
+  second_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&second_socket);
+
+  MockConnectCompleter ssl_completer2;
+  SSLSocketDataProvider ssl_data2(&ssl_completer2);
+  ssl_data2.next_proto = NextProto::kProtoHTTP2;
+  ssl_data2.ssl_info.cert =
+      ImportCertFromFile(GetTestCertsDirectory(), "wildcard.pem");
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data2);
+
+  HttpRequestInfo request_info1;
+  request_info1.method = "GET";
+  request_info1.url = GURL("https://www.example.org");
+  Initialize(request_info1);
+
+  HttpRequestInfo request_info2;
+  request_info2.method = "GET";
+  request_info2.url = GURL("https://other.example.org");
+
+  std::unique_ptr<HttpStreamRequest> stream_request1 = job_controller_->Start(
+      request_delegate_.get(),
+      /*websocket_handshake_stream_create_helper=*/nullptr, NetLogWithSource(),
+      HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory_.main_job(), Resume()).Times(1).WillOnce([this]() {
+    job_factory_.main_job()->DoResume();
+  });
+
+  MockHttpStreamRequestDelegate request_delegate2;
+  TestJobFactory job_factory2;
+  auto job_controller2 = std::make_unique<HttpStreamFactory::JobController>(
+      factory_, &request_delegate2, session_.get(), &job_factory2,
+      request_info2, /*is_preconnect=*/false, /*is_websocket=*/false,
+      /*enable_ip_based_pooling_for_h2=*/true, enable_alternative_services_,
+      delay_main_job_with_available_spdy_session_,
+      /*allowed_bad_certs=*/std::vector<SSLConfig::CertAndStatus>());
+  auto* job_controller2_ptr = job_controller2.get();
+  HttpStreamFactoryPeer::AddJobController(factory_, std::move(job_controller2));
+  std::unique_ptr<HttpStreamRequest> stream_request2 =
+      job_controller2_ptr->Start(
+          &request_delegate2,
+          /*websocket_handshake_stream_create_helper=*/nullptr,
+          NetLogWithSource(), HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory2.main_job(), Resume()).Times(1).WillOnce([&]() {
+    job_factory2.main_job()->DoResume();
+  });
+
+  // Complete request 1 (`www.example.org` on `192.168.0.1`). Because `cert1`
+  // does not cover `other.example.org`, proactive pooling must NOT cancel
+  // request 2's in-flight `ConnectJob` or record a `Net.SpdyIPPoolDomainMatch`
+  // mismatch sample.
+  std::unique_ptr<HttpStream> stream1 = request_delegate_->WaitForHttpStream();
+  ASSERT_TRUE(stream1);
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+
+  // Completing `ssl_completer2` finishes request 2 on its own distinct session.
+  ssl_completer2.Complete(OK);
+  std::unique_ptr<HttpStream> stream2 = request_delegate2.WaitForHttpStream();
+  ASSERT_TRUE(stream2);
+
+  histogram_tester.ExpectTotalCount("Net.SpdyIPPoolDomainMatch", 0);
+
+  const SpdySessionKey key1(
+      HostPortPair::FromURL(request_info1.url), request_info1.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info1.socket_tag, request_info1.network_anonymization_key,
+      request_info1.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info1.target_network);
+  const SpdySessionKey key2(
+      HostPortPair::FromURL(request_info2.url), request_info2.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info2.socket_tag, request_info2.network_anonymization_key,
+      request_info2.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info2.target_network);
+  base::WeakPtr<SpdySession> session1 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key1, /*enable_ip_based_pooling_for_h2=*/true,
+          /*is_websocket=*/false, NetLogWithSource());
+  base::WeakPtr<SpdySession> session2 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key2, /*enable_ip_based_pooling_for_h2=*/true,
+          /*is_websocket=*/false, NetLogWithSource());
+  ASSERT_TRUE(session1);
+  ASSERT_TRUE(session2);
+  EXPECT_NE(session1.get(), session2.get());
+}
+
+TEST_F(HttpStreamFactoryJobControllerTest,
+       ProactiveIpPoolingSkipsRequestWithIpPoolingDisabled) {
+  AddScopedFeatureList().InitAndEnableFeature(
+      features::kProactiveIpPoolingForInFlightJobs);
+  base::HistogramTester histogram_tester;
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "www.example.org", "192.168.0.1,192.168.0.2",
+      std::vector<std::string>{"alias1.example.org"});
+  session_deps_.host_resolver->rules()->AddIPLiteralRuleWithDnsAliases(
+      "other.example.org", "192.168.0.2,192.168.0.1",
+      std::vector<std::string>{"alias2.example.org"});
+  session_deps_.host_resolver->set_synchronous_mode(false);
+
+  MockWrite writes1[] = {MockWrite(SYNCHRONOUS, ERR_IO_PENDING, 0)};
+  MockRead reads1[] = {MockRead(SYNCHRONOUS, ERR_IO_PENDING, 1)};
+  SequencedSocketData first_socket(reads1, writes1);
+  first_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&first_socket);
+
+  SSLSocketDataProvider ssl_data1(ASYNC, OK);
+  ssl_data1.next_proto = NextProto::kProtoHTTP2;
+  ssl_data1.ssl_info.cert =
+      ImportCertFromFile(GetTestCertsDirectory(), "wildcard.pem");
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data1);
+
+  MockWrite writes2[] = {MockWrite(SYNCHRONOUS, ERR_IO_PENDING, 0)};
+  MockRead reads2[] = {MockRead(SYNCHRONOUS, ERR_IO_PENDING, 1)};
+  SequencedSocketData second_socket(reads2, writes2);
+  second_socket.set_connect_data(MockConnect(ASYNC, OK));
+  session_deps_.socket_factory->AddSocketDataProvider(&second_socket);
+
+  MockConnectCompleter ssl_completer2;
+  SSLSocketDataProvider ssl_data2(&ssl_completer2);
+  ssl_data2.next_proto = NextProto::kProtoHTTP2;
+  ssl_data2.ssl_info.cert =
+      ImportCertFromFile(GetTestCertsDirectory(), "wildcard.pem");
+  session_deps_.socket_factory->AddSSLSocketDataProvider(&ssl_data2);
+
+  HttpRequestInfo request_info1;
+  request_info1.method = "GET";
+  request_info1.url = GURL("https://www.example.org");
+  Initialize(request_info1);
+
+  HttpRequestInfo request_info2;
+  request_info2.method = "GET";
+  request_info2.url = GURL("https://other.example.org");
+
+  std::unique_ptr<HttpStreamRequest> stream_request1 = job_controller_->Start(
+      request_delegate_.get(),
+      /*websocket_handshake_stream_create_helper=*/nullptr, NetLogWithSource(),
+      HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory_.main_job(), Resume()).Times(1).WillOnce([this]() {
+    job_factory_.main_job()->DoResume();
+  });
+
+  MockHttpStreamRequestDelegate request_delegate2;
+  TestJobFactory job_factory2;
+  auto job_controller2 = std::make_unique<HttpStreamFactory::JobController>(
+      factory_, &request_delegate2, session_.get(), &job_factory2,
+      request_info2, /*is_preconnect=*/false, /*is_websocket=*/false,
+      /*enable_ip_based_pooling_for_h2=*/false, enable_alternative_services_,
+      delay_main_job_with_available_spdy_session_,
+      /*allowed_bad_certs=*/std::vector<SSLConfig::CertAndStatus>());
+  auto* job_controller2_ptr = job_controller2.get();
+  HttpStreamFactoryPeer::AddJobController(factory_, std::move(job_controller2));
+  std::unique_ptr<HttpStreamRequest> stream_request2 =
+      job_controller2_ptr->Start(
+          &request_delegate2,
+          /*websocket_handshake_stream_create_helper=*/nullptr,
+          NetLogWithSource(), HttpStreamRequest::HTTP_STREAM, DEFAULT_PRIORITY);
+  EXPECT_CALL(*job_factory2.main_job(), Resume()).Times(1).WillOnce([&]() {
+    job_factory2.main_job()->DoResume();
+  });
+
+  // Complete request 1 (`www.example.org` on `192.168.0.1`). Because request 2
+  // disabled HTTP/2 IP-based pooling (`enable_ip_based_pooling_for_h2 =
+  // false`), `PoolPendingRequestsToSession()` must skip `other.example.org`
+  // without aliasing or canceling its in-flight `ConnectJob`.
+  std::unique_ptr<HttpStream> stream1 = request_delegate_->WaitForHttpStream();
+  ASSERT_TRUE(stream1);
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
+  histogram_tester.ExpectTotalCount("Net.SpdyIPPoolDomainMatch", 0);
+
+  ssl_completer2.Complete(OK);
+  std::unique_ptr<HttpStream> stream2 = request_delegate2.WaitForHttpStream();
+  ASSERT_TRUE(stream2);
+
+  const SpdySessionKey key1(
+      HostPortPair::FromURL(request_info1.url), request_info1.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info1.socket_tag, request_info1.network_anonymization_key,
+      request_info1.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info1.target_network);
+  const SpdySessionKey key2(
+      HostPortPair::FromURL(request_info2.url), request_info2.privacy_mode,
+      ProxyChain::Direct(), SessionUsage::kDestination,
+      request_info2.socket_tag, request_info2.network_anonymization_key,
+      request_info2.secure_dns_policy,
+      /*disable_cert_verification_network_fetches=*/false,
+      request_info2.target_network);
+  base::WeakPtr<SpdySession> session1 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key1, /*enable_ip_based_pooling_for_h2=*/true,
+          /*is_websocket=*/false, NetLogWithSource());
+  base::WeakPtr<SpdySession> session2 =
+      session_->spdy_session_pool()->FindAvailableSession(
+          key2, /*enable_ip_based_pooling_for_h2=*/false,
+          /*is_websocket=*/false, NetLogWithSource());
+  ASSERT_TRUE(session1);
+  ASSERT_TRUE(session2);
+  EXPECT_NE(session1.get(), session2.get());
 }
 
 class JobControllerLimitMultipleH2Requests
@@ -8486,10 +8936,40 @@ TEST_F(HttpStreamFactoryJobControllerDnsHttpsAlpnTest, PreconnectDnsAlpnH3) {
   EXPECT_FALSE(job_controller_->alternative_job());
   EXPECT_EQ(HttpStreamFactory::PRECONNECT_DNS_ALPN_H3,
             job_controller_->main_job()->job_type());
+  EXPECT_EQ(IDLE, job_controller_->main_job()->priority());
 
   MakeQuicJobSucceed(0, /*expect_stream_ready=*/false);
 
   base::RunLoop().RunUntilIdle();
+  EXPECT_TRUE(HttpStreamFactoryPeer::IsJobControllerDeleted(factory_));
+}
+
+TEST_F(HttpStreamFactoryJobControllerDnsHttpsAlpnTest,
+       PreconnectUsesKeepAliveConfigPriority) {
+  SetPreconnect();
+  PrepareForFirstQuicJob();
+
+  HttpRequestInfo request_info = CreateTestHttpRequestInfo();
+  ConnectionManagementConfig management_config;
+  ConnectionKeepAliveConfig keep_alive_config;
+  keep_alive_config.preconnect_priority = MEDIUM;
+  management_config.keep_alive_config = std::move(keep_alive_config);
+  request_info.connection_management_config = std::move(management_config);
+
+  RegisterMockHttpsRecord();
+
+  Initialize(HttpRequestInfo());
+  CreateJobController(request_info);
+  base::RunLoop run_loop;
+  job_controller_->Preconnect(/*num_streams=*/1, run_loop.QuitClosure());
+  ASSERT_TRUE(job_controller_->main_job());
+  EXPECT_EQ(HttpStreamFactory::PRECONNECT_DNS_ALPN_H3,
+            job_controller_->main_job()->job_type());
+  EXPECT_EQ(MEDIUM, job_controller_->main_job()->priority());
+
+  MakeQuicJobSucceed(0, /*expect_stream_ready=*/false);
+
+  run_loop.Run();
   EXPECT_TRUE(HttpStreamFactoryPeer::IsJobControllerDeleted(factory_));
 }
 

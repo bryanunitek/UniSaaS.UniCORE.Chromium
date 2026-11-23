@@ -475,6 +475,32 @@ void PopulateThreeBitHashedFieldMetadata(
   }
 }
 
+// Returns whether fields of `type` should be included in crowdsourcing server
+// communication (i.e., queries, vote uploads and metadata uploads).
+// Synthetic select fields are excluded because they are detected dynamically
+// via site-specific scripts and do not have stable attributes for crowdsourcing
+// signatures or metadata.
+bool IsSupportedInServerCommunication(FormControlType type) {
+  switch (type) {
+    case FormControlType::kContentEditable:
+    case FormControlType::kInputDate:
+    case FormControlType::kInputEmail:
+    case FormControlType::kInputMonth:
+    case FormControlType::kInputNumber:
+    case FormControlType::kInputPassword:
+    case FormControlType::kInputSearch:
+    case FormControlType::kInputTelephone:
+    case FormControlType::kInputText:
+    case FormControlType::kInputUrl:
+    case FormControlType::kSelectOne:
+    case FormControlType::kTextArea:
+      return true;
+    case FormControlType::kSyntheticSelectOne:
+      return false;
+  }
+  NOTREACHED();
+}
+
 // Encodes the fields of `upload_fields` in the in-out parameter `upload`.
 // Helper function for EncodeUploadRequest().
 void EncodeFormFieldsForUpload(
@@ -616,7 +642,8 @@ void EncodeFormForQuery(
         queried_form_signatures.push_back(form_signature);
 
         for (const FormFieldData& field : flattened_form.fields()) {
-          if (!necessary_condition(field)) {
+          if (!IsSupportedInServerCommunication(field.form_control_type()) ||
+              !necessary_condition(field)) {
             continue;
           }
 
@@ -1057,6 +1084,9 @@ std::vector<AutofillUploadContents> EncodeUploadRequest(
 
   std::vector<AutofillField*> upload_fields =
       base::ToVector(form.fields(), &std::unique_ptr<AutofillField>::get);
+  std::erase_if(upload_fields, [](const AutofillField* field) {
+    return !IsSupportedInServerCommunication(field->form_control_type());
+  });
   EncodeFormFieldsForUpload(form, options.encoder, options.fields,
                             upload_fields, &upload);
   std::vector<AutofillUploadContents> uploads = {std::move(upload)};
@@ -1064,7 +1094,7 @@ std::vector<AutofillUploadContents> EncodeUploadRequest(
   // Build AutofillUploadContents for the renderer forms that have been
   // flattened into `this` (see the function's documentation for details).
   std::erase_if(upload_fields, [&form](const AutofillField* field) {
-    // Autofill on iOS and the Password Manager in general have a null
+    // Only Password Manager forms can have a null
     // FormFieldData::host_form_signature.
     return !field->host_form_signature() ||
            field->host_form_signature() == form.form_signature();
@@ -1072,6 +1102,12 @@ std::vector<AutofillUploadContents> EncodeUploadRequest(
   // Partition `upload_fields` with respect to the forms' renderer id.
   std::ranges::stable_sort(upload_fields, /*comp=*/{},
                            &FormFieldData::renderer_form_id);
+
+  const bool upload_per_iframe_signatures = base::FeatureList::IsEnabled(
+      features::kAutofillUploadPerIframeStructuralSignatures);
+  if (upload_per_iframe_signatures) {
+    uploads[0].set_is_subform(false);
+  }
 
   for (auto subform_begin = upload_fields.begin();
        subform_begin != upload_fields.end();) {
@@ -1082,6 +1118,9 @@ std::vector<AutofillUploadContents> EncodeUploadRequest(
         (*subform_begin)->host_form_signature().value());
     upload_content.set_autofill_used(false);
     upload_content.set_data_present(data_present);
+    if (upload_per_iframe_signatures) {
+      upload_content.set_is_subform(true);
+    }
 
     auto subform_end =
         std::find_if(subform_begin, upload_fields.end(),

@@ -61,6 +61,7 @@ enum ContextMenuType {
   kPinnedActionSidePanelShowComments,
   kPinnedActionShowAiOverlayDialog,
   kPinnedActionTtcToolbar,
+  kPinnedActionGlicSmartSelection,
   kPinnedActionSidePanelShowHistory,
   kPinnedActionShowChromeLabs,
   kPinnedActionSidePanelShowGlic,
@@ -543,6 +544,7 @@ enum PageActionId {
   kActionFakePageActionForDebug,
   kActionWalletReminderNotice,
   kActionGmailOtpOptIn,
+  kActionOnDeviceAi,
 };
 
 // LINT.ThenChange(//chrome/browser/ui/page_action/page_action_properties_provider.cc:kPageActionProperties,//chrome/browser/ui/page_action/action_ids.h:kActionIds)
@@ -761,6 +763,7 @@ enum PinnedToolbarAction {
   kSidePanelShowComments,
   kShowAiOverlayDialog,
   kTtcToolbar,
+  kGlicSmartSelectionToolbar,
   kSidePanelShowHistory,
   kShowChromeLabs,
   kSidePanelShowGlic,
@@ -794,6 +797,19 @@ struct DownloadProgressRingState {
   uint8? progress_percentage;
 };
 
+// Visual style used to indicate that a pinned toolbar action button is engaged
+// (`activated`). Mirrors `ActionItemEngagedIndicatorStyle` in
+// //chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.h.
+enum PinnedToolbarActionEngagedIndicatorStyle {
+  // Colors the button icon with `--color-toolbar-action-item-engaged` and shows
+  // an underline status indicator below the icon.
+  kUnderline,
+  // Shows a circular background highlight
+  // (`--color-avatar-button-highlight-default`) behind the button when not
+  // highlighted (`is-menu-open`).
+  kCircleHighlight,
+};
+
 // The state of a pinned toolbar action button that should be displayed.
 struct PinnedToolbarActionState {
   // The action to invoke upon click of this button.
@@ -807,6 +823,12 @@ struct PinnedToolbarActionState {
 
   // Should this button appear activated?
   bool activated;
+
+  // Visual style used to indicate that the action is engaged when `activated`
+  // is true. Mirrors `kActionItemEngagedIndicatorStyleKey` and
+  // `PinnedActionToolbarButton::SetEngagedIndicatorStyle()`.
+  PinnedToolbarActionEngagedIndicatorStyle engaged_indicator_style =
+      PinnedToolbarActionEngagedIndicatorStyle.kUnderline;
 
   // Tooltip text to display on hover.
   mojo_base.mojom.String16 tooltip;
@@ -827,6 +849,12 @@ struct PinnedToolbarActionState {
   // The number to show in the badge drawn over the icon, if any. Null if this
   // action has no badge.
   int32? badge_number;
+
+  // Delta (in dp) applied to the default toolbar button icon size when
+  // rendering `icon`. Always non-positive. Mirrors
+  // `chrome::kActionItemIconSizeDeltaKey` and
+  // PinnedActionToolbarButton::GetIconSize().
+  int32 icon_size_delta = 0;
 };
 
 struct LocationBarState {
@@ -889,6 +917,8 @@ enum PermissionAction {
 
 struct PermissionChipState {
   bool is_visible;
+  // The chip's icon as an iconset id (e.g.
+  // "webui-toolbar-shared:content_paste"), or empty for no icon.
   string icon_name;
   mojo_base.mojom.String16 message;
   mojo_base.mojom.String16 tooltip;
@@ -1006,10 +1036,24 @@ struct ToolbarState {
   // matching native toolbar buttons, which use kColorToolbarButtonIconInactive
   // in that case.
   bool controls_appear_inactive = false;
+
+  // Whether controls on the toolbar other than those inside the location bar
+  // should be navigable by keyboard. The expected value per platform:
+  // 1) On Mac, it should match the platform keyboard navigable setting.
+  //    (Keyboard shortcut that activates VoiceOver activates that setting as
+  //     well by default, but it is actually an independent toggle).
+  // 2) On other platforms, it should depend on pane_has_focus() of
+  //    ToolbarView's AccessiblePaneView base, which basically gets enabled
+  //    short-term if focus toolbar or focus menu shortcuts are used (but not
+  //    the focus location bar shortcuts).
+  bool keyboard_navigable = true;
 };
 
 enum FocusRequestTarget {
   kUnspecified,
+
+  // Focus the first focusable element
+  kFirstFocusable,
 
   // Focus the location bar.
   kLocationBar,

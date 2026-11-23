@@ -44,7 +44,6 @@
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/layout/layout_block_flow.h"
 #include "third_party/blink/renderer/core/style/computed_style.h"
-#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 
 namespace blink {
 
@@ -86,18 +85,12 @@ FormControlType HTMLButtonElement::FormControlType() const {
 
 const AtomicString& HTMLButtonElement::FormControlTypeAsString() const {
   switch (type_) {
-    case Type::kButton: {
-      DEFINE_STATIC_LOCAL(const AtomicString, button, (keywords::kButton));
-      return button;
-    }
-    case Type::kSubmit: {
-      DEFINE_STATIC_LOCAL(const AtomicString, submit, (keywords::kSubmit));
-      return submit;
-    }
-    case Type::kReset: {
-      DEFINE_STATIC_LOCAL(const AtomicString, reset, (keywords::kReset));
-      return reset;
-    }
+    case Type::kButton:
+      return keywords::kButton;
+    case Type::kSubmit:
+      return keywords::kSubmit;
+    case Type::kReset:
+      return keywords::kReset;
   }
   NOTREACHED();
 }

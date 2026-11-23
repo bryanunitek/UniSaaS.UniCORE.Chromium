@@ -25,6 +25,7 @@ import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.LoadUrlParams;
 
 import java.util.ArrayList;
@@ -86,7 +87,7 @@ public class TabGroupUtils {
      */
     public static @TabId int getFirstTabIdInGroup(TabModel tabModel, @Nullable Token tabGroupId) {
         if (tabGroupId == null) return Tab.INVALID_TAB_ID;
-        List<Tab> tabsInGroup = tabModel.getTabsInGroup(tabGroupId);
+        List<Tab> tabsInGroup = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
         return tabsInGroup.isEmpty() ? Tab.INVALID_TAB_ID : tabsInGroup.get(0).getId();
     }
 
@@ -142,7 +143,7 @@ public class TabGroupUtils {
             LoadUrlParams loadUrlParams,
             @Nullable Token tabGroupId,
             @TabLaunchType int type) {
-        List<Tab> tabsInGroup = tabModel.getTabsInGroup(tabGroupId);
+        List<Tab> tabsInGroup = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
         if (tabsInGroup.isEmpty()) return;
 
         Tab lastTab = tabsInGroup.get(tabsInGroup.size() - 1);
@@ -178,17 +179,18 @@ public class TabGroupUtils {
             }
         }
         if (!alreadyGrouped) {
-            tabModel.createTabGroupForTabGroupSync(tabs, tabGroupId);
+            tabModel.createTabGroupForTabGroupSync(tabs, TabGroupId.fromRawToken(tabGroupId));
         }
         tabGroupId = tabs.get(0).getTabGroupId();
         assumeNonNull(tabGroupId);
 
         // 3. Apply the tab group attributes (color, collapsed state, and title) using the
         // tabGroupId.
-        tabModel.setTabGroupColor(tabGroupId, tabGroupColor);
-        tabModel.setTabGroupTitle(tabGroupId, tabGroupTitle);
+        tabModel.setTabGroupColor(TabGroupId.fromRawToken(tabGroupId), tabGroupColor);
+        tabModel.setTabGroupTitle(TabGroupId.fromRawToken(tabGroupId), tabGroupTitle);
         if (shouldApplyCollapse) {
-            tabModel.setTabGroupCollapsed(tabGroupId, tabGroupCollapsed, /* animate= */ false);
+            tabModel.setTabGroupCollapsed(
+                    TabGroupId.fromRawToken(tabGroupId), tabGroupCollapsed, /* animate= */ false);
         }
     }
 
@@ -270,15 +272,19 @@ public class TabGroupUtils {
      * @return The tab group id if they are, null otherwise.
      */
     public static @Nullable Token findSingleTabGroupIfPresent(List<Tab> tabs) {
-        @Nullable Token tabGroupId = null;
-        for (Tab tab : tabs) {
-            if (tabGroupId == null) {
-                tabGroupId = tab.getTabGroupId();
-            } else if (!Objects.equals(tabGroupId, tab.getTabGroupId())) {
+        if (tabs.isEmpty()) {
+            return null;
+        }
+        Token firstGroupId = tabs.get(0).getTabGroupId();
+        if (firstGroupId == null) {
+            return null;
+        }
+        for (int i = 1; i < tabs.size(); i++) {
+            if (!Objects.equals(firstGroupId, tabs.get(i).getTabGroupId())) {
                 return null;
             }
         }
-        return tabGroupId;
+        return firstGroupId;
     }
 
     /** Creates a new group containing {@code tabs} ({@code tabs} must be non-empty). */
@@ -288,16 +294,20 @@ public class TabGroupUtils {
             @Nullable TabMovedCallback tabMovedCallback,
             @Nullable TabGroupCreationCallback tabGroupCreationCallback) {
         assert !tabs.isEmpty();
-        Tab tab = tabs.get(0);
-
-        if (tabs.size() == 1 && tab.getTabGroupId() == null) {
-            tabModel.createSingleTabGroup(tab);
-        } else if (tabs.size() == 1 && tab.getTabGroupId() != null) {
+        List<Tab> groupedTabs = getGroupedTabs(tabs);
+        if (!groupedTabs.isEmpty()) {
+            if (areAnyTabsPartOfSharedGroup(tabModel, groupedTabs, /* destGroupId= */ null)) {
+                return;
+            }
             tabModel.getTabUngrouper()
-                    .ungroupTabs(tabs, /* trailing= */ false, /* allowDialog= */ false);
+                    .ungroupTabs(groupedTabs, /* trailing= */ false, /* allowDialog= */ false);
             if (tabMovedCallback != null) {
                 tabMovedCallback.onTabMoved();
             }
+        }
+
+        Tab tab = tabs.get(0);
+        if (tabs.size() == 1) {
             tabModel.createSingleTabGroup(tab);
         } else {
             tabModel.mergeListOfTabsToGroup(
@@ -421,7 +431,7 @@ public class TabGroupUtils {
         if (currentTab != null && tabGroupId.equals(currentTab.getTabGroupId())) {
             return currentTab;
         }
-        List<Tab> tabsInGroup = tabModel.getTabsInGroup(tabGroupId);
+        List<Tab> tabsInGroup = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
         return tabsInGroup.isEmpty() ? null : tabsInGroup.get(0);
     }
 }

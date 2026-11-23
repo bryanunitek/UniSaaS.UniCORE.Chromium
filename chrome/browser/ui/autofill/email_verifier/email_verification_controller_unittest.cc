@@ -31,6 +31,7 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/image/image.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -38,6 +39,7 @@ namespace autofill {
 namespace {
 
 using ::base::test::TestFuture;
+using ::testing::Return;
 using CompletionStatus = EmailVerificationController::CompletionStatus;
 using EmailVerificationPermissionUiStatus =
     AutofillClient::EmailVerificationPermissionUiStatus;
@@ -81,7 +83,8 @@ class EmailVerificationControllerTest : public ChromeRenderViewHostTestHarness {
         [](std::unique_ptr<MockEmailVerificationPopupView>* mock_view_ptr,
            base::WeakPtr<EmailVerificationPopupController> delegate,
            views::Widget* parent_widget, const url::Origin& issuer_origin,
-           const std::u16string& email, base::OnceCallback<void(bool)> callback)
+           const gfx::Image& issuer_logo, const std::u16string& email,
+           base::OnceCallback<void(bool)> callback)
             -> base::WeakPtr<EmailVerificationPopupView> {
           *mock_view_ptr = std::make_unique<MockEmailVerificationPopupView>();
           (*mock_view_ptr)->set_decision_callback(std::move(callback));
@@ -108,8 +111,8 @@ TEST_F(EmailVerificationControllerTest, ConfirmPromptTransitionsToLoading) {
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -129,8 +132,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, Hide);
@@ -149,8 +152,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -183,8 +186,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -208,8 +211,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, Hide);
@@ -309,8 +312,8 @@ TEST_F(EmailVerificationControllerTest,
   std::unique_ptr<MockEmailVerificationPopupView> mock_view;
   SetupMockViewFactory(mock_view);
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
   EXPECT_FALSE(test_api(controller()).is_hide_popup_timer_running());
   EXPECT_FALSE(test_api(controller()).loading_start_time().has_value());
@@ -386,8 +389,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
   EXPECT_CALL(*mock_view, ShowLoadingState);
   mock_view->RunDecisionCallback(true);
@@ -416,8 +419,8 @@ TEST_F(EmailVerificationControllerTest,
   std::unique_ptr<MockEmailVerificationPopupView> mock_view;
   SetupMockViewFactory(mock_view);
   TestFuture<EmailVerificationPermissionUiStatus> popup_future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         popup_future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, popup_future.GetCallback());
 
   EXPECT_TRUE(cancel_future.IsReady());
 
@@ -450,8 +453,8 @@ TEST_F(EmailVerificationControllerTest, ShowLoadingToastHidesPendingPopup) {
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
   EXPECT_CALL(*mock_view, ShowLoadingState);
   mock_view->RunDecisionCallback(true);
@@ -476,8 +479,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, Hide);
@@ -552,8 +555,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -631,8 +634,8 @@ TEST_F(EmailVerificationControllerTest, NewPopupCancelsPendingHidePopupTimer) {
   SetupMockViewFactory(first_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> first_future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         first_future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, first_future.GetCallback());
   ASSERT_TRUE(first_view);
 
   EXPECT_CALL(*first_view, ShowLoadingState);
@@ -652,7 +655,8 @@ TEST_F(EmailVerificationControllerTest, NewPopupCancelsPendingHidePopupTimer) {
 
   TestFuture<EmailVerificationPermissionUiStatus> second_future;
   controller().ShowPopup(gfx::RectF(20, 20, 10, 10), DefaultOrigin(),
-                         kDefaultEmail, second_future.GetCallback());
+                         gfx::Image(), kDefaultEmail,
+                         second_future.GetCallback());
   ASSERT_TRUE(new_mock_view);
 
   // ShowPopup must have cancelled the pending hide timer and reset state.
@@ -680,8 +684,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(first_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> first_future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         first_future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, first_future.GetCallback());
   ASSERT_TRUE(first_view);
 
   std::unique_ptr<MockEmailVerificationPopupView> second_view;
@@ -690,7 +694,8 @@ TEST_F(EmailVerificationControllerTest,
 
   TestFuture<EmailVerificationPermissionUiStatus> second_future;
   controller().ShowPopup(gfx::RectF(20, 20, 10, 10), DefaultOrigin(),
-                         u"second@example.com", second_future.GetCallback());
+                         gfx::Image(), u"second@example.com",
+                         second_future.GetCallback());
 
   ASSERT_TRUE(first_future.IsReady());
   EXPECT_EQ(first_future.Get(), EmailVerificationPermissionUiStatus::kOther);
@@ -714,8 +719,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> first_future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         first_future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, first_future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -731,7 +736,8 @@ TEST_F(EmailVerificationControllerTest,
   EXPECT_CALL(*mock_view, Hide).Times(0);
   TestFuture<EmailVerificationPermissionUiStatus> second_future;
   controller().ShowPopup(gfx::RectF(20, 20, 10, 10), DefaultOrigin(),
-                         u"second@example.com", second_future.GetCallback());
+                         gfx::Image(), u"second@example.com",
+                         second_future.GetCallback());
 
   EXPECT_EQ(second_future.Get(),
             EmailVerificationPermissionUiStatus::kOverlappingPrompt);
@@ -760,8 +766,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, Hide);
@@ -781,8 +787,8 @@ TEST_F(EmailVerificationControllerTest,
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
 
   EXPECT_CALL(*mock_view, ShowLoadingState);
@@ -846,6 +852,18 @@ class EmailVerificationControllerFocusTest
 
   int focus_count() const { return browser_client_.focus_count(); }
 
+  // Shows the popup and confirms it, so that it enters the loading state.
+  // `mock_view_out` is set to the popup's mock view.
+  void ShowPopupInLoadingState(
+      std::unique_ptr<MockEmailVerificationPopupView>& mock_view_out) {
+    SetupMockViewFactory(mock_view_out);
+    controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                           kDefaultEmail, base::DoNothing());
+    ASSERT_TRUE(mock_view_out);
+    EXPECT_CALL(*mock_view_out, ShowLoadingState);
+    mock_view_out->RunDecisionCallback(/*confirmed=*/true);
+  }
+
  private:
   FocusRecordingContentBrowserClient browser_client_;
   std::unique_ptr<content::ScopedContentBrowserClientSetting>
@@ -853,20 +871,12 @@ class EmailVerificationControllerFocusTest
 };
 
 // Tests that dismissing the popup after it entered the loading state returns
-// focus to the WebContents, so that the form field regains focus instead of
-// the completion toast.
+// focus to the `WebContents` if the popup still has focus, so that the form
+// field regains focus instead of the completion toast.
 TEST_F(EmailVerificationControllerFocusTest,
-       HidePopupReturnsFocusToWebContentsWhenLoading) {
+       HidePopupWhileLoadingReturnsFocusWhenPopupHasFocus) {
   std::unique_ptr<MockEmailVerificationPopupView> mock_view;
-  SetupMockViewFactory(mock_view);
-
-  TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
-
-  ASSERT_TRUE(mock_view);
-  EXPECT_CALL(*mock_view, ShowLoadingState);
-  mock_view->RunDecisionCallback(true);
+  ASSERT_NO_FATAL_FAILURE(ShowPopupInLoadingState(mock_view));
 
   // Let the minimum loading duration elapse so that HidePopup() dismisses the
   // popup immediately.
@@ -874,23 +884,67 @@ TEST_F(EmailVerificationControllerFocusTest,
       EmailVerificationController::kMinimumLoadingDuration);
 
   const int focus_count_before = focus_count();
+  EXPECT_CALL(*mock_view, IsActive).WillOnce(Return(true));
   EXPECT_CALL(*mock_view, Hide);
   controller().HidePopup();
   EXPECT_EQ(focus_count(), focus_count_before + 1);
 }
 
-// Tests that calling HidePopup() while the popup is showing (before the user
-// clicks Verify) dismisses the popup immediately without returning focus to
-// the WebContents, since the non-loading popup never took activation.
+// Tests that dismissing the popup after it entered the loading state doesn't
+// focus the `WebContents` if the popup no longer has focus. Regression test
+// for crbug.com/568438081.
+TEST_F(EmailVerificationControllerFocusTest,
+       HidePopupWhileLoadingDoesNotReturnFocusWhenPopupLostFocus) {
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  ASSERT_NO_FATAL_FAILURE(ShowPopupInLoadingState(mock_view));
+
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration);
+
+  const int focus_count_before = focus_count();
+  EXPECT_CALL(*mock_view, IsActive).WillOnce(Return(false));
+  EXPECT_CALL(*mock_view, Hide);
+  controller().HidePopup();
+  EXPECT_EQ(focus_count(), focus_count_before);
+}
+
+// Tests that when `HidePopup()` is deferred until the minimum loading duration
+// has elapsed, whether the popup has focus is checked when the popup closes
+// rather than when `HidePopup()` is called. Regression test for
+// crbug.com/568438081.
+TEST_F(EmailVerificationControllerFocusTest,
+       DeferredHidePopupChecksFocusWhenPopupCloses) {
+  std::unique_ptr<MockEmailVerificationPopupView> mock_view;
+  ASSERT_NO_FATAL_FAILURE(ShowPopupInLoadingState(mock_view));
+
+  // A fast response defers the dismissal. The popup still has focus here.
+  ON_CALL(*mock_view, IsActive).WillByDefault(Return(true));
+  controller().HidePopup();
+  ASSERT_TRUE(test_api(controller()).is_hide_popup_timer_running());
+
+  // The popup loses focus before the minimum loading duration elapses.
+  EXPECT_CALL(*mock_view, IsActive).WillOnce(Return(false));
+  const int focus_count_before = focus_count();
+  EXPECT_CALL(*mock_view, Hide);
+  task_environment()->FastForwardBy(
+      EmailVerificationController::kMinimumLoadingDuration);
+  EXPECT_EQ(focus_count(), focus_count_before);
+}
+
+// Tests that calling `HidePopup()` while the popup is showing (before the user
+// clicks "Verify") dismisses the popup immediately without returning focus to
+// the `WebContents`, even if the popup has focus.
 TEST_F(EmailVerificationControllerFocusTest,
        HidePopupWhileShowingDismissesImmediatelyWithoutReturningFocus) {
   std::unique_ptr<MockEmailVerificationPopupView> mock_view;
   SetupMockViewFactory(mock_view);
 
   TestFuture<EmailVerificationPermissionUiStatus> future;
-  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), kDefaultEmail,
-                         future.GetCallback());
+  controller().ShowPopup(kDefaultBounds, DefaultOrigin(), gfx::Image(),
+                         kDefaultEmail, future.GetCallback());
   ASSERT_TRUE(mock_view);
+  // The popup is activatable, so it takes focus when it's shown.
+  ON_CALL(*mock_view, IsActive).WillByDefault(Return(true));
 
   const int focus_count_before = focus_count();
   EXPECT_CALL(*mock_view, Hide);

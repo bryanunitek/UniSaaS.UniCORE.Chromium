@@ -38,6 +38,7 @@ void SigninPrefs::RegisterProfilePrefs(PrefRegistrySimple* registry) {
 
 void SigninPrefs::MigrateObsoleteSigninPrefs() {
   accessor_.MigrateObsoleteAccountPrefs();
+  accessor_.MigrateObsoleteMultipleAccountsPrefs();
 }
 
 bool SigninPrefs::HasAccountPrefs(const GaiaId& gaia_id) const {
@@ -109,6 +110,22 @@ int SigninPrefs::GetNextAccountMetricsUnassignedId() const {
 
 void SigninPrefs::SetNextAccountMetricsUnassignedId(int id) {
   pref_service_->SetInteger(kAccountMetricsNextUnassignedId, id);
+}
+
+void SigninPrefs::SetChromeLastSigninTime(const GaiaId& gaia_id,
+                                          base::Time last_signin_time) {
+  accessor_.SetTimePref(gaia_id, signin::internal::kChromeLastSigninTime,
+                        last_signin_time);
+}
+
+void SigninPrefs::ClearAllChromeLastSigninTime() {
+  accessor_.ClearPrefForAllAccounts(signin::internal::kChromeLastSigninTime);
+}
+
+std::optional<base::Time> SigninPrefs::GetChromeLastSigninTime(
+    const GaiaId& gaia_id) const {
+  return accessor_.GetTimePref(gaia_id,
+                               signin::internal::kChromeLastSigninTime);
 }
 
 void SigninPrefs::SetChromeLastSignoutTime(const GaiaId& gaia_id,
@@ -642,6 +659,38 @@ SigninPrefs::GetCrossDeviceHistoryPromoLastDismissedTime(
   return accessor_.GetTimePref(
       gaia_id, signin::internal::kCrossDevicePromoLastDismissedTimeKey,
       signin::internal::kCrossDeviceHistoryPromoParents);
+}
+
+int SigninPrefs::IncrementAccountSwitchingPromoExplicitDismissalCount(
+    const GaiaId& gaia_id_1,
+    const GaiaId& gaia_id_2) {
+  return accessor_.IncrementMultipleAccountsIntPref(
+      {gaia_id_1, gaia_id_2},
+      signin::internal::kAccountSwitchingPromoExplicitDismissalCount);
+}
+
+int SigninPrefs::GetAccountSwitchingPromoExplicitDismissalCount(
+    const GaiaId& gaia_id_1,
+    const GaiaId& gaia_id_2) const {
+  return accessor_.GetMultipleAccountsIntPref(
+      {gaia_id_1, gaia_id_2},
+      signin::internal::kAccountSwitchingPromoExplicitDismissalCount);
+}
+
+void SigninPrefs::SetAccountSwitchingPromoSuppressedBySwitch(
+    const GaiaId& gaia_id_1,
+    const GaiaId& gaia_id_2) {
+  accessor_.SetMultipleAccountsBooleanPref(
+      {gaia_id_1, gaia_id_2},
+      signin::internal::kAccountSwitchingPromoSuppressedBySwitch, true);
+}
+
+bool SigninPrefs::IsAccountSwitchingPromoSuppressedBySwitch(
+    const GaiaId& gaia_id_1,
+    const GaiaId& gaia_id_2) const {
+  return accessor_.GetMultipleAccountsBooleanPref(
+      {gaia_id_1, gaia_id_2},
+      signin::internal::kAccountSwitchingPromoSuppressedBySwitch);
 }
 
 void SigninPrefs::SetDeprecatedPrefForTesting(const GaiaId& gaia_id) {

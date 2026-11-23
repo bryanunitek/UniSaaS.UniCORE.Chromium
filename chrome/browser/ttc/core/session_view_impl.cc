@@ -8,10 +8,17 @@
 #include <utility>
 
 #include "base/notreached.h"
+#include "build/build_config.h"
+#include "chrome/browser/ttc/core/features.h"
 #include "chrome/browser/ttc/core/overlay_controller.h"
 #include "chrome/browser/ttc/core/session_view_delegate.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "ash/constants/ash_features.h"
+#include "chrome/browser/ttc/core/mic_privacy_indicator_chromeos.h"
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 namespace ttc {
 
@@ -34,6 +41,9 @@ ToastId GetToastIdForError(ErrorCode error) {
 
     case ErrorCode::kInactivityTimeout:
       return ToastId::kTtcInactivityTimeout;
+
+    case ErrorCode::kPermissionDenied:
+      return ToastId::kTtcPermissionDenied;
   }
 
   NOTREACHED();
@@ -43,19 +53,46 @@ SessionViewImpl::SessionViewImpl(SessionViewDelegate& delegate)
     : SessionView(delegate) {
   overlay_controller_ =
       std::make_unique<OverlayController>(*delegate.GetProfile(), *this);
+#if BUILDFLAG(IS_CHROMEOS)
+  mic_privacy_indicator_ = std::make_unique<MicPrivacyIndicator>();
+#endif  // BUILDFLAG(IS_CHROMEOS)
 }
 
 SessionViewImpl::~SessionViewImpl() = default;
 
 void SessionViewImpl::OnError(ErrorCode error) {
-  if (ToastController* toast_controller =
-          ToastController::From(delegate().GetBrowserWindowInterface())) {
-    toast_controller->MaybeShowToast(ToastParams(GetToastIdForError(error)));
-  }
+  ShowToast(GetToastIdForError(error));
 }
 
 void SessionViewImpl::OnUserAudioLevelUpdate(float audio_level) {
   audio_level_callbacks_.Notify(audio_level);
+}
+
+void SessionViewImpl::OnMicCaptureChanged(bool capturing) {
+#if BUILDFLAG(IS_CHROMEOS)
+  mic_privacy_indicator_->SetCapturing(capturing);
+#endif  // BUILDFLAG(IS_CHROMEOS)
+}
+
+void SessionViewImpl::OnSystemMicMuteChanged(bool muted, bool at_stream_start) {
+  if (!muted) {
+    return;
+  }
+#if BUILDFLAG(IS_CHROMEOS)
+  // Without the video conference tray, ChromeOS notifies the user itself when
+  // a stream opens muted. The tray's own nudge never sees TTC's stream.
+  if (at_stream_start && !ash::features::IsVideoConferenceEnabled()) {
+    return;
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
+  ShowToast(ToastId::kTtcMicrophoneMuted);
+}
+
+void SessionViewImpl::OnPointerLocationsReported(
+    base::span<const gfx::Point> points) {
+  if (kTtcGetPointerShowMark.Get()) {
+    overlay_controller_->ShowPointerMarks(points);
+  }
 }
 
 void SessionViewImpl::EndSessionAsync() {
@@ -67,8 +104,19 @@ base::CallbackListSubscription SessionViewImpl::RegisterAudioLevelCallback(
   return audio_level_callbacks_.Add(std::move(callback));
 }
 
+void SessionViewImpl::ToggleMicMuted() {
+  delegate().SetMicMuted(!delegate().IsMicMuted());
+}
+
 void SessionViewImpl::OnUiStateChanged(UiState state) {
   overlay_controller_->ApplyUiState(state);
+}
+
+void SessionViewImpl::ShowToast(ToastId toast_id) {
+  if (ToastController* toast_controller =
+          ToastController::From(delegate().GetBrowserWindowInterface())) {
+    toast_controller->MaybeShowToast(ToastParams(toast_id));
+  }
 }
 
 }  // namespace ttc

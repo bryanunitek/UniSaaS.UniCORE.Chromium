@@ -29,7 +29,7 @@
 #include "services/resource_coordinator/public/cpp/memory_instrumentation/global_memory_dump.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
-#include "chrome/browser/task_manager/sampling/arc_shared_sampler.h"
+#include "chrome/browser/task_manager/sampling/vm_memory_sampler.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 namespace task_manager {
@@ -170,7 +170,7 @@ class TaskManagerImpl : public TaskManagerInterface,
   // Map each task by its ID to the TaskGroup on which it resides.
   // Keys are unique but values will have duplicates (i.e. multiple tasks
   // running on the same process represented by a single TaskGroup).
-  base::flat_map<TaskId, raw_ptr<TaskGroup, CtnExperimental>>
+  base::flat_map<TaskId, raw_ptr<TaskGroup, DanglingUntriaged>>
       task_groups_by_task_id_;
 
   // A cached sorted list of the task IDs.
@@ -195,7 +195,7 @@ class TaskManagerImpl : public TaskManagerInterface,
 #if BUILDFLAG(IS_CHROMEOS)
   // A sampler shared with all instances of TaskGroup that hold ARC tasks and
   // calculates memory footprint for all processes at once.
-  std::unique_ptr<ArcSharedSampler> arc_shared_sampler_;
+  std::unique_ptr<VmMemorySampler> arc_shared_sampler_;
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   // This will be set to true while there are observers and the task manager is

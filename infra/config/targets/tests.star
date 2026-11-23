@@ -616,9 +616,6 @@ targets.tests.gtest_test(
     mixins = [
         "skia_gold_test",
     ],
-    args = [
-        "--annotation=Restriction=Desktop,Restriction=TabletOrDesktop,ImportantFormFactors=Desktop,ImportantFormFactors=TabletOrDesktop",
-    ],
     binary = "chrome_public_test_apk",
 )
 
@@ -2681,6 +2678,17 @@ targets.tests.gtest_test(
 
 targets.tests.gtest_test(
     name = "vaapi_unittest",
+)
+
+targets.tests.isolated_script_test(
+    name = "variations_android_desktop_smoke_tests",
+    mixins = [
+        "has_native_resultdb_integration",
+    ],
+    args = [
+        "--target-platform=android_desktop",
+    ],
+    binary = "variations_desktop_smoke_tests",
 )
 
 targets.tests.isolated_script_test(

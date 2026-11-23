@@ -6,6 +6,7 @@ package org.chromium.components.browser_ui.adaptive_ui;
 
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -13,6 +14,7 @@ import android.widget.TextView;
 
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
+import org.chromium.components.browser_ui.adaptive_ui.AdaptiveUiProperties.CloseButtonVisibility;
 import org.chromium.ui.UiUtils;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -24,28 +26,53 @@ import java.util.Set;
  * R.layout.adaptive_ui_sheet} view hierarchy via {@link
  * org.chromium.ui.modelutil.PropertyModelChangeProcessor}.
  *
- * <p>Event-time keys ({@link AdaptiveUiProperties#ON_PRIMARY_BUTTON_CLICKED}, {@link
+ * <p>Event-time and {@code BottomSheetContent} metadata keys ({@link
+ * AdaptiveUiProperties#SHEET_OPENED_ACCESSIBILITY_STRING_ID}, {@link
+ * AdaptiveUiProperties#SHEET_CLOSED_ACCESSIBILITY_STRING_ID}, {@link
+ * AdaptiveUiProperties#SHEET_INITIAL_STATE}, {@link AdaptiveUiProperties#SHEET_USER_INITIATED},
+ * {@link AdaptiveUiProperties#SHEET_USER_CRITICAL}, {@link
+ * AdaptiveUiProperties#SHEET_HALF_HEIGHT_RATIO}, {@link
+ * AdaptiveUiProperties#SHEET_FULL_HEIGHT_RATIO}, {@link AdaptiveUiProperties#SHOW_SHEET_HANDLEBAR},
+ * {@link AdaptiveUiProperties#CUSTOM_VIEW_SCROLLS_ITSELF}, {@link
+ * AdaptiveUiProperties#ON_PRIMARY_BUTTON_CLICKED}, {@link
  * AdaptiveUiProperties#ON_SECONDARY_BUTTON_CLICKED}, {@link
  * AdaptiveUiProperties#PRIMARY_BUTTON_KEEPS_OPEN}, {@link
- * AdaptiveUiProperties#SECONDARY_BUTTON_KEEPS_OPEN}, and {@link
- * AdaptiveUiProperties#BACK_PRESS_HANDLER}) are read on interaction by {@link
- * AdaptiveUiSheetCoordinator}, and {@link AdaptiveUiProperties#DIALOG_CONTENT_DESCRIPTION} applies
- * only to dialogs.
+ * AdaptiveUiProperties#SECONDARY_BUTTON_BEHAVIOR}, {@link
+ * AdaptiveUiProperties#BUTTON_TAP_PROTECTION_PERIOD_MS}, {@link
+ * AdaptiveUiProperties#GESTURE_DISMISSAL_DISABLED}, and {@link
+ * AdaptiveUiProperties#BACK_PRESS_HANDLER}) are read directly by {@link
+ * AdaptiveUiSheetCoordinator}. The lifecycle callbacks ({@link AdaptiveUiProperties#ON_SHOWN} and
+ * {@link AdaptiveUiProperties#ON_DISMISSED}) are run by {@link AdaptiveUiControllerImpl}. {@link
+ * AdaptiveUiProperties#DIALOG_CONTENT_DESCRIPTION} is dialog-only and ignored by sheets.
  */
 @NullMarked
 final class AdaptiveUiSheetViewBinder {
     /**
-     * Keys handled at interaction time by {@link AdaptiveUiSheetCoordinator} or used exclusively by
-     * dialogs.
+     * Keys read directly by {@link AdaptiveUiSheetCoordinator} (for interaction or {@code
+     * BottomSheetContent} metadata), run by {@link AdaptiveUiControllerImpl} (lifecycle callbacks),
+     * or used exclusively by dialogs.
      */
     static final Set<PropertyKey> NON_VISUAL_SHEET_KEYS =
             Set.of(
+                    AdaptiveUiProperties.ON_SHOWN,
+                    AdaptiveUiProperties.ON_DISMISSED,
                     AdaptiveUiProperties.DIALOG_CONTENT_DESCRIPTION,
+                    AdaptiveUiProperties.SHEET_OPENED_ACCESSIBILITY_STRING_ID,
+                    AdaptiveUiProperties.SHEET_CLOSED_ACCESSIBILITY_STRING_ID,
+                    AdaptiveUiProperties.SHEET_INITIAL_STATE,
+                    AdaptiveUiProperties.SHEET_USER_INITIATED,
+                    AdaptiveUiProperties.SHEET_USER_CRITICAL,
+                    AdaptiveUiProperties.SHEET_HALF_HEIGHT_RATIO,
+                    AdaptiveUiProperties.SHEET_FULL_HEIGHT_RATIO,
+                    AdaptiveUiProperties.SHOW_SHEET_HANDLEBAR,
                     AdaptiveUiProperties.BACK_PRESS_HANDLER,
+                    AdaptiveUiProperties.CUSTOM_VIEW_SCROLLS_ITSELF,
+                    AdaptiveUiProperties.GESTURE_DISMISSAL_DISABLED,
                     AdaptiveUiProperties.ON_PRIMARY_BUTTON_CLICKED,
                     AdaptiveUiProperties.ON_SECONDARY_BUTTON_CLICKED,
                     AdaptiveUiProperties.PRIMARY_BUTTON_KEEPS_OPEN,
-                    AdaptiveUiProperties.SECONDARY_BUTTON_KEEPS_OPEN);
+                    AdaptiveUiProperties.SECONDARY_BUTTON_BEHAVIOR,
+                    AdaptiveUiProperties.BUTTON_TAP_PROTECTION_PERIOD_MS);
 
     static void bind(PropertyModel model, View view, PropertyKey key) {
         if (key == AdaptiveUiProperties.HEADER_ICON) {
@@ -67,17 +94,19 @@ final class AdaptiveUiSheetViewBinder {
             bindText(
                     view.findViewById(R.id.adaptive_ui_sheet_footer_message),
                     model.get(AdaptiveUiProperties.FOOTER_MESSAGE));
-        } else if (key == AdaptiveUiProperties.SHOW_CLOSE_BUTTON) {
+            updatePrimaryButtonTopMargin(view);
+        } else if (key == AdaptiveUiProperties.CLOSE_BUTTON_VISIBILITY) {
+            boolean visible =
+                    model.get(AdaptiveUiProperties.CLOSE_BUTTON_VISIBILITY)
+                            == CloseButtonVisibility.SHOWN;
             view.findViewById(R.id.adaptive_ui_sheet_close_button)
-                    .setVisibility(
-                            model.get(AdaptiveUiProperties.SHOW_CLOSE_BUTTON)
-                                    ? View.VISIBLE
-                                    : View.GONE);
+                    .setVisibility(visible ? View.VISIBLE : View.GONE);
             updateHeaderVisibility(view);
         } else if (key == AdaptiveUiProperties.CUSTOM_VIEW) {
             bindCustomView(
                     view.findViewById(R.id.adaptive_ui_sheet_custom_view_container),
                     model.get(AdaptiveUiProperties.CUSTOM_VIEW));
+            updatePrimaryButtonTopMargin(view);
         } else if (key == AdaptiveUiProperties.PRIMARY_BUTTON_TEXT) {
             bindText(
                     view.findViewById(R.id.adaptive_ui_sheet_primary_button),
@@ -92,6 +121,13 @@ final class AdaptiveUiSheetViewBinder {
         } else if (key == AdaptiveUiProperties.SECONDARY_BUTTON_DISABLED) {
             view.findViewById(R.id.adaptive_ui_sheet_secondary_button)
                     .setEnabled(!model.get(AdaptiveUiProperties.SECONDARY_BUTTON_DISABLED));
+        } else if (key == AdaptiveUiProperties.FILTER_TOUCH_FOR_SECURITY) {
+            if (model.get(AdaptiveUiProperties.FILTER_TOUCH_FOR_SECURITY)) {
+                setupFilterTouchForSecurity(
+                        view.findViewById(R.id.adaptive_ui_sheet_primary_button));
+                setupFilterTouchForSecurity(
+                        view.findViewById(R.id.adaptive_ui_sheet_secondary_button));
+            }
         } else {
             assert NON_VISUAL_SHEET_KEYS.contains(key)
                     : "Unhandled AdaptiveUiProperties key in AdaptiveUiSheetViewBinder: " + key;
@@ -121,6 +157,36 @@ final class AdaptiveUiSheetViewBinder {
             container.addView(customView);
         }
         container.setVisibility(customView == null ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * Clears the primary button's top margin when the custom view sits directly above the buttons,
+     * and restores {@code R.dimen.adaptive_ui_sheet_vertical_margin} otherwise.
+     */
+    private static void updatePrimaryButtonTopMargin(View root) {
+        boolean customViewDirectlyAboveButtons =
+                root.findViewById(R.id.adaptive_ui_sheet_custom_view_container).getVisibility()
+                                == View.VISIBLE
+                        && root.findViewById(R.id.adaptive_ui_sheet_footer_message).getVisibility()
+                                != View.VISIBLE;
+        View primaryButton = root.findViewById(R.id.adaptive_ui_sheet_primary_button);
+        ViewGroup.MarginLayoutParams params =
+                (ViewGroup.MarginLayoutParams) primaryButton.getLayoutParams();
+        params.topMargin =
+                customViewDirectlyAboveButtons
+                        ? 0
+                        : root.getResources()
+                                .getDimensionPixelSize(R.dimen.adaptive_ui_sheet_vertical_margin);
+        primaryButton.setLayoutParams(params);
+    }
+
+    // Only obscured touches are swallowed. Other touches return false and reach the button's own
+    // click handling, which calls performClick(), so this listener never handles a click.
+    @SuppressWarnings("ClickableViewAccessibility")
+    private static void setupFilterTouchForSecurity(View button) {
+        button.setFilterTouchesWhenObscured(true);
+        button.setOnTouchListener(
+                (v, ev) -> (ev.getFlags() & MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0);
     }
 
     private AdaptiveUiSheetViewBinder() {}

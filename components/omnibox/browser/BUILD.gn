@@ -18,6 +18,10 @@ if (is_android) {
   import("//third_party/jni_zero/jni_zero.gni")
 }
 
+# TODO(ender): ENABLE_VR is no longer consulted by the omnibox. Remove this
+# target once the remaining includers outside //components/omnibox
+# (chrome/browser/ui/views/payments, ios/chrome/browser/autocomplete) drop
+# their include of buildflags.h.
 buildflag_header("buildflags") {
   header = "buildflags.h"
   flags = [ "ENABLE_VR=$enable_vr" ]
@@ -139,8 +143,8 @@ aggregate_vector_icons("omnibox_vector_icons") {
 
 static_library("vector_icons") {
   sources = get_target_outputs(":omnibox_vector_icons")
+  public_deps = [ ":omnibox_vector_icons" ]
   deps = [
-    ":omnibox_vector_icons",
     "//components/vector_icons",
     "//skia",
     "//ui/gfx",
@@ -285,6 +289,8 @@ static_library("browser") {
     "omnibox_event_global_tracker.h",
     "omnibox_field_trial.cc",
     "omnibox_field_trial.h",
+    "omnibox_icon_source.cc",
+    "omnibox_icon_source.h",
     "omnibox_log.cc",
     "omnibox_log.h",
     "omnibox_logging_utils.cc",
@@ -412,7 +418,6 @@ static_library("browser") {
     "//components/bookmarks/browser",
     "//components/component_updater",
     "//components/contextual_tasks/public:feature_list",
-    "//components/dom_distiller/core",
     "//components/favicon/core",
     "//components/favicon_base",
     "//components/history_clusters/core",
@@ -438,6 +443,7 @@ static_library("browser") {
     "//components/variations/net",
     "//components/variations/service",
     "//components/vector_icons",
+    "//components/web_distiller/core",
     "//extensions/buildflags",
     "//net",
     "//services/metrics/public/cpp:metrics_cpp",
@@ -450,6 +456,7 @@ static_library("browser") {
     "//third_party/re2",
     "//ui/base",
     "//ui/gfx",
+    "//ui/webui:buildflags",
   ]
 
   if (is_android) {
@@ -468,6 +475,11 @@ static_library("browser") {
     ]
   } else {
     deps += [ "//components/keep_alive_registry" ]
+  }
+
+  # The suggest inventory fallback serves the NTP action chips, which only
+  # exist in the WebUI NTP.
+  if (enable_webui_ntp) {
     sources += [
       "suggest_inventory_fallback_prompts.h",
       "suggest_inventory_fallback_utils.cc",
@@ -493,7 +505,7 @@ static_library("browser") {
     public_deps += [ "//content/public/browser" ]
   }
 
-  if ((!is_android || enable_vr) && !is_ios) {
+  if (!is_ios) {
     deps += [ ":vector_icons" ]
   }
 
@@ -566,15 +578,14 @@ static_library("location_bar") {
     "//url",
   ]
   deps = [
-    ":buildflags",
     "//components/contextual_tasks/public:feature_list",
-    "//components/dom_distiller/core",
     "//components/lens/proto/server:proto",
     "//components/safe_browsing/core/common",
     "//components/search_engines",
     "//components/security_interstitials/core",
     "//components/strings",
     "//components/url_formatter",
+    "//components/web_distiller/core",
     "//net",
     "//third_party/protobuf:protobuf_lite",
     "//third_party/re2",
@@ -586,7 +597,7 @@ static_library("location_bar") {
     deps += [ "//chromeos/constants" ]
   }
 
-  if ((!is_android || enable_vr) && !is_ios) {
+  if (!is_ios) {
     deps += [ ":vector_icons" ]
   }
 
@@ -603,12 +614,6 @@ static_library("location_bar") {
 }
 
 if (is_android) {
-  proto_java_library("autocomplete_proto_java") {
-    sources = [ "android/autocomplete.proto" ]
-    proto_path = "../../../"
-    deps = [ "//third_party/omnibox_proto:omnibox_proto_java" ]
-  }
-
   android_resources("java_resources") {
     sources = [
       "android/java/res/color-night/omnibox_popover_suggestion_bg_color.xml",
@@ -688,7 +693,6 @@ if (is_android) {
 
     resources_package = "org.chromium.components.omnibox"
     deps = [
-      ":autocomplete_proto_java",
       ":java_resources",
       "//base:base_java",
       "//build/android:build_java",
@@ -936,6 +940,7 @@ source_set("unit_tests") {
     "location_bar_model_impl_unittest.cc",
     "most_visited_sites_provider_unittest.cc",
     "omnibox_field_trial_unittest.cc",
+    "omnibox_icon_source_unittest.cc",
     "omnibox_metrics_provider_unittest.cc",
     "omnibox_popup_selection_unittest.cc",
     "omnibox_text_util_unittest.cc",
@@ -985,7 +990,6 @@ source_set("unit_tests") {
     "//components/bookmarks/test",
     "//components/content_settings/core/browser",
     "//components/contextual_tasks/public:feature_list",
-    "//components/dom_distiller/core",
     "//components/favicon/core/test:test_support",
     "//components/history/core/test",
     "//components/ntp_tiles",
@@ -1018,6 +1022,7 @@ source_set("unit_tests") {
     "//components/variations:test_support",
     "//components/variations/net",
     "//components/vector_icons",
+    "//components/web_distiller/core",
     "//extensions/buildflags",
     "//net/traffic_annotation:test_support",
     "//services/metrics/public/cpp:ukm_builders",
@@ -1028,17 +1033,17 @@ source_set("unit_tests") {
     "//testing/gtest",
     "//ui/base:test_support",
     "//ui/gfx:test_support",
+    "//ui/webui:buildflags",
     "//url",
   ]
 
-  if (!is_android) {
+  if (enable_webui_ntp) {
     sources += [ "suggest_inventory_fallback_utils_unittest.cc" ]
   }
 
-  if ((!is_android || enable_vr) && !is_ios) {
+  if (!is_ios) {
     sources += [ "location_bar_model_util_unittest.cc" ]
     deps += [
-      ":buildflags",
       "//components/omnibox/browser:vector_icons",
       "//components/vector_icons",
     ]

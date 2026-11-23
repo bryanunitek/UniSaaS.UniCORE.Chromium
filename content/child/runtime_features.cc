@@ -191,8 +191,6 @@ void SetRuntimeFeaturesFromChromiumFeatures() {
            features::kSecurePaymentConfirmation},
           {wf::EnableSecurePaymentConfirmationDebug,
            features::kSecurePaymentConfirmationDebug},
-          {wf::EnableSendBeaconThrowForBlobWithNonSimpleType,
-           features::kSendBeaconThrowForBlobWithNonSimpleType},
           {wf::EnableSharedArrayBuffer, features::kSharedArrayBuffer},
 #if BUILDFLAG(IS_ANDROID)
           {wf::EnableSmartZoom, features::kSmartZoom},
@@ -200,7 +198,10 @@ void SetRuntimeFeaturesFromChromiumFeatures() {
           {wf::EnableTouchDragAndDrop, features::kTouchDragAndDrop},
           {wf::EnableTouchDragAndContextMenu,
            features::kTouchDragAndContextMenu},
-          {wf::EnableWebAuthenticationAmbient, device::kWebAuthnAmbientSignin},
+          // LINT.IfChange(WebAuthenticationAmbient)
+          {wf::EnableWebAuthenticationAmbient, device::kWebAuthnAmbientSignin,
+           kSetOnlyIfOverridden},
+          // LINT.ThenChange(//third_party/blink/renderer/platform/runtime_enabled_features.json5:WebAuthenticationAmbient)
           {wf::EnableWebAuthenticationCrossDeviceFallbackUrl,
            device::kWebAuthnCrossDeviceFallbackUrl},
           {wf::EnableWebAuthenticationRemoteClientDataJson,

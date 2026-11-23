@@ -9,6 +9,7 @@
 #include "base/compiler_specific.h"
 #include "base/scoped_observation.h"
 #include "base/test/gmock_callback_support.h"
+#include "base/test/gmock_move_support.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
@@ -22,6 +23,7 @@
 #include "components/autofill/core/browser/autofill_field.h"
 #include "components/autofill/core/browser/autofill_trigger_source.h"
 #include "components/autofill/core/browser/form_structure_test_api.h"
+#include "components/autofill/core/browser/foundations/autofill_manager.h"
 #include "components/autofill/core/browser/foundations/autofill_manager_test_api.h"
 #include "components/autofill/core/browser/foundations/test_autofill_client.h"
 #include "components/autofill/core/browser/foundations/test_autofill_driver.h"
@@ -39,9 +41,11 @@
 #include "components/one_time_tokens/core/browser/fake_gmail_otp_service.h"
 #include "components/one_time_tokens/core/browser/fake_sms_otp_service.h"
 #include "components/one_time_tokens/core/browser/gmail_otp_retriever.h"
+#include "components/one_time_tokens/core/browser/gmail_otp_sender_domain_matcher.h"
 #include "components/one_time_tokens/core/browser/one_time_token.h"
 #include "components/one_time_tokens/core/browser/one_time_token_retrieval_error.h"
 #include "components/one_time_tokens/core/common/one_time_token_switches.h"
+#include "services/metrics/public/cpp/ukm_builders.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -52,6 +56,7 @@ using ::base::test::RunOnceCallbackRepeatedly;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 using ::testing::NiceMock;
 using ::testing::Optional;
 using ::testing::Property;
@@ -61,6 +66,8 @@ using ::testing::Test;
 namespace autofill {
 
 namespace {
+
+using enum OneTimeTokensPhishGuardVerdict;
 
 constexpr char kDefaultOtpValue[] = "123456";
 constexpr base::TimeDelta kTestFieldDetectionToTickleLatency =
@@ -77,7 +84,7 @@ class MockOtpPhishGuardDelegate : public OtpPhishGuardDelegate {
  public:
   MOCK_METHOD(void,
               StartOtpPhishGuardCheck,
-              (LocalFrameToken, base::OnceCallback<void(bool is_phishing)>),
+              (LocalFrameToken, VerdictCallback),
               (override));
 };
 
@@ -114,6 +121,7 @@ class OtpManagerImplTest
     autofill_client().set_otp_phish_guard_delegate(
         std::move(otp_phish_guard_delegate));
     CreateAutofillDriver();
+    ActivateAutofillDriver(autofill_driver());
     test_field_.set_origin(url::Origin::Create(GURL("https://example.test")));
   }
 
@@ -325,7 +333,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_TriggersFirstRetrieval) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form = AddFormWithOtpField();
@@ -348,7 +356,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_DoesNotTriggerWhileInProgress) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form = AddFormWithOtpField();
@@ -378,8 +386,8 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_FetchesSmsOnlyOnce) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false))
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing))
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form1 = AddFormWithOtpField();
@@ -415,7 +423,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_NewCallInvalidatesOldCallback) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form = AddFormWithOtpField();
@@ -456,7 +464,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_EmptyOtpIsNotStored) {
                                     "", base::TimeTicks::Now());
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form = AddFormWithOtpField();
@@ -477,7 +485,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_FiltersExpiredOtps) {
                                     kDefaultOtpValue,
                                     task_environment_.NowTicks());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Observing an OTP field is supposed to trigger an SMS OTP request.
   const FormStructure* form = AddFormWithOtpField();
@@ -517,13 +525,10 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_SafetyCheckReturnsFalse) {
   ASSERT_TRUE(form);
   sms_otp_service_.SimulateOtpArrived(otp);
 
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback;
-  EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce([&](LocalFrameToken frame_to_fill,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        EXPECT_EQ(frame_to_fill, test_field_.host_frame());
-        phish_guard_callback = std::move(callback);
-      });
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback;
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(test_field_.host_frame(), _))
+      .WillOnce(MoveArg<1>(&phish_guard_callback));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -533,7 +538,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_SafetyCheckReturnsFalse) {
 
   // Simulate a 50ms latency in the phishing check.
   task_environment_.AdvanceClock(base::Milliseconds(50));
-  std::move(phish_guard_callback).Run(true);  // Unsafe (phishing detected)
+  std::move(phish_guard_callback).Run(kPhishing);
 
   EXPECT_TRUE(future.Get().empty());
 
@@ -557,13 +562,10 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_SafetyCheckReturnsTrue) {
   ASSERT_TRUE(form);
   sms_otp_service_.SimulateOtpArrived(otp);
 
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback;
-  EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce([&](LocalFrameToken frame_to_fill,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        EXPECT_EQ(frame_to_fill, test_field_.host_frame());
-        phish_guard_callback = std::move(callback);
-      });
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback;
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(test_field_.host_frame(), _))
+      .WillOnce(MoveArg<1>(&phish_guard_callback));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -573,7 +575,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_SafetyCheckReturnsTrue) {
 
   // Simulate a 50ms latency in the phishing check.
   task_environment_.AdvanceClock(base::Milliseconds(50));
-  std::move(phish_guard_callback).Run(false);  // Safe (no phishing)
+  std::move(phish_guard_callback).Run(kNotPhishing);
 
   ASSERT_EQ(future.Get().size(), 1u);
   EXPECT_EQ(future.Get()[0].value(), otp.value());
@@ -625,12 +627,9 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestions_PhishGuardCheckPassesFrameToken) {
   ASSERT_TRUE(form);
   sms_otp_service_.SimulateOtpArrived(otp);
 
-  EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce([&](LocalFrameToken frame_to_fill,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        EXPECT_EQ(frame_to_fill, subframe_token);
-        std::move(callback).Run(false);
-      });
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(subframe_token, _))
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
@@ -674,12 +673,9 @@ TEST_F(OtpManagerImplTest, OnOtpAvailable_LoggedEvenIfPhishGuardBlocks) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
 
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback;
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce([&](LocalFrameToken,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        phish_guard_callback = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback));
 
   // Observing an OTP field triggers retrieval.
   const FormStructure* form = AddFormWithOtpField();
@@ -690,7 +686,7 @@ TEST_F(OtpManagerImplTest, OnOtpAvailable_LoggedEvenIfPhishGuardBlocks) {
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
 
   // Simulate unsafe site (phishing detection).
-  std::move(phish_guard_callback).Run(true);
+  std::move(phish_guard_callback).Run(kPhishing);
 
   // Suggestions should be empty because delivery is blocked.
   EXPECT_TRUE(future.Get().empty());
@@ -851,7 +847,7 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager).set_last_retrieved_gmail_otp(gmail_otp);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -888,7 +884,7 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager).set_last_retrieved_gmail_otp(gmail_otp);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -929,7 +925,7 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager).set_last_retrieved_gmail_otp(gmail_otp);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -1048,7 +1044,7 @@ TEST_F(OtpManagerImplTest, GetOtpSuggestionsSameTldPlusOneFormReturnsOtp) {
   one_time_tokens::OneTimeToken otp(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     kDefaultOtpValue, base::TimeTicks::Now());
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   const FormStructure* form = AddFormWithOtpField(
       /*field_origin=*/url::Origin::Create(GURL("https://sub.example.test")),
@@ -1124,7 +1120,7 @@ TEST_F(OtpManagerImplTest,
 
   // Triggering on the text OTP field returns the OTP suggestion.
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>>
       text_future;
   otp_manager.GetOtpSuggestions(*form, *form->field(1),
@@ -1446,17 +1442,19 @@ TEST_F(OtpManagerImplTest,
 }
 
 // Tests that AnyOtpFieldContainsTypedInput returns true when an OTP field has
-// user typed input.
+// non-empty user typed input, and false when its value is empty.
 TEST_F(OtpManagerImplTest,
        AnyOtpFieldContainsTypedInput_OtpFieldWithTypedInput) {
   OtpManagerImpl otp_manager(autofill_manager(), &sms_otp_service_);
   const FormStructure* form = AddFormWithOtpField();
   ASSERT_TRUE(form);
-  test_api(autofill_manager())
-      .FindCachedFormById(form->global_id())
-      ->field(0)
-      ->AddFieldModifier(FieldModifier::kUser);
+  AutofillField* otp_field = test_api(autofill_manager())
+                                 .FindCachedFormById(form->global_id())
+                                 ->field(0);
+  otp_field->AddFieldModifier(FieldModifier::kUser);
+  EXPECT_FALSE(test_api(otp_manager).AnyOtpFieldContainsTypedInput());
 
+  otp_field->set_value(u"123");
   EXPECT_TRUE(test_api(otp_manager).AnyOtpFieldContainsTypedInput());
 }
 
@@ -1483,25 +1481,31 @@ TEST_F(OtpManagerImplTest,
   ASSERT_TRUE(non_otp_form);
 
   // Add user modifier to the non-OTP field in the multi-field form.
-  test_api(autofill_manager())
-      .FindCachedFormById(multi_field_form->global_id())
-      ->field(0)
-      ->AddFieldModifier(FieldModifier::kUser);
+  AutofillField* first_name_field =
+      test_api(autofill_manager())
+          .FindCachedFormById(multi_field_form->global_id())
+          ->field(0);
+  first_name_field->set_value(u"Alice");
+  first_name_field->AddFieldModifier(FieldModifier::kUser);
 
   // Add user modifier to the non-OTP form.
-  test_api(autofill_manager())
-      .FindCachedFormById(non_otp_form->global_id())
-      ->field(0)
-      ->AddFieldModifier(FieldModifier::kUser);
+  AutofillField* non_otp_form_field =
+      test_api(autofill_manager())
+          .FindCachedFormById(non_otp_form->global_id())
+          ->field(0);
+  non_otp_form_field->set_value(u"Bob");
+  non_otp_form_field->AddFieldModifier(FieldModifier::kUser);
 
   // Since only non-OTP fields have user input, it should still return false.
   EXPECT_FALSE(test_api(otp_manager).AnyOtpFieldContainsTypedInput());
 
-  // Now add user modifier to the OTP field in the multi-field form.
-  test_api(autofill_manager())
-      .FindCachedFormById(multi_field_form->global_id())
-      ->field(1)
-      ->AddFieldModifier(FieldModifier::kUser);
+  // Now add user modifier and value to the OTP field in the multi-field form.
+  AutofillField* otp_field =
+      test_api(autofill_manager())
+          .FindCachedFormById(multi_field_form->global_id())
+          ->field(1);
+  otp_field->set_value(u"123");
+  otp_field->AddFieldModifier(FieldModifier::kUser);
 
   // Now an OTP field contains typed input, so it should return true.
   EXPECT_TRUE(test_api(otp_manager).AnyOtpFieldContainsTypedInput());
@@ -1744,24 +1748,15 @@ class OtpManagerImplDeliveryTest : public OtpManagerImplTest {
     ASSERT_TRUE(multi_frame_form);
     ASSERT_EQ(multi_frame_form->fields().size(), 2u);
 
-    base::OnceCallback<void(bool is_phishing)> phish_guard_callback_a_safe;
-    base::OnceCallback<void(bool is_phishing)> phish_guard_callback_a_phishing;
-    base::OnceCallback<void(bool is_phishing)> phish_guard_callback_b;
+    OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_a_safe;
+    OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_a_phishing;
+    OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_b;
 
     EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck(frame_a, _))
-        .WillOnce([&](LocalFrameToken,
-                      base::OnceCallback<void(bool is_phishing)> callback) {
-          phish_guard_callback_a_safe = std::move(callback);
-        })
-        .WillOnce([&](LocalFrameToken,
-                      base::OnceCallback<void(bool is_phishing)> callback) {
-          phish_guard_callback_a_phishing = std::move(callback);
-        });
+        .WillOnce(MoveArg<1>(&phish_guard_callback_a_safe))
+        .WillOnce(MoveArg<1>(&phish_guard_callback_a_phishing));
     EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck(frame_b, _))
-        .WillOnce([&](LocalFrameToken,
-                      base::OnceCallback<void(bool is_phishing)> callback) {
-          phish_guard_callback_b = std::move(callback);
-        });
+        .WillOnce(MoveArg<1>(&phish_guard_callback_b));
 
     std::optional<std::string> sender_address =
         token_type == one_time_tokens::OneTimeTokenType::kGmail
@@ -1800,19 +1795,19 @@ class OtpManagerImplDeliveryTest : public OtpManagerImplTest {
 
     // Stale safe verdict from `frame_a` must not resolve `future_b`, cache the
     // token, or mutate `last_triggered_otp_value_`.
-    std::move(phish_guard_callback_a_safe).Run(/*is_phishing=*/false);
+    std::move(phish_guard_callback_a_safe).Run(kNotPhishing);
     EXPECT_FALSE(future_b.IsReady());
     EXPECT_EQ(test_api(otp_manager()).SelectMostRecentToken(), std::nullopt);
     EXPECT_TRUE(test_api(otp_manager()).last_triggered_otp_value().empty());
 
     // Stale phishing verdict from `frame_a` must not suppress/cancel
     // `future_b`.
-    std::move(phish_guard_callback_a_phishing).Run(/*is_phishing=*/true);
+    std::move(phish_guard_callback_a_phishing).Run(kPhishing);
     EXPECT_FALSE(future_b.IsReady());
 
     // Check B completes with a safe verdict; `future_b` resolves with the
     // second token.
-    std::move(phish_guard_callback_b).Run(/*is_phishing=*/false);
+    std::move(phish_guard_callback_b).Run(kNotPhishing);
     EXPECT_TRUE(future_b.IsReady());
     EXPECT_THAT(
         future_b.Get(),
@@ -1840,7 +1835,7 @@ TEST_F(OtpManagerImplDeliveryTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   one_time_tokens::OneTimeToken token(
       one_time_tokens::OneTimeTokenType::kSmsOtp, kDefaultOtpValue,
@@ -1866,7 +1861,7 @@ TEST_F(OtpManagerImplDeliveryTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   one_time_tokens::OneTimeToken token(
       one_time_tokens::OneTimeTokenType::kSmsOtp, kDefaultOtpValue,
@@ -1880,6 +1875,26 @@ TEST_F(OtpManagerImplDeliveryTest,
       1);
 }
 
+// Tests that SMS OTP suggestion delivery is suppressed when the PhishGuard
+// check fails.
+TEST_F(OtpManagerImplDeliveryTest,
+       MaybeShowOtpSuggestionsForSms_SuppressedWhenCheckFailed) {
+  base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
+  RequestOtpSuggestions(future);
+
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
+      .WillOnce(RunOnceCallback<1>(kCheckFailed));
+
+  one_time_tokens::OneTimeToken token(
+      one_time_tokens::OneTimeTokenType::kSmsOtp, kDefaultOtpValue,
+      base::TimeTicks::Now());
+  test_api(otp_manager()).OnOneTimeTokenReceived(std::move(token));
+
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_TRUE(future.Get().empty());
+}
+
 // Tests that Gmail OTP suggestion delivery works and delivers the suggestion to
 // the pending callback when PhishGuard approves.
 TEST_F(OtpManagerImplDeliveryTest,
@@ -1889,7 +1904,7 @@ TEST_F(OtpManagerImplDeliveryTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   one_time_tokens::OneTimeToken token(one_time_tokens::OneTimeTokenType::kGmail,
                                       kDefaultOtpValue, base::TimeTicks::Now(),
@@ -1915,7 +1930,7 @@ TEST_F(OtpManagerImplDeliveryTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   one_time_tokens::OneTimeToken token(one_time_tokens::OneTimeTokenType::kGmail,
                                       kDefaultOtpValue, base::TimeTicks::Now(),
@@ -1929,6 +1944,28 @@ TEST_F(OtpManagerImplDeliveryTest,
       1);
 }
 
+// Tests that Gmail OTP suggestion delivery is suppressed when the PhishGuard
+// check fails, and that the cached Gmail OTP is kept for a later check.
+TEST_F(OtpManagerImplDeliveryTest,
+       MaybeShowOtpSuggestionsForGmail_SuppressedWhenCheckFailed) {
+  base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
+  RequestOtpSuggestions(future);
+
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
+      .WillOnce(RunOnceCallback<1>(kCheckFailed));
+
+  one_time_tokens::OneTimeToken token(one_time_tokens::OneTimeTokenType::kGmail,
+                                      kDefaultOtpValue, base::TimeTicks::Now(),
+                                      "sender@example.com");
+  test_api(otp_manager()).set_last_retrieved_gmail_otp(token);
+  test_api(otp_manager()).OnOneTimeTokenReceived(std::move(token));
+
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_TRUE(future.Get().empty());
+  EXPECT_TRUE(test_api(otp_manager()).SelectMostRecentToken().has_value());
+}
+
 // Tests that Gmail OTP suggestion delivery invokes the callback with empty
 // suggestions if the token value is empty.
 TEST_F(OtpManagerImplDeliveryTest,
@@ -1938,7 +1975,7 @@ TEST_F(OtpManagerImplDeliveryTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   one_time_tokens::OneTimeToken empty_token(
       one_time_tokens::OneTimeTokenType::kGmail, "", base::TimeTicks::Now(),
@@ -1972,19 +2009,13 @@ TEST_F(OtpManagerImplDeliveryTest,
 // Tests that PhishGuard check latency is measured per-request correctly when
 // multiple checks overlap.
 TEST_F(OtpManagerImplDeliveryTest, PhishGuardLatency_PerRequestMeasurement) {
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback_1;
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback_2;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_1;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_2;
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(autofill_driver().GetFrameToken(), _))
-      .WillOnce([&](LocalFrameToken frame,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        phish_guard_callback_1 = std::move(callback);
-      })
-      .WillOnce([&](LocalFrameToken frame,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        phish_guard_callback_2 = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback_1))
+      .WillOnce(MoveArg<1>(&phish_guard_callback_2));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future1;
   RequestOtpSuggestions(future1);
@@ -2007,11 +2038,11 @@ TEST_F(OtpManagerImplDeliveryTest, PhishGuardLatency_PerRequestMeasurement) {
 
   // Check 1 completes at t=50ms (total latency 50ms).
   task_environment_.AdvanceClock(base::Milliseconds(30));
-  std::move(phish_guard_callback_1).Run(/*is_phishing=*/false);
+  std::move(phish_guard_callback_1).Run(kNotPhishing);
 
   // Check 2 completes at t=80ms (total latency 60ms since t=20ms).
   task_environment_.AdvanceClock(base::Milliseconds(30));
-  std::move(phish_guard_callback_2).Run(/*is_phishing=*/false);
+  std::move(phish_guard_callback_2).Run(kNotPhishing);
 
   histogram_tester_.ExpectBucketCount(kPhishGuardLatencyHistogram, 50, 1);
   histogram_tester_.ExpectBucketCount(kPhishGuardLatencyHistogram, 60, 1);
@@ -2079,7 +2110,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   // When PhishGuard check is performed, approve it (not phishing).
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   // Verify that suggestions are proactively triggered on the renderer.
   EXPECT_CALL(
@@ -2124,7 +2155,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   EXPECT_CALL(
       autofill_driver(),
@@ -2189,15 +2220,16 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   otp_manager().OnBeforeFocusOnFormField(autofill_manager(), form->global_id(),
                                          otp_field_id);
 
-  // Add user modifier to simulate typed input.
-  test_api(autofill_manager())
-      .FindCachedFormById(form->global_id())
-      ->field(0)
-      ->AddFieldModifier(FieldModifier::kUser);
+  // Add user modifier and value to simulate typed input.
+  AutofillField* otp_field = test_api(autofill_manager())
+                                 .FindCachedFormById(form->global_id())
+                                 ->field(0);
+  otp_field->set_value(u"123");
+  otp_field->AddFieldModifier(FieldModifier::kUser);
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
 
@@ -2220,7 +2252,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   // Simulate phishing detection.
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
 
@@ -2230,6 +2262,27 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   histogram_tester_.ExpectUniqueSample(
       kPhishGuardVerdictHistogram,
       static_cast<int>(OneTimeTokensPhishGuardVerdict::kPhishing), 1);
+}
+
+// Tests that proactive triggering is suppressed if the PhishGuard check fails,
+// and that the cached Gmail OTP is kept for a later check.
+TEST_F(OtpManagerImplProactiveTriggerTest,
+       ProactiveTriggerSuggestions_SuppressedWhenCheckFailed) {
+  const FormStructure* form = AddFormWithOtpField();
+  ASSERT_TRUE(form);
+  test_api(otp_manager())
+      .set_last_retrieved_gmail_otp(one_time_tokens::OneTimeToken(
+          one_time_tokens::OneTimeTokenType::kGmail, kDefaultOtpValue,
+          base::TimeTicks::Now(), "sender@example.com"));
+
+  EXPECT_CALL(otp_phish_guard_delegate(),
+              StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
+      .WillOnce(RunOnceCallback<1>(kCheckFailed));
+  EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
+
+  ReceiveGmailOtp();
+
+  EXPECT_TRUE(test_api(otp_manager()).SelectMostRecentToken().has_value());
 }
 
 // Tests that duplicate OTP tokens are ignored, but a newer/different OTP
@@ -2246,7 +2299,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(3)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   // First token triggers suggestions.
   EXPECT_CALL(
@@ -2290,7 +2343,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(2)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   // Focus field 1 and trigger.
   otp_manager().OnBeforeFocusOnFormField(autofill_manager(), form->global_id(),
@@ -2333,7 +2386,7 @@ TEST_F(OtpManagerImplProactiveTriggerTest,
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(2)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   otp_manager().OnBeforeFocusOnFormField(autofill_manager(), form->global_id(),
                                          otp_field_id);
@@ -2374,7 +2427,7 @@ TEST_F(
   ASSERT_TRUE(form);
 
   CreateAutofillDriver();
-  autofill_driver(1).SetLocalFrameToken(test::MakeLocalFrameToken());
+  autofill_driver(1).set_frame_token(test::MakeLocalFrameToken());
   LocalFrameToken frame_a = form->field(0)->host_frame();
   LocalFrameToken frame_b = autofill_driver(1).GetFrameToken();
   test_api(autofill_manager())
@@ -2385,19 +2438,13 @@ TEST_F(
   FieldGlobalId field1_id = form->field(0)->global_id();
   FieldGlobalId field2_id = form->field(1)->global_id();
 
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback_a;
-  base::OnceCallback<void(bool is_phishing)> phish_guard_callback_b;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_a;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback_b;
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck(frame_a, _))
-      .WillOnce([&](LocalFrameToken,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        phish_guard_callback_a = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback_a));
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck(frame_b, _))
-      .WillOnce([&](LocalFrameToken,
-                    base::OnceCallback<void(bool is_phishing)> callback) {
-        phish_guard_callback_b = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback_b));
 
   // Focus field 1 in frame_a and receive an OTP (starts check A).
   otp_manager().OnBeforeFocusOnFormField(autofill_manager(), form->global_id(),
@@ -2413,10 +2460,10 @@ TEST_F(
   // Check A completes with safe verdict, but focus is now in frame_b, so it
   // must NOT trigger suggestions on field 2.
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
-  std::move(phish_guard_callback_a).Run(/*is_phishing=*/false);
+  std::move(phish_guard_callback_a).Run(kNotPhishing);
 
   // Check B completes with phishing verdict; still no suggestions triggered.
-  std::move(phish_guard_callback_b).Run(/*is_phishing=*/true);
+  std::move(phish_guard_callback_b).Run(kPhishing);
   EXPECT_TRUE(test_api(otp_manager()).last_triggered_otp_value().empty());
 }
 
@@ -2522,7 +2569,7 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager).set_last_retrieved_gmail_otp(gmail_otp);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -2544,7 +2591,7 @@ TEST_F(OtpManagerImplTest, OnGmailOtpRetrieved_DeliversSuggestionsOnSuccess) {
   ASSERT_TRUE(form);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
@@ -2568,50 +2615,188 @@ TEST_F(OtpManagerImplTest, OnGmailOtpRetrieved_DeliversSuggestionsOnSuccess) {
   EXPECT_FALSE(test_api(otp_manager).has_gmail_otp_retrieval_subscription());
 }
 
-// Tests that OnGmailOtpRetrieved does not invoke the pending callback when
-// retrieval fails.
-TEST_F(OtpManagerImplTest, OnGmailOtpRetrieved_DoesNotInvokeCallbackOnFailure) {
-  prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), true);
+class OtpManagerImplInFlightGmailTest : public OtpManagerImplTest {
+ public:
+  void SetUp() override {
+    OtpManagerImplTest::SetUp();
+    SetUpGmailOtpRetrieval();
+    otp_manager_.emplace(autofill_manager(), &sms_otp_service_);
+    const FormStructure* form = AddFormWithOtpField();
+    ASSERT_TRUE(form);
+    otp_manager_->GetOtpSuggestions(*form, test_field_, future_.GetCallback());
+    EXPECT_FALSE(future_.IsReady());
+    ASSERT_TRUE(test_api(*otp_manager_).has_gmail_otp_retrieval_subscription());
+  }
+
+  void TearDown() override {
+    otp_manager_.reset();
+    OtpManagerImplTest::TearDown();
+  }
+
+  void SimulateSmsRetrievalError() {
+    sms_otp_service_.SimulateOtpArrived(base::unexpected(
+        one_time_tokens::OneTimeTokenRetrievalError::kSmsOtpBackendTimeout));
+    EXPECT_FALSE(future_.IsReady());
+  }
+
+  OtpManagerImpl& otp_manager() { return *otp_manager_; }
+
+ protected:
+  std::optional<OtpManagerImpl> otp_manager_;
+  base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future_;
+};
+
+// Tests that `OnGmailOtpRetrieved` does not invoke the pending callback when
+// retrieval fails while an SMS OTP subscription is still active, allowing a
+// subsequent SMS OTP arrival to fulfill the callback.
+TEST_F(OtpManagerImplInFlightGmailTest,
+       OnGmailOtpRetrieved_DoesNotInvokeCallbackOnFailure) {
+  test_api(otp_manager())
+      .OnGmailOtpRetrieved(
+          base::unexpected(one_time_tokens::OneTimeTokenRetrievalError::
+                               kGmailOtpBackendNetworkError));
+
+  EXPECT_FALSE(future_.IsReady());
+  EXPECT_FALSE(test_api(otp_manager()).has_gmail_otp_retrieval_subscription());
+
+  EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
+  sms_otp_service_.SimulateOtpArrived(
+      one_time_tokens::OneTimeToken(one_time_tokens::OneTimeTokenType::kSmsOtp,
+                                    "123456", base::TimeTicks::Now()));
+  EXPECT_TRUE(future_.IsReady());
+  EXPECT_THAT(
+      future_.Get(),
+      ElementsAre(Property(&one_time_tokens::OneTimeToken::value, "123456")));
+}
+
+// Tests that `OnGmailOtpRetrieved` does not invoke the pending callback when
+// the retrieved token is empty while an SMS OTP subscription is still active,
+// allowing a subsequent SMS OTP arrival to fulfill the callback.
+TEST_F(OtpManagerImplInFlightGmailTest,
+       OnGmailOtpRetrieved_DoesNotInvokeCallbackWhenTokenEmpty) {
+  test_api(otp_manager())
+      .OnGmailOtpRetrieved(CreateSampleGmailOtpResult(/*value=*/""));
+
+  EXPECT_FALSE(future_.IsReady());
+  EXPECT_FALSE(test_api(otp_manager()).has_gmail_otp_retrieval_subscription());
+
+  EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
+  sms_otp_service_.SimulateOtpArrived(
+      one_time_tokens::OneTimeToken(one_time_tokens::OneTimeTokenType::kSmsOtp,
+                                    "654321", base::TimeTicks::Now()));
+  EXPECT_TRUE(future_.IsReady());
+  EXPECT_THAT(
+      future_.Get(),
+      ElementsAre(Property(&one_time_tokens::OneTimeToken::value, "654321")));
+}
+
+// Tests that `OnGmailOtpRetrieved` resolves the pending callback with empty
+// suggestions when retrieval fails and no SMS OTP subscription is active.
+TEST_F(OtpManagerImplInFlightGmailTest,
+       OnGmailOtpRetrieved_ResolvesCallbackEmptyOnFailureWhenNoSmsInFlight) {
+  SimulateSmsRetrievalError();
+
+  test_api(otp_manager())
+      .OnGmailOtpRetrieved(
+          base::unexpected(one_time_tokens::OneTimeTokenRetrievalError::
+                               kGmailOtpBackendNetworkError));
+
+  EXPECT_TRUE(future_.IsReady());
+  EXPECT_THAT(future_.Get(), IsEmpty());
+  EXPECT_FALSE(test_api(otp_manager()).has_gmail_otp_retrieval_subscription());
+}
+
+// Tests that `OnGmailOtpRetrieved` resolves the pending callback with empty
+// suggestions when the retrieved token is empty and no SMS OTP subscription is
+// active.
+TEST_F(
+    OtpManagerImplInFlightGmailTest,
+    OnGmailOtpRetrieved_ResolvesCallbackEmptyWhenTokenEmptyAndNoSmsInFlight) {
+  SimulateSmsRetrievalError();
+
+  test_api(otp_manager())
+      .OnGmailOtpRetrieved(CreateSampleGmailOtpResult(/*value=*/""));
+
+  EXPECT_TRUE(future_.IsReady());
+  EXPECT_THAT(future_.Get(), IsEmpty());
+  EXPECT_FALSE(test_api(otp_manager()).has_gmail_otp_retrieval_subscription());
+}
+
+// Tests that disabling the Gmail OTP filling preference while a Gmail OTP
+// retrieval is in flight and no SMS OTP subscription is active resolves the
+// pending callback with empty suggestions.
+TEST_F(OtpManagerImplInFlightGmailTest,
+       DisableGmailOtpFillingPref_ResolvesPendingCallbackWhenNoSmsInFlight) {
+  SimulateSmsRetrievalError();
+
+  prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), false);
+
+  EXPECT_TRUE(future_.Wait());
+  EXPECT_THAT(future_.Get(), IsEmpty());
+  EXPECT_FALSE(test_api(otp_manager()).has_gmail_otp_retrieval_subscription());
+}
+
+// Tests that when SMS OTP is not supported on the platform (e.g. Desktop) and
+// no Gmail OTP is cached yet, `GetOtpSuggestions` resolves the callback
+// immediately with empty suggestions rather than blocking on the 60-second
+// `GmailOtpRetriever` subscription.
+TEST_F(
+    OtpManagerImplTest,
+    GetOtpSuggestions_PlatformNotSupported_ResolvesSynchronouslyWhileGmailRetrieverInFlight) {
+  SetUpGmailOtpRetrieval();
+  sms_otp_service_.set_platform_supported(false);
   OtpManagerImpl otp_manager(autofill_manager(), &sms_otp_service_);
   const FormStructure* form = AddFormWithOtpField();
   ASSERT_TRUE(form);
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
+
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_THAT(future.Get(), IsEmpty());
+  EXPECT_TRUE(test_api(otp_manager).has_gmail_otp_retrieval_subscription());
+}
+
+// Tests that when `SmsOtpService::Subscribe` synchronously reports an
+// initialization error (`kSmsOtpBackendInitializationFailed`) before returning
+// a subscription, the subscription is discarded so a subsequent Gmail OTP
+// retrieval failure resolves the callback instead of hanging until expiration.
+TEST_F(
+    OtpManagerImplTest,
+    OnGmailOtpRetrieved_ResolvesCallbackEmptyAfterSyncSmsErrorDuringSubscribe) {
+  class SyncErrorSmsOtpService : public one_time_tokens::FakeSmsOtpService {
+   public:
+    one_time_tokens::ExpiringSubscription Subscribe(
+        base::Time expiration,
+        Callback callback,
+        base::OnceClosure expiration_callback) override {
+      callback.Run(
+          base::unexpected(one_time_tokens::OneTimeTokenRetrievalError::
+                               kSmsOtpBackendInitializationFailed));
+      return one_time_tokens::FakeSmsOtpService::Subscribe(
+          expiration, std::move(callback), std::move(expiration_callback));
+    }
+  } sync_error_sms_service;
+
+  SetUpGmailOtpRetrieval();
+  OtpManagerImpl otp_manager(autofill_manager(), &sync_error_sms_service);
+  const FormStructure* form = AddFormWithOtpField();
+  ASSERT_TRUE(form);
+
+  base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
+  otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
   EXPECT_FALSE(future.IsReady());
+  EXPECT_EQ(sync_error_sms_service.num_subscribers(), 0u);
 
   test_api(otp_manager)
       .OnGmailOtpRetrieved(
           base::unexpected(one_time_tokens::OneTimeTokenRetrievalError::
                                kGmailOtpBackendNetworkError));
 
-  EXPECT_FALSE(future.IsReady());
-  EXPECT_FALSE(test_api(otp_manager).has_gmail_otp_retrieval_subscription());
-}
-
-// Tests that OnGmailOtpRetrieved does not invoke the pending callback when
-// retrieved token is empty.
-TEST_F(OtpManagerImplTest,
-       OnGmailOtpRetrieved_DoesNotInvokeCallbackWhenTokenEmpty) {
-  prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), true);
-  OtpManagerImpl otp_manager(autofill_manager(), &sms_otp_service_);
-  const FormStructure* form = AddFormWithOtpField();
-  ASSERT_TRUE(form);
-
-  base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
-  otp_manager.GetOtpSuggestions(*form, test_field_, future.GetCallback());
-  EXPECT_FALSE(future.IsReady());
-
-  test_api(otp_manager)
-      .OnGmailOtpRetrieved(one_time_tokens::GmailOtpRetriever::Result{
-          .token = one_time_tokens::OneTimeToken(
-              one_time_tokens::OneTimeTokenType::kGmail, "",
-              base::TimeTicks::Now(), "sender@example.com"),
-          .source = one_time_tokens::GmailOtpRetriever::Source::kReceived,
-      });
-
-  EXPECT_FALSE(future.IsReady());
-  EXPECT_FALSE(test_api(otp_manager).has_gmail_otp_retrieval_subscription());
+  EXPECT_TRUE(future.IsReady());
+  EXPECT_THAT(future.Get(), IsEmpty());
 }
 
 // Tests that Gmail OTPs returned by `SmsOtpService` are ignored, even if
@@ -2795,10 +2980,11 @@ TEST_F(OtpManagerImplOnTickleReceivedTest,
   otp_manager.OnBeforeFocusOnFormField(autofill_manager(), form->global_id(),
                                        otp_field_id);
 
-  test_api(autofill_manager())
-      .FindCachedFormById(form->global_id())
-      ->field(0)
-      ->AddFieldModifier(FieldModifier::kUser);
+  AutofillField* otp_field = test_api(autofill_manager())
+                                 .FindCachedFormById(form->global_id())
+                                 ->field(0);
+  otp_field->set_value(u"123");
+  otp_field->AddFieldModifier(FieldModifier::kUser);
 
   test_api(otp_manager).OnTickleReceived();
 
@@ -2903,7 +3089,7 @@ TEST_F(OtpManagerImplOnTickleReceivedTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   EXPECT_CALL(
       autofill_driver(),
       RendererShouldTriggerSuggestions(
@@ -2933,7 +3119,7 @@ TEST_F(OtpManagerImplTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   EXPECT_CALL(
       autofill_driver(),
@@ -2961,7 +3147,7 @@ TEST_F(OtpManagerImplTest, OnGmailOtpRetrieved_SuppressedWhenPhishGuardBlocks) {
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
 
@@ -3001,7 +3187,7 @@ TEST_F(OtpManagerImplTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   EXPECT_CALL(
       autofill_driver(),
       RendererShouldTriggerSuggestions(
@@ -3079,7 +3265,7 @@ TEST_F(OtpManagerImplTest,
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(2)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
@@ -3143,7 +3329,7 @@ TEST_F(OtpManagerImplTest,
   // approves, the suggestions callback should be resolved.
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   test_api(otp_manager)
       .OnGmailOtpRetrieved(CreateSampleGmailOtpResult("123456"));
@@ -3210,7 +3396,7 @@ TEST_F(
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(2)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
   EXPECT_CALL(
       autofill_driver(),
       RendererShouldTriggerSuggestions(
@@ -3271,7 +3457,7 @@ TEST_F(OtpManagerImplTest,
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(4)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   // 1. First tickle arrives and retrieves "111111".
   test_api(otp_manager).OnTickleReceived();
@@ -3354,7 +3540,7 @@ TEST_F(
   test_api(otp_manager).set_last_retrieved_gmail_otp(gmail_otp);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   EXPECT_CALL(
       autofill_driver(),
       RendererShouldTriggerSuggestions(
@@ -3426,11 +3612,11 @@ TEST_F(
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
       .Times(2)
-      .WillRepeatedly([](LocalFrameToken,
-                         base::OnceCallback<void(bool is_phishing)> callback) {
-        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-            FROM_HERE, base::BindOnce(std::move(callback), false));
-      });
+      .WillRepeatedly(
+          [](LocalFrameToken, OtpPhishGuardDelegate::VerdictCallback callback) {
+            base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                FROM_HERE, base::BindOnce(std::move(callback), kNotPhishing));
+          });
   base::test::TestFuture<void> trigger_future;
   EXPECT_CALL(
       autofill_driver(),
@@ -3486,7 +3672,7 @@ TEST_F(OtpManagerImplTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/true));
+      .WillOnce(RunOnceCallback<1>(kPhishing));
 
   test_api(otp_manager)
       .OnGmailOtpRetrieved(one_time_tokens::GmailOtpRetriever::Result{
@@ -3523,7 +3709,7 @@ TEST_F(
   ASSERT_GT(form->field_count(), 0u);
 
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   test_api(otp_manager)
       .OnGmailOtpRetrieved(one_time_tokens::GmailOtpRetriever::Result{
           .token = one_time_tokens::OneTimeToken(
@@ -3590,6 +3776,7 @@ TEST_F(OtpManagerImplTest,
       test_api(autofill_manager()).FindCachedFormById(form->global_id());
   ASSERT_TRUE(cached_form);
   ASSERT_GT(cached_form->field_count(), 0u);
+  cached_form->field(0)->set_value(u"123");
   cached_form->field(0)->AddFieldModifier(FieldModifier::kUser);
 
   prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), true);
@@ -3656,7 +3843,7 @@ TEST_F(
                                        otp_field_id);
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(1)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(1), future.GetCallback());
@@ -3673,8 +3860,8 @@ TEST_F(
   autofill_client().set_affiliation_service(nullptr);
 }
 
-// Tests that `MaybeRetrieveGmailOtp` enables PSL matching and accepts a
-// PSL-matched sender domain.
+// Tests that `MaybeRetrieveGmailOtp` enables PSL matching, accepts a
+// PSL-matched sender domain and records the match to UKM against the page.
 TEST_F(OtpManagerImplTest,
        MaybeRetrieveGmailOtp_AcceptsPslMatchedSenderDomain) {
   prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), true);
@@ -3691,7 +3878,7 @@ TEST_F(OtpManagerImplTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
 
@@ -3706,6 +3893,20 @@ TEST_F(OtpManagerImplTest,
                   Property(&one_time_tokens::OneTimeToken::value, "654321"),
                   Property(&one_time_tokens::OneTimeToken::sender_address,
                            Optional(std::string("otp@mail.example.test"))))));
+  // The sender domain check result is recorded to UKM against the page.
+  auto entries = autofill_client().GetUkmRecorder()->GetEntriesByName(
+      ukm::builders::OneTimeTokens::kEntryName);
+  ASSERT_EQ(entries.size(), 1u);
+  EXPECT_EQ(entries[0]->source_id, autofill_driver().GetPageUkmSourceId());
+  autofill_client().GetUkmRecorder()->ExpectEntryMetric(
+      entries[0],
+      ukm::builders::OneTimeTokens::
+          kGmail_SenderDomainMatchAcceptedMatchType_ReceivedName,
+      static_cast<int64_t>(
+          one_time_tokens::GmailOtpSenderDomainMatchType::kPsl));
+  histogram_tester_.ExpectUniqueSample(
+      "OneTimeTokens.GmailAutofill.SenderDomainMatchAcceptedMatchType.Received",
+      one_time_tokens::GmailOtpSenderDomainMatchType::kPsl, 1);
 
   autofill_client().set_affiliation_service(nullptr);
 }
@@ -3741,19 +3942,17 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager)
       .set_last_retrieved_gmail_otp(CreateSampleGmailOtpResult("654321").token);
 
-  base::OnceCallback<void(bool)> gmail_phish_guard_callback;
+  OtpPhishGuardDelegate::VerdictCallback gmail_phish_guard_callback;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        gmail_phish_guard_callback = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&gmail_phish_guard_callback));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
   ASSERT_TRUE(gmail_phish_guard_callback);
 
   prefs::SetAutofillGmailOtpFillingEnabled(autofill_client().GetPrefs(), false);
-  std::move(gmail_phish_guard_callback).Run(/*is_phishing=*/false);
+  std::move(gmail_phish_guard_callback).Run(kNotPhishing);
   task_environment_.RunUntilIdle();
 
   EXPECT_FALSE(test_api(otp_manager).SelectMostRecentToken().has_value());
@@ -3761,7 +3960,7 @@ TEST_F(OtpManagerImplTest,
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   sms_otp_service_.SimulateOtpArrived(
       one_time_tokens::OneTimeToken(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     "123456", base::TimeTicks::Now()));
@@ -3785,7 +3984,7 @@ TEST_F(
 
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
 
@@ -3805,7 +4004,7 @@ TEST_F(OtpManagerImplTest,
   SetUpGmailOtpRetrieval();
   OtpManagerImpl otp_manager(autofill_manager(), &sms_otp_service_);
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   const FormStructure* otp_form = AddFormWithOtpField();
   ASSERT_TRUE(otp_form);
@@ -3879,7 +4078,7 @@ TEST_F(OtpManagerImplTest,
   SetUpGmailOtpRetrieval();
   OtpManagerImpl otp_manager(autofill_manager(), &sms_otp_service_);
   EXPECT_CALL(otp_phish_guard_delegate(), StartOtpPhishGuardCheck)
-      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(/*is_phishing=*/false));
+      .WillRepeatedly(RunOnceCallbackRepeatedly<1>(kNotPhishing));
 
   const FormStructure* otp_form = AddFormWithOtpField();
   const FormStructure* non_otp_form = AddFormWithFirstNameField();
@@ -3936,12 +4135,10 @@ TEST_F(
   test_api(otp_manager)
       .set_last_retrieved_gmail_otp(CreateSampleGmailOtpResult("111222").token);
 
-  base::OnceCallback<void(bool)> step1_phish_guard_cb;
+  OtpPhishGuardDelegate::VerdictCallback step1_phish_guard_cb;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(otp_form_1->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        step1_phish_guard_cb = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&step1_phish_guard_cb));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>>
       step1_future;
@@ -3979,7 +4176,7 @@ TEST_F(
 
   // When Step 1's stale PhishGuard check finishes, it must NOT resolve
   // `step2_future` with `"111222"` or repopulate `last_triggered_otp_value_`.
-  std::move(step1_phish_guard_cb).Run(/*is_phishing=*/false);
+  std::move(step1_phish_guard_cb).Run(kNotPhishing);
   EXPECT_FALSE(step2_future.IsReady());
   EXPECT_FALSE(test_api(otp_manager).SelectMostRecentToken().has_value());
   EXPECT_TRUE(test_api(otp_manager).last_triggered_otp_value().empty());
@@ -3987,7 +4184,7 @@ TEST_F(
   // Delivering a fresh Gmail OTP for Step 2 fulfills `step2_future`.
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(otp_form_2->field(0)->host_frame(), _))
-      .WillOnce(RunOnceCallback<1>(/*is_phishing=*/false));
+      .WillOnce(RunOnceCallback<1>(kNotPhishing));
   service.ProcessCallbacks(one_time_tokens::OneTimeToken(
       one_time_tokens::OneTimeTokenType::kGmail, "999888",
       base::TimeTicks::Now(), "otp@example.test"));
@@ -4019,12 +4216,10 @@ TEST_F(
   // 1. Proactive path: Gmail OTP arrives and starts an async PhishGuard check,
   // then `otp_form_1` is removed and replaced by `otp_form_2` before PhishGuard
   // completes.
-  base::OnceCallback<void(bool)> proactive_phish_guard_cb;
+  OtpPhishGuardDelegate::VerdictCallback proactive_phish_guard_cb;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(otp_form_1->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        proactive_phish_guard_cb = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&proactive_phish_guard_cb));
   test_api(otp_manager)
       .OnGmailOtpRetrieved(CreateSampleGmailOtpResult("111222"));
   ASSERT_TRUE(proactive_phish_guard_cb);
@@ -4039,7 +4234,7 @@ TEST_F(
                                        otp_form_2->field(0)->global_id());
 
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
-  std::move(proactive_phish_guard_cb).Run(/*is_phishing=*/false);
+  std::move(proactive_phish_guard_cb).Run(kNotPhishing);
   EXPECT_TRUE(test_api(otp_manager).last_triggered_otp_value().empty());
 
   // 2. Desktop reactive path (`!sms_otp_subscription_.IsAlive()`): revoking
@@ -4048,12 +4243,10 @@ TEST_F(
   // stranded.
   test_api(otp_manager)
       .set_last_retrieved_gmail_otp(CreateSampleGmailOtpResult("222333").token);
-  base::OnceCallback<void(bool)> reactive_phish_guard_cb;
+  OtpPhishGuardDelegate::VerdictCallback reactive_phish_guard_cb;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(otp_form_2->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        reactive_phish_guard_cb = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&reactive_phish_guard_cb));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>>
       desktop_future;
@@ -4071,7 +4264,7 @@ TEST_F(
 
   // Late PhishGuard completion is a safe no-op and does not record `Latency` or
   // `Verdict` histograms for cancelled checks.
-  std::move(reactive_phish_guard_cb).Run(/*is_phishing=*/false);
+  std::move(reactive_phish_guard_cb).Run(kNotPhishing);
   EXPECT_FALSE(test_api(otp_manager).SelectMostRecentToken().has_value());
   EXPECT_TRUE(test_api(otp_manager).last_triggered_otp_value().empty());
   histogram_tester_.ExpectTotalCount(kPhishGuardLatencyHistogram, 0);
@@ -4193,12 +4386,10 @@ TEST_F(
   otp_manager.GetOtpSuggestions(*otp_form_4, *otp_form_4->field(0),
                                 sms_step1_future.GetCallback());
 
-  base::OnceCallback<void(bool)> sms_step1_phish_guard_cb;
+  OtpPhishGuardDelegate::VerdictCallback sms_step1_phish_guard_cb;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(otp_form_4->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        sms_step1_phish_guard_cb = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&sms_step1_phish_guard_cb));
   sms_otp_service_.SimulateOtpArrived(
       one_time_tokens::OneTimeToken(one_time_tokens::OneTimeTokenType::kSmsOtp,
                                     "444444", base::TimeTicks::Now()));
@@ -4223,7 +4414,7 @@ TEST_F(
   otp_manager.GetOtpSuggestions(*otp_form_5, *otp_form_5->field(0),
                                 sms_step2_future.GetCallback());
 
-  std::move(sms_step1_phish_guard_cb).Run(/*is_phishing=*/false);
+  std::move(sms_step1_phish_guard_cb).Run(kNotPhishing);
   task_environment_.RunUntilIdle();
   EXPECT_FALSE(sms_step2_future.IsReady());
   histogram_tester_.ExpectTotalCount(kPhishGuardLatencyHistogram, 0);
@@ -4493,12 +4684,10 @@ TEST_F(OtpManagerImplTest,
   const FormStructure* form = AddFormWithOtpField();
   ASSERT_TRUE(form);
 
-  base::OnceCallback<void(bool)> phish_guard_callback;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        phish_guard_callback = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback));
   EXPECT_CALL(autofill_driver(), RendererShouldTriggerSuggestions).Times(0);
 
   test_api(otp_manager)
@@ -4506,7 +4695,7 @@ TEST_F(OtpManagerImplTest,
   ASSERT_TRUE(phish_guard_callback);
 
   autofill_driver().SetIsActive(false);
-  std::move(phish_guard_callback).Run(/*is_phishing=*/false);
+  std::move(phish_guard_callback).Run(kNotPhishing);
 }
 
 // Tests that if the frame becomes inactive while an asynchronous PhishGuard
@@ -4522,19 +4711,17 @@ TEST_F(OtpManagerImplTest,
   test_api(otp_manager)
       .set_last_retrieved_gmail_otp(CreateSampleGmailOtpResult("654321").token);
 
-  base::OnceCallback<void(bool)> phish_guard_callback;
+  OtpPhishGuardDelegate::VerdictCallback phish_guard_callback;
   EXPECT_CALL(otp_phish_guard_delegate(),
               StartOtpPhishGuardCheck(form->field(0)->host_frame(), _))
-      .WillOnce([&](LocalFrameToken, base::OnceCallback<void(bool)> callback) {
-        phish_guard_callback = std::move(callback);
-      });
+      .WillOnce(MoveArg<1>(&phish_guard_callback));
 
   base::test::TestFuture<std::vector<one_time_tokens::OneTimeToken>> future;
   otp_manager.GetOtpSuggestions(*form, *form->field(0), future.GetCallback());
   ASSERT_TRUE(phish_guard_callback);
 
   autofill_driver().SetIsActive(false);
-  std::move(phish_guard_callback).Run(/*is_phishing=*/false);
+  std::move(phish_guard_callback).Run(kNotPhishing);
 
   EXPECT_TRUE(future.Get().empty());
   EXPECT_TRUE(test_api(otp_manager).last_triggered_otp_value().empty());

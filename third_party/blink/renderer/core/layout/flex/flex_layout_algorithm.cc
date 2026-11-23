@@ -628,12 +628,13 @@ void FlexLayoutAlgorithm::SetReadingFlowNodes(
       reading_flow != EReadingFlow::kFlexFlow) {
     return;
   }
-  HeapVector<Member<blink::Node>> reading_flow_nodes;
-  reading_flow_nodes.ReserveInitialCapacity(flex_items_.size());
+  auto* reading_flow_nodes =
+      MakeGarbageCollected<GCedHeapVector<Member<blink::Node>>>();
+  reading_flow_nodes->ReserveInitialCapacity(flex_items_.size());
   // Add flex item if it is a DOM node
   auto add_item_if_needed = [&](const wtf_size_t item_index) {
     if (blink::Node* node = flex_items_[item_index].block_node.GetDOMNode()) {
-      reading_flow_nodes.push_back(node);
+      reading_flow_nodes->push_back(node);
     }
   };
   // Given CSS reading-flow, flex-flow, flex-direction; read values
@@ -654,7 +655,7 @@ void FlexLayoutAlgorithm::SetReadingFlowNodes(
       add_flex_items(line);
     }
   }
-  container_builder_.SetReadingFlowNodes(std::move(reading_flow_nodes));
+  container_builder_.SetReadingFlowNodes(reading_flow_nodes);
 }
 
 bool FlexLayoutAlgorithm::IsContainerCrossSizeDefinite() const {
@@ -2069,8 +2070,8 @@ LayoutResult::EStatus FlexLayoutAlgorithm::GiveItemsFinalPositionAndSize(
         // Store the information we need for later if we have fragmentation.
         flex_line.line_items_data.emplace_back(
             item.block_node, item.item_index, offset, item.alignment,
-            item.FlexedBorderBoxSize(), logical_margins.block_end,
-            fragment.BlockSize(), item.is_initial_block_size_indefinite,
+            item.FlexedBorderBoxSize(), logical_margins, fragment.BlockSize(),
+            item.is_initial_block_size_indefinite,
             item.is_used_flex_basis_indefinite,
             layout_result->HasDescendantThatDependsOnPercentageBlockSize());
       }
@@ -2575,8 +2576,8 @@ FlexLayoutAlgorithm::GiveItemsFinalPositionAndSizeForFragmentation(
     if (is_at_block_end) {
       // Only add the block-end margin if the item has reached the end of its
       // content. Then re-set it to avoid adding it more than once.
-      item_block_end += flex_item->margin_block_end;
-      flex_item->margin_block_end = LayoutUnit();
+      item_block_end += flex_item->margins.block_end;
+      flex_item->margins.block_end = LayoutUnit();
     } else {
       has_inflow_child_break_inside_line[flex_line_idx] = true;
     }
@@ -2669,7 +2670,7 @@ FlexLayoutAlgorithm::GiveItemsFinalPositionAndSizeForFragmentation(
     }
 
     intrinsic_block_size_ = std::max(item_block_end, intrinsic_block_size_);
-    container_builder_.AddResult(*layout_result, offset);
+    container_builder_.AddResult(*layout_result, offset, flex_item->margins);
     if (gap_accumulator && !row_completed_in_previous_fragmentainer) {
       LayoutUnit container_main_end =
           is_column_

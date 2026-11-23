@@ -66,6 +66,16 @@ function normalizeUrl(urlString: string): URL|null {
   return null;
 }
 
+// LINT.IfChange(MostVisitedMenuAction)
+export enum MostVisitedMenuAction {
+  EDIT = 0,
+  VIEW = 1,
+  REORDER = 2,
+  REMOVE = 3,
+  MAX_VALUE = REMOVE,
+}
+// LINT.ThenChange(//tools/metrics/histograms/enums.xml:MostVisitedMenuAction)
+
 export interface AutoRemovedEventDetail {
   message: string;
   undo: () => void;
@@ -802,7 +812,7 @@ export class MostVisitedElement extends MostVisitedElementBase {
     return index >= this.maxVisibleTiles_;
   }
 
-  protected onSingleRowChange_() {
+  private onSingleRowChange_() {
     if (!this.isConnected) {
       return;
     }
@@ -949,7 +959,7 @@ export class MostVisitedElement extends MostVisitedElementBase {
     this.dialogTileTitle_ = (e.target as HTMLInputElement).value;
   }
 
-  protected onDocumentKeyDown_(e: KeyboardEvent) {
+  private onDocumentKeyDown_(e: KeyboardEvent) {
     if (this.nonEditable || e.altKey || e.shiftKey) {
       return;
     }
@@ -1028,6 +1038,8 @@ export class MostVisitedElement extends MostVisitedElementBase {
     this.dialogTileUrl_ = tile.url;
     this.dialogTileUrlInvalid_ = false;
     this.$.dialog.showModal();
+    this.recordMenuAction_(
+        isReadonly ? MostVisitedMenuAction.VIEW : MostVisitedMenuAction.EDIT);
   }
 
   protected async onReorderClick_() {
@@ -1038,6 +1050,7 @@ export class MostVisitedElement extends MostVisitedElementBase {
     if (this.inReorderMode_) {
       this.tileFocus_(this.actionMenuTargetIndex_);
     }
+    this.recordMenuAction_(MostVisitedMenuAction.REORDER);
   }
 
   protected onRestoreDefaultsClick_() {
@@ -1052,6 +1065,7 @@ export class MostVisitedElement extends MostVisitedElementBase {
     this.$.actionMenu.close();
     await this.tileRemove_(this.actionMenuTargetIndex_);
     this.actionMenuTargetIndex_ = -1;
+    this.recordMenuAction_(MostVisitedMenuAction.REMOVE);
   }
 
   protected async onSaveClick_() {
@@ -1403,7 +1417,15 @@ export class MostVisitedElement extends MostVisitedElementBase {
     }, 100);
   }
 
-  protected onTilesRendered_() {
+  private recordMenuAction_(action: MostVisitedMenuAction) {
+    if (chrome.metricsPrivate) {
+      chrome.metricsPrivate.recordEnumerationValue(
+          'NewTabPage.MostVisited.MenuAction', action,
+          MostVisitedMenuAction.MAX_VALUE + 1);
+    }
+  }
+
+  private onTilesRendered_() {
     performance.measure('most-visited-rendered');
     assert(this.maxVisibleTiles_ > 0);
     this.browserProxy_.handler.onMostVisitedTilesRendered(

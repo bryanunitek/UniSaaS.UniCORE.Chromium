@@ -227,7 +227,11 @@ enum class ResponseSegmentation {
   kActivityListBubbleAttachedAudio = 202,
   kActivityListBubbleDetachedText = 203,
   kActivityListBubbleDetachedAudio = 204,
-  kMaxValue = kActivityListBubbleDetachedAudio,
+  kHistoryPageCriticalActionChatLinkoutAttachedText = 205,
+  kHistoryPageCriticalActionChatLinkoutAttachedAudio = 206,
+  kHistoryPageCriticalActionChatLinkoutDetachedText = 207,
+  kHistoryPageCriticalActionChatLinkoutDetachedAudio = 208,
+  kMaxValue = kHistoryPageCriticalActionChatLinkoutDetachedAudio,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicResponseSegmentation)
 
@@ -378,7 +382,8 @@ enum class GlicInstanceEvent {
   kWebUiStateGuestLoaded = 59,
   kInputFocused = 60,
   kWebUiStatePendingProviderChangeGeminiToGeic = 61,
-  kMaxValue = kWebUiStatePendingProviderChangeGeminiToGeic,
+  kWebUiStateProviderSwitchNoticeGeicToGemini = 62,
+  kMaxValue = kWebUiStateProviderSwitchNoticeGeicToGemini,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicInstanceEvent)
 
@@ -423,6 +428,25 @@ enum class GlicTurnShowingOutcome {
   kMaxValue = kHiddenNeverShowing,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicTurnShowingOutcome)
+
+// LINT.IfChange(GlicInputModesUsed)
+enum class InputModesUsed {
+  kNone = 0,
+  kOnlyText = 1,
+  kOnlyAudio = 2,
+  kTextAndAudio = 3,
+  kMaxValue = kTextAndAudio,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicInputModesUsed)
+
+// LINT.IfChange(GlicTabPinnedForSharingResult)
+enum class GlicTabPinnedForSharingResult {
+  kPinTabForSharingFailedTooManyTabs = 0,
+  kPinTabForSharingFailedNotValidForSharing = 1,
+  kPinTabForSharingSucceeded = 2,
+  kMaxValue = kPinTabForSharingSucceeded,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/glic/enums.xml:GlicTabPinnedForSharingResult)
 
 std::string GetDaisyChainSourceString(DaisyChainSource source);
 

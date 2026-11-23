@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_PASSWORDS_PASSWORDS_MODEL_DELEGATE_H_
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -31,7 +32,6 @@ enum class CredentialSourceType;
 enum class MoveToAccountStoreTrigger;
 }  // namespace metrics_util
 }  // namespace password_manager
-class PasswordChangeDelegate;
 
 // An interface for ManagePasswordsBubbleModel implemented by
 // ManagePasswordsUIController. Allows to retrieve the current state of the tab
@@ -204,9 +204,6 @@ class PasswordsModelDelegate {
   // Called from the Relaunch Chrome bubble to gracefully restart the Chrome.
   virtual void RelaunchChrome() = 0;
 
-  // Returns the delegate for the password change flow.
-  virtual PasswordChangeDelegate* GetPasswordChangeDelegate() const = 0;
-
   virtual PasswordsLeakDialogDelegate* GetPasswordsLeakDialogDelegate() = 0;
 
   // Opens the password change settings page as a separate tab.
@@ -227,14 +224,16 @@ class PasswordsModelDelegate {
       const std::u16string& username,
       const password_manager::PasswordString& password) = 0;
 
-  // Starts the UI flow for resolving `error`.
+  // Starts the UI flow for resolving `error`. No-op if `error` has no
+  // resolution flow (including `password_manager::ActionableError::kNoError`).
   virtual void StartErrorResolutionFlow(
       password_manager::ActionableError error) = 0;
 
   // Returns the recoverable password store error that currently blocks saving
-  // the password, or `ActionableError::kNoError` if saving is not blocked by a
-  // recoverable error.
-  virtual password_manager::ActionableError GetErrorBlockingSaving() const = 0;
+  // the password, or `std::nullopt` if saving is not blocked by a recoverable
+  // error.
+  virtual std::optional<password_manager::ActionableError>
+  GetRecoverableErrorBlockingSaving() const = 0;
 
  protected:
   virtual ~PasswordsModelDelegate() = default;

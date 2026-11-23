@@ -51,6 +51,7 @@ class BackgroundActuationCapability;
 #endif  // BUILDFLAG(IS_ANDROID)
 class GlicActorPolicyChecker;
 class GlicKeyedService;
+class GlicProviderSpec;
 namespace prefs {
 enum class FreStatus;
 }  // namespace prefs
@@ -186,6 +187,10 @@ class GlicGlobalEnabling {
   // Same as IsCountryEnabled(), but for users who cannot use adult features
   // (e.g. minors).
   bool IsCountryEnabledForMinorAccounts();
+  // Whether Auto Browse settings should show the country variant of the
+  // "things to consider" disclosure. Controlled by
+  // kGlicWebActuationDisclosureCountryVariant.
+  bool ShouldUseWebActuationDisclosureCountryVariant() const;
 
   void UpdateStateForTesting(
       std::unique_ptr<GlicEnablingDelegate> new_delegate);
@@ -271,6 +276,12 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
                                SubscriptionEligibilityService::Observer {
  public:
   enum class EnablementMetricsPhase { kStartup, kSteadyState };
+
+  // Version of the Glic experimental triggering protocol implemented by this
+  // client. `GetExperimentalTriggeringVersion()` returns this value when
+  // experimental triggering is available (or `std::nullopt` when unavailable).
+  static constexpr int kExperimentalTriggeringProtocolVersion = 1;
+
   // Returns whether the global Glic feature is enabled for Chrome. This status
   // will not change at runtime.
   static bool IsEnabledByGlobalCriteria();
@@ -407,6 +418,11 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // * The profile has completed the first run experience
   static bool ShouldShowSettingsPage(Profile* profile);
 
+  // Whether Auto Browse settings should show the country variant of the "things
+  // to consider" disclosure. Controlled by
+  // `features::kGlicWebActuationDisclosureCountryVariant`.
+  static bool ShouldUseWebActuationDisclosureCountryVariant();
+
   // The Glic Button is shown when:
   // * Glic is enabled for the client and profile
   // * OR the user has lost access for a reason that may be recoverable.
@@ -422,6 +438,9 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   // Whether the tab web contents contextual menu item is enabled.
   static bool IsContextualMenuItemEnabled(Profile* profile,
                                           const std::u16string& selection_text);
+
+  // Whether the text selection contextual menu item is enabled for the profile.
+  static bool IsTextSelectionContextMenuEnabled(Profile* profile);
 
   // Whether the inline cue is enabled.
   static bool IsInlineCueEnabledForProfile(Profile* profile);
@@ -652,6 +671,11 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
   syncer::DeviceInfo::GlicExperimentalTriggeringState
   GetExperimentalTriggeringState() const;
 
+  // Returns why `GetExperimentalTriggeringState()` is not `kReady` (or `kNone`
+  // when ready).
+  ExperimentalTriggeringNotReadyReason GetExperimentalTriggeringNotReadyReason()
+      const;
+
   // Returns the capabilities supported for Glic experimental triggering, or
   // an empty set if unavailable.
   base::flat_set<std::string> GetExperimentalTriggeringCapabilities() const;
@@ -807,6 +831,7 @@ class GlicEnabling final : public signin::IdentityManager::Observer,
 
   bool recorded_startup_metrics_ = false;
 
+  const raw_ref<const GlicProviderSpec> provider_spec_;
   raw_ptr<Profile> profile_;
   raw_ptr<ProfileAttributesStorage> profile_attributes_storage_;
   // Owned by the GlicKeyedService, which also owns this object. May be null.

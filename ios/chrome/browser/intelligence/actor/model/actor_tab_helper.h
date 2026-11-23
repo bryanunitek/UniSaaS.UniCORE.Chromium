@@ -8,6 +8,7 @@
 #import <optional>
 
 #import "base/callback_list.h"
+#import "base/functional/callback_forward.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/observer_list.h"
@@ -22,6 +23,7 @@ class WebState;
 }  // namespace web
 
 class ActorTabHelperObserver;
+class GURL;
 
 // `ActorTabHelper` is a tab helper used to track Actor-related state that is
 // tab-bound.
@@ -48,10 +50,23 @@ class ActorTabHelper : public web::WebStateObserver,
 
   ~ActorTabHelper() override;
 
+  // Returns true if `web_state` is non-null, realized, and has an
+  // `ActorTabHelper` in `ActorControlState::kActorControlled`.
+  static bool IsActorControlled(const web::WebState* web_state);
+
+  // Subscribes `callback` to `ActorControlState` changes on `web_state` when
+  // `web_state` is realized and has an `ActorTabHelper`; otherwise returns an
+  // empty subscription.
+  [[nodiscard]] static base::CallbackListSubscription ObserveControlState(
+      web::WebState* web_state,
+      base::RepeatingClosure callback);
+
   // Sets the `ActorControlState` for the associated `WebState`, notifying
   // registered callbacks and observers if the control state changes. `kTtc`
   // tasks in `task_source_info` keep the tab in `kInactive`. The render process
-  // is kept alive while the control state is not `kInactive`.
+  // is kept alive while the control state is not `kInactive` (both
+  // `kActorControlled` and `kUserControlled`), while keyboard/input-view
+  // suppression applies only during `kActorControlled`.
   // TODO(crbug.com/581400371): Move `TaskSourceInfo`-specific UI configuration
   // out of `ActorTabHelper`.
   void SetControlState(
@@ -69,6 +84,12 @@ class ActorTabHelper : public web::WebStateObserver,
   // Returns true if the tab is currently being actuated.
   // TODO(crbug.com/548051839): Deprecated, remove once callers are updated.
   bool IsActuating() const;
+
+  // Intercepts a request to open `url` in a new tab while the tab is
+  // `kActorControlled`, navigating the associated `WebState` in-place for valid
+  // HTTP(S) URLs and suppressing other schemes. Returns `true` if the request
+  // was handled, or `false` when the tab is not `kActorControlled`.
+  bool MaybeHandleNewTabRequest(const GURL& url);
 
   // Registers a callback to be invoked when the `ActorControlState`
   // changes. The returned subscription manages the lifetime of the

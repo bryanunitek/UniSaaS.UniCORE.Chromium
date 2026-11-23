@@ -16,6 +16,7 @@
 #include "base/containers/to_vector.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/test/bind.h"
 #include "base/test/gmock_move_support.h"
@@ -64,6 +65,7 @@
 #include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
 #include "chrome/browser/ui/webui/searchbox/contextual_searchbox_test_utils.h"
 #include "chrome/browser/ui/webui/searchbox/searchbox_test_utils.h"
+#include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_profile.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
@@ -110,6 +112,7 @@
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/omnibox_proto/aim_eligibility_response.pb.h"
 #include "third_party/webrtc/modules/desktop_capture/desktop_capturer.h"
 #include "third_party/webrtc/modules/desktop_capture/desktop_frame.h"
 #include "ui/base/base_window.h"
@@ -127,6 +130,8 @@
 #endif  // BUILDFLAG(IS_MAC)
 
 using contextual_search::SessionState;
+using SearchUrlType =
+    contextual_search::ContextualSearchContextController::SearchUrlType;
 
 namespace {
 constexpr char kClientUploadDurationQueryParameter[] = "cud";
@@ -249,11 +254,16 @@ class FakeContextualTasksUIInterface
   void RemoveObserver(Observer* observer) override {}
   bool is_history_thread_loading() const override { return false; }
   void set_is_history_thread_loading(bool loading) override {}
+  base::WeakPtr<contextual_tasks::ContextualTasksUIInterface> GetWeakPtr()
+      override {
+    return weak_ptr_factory_.GetWeakPtr();
+  }
 
  private:
   std::vector<int32_t> restored_tab_ids_;
   mojo::Remote<contextual_tasks::mojom::Page> page_remote_;
   mojo::PendingReceiver<contextual_tasks::mojom::Page> page_receiver_;
+  base::WeakPtrFactory<FakeContextualTasksUIInterface> weak_ptr_factory_{this};
 };
 
 class FakeContextualSearchboxHandler : public ContextualSearchboxHandler {
@@ -303,6 +313,7 @@ class FakeContextualSearchboxHandler : public ContextualSearchboxHandler {
         ->NotifySessionStateChanged(session_state);
   }
 
+  using ContextualSearchboxHandler::ContextualizeQueryAndOpenUrl;
   using ContextualSearchboxHandler::InitializeInputStateModel;
 
   contextual_search::InputStateModel* input_state_model() {
@@ -1166,6 +1177,100 @@ TEST_F(ContextualSearchboxHandlerTest, AddFileFromBrowser_FileTooLarge) {
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error(), contextual_search::ContextUploadErrorType::
                                 kBrowserProcessingFileTooLargeError);
+}
+
+TEST_F(ContextualSearchboxHandlerTest,
+       AddFileFromBrowser_ImageSizeLimitDefaultLimitsAllImages) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kComposeboxImageFileSizeLimit,
+      {{"max_image_size_bytes", "10"}, {"limit_all_images", "true"}});
+
+  profile()->GetPrefs()->SetInteger(
+      contextual_search::kSearchContentSharingSettings,
+      static_cast<int>(
+          contextual_search::SearchContentSharingSettingsValue::kEnabled));
+
+  scoped_config()
+      .config.mutable_composebox()
+      ->mutable_attachment_upload()
+      ->set_max_size_bytes(100);
+  scoped_config()
+      .config.mutable_composebox()
+      ->mutable_attachment_upload()
+      ->set_mime_types_allowed("application/pdf");
+  scoped_config()
+      .config.mutable_composebox()
+      ->mutable_image_upload()
+      ->set_mime_types_allowed("image/png,image/heic");
+
+  // 15-byte HEIC and PNG exceed the 10-byte image limit.
+  for (const std::string& mime_type : {"image/heic", "image/png"}) {
+    std::vector<uint8_t> test_data(15, 1);
+    base::test::TestFuture<base::expected<
+        base::UnguessableToken, contextual_search::ContextUploadErrorType>>
+        future;
+    handler().AddFileContextFromBrowser("large_image", mime_type,
+                                        mojo_base::BigBuffer(test_data),
+                                        std::nullopt, future.GetCallback());
+    auto result = future.Take();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), contextual_search::ContextUploadErrorType::
+                                  kBrowserProcessingFileTooLargeError);
+  }
+}
+
+TEST_F(ContextualSearchboxHandlerTest,
+       AddFileFromBrowser_ImageSizeLimitFallbackLimitsHeifOnly) {
+  base::test::ScopedFeatureList local_feature_list;
+  local_feature_list.InitAndEnableFeatureWithParameters(
+      omnibox::kComposeboxImageFileSizeLimit,
+      {{"max_image_size_bytes", "10"}, {"limit_all_images", "false"}});
+
+  profile()->GetPrefs()->SetInteger(
+      contextual_search::kSearchContentSharingSettings,
+      static_cast<int>(
+          contextual_search::SearchContentSharingSettingsValue::kEnabled));
+
+  scoped_config().config.mutable_composebox()->set_max_num_files(5);
+  scoped_config()
+      .config.mutable_composebox()
+      ->mutable_attachment_upload()
+      ->set_max_size_bytes(100);
+  scoped_config()
+      .config.mutable_composebox()
+      ->mutable_image_upload()
+      ->set_mime_types_allowed("image/png,image/heic");
+
+  // 15-byte HEIC fails when limit_all_images=false.
+  {
+    std::vector<uint8_t> heic_data(15, 1);
+    base::test::TestFuture<base::expected<
+        base::UnguessableToken, contextual_search::ContextUploadErrorType>>
+        future;
+    handler().AddFileContextFromBrowser("photo.heic", "image/heic",
+                                        mojo_base::BigBuffer(heic_data),
+                                        std::nullopt, future.GetCallback());
+    auto result = future.Take();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), contextual_search::ContextUploadErrorType::
+                                  kBrowserProcessingFileTooLargeError);
+  }
+
+  // 15-byte PNG succeeds when limit_all_images=false (under 100-byte attachment
+  // limit).
+  {
+    EXPECT_CALL(query_controller(), StartFileUploadFlow);
+    std::vector<uint8_t> png_data(15, 1);
+    base::test::TestFuture<base::expected<
+        base::UnguessableToken, contextual_search::ContextUploadErrorType>>
+        future;
+    handler().AddFileContextFromBrowser("photo.png", "image/png",
+                                        mojo_base::BigBuffer(png_data),
+                                        std::nullopt, future.GetCallback());
+    auto result = future.Take();
+    EXPECT_TRUE(result.has_value());
+  }
 }
 
 TEST_F(ContextualSearchboxHandlerTest, AddFileFromBrowser_UnsupportedType) {
@@ -2737,6 +2842,139 @@ TEST_F(ContextualSearchboxHandlerTest, OptInToDynamicAimFulfillment) {
   handler().InitializeInputStateModel();
   ASSERT_TRUE(handler().input_state_model());
   EXPECT_TRUE(handler().input_state_model()->dynamic_aim_fulfillment_enabled());
+}
+
+// Opted in, a query with nothing that needs AIM opens the Search results page
+// without `udm`, and the session isn't handed to the tab.
+TEST_F(ContextualSearchboxHandlerTest, DynamicAimFulfillment_QueryToSrp) {
+  handler().OptInToDynamicAimFulfillment();
+  SearchUrlType search_url_type = SearchUrlType::kAim;
+  EXPECT_CALL(query_controller(), CreateSearchUrl)
+      .WillOnce([&](auto&& request_info,
+                    base::OnceCallback<void(GURL)> callback) {
+        search_url_type = request_info->search_url_type;
+        EXPECT_FALSE(request_info->additional_params.contains("udm"));
+        std::move(callback).Run(GURL("https://www.google.com/search?q=query"));
+      });
+
+  SubmitQueryAndWaitForNavigation();
+  EXPECT_EQ(search_url_type, SearchUrlType::kSrp);
+  auto* helper =
+      ContextualSearchWebContentsHelper::FromWebContents(web_contents());
+  EXPECT_FALSE(helper && helper->session_handle());
+}
+
+// Opted in, a query in AI Mode (here, a picked model) still opens AIM.
+TEST_F(ContextualSearchboxHandlerTest, DynamicAimFulfillment_AimModeToAim) {
+  handler().OptInToDynamicAimFulfillment();
+  handler().input_state_model()->SetActiveModel(omnibox::MODEL_MODE_GEMINI_PRO);
+  SearchUrlType search_url_type = SearchUrlType::kSrp;
+  EXPECT_CALL(query_controller(), CreateSearchUrl)
+      .WillOnce([&](auto&& request_info, auto callback) {
+        search_url_type = request_info->search_url_type;
+      });
+
+  handler().SubmitQuery(kQueryText, 1, false, false, false, false,
+                        /*is_voice_search=*/false);
+  EXPECT_EQ(search_url_type, SearchUrlType::kAim);
+}
+
+// Opted in, a submitted match follows its own params: the typed query's match
+// (no `udm`) opens SRP with its params kept, and an AI Mode suggestion opens
+// AIM.
+TEST_F(ContextualSearchboxHandlerTest, DynamicAimFulfillment_MatchParams) {
+  handler().OptInToDynamicAimFulfillment();
+  std::vector<std::pair<SearchUrlType, std::map<std::string, std::string>>>
+      requests;
+  EXPECT_CALL(query_controller(), CreateSearchUrl)
+      .Times(2)
+      .WillRepeatedly([&](auto&& request_info, auto callback) {
+        requests.emplace_back(request_info->search_url_type,
+                              request_info->additional_params);
+      });
+
+  auto submit_match = [&](std::map<std::string, std::string> params) {
+    handler().ContextualizeQueryAndOpenUrl(
+        kQueryText, ui::mojom::WindowOpenDisposition::kCurrentTab,
+        omnibox::UNKNOWN_AIM_ENTRY_POINT, std::move(params),
+        /*is_voice_search=*/false);
+  };
+  submit_match({{"oq", "query"}});
+  submit_match({{"oq", "query"}, {"udm", "50"}});
+
+  ASSERT_EQ(requests.size(), 2u);
+  EXPECT_EQ(requests[0].first, SearchUrlType::kSrp);
+  EXPECT_EQ(requests[0].second,
+            (std::map<std::string, std::string>{{"oq", "query"}}));
+  EXPECT_EQ(requests[1].first, SearchUrlType::kAim);
+  EXPECT_EQ(requests[1].second.at("udm"), "50");
+}
+
+// A handler that didn't opt in keeps today's AIM URL, even if its model was
+// opted in by another handler.
+TEST_F(ContextualSearchboxHandlerTest, DynamicAimFulfillment_NotOptedIn) {
+  handler().input_state_model()->EnableDynamicAimFulfillment();
+  SearchUrlType search_url_type = SearchUrlType::kSrp;
+  EXPECT_CALL(query_controller(), CreateSearchUrl)
+      .WillOnce([&](auto&& request_info, auto callback) {
+        search_url_type = request_info->search_url_type;
+        EXPECT_EQ(request_info->additional_params.at("udm"), "50");
+      });
+
+  handler().SubmitQuery(kQueryText, 1, false, false, false, false,
+                        /*is_voice_search=*/false);
+  EXPECT_EQ(search_url_type, SearchUrlType::kAim);
+}
+
+TEST_F(ContextualSearchboxHandlerTest, PassesServerSrpInputModeToModel) {
+  auto* aim_service = static_cast<MockAimEligibilityService*>(
+      AimEligibilityServiceFactory::GetForProfile(profile()));
+  ASSERT_TRUE(aim_service);
+
+  omnibox::AimEligibilityResponse response;
+  response.set_srp_input_mode(
+      omnibox::AimEligibilityResponse::SRP_INPUT_MODE_MULTI_IMAGE);
+  EXPECT_CALL(*aim_service, GetMostRecentResponse())
+      .WillRepeatedly(testing::ReturnRef(response));
+
+  // Without opt-in, model does not receive the server mode.
+  ASSERT_TRUE(handler().input_state_model());
+  EXPECT_EQ(handler().input_state_model()->server_srp_input_mode(),
+            std::nullopt);
+
+  // Opt-in passes the server mode from the response.
+  handler().OptInToDynamicAimFulfillment();
+  EXPECT_EQ(handler().input_state_model()->server_srp_input_mode(),
+            contextual_search::SrpInputMode::kMultiImage);
+
+  // When eligibility changes, the updated mode is forwarded.
+  omnibox::AimEligibilityResponse updated_response;
+  updated_response.set_srp_input_mode(
+      omnibox::AimEligibilityResponse::SRP_INPUT_MODE_NONE);
+  EXPECT_CALL(*aim_service, GetMostRecentResponse())
+      .WillRepeatedly(testing::ReturnRef(updated_response));
+  handler().OnAimEligibilityChanged();
+  EXPECT_EQ(handler().input_state_model()->server_srp_input_mode(),
+            contextual_search::SrpInputMode::kNone);
+
+  // If the field is unset, server_srp_input_mode is cleared.
+  omnibox::AimEligibilityResponse empty_response;
+  EXPECT_CALL(*aim_service, GetMostRecentResponse())
+      .WillRepeatedly(testing::ReturnRef(empty_response));
+  handler().OnAimEligibilityChanged();
+  EXPECT_EQ(handler().input_state_model()->server_srp_input_mode(),
+            std::nullopt);
+
+  // If the server sends an unknown/newer enum value, it falls back to
+  // kAnyCombinationAllTypes.
+  omnibox::AimEligibilityResponse unknown_response;
+  unknown_response.set_srp_input_mode(
+      static_cast<omnibox::AimEligibilityResponse::SrpInputMode>(999));
+  EXPECT_CALL(*aim_service, GetMostRecentResponse())
+      .WillRepeatedly(testing::ReturnRef(unknown_response));
+  handler().OnAimEligibilityChanged();
+  EXPECT_EQ(handler().input_state_model()->server_srp_input_mode(),
+            contextual_search::SrpInputMode::kAnyCombinationAllTypes);
 }
 
 TEST_F(ContextualSearchboxHandlerTest, SubmitQueryWithAdditionalParams) {
@@ -4858,6 +5096,49 @@ TEST_F(ContextualSearchboxHandlerTest, AddFileContextToPage_ForwardsToPage) {
 
   handler().AddFileContextToPage(token, std::move(file_info));
   mock_searchbox_page_.FlushForTesting();
+}
+
+TEST_F(ContextualSearchboxHandlerTestTabsTest,
+       InitializeInputStateModel_TopChromeWebUIWithoutActiveTab) {
+  webui::ScopedTopChromeWebUIProfileForTesting scoped_top_chrome_profile;
+  auto top_chrome_web_contents =
+      content::WebContentsTester::CreateTestWebContents(
+          webui::GetTopChromeWebUIProfile(), /*instance=*/nullptr);
+  webui::SetBrowserWindowInterface(top_chrome_web_contents.get(),
+                                   browser_window_interface());
+
+  testing::NiceMock<MockSearchboxPage> local_page;
+  FakeContextualSearchboxHandler top_chrome_handler(
+      mojo::PendingReceiver<searchbox::mojom::PageHandler>(),
+      local_page.BindAndGetRemote(), profile(), top_chrome_web_contents.get(),
+      std::make_unique<TestOmniboxClient>(), base::BindLambdaForTesting([&]() {
+        return contextual_session_handle_.get();
+      }));
+
+  // With no active tab, the handler must not fall back to the
+  // `TopChromeWebUIProfile` host `WebContents`.
+  EXPECT_EQ(top_chrome_handler.input_state_model(), nullptr);
+  EXPECT_EQ(
+      contextual_tasks::ContextualTasksWebContentsUserData::FromWebContents(
+          top_chrome_web_contents.get()),
+      nullptr);
+
+  // Once a tab is active, `OnActiveTabChanged()` initializes the model and
+  // attaches it to the active tab's `WebContents`.
+  tabs::TabInterface* active_tab = AddTab(GURL("https://example.com"));
+  top_chrome_handler.OnActiveTabChanged(*tab_list(), active_tab);
+  EXPECT_NE(top_chrome_handler.input_state_model(), nullptr);
+  EXPECT_NE(
+      contextual_tasks::ContextualTasksWebContentsUserData::FromWebContents(
+          active_tab->GetContents()),
+      nullptr);
+  EXPECT_EQ(
+      contextual_tasks::ContextualTasksWebContentsUserData::FromWebContents(
+          top_chrome_web_contents.get()),
+      nullptr);
+
+  webui::SetBrowserWindowInterface(top_chrome_web_contents.get(),
+                                   /*browser_window_interface=*/nullptr);
 }
 #else
 TEST_F(ContextualSearchboxHandlerTest, StartScreenshare_AndroidAlwaysFails) {

@@ -73,14 +73,14 @@ public class TabReparentingController {
 
         // Save all the tabs in memory to be retrieved after restart.
         selector.enterReparentingMode();
-        WeakReference<TabModelSelector> weakSelector = new WeakReference<>(selector);
         WeakReference<Runnable> weakDestroyStore =
                 new WeakReference<>(mDestroyTabPersistentStoreRunnable);
         int tabsAwaitingReparenting = 0;
         int tabsStillLoading = 0;
         for (int i = 0; i < tabs.size(); i++) {
             Tab tab = tabs.get(i);
-            if (tab.isLoading()) {
+            boolean wasLoading = tab.isLoading();
+            if (wasLoading) {
                 tab.stopLoading();
                 WebContents webContents = tab.getWebContents();
                 if (webContents != null) {
@@ -96,9 +96,14 @@ public class TabReparentingController {
                 continue;
             }
 
+            // Only force an eager reload when an in-progress load was interrupted above; unloaded
+            // or discarded background tabs stay deferred, and any foreground tab needing a reload
+            // restores naturally via Tab#show when selected.
             TabReparentingParams params =
                     new TabReparentingParams(
                             tab,
+                            selector,
+                            wasLoading,
                             () -> {
                                 // Destroy old store first so its observer won't delete persisted
                                 // tab/group rows the new Activity restores; weak refs keep
@@ -106,10 +111,6 @@ public class TabReparentingController {
                                 Runnable destroyStore = weakDestroyStore.get();
                                 if (destroyStore != null) {
                                     destroyStore.run();
-                                }
-                                TabModelSelector oldSelector = weakSelector.get();
-                                if (oldSelector != null) {
-                                    oldSelector.detachTabForReparenting(tab);
                                 }
                             });
             mAsyncTabParamsManager.add(tab.getId(), params);

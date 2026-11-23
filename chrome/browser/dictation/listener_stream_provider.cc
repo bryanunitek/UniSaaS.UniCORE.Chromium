@@ -4,13 +4,16 @@
 
 #include "chrome/browser/dictation/listener_stream_provider.h"
 
+#include <optional>
 #include <ostream>
+#include <string>
 
 #include "base/check.h"
 #include "base/dcheck_is_on.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/state_transitions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/dictation/dictation_context_fetcher.h"
 #include "chrome/browser/dictation/dictation_keyed_service.h"
@@ -44,6 +47,16 @@ extensions::api::dictation_private::DictationContext ConvertToApiContext(
   api_context.inner_text = std::move(result.inner_text);
   api_context.editable_content = std::move(result.editable_content);
   return api_context;
+}
+
+std::optional<std::string> GetSecondaryRoutingKey() {
+  std::string secondary_routing_key;
+  base::TrimWhitespaceASCII(kSecondaryRoutingKey.Get(), base::TRIM_ALL,
+                            &secondary_routing_key);
+  if (secondary_routing_key.empty()) {
+    return std::nullopt;
+  }
+  return secondary_routing_key;
 }
 
 const char* ToString(StreamProvider::StreamState state) {
@@ -92,6 +105,8 @@ ListenerStreamProvider::ListenerStreamProvider(
 
 ListenerStreamProvider::~ListenerStreamProvider() {
   RecordExitMetric(DictationStreamEndTrigger::kDestructor);
+  // No-op if an outcome was already recorded or the stream never transcribed.
+  RecordTextOutcome(/*committed=*/false);
   VT_LOG(browser_context_) << "Stream(" << stream_id_ << ") destroyed";
   if (stream_id_) {
     GetMultiplexer().UnregisterStreamProvider(stream_id_);
@@ -140,6 +155,7 @@ void ListenerStreamProvider::StartStream(
   extensions::api::dictation_private::StartStreamFlags flags;
   flags.eval_mode = kDictationEvalMode.Get();
   flags.web_speech_api_backend = kWebSpeechApiBackend.Get();
+  flags.secondary_routing_key = GetSecondaryRoutingKey();
   details.flags = std::move(flags);
 
   auto event_args = base::MakeRefCounted<extensions::EventArgs>(
@@ -245,6 +261,11 @@ void ListenerStreamProvider::OnStreamStateChanged(StreamState state,
 
   if (state == StreamState::kFailed) {
     RecordExitMetric(DictationStreamEndTrigger::kSpeechError);
+    RecordTextOutcome(/*committed=*/false);
+  }
+
+  if (state == StreamState::kTranscribing) {
+    has_started_transcribing_ = true;
   }
 
   VT_LOG(browser_context_) << "Stream(" << stream_id_ << ")::" << __func__
@@ -261,6 +282,8 @@ void ListenerStreamProvider::OnPendingInsertionsComplete() {
   VT_LOG(browser_context_) << "Stream(" << stream_id_ << ")::" << __func__
                            << " " << state_ << " --> "
                            << StreamState::kComplete;
+
+  RecordTextOutcome(/*committed=*/!latest_transcription_.empty());
 
   DCheckStreamStateTransition(state_, StreamState::kComplete);
   StreamState old_state = state_;
@@ -284,7 +307,9 @@ void ListenerStreamProvider::RecordExitMetric(
   switch (trigger) {
     case DictationStreamEndTrigger::kDoneButton:
     case DictationStreamEndTrigger::kEscapeKey:
+    case DictationStreamEndTrigger::kEnterKey:
     case DictationStreamEndTrigger::kHotkeyToggle:
+    case DictationStreamEndTrigger::kHotkeyHoldReleased:
       status = DictationStreamExitStatus::kUserDone;
       break;
     case DictationStreamEndTrigger::kCancelButton:
@@ -295,6 +320,7 @@ void ListenerStreamProvider::RecordExitMetric(
     case DictationStreamEndTrigger::kUserTyping:
     case DictationStreamEndTrigger::kNewSessionTriggered:
     case DictationStreamEndTrigger::kShutdown:
+    case DictationStreamEndTrigger::kHotkeyHoldAbort:
       status = DictationStreamExitStatus::kAutoDone;
       break;
     case DictationStreamEndTrigger::kDestructor:
@@ -308,6 +334,19 @@ void ListenerStreamProvider::RecordExitMetric(
   }
 
   RecordDictationStreamExitStatus(status);
+}
+
+void ListenerStreamProvider::RecordTextOutcome(bool committed) {
+  if (!has_started_transcribing_ || has_recorded_text_outcome_) {
+    return;
+  }
+  has_recorded_text_outcome_ = true;
+
+  if (committed) {
+    RecordDictationTextCommitted();
+  } else {
+    RecordDictationTextNone();
+  }
 }
 
 const std::string&

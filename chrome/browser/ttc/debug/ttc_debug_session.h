@@ -9,12 +9,15 @@
 #include <stdint.h>
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "base/functional/function_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
@@ -25,8 +28,14 @@
 #include "chrome/browser/ttc/debug/ttc_session_audio_recorder.h"
 #include "components/ttc/app/public/debug_sink.h"
 
+class GURL;
+
 namespace base {
 class TickClock;
+}
+
+namespace page_content_annotations {
+enum class FetchPageContextError;
 }
 
 namespace ttc {
@@ -34,16 +43,19 @@ namespace ttc {
 class SessionJournal;
 
 // Debug record of one TTC session, fed by the pipeline through the DebugSink
-// interface. It keeps:
+// interface and by ToolController through the browser-side methods below. It
+// keeps:
 //  - per-stage pipeline health and counters (Snapshot),
 //  - a timeline of events for the whole session,
 //  - per-turn latency records and a "no response" watchdog,
+//  - tool calls traced to their effect, and problems detected in real time
+//    (ttc_debug_session_issues.cc),
 //  - the exact audio sent and received (TtcSessionAudioRecorder).
 // Input is ignored once the session has ended. Observers (the debug page)
 // receive batched updates at most every kFlushInterval.
 //
 // Memory is bounded: text is truncated (kMaxTextLength, kMaxTranscriptLength),
-// and turns beyond their cap are dropped and counted in
+// and tool calls, issues and turns beyond their caps are dropped and counted in
 // Snapshot::dropped_items.
 class TtcDebugSession final : public DebugSink {
  public:
@@ -88,7 +100,9 @@ class TtcDebugSession final : public DebugSink {
     size_t audio_bytes = 0;
     size_t audio_cap_bytes = 0;
     bool audio_cap_reached = false;
-    // Turns dropped because their cap was reached.
+    int open_errors = 0;
+    int open_warnings = 0;
+    // Tool calls, issues and turns dropped because their cap was reached.
     int64_t dropped_items = 0;
     std::array<StageStatus, kStageCount> stages;
   };
@@ -114,6 +128,12 @@ class TtcDebugSession final : public DebugSink {
     kAudioCapReached,
     kItemsTruncated,
     kSessionEnded,
+    kToolStart,
+    kToolEnd,
+    kIssue,
+    kActor,
+    kServerJournal,
+    kContextSent,
   };
 
   struct TimelineEvent {
@@ -140,6 +160,92 @@ class TtcDebugSession final : public DebugSink {
     std::string output_transcript;
   };
 
+  // State of a tab a tool acted on.
+  struct TabSnapshot {
+    int tab_id = -1;
+    std::string url;
+    std::string title;
+    bool visible = false;
+    // Whether it is the active tab of its window.
+    bool active_in_window = false;
+  };
+
+  enum class ToolStatus {
+    kPending,
+    kRunning,
+    kOk,
+    kError,
+    kRejected,
+    // The session ended before the tool call finished.
+    kInterrupted,
+  };
+  enum class ToolEffect { kNotChecked, kChecking, kVerified, kNoEffect };
+
+  // One tool call, traced from the server's request to the model's follow-up.
+  struct ToolCall {
+    ToolCall();
+    ToolCall(const ToolCall&);
+    ToolCall& operator=(const ToolCall&);
+    ~ToolCall();
+
+    int id = 0;
+    std::string call_id;
+    std::string name;
+    std::string arguments_json;
+    int turn_index = 0;
+    double received_ms = 0;
+    std::optional<double> dispatched_ms;
+    std::optional<double> finished_ms;
+    std::optional<double> response_sent_ms;
+    ToolStatus status = ToolStatus::kPending;
+    ToolEffect effect = ToolEffect::kNotChecked;
+    std::string effect_detail;
+    std::optional<TabSnapshot> target_before;
+    std::optional<TabSnapshot> target_after;
+    std::string result_code;
+    std::string result_message;
+    std::string response_json;
+    bool response_dropped = false;
+    std::vector<std::string> actor_steps;
+    bool model_followed_up = false;
+  };
+
+  enum class IssueSeverity { kInfo, kWarning, kError };
+  enum class IssueCategory {
+    kTool,
+    kServer,
+    kTransport,
+    kAudio,
+    kPageContext,
+    kModel,
+    kActor,
+  };
+
+  // A problem detected in real time.
+  struct Issue {
+    Issue();
+    Issue(const Issue&);
+    Issue& operator=(const Issue&);
+    ~Issue();
+
+    int id = 0;
+    // Identifies repeated occurrences of the same problem.
+    std::string key;
+    IssueSeverity severity = IssueSeverity::kWarning;
+    IssueCategory category = IssueCategory::kServer;
+    std::string title;
+    std::string detail;
+    std::vector<std::pair<std::string, std::string>> evidence;
+    double first_ms = 0;
+    double last_ms = 0;
+    int count = 1;
+    std::optional<int> turn_index;
+    std::optional<int> tool_call_id;
+    // Condition-based issues resolve once the condition clears.
+    bool resolved = false;
+    std::optional<double> resolved_ms;
+  };
+
   // What changed since the previous update.
   struct Update {
     Update();
@@ -152,6 +258,8 @@ class TtcDebugSession final : public DebugSink {
     size_t first_event_index = 0;
     std::vector<TimelineEvent> new_events;
     std::vector<Turn> changed_turns;
+    std::vector<ToolCall> changed_tool_calls;
+    std::vector<Issue> changed_issues;
   };
 
   class Observer : public base::CheckedObserver {
@@ -180,11 +288,14 @@ class TtcDebugSession final : public DebugSink {
   // Total bytes of event labels; further events are dropped like past their
   // cap.
   static constexpr size_t kMaxEventLabelBytes = 16 * 1024 * 1024;
+  static constexpr size_t kMaxToolCalls = 1000;
+  static constexpr size_t kMaxIssues = 1000;
   static constexpr size_t kMaxTurns = 1000;
-  // Labels.
+  // Labels, tool arguments and responses, issue details and evidence.
   static constexpr size_t kMaxTextLength = 4096;
   // Each transcript of a turn.
   static constexpr size_t kMaxTranscriptLength = 16 * 1024;
+  static constexpr size_t kMaxIssueKeyLength = 256;
 
   // Stage health: how recent a signal must be to count.
   static constexpr base::TimeDelta kActivityWindow = base::Seconds(1);
@@ -193,8 +304,12 @@ class TtcDebugSession final : public DebugSink {
   static constexpr base::TimeDelta kErrorWindow = base::Seconds(5);
 
   // Detector thresholds.
+  static constexpr base::TimeDelta kToolTimeout = base::Seconds(15);
+  static constexpr base::TimeDelta kModelFollowUpTimeout = base::Seconds(10);
   static constexpr int kMicSilenceIssueChunks = 30;  // 3 s.
   static constexpr base::TimeDelta kPlaybackStallTimeout = base::Seconds(2);
+  static constexpr base::TimeDelta kDetectorInterval = base::Milliseconds(250);
+  static constexpr size_t kMaxActorStepsPerTool = 60;
 
   // `journal` is optional and is detached when the session ends. `clock` must
   // outlive this object.
@@ -212,6 +327,13 @@ class TtcDebugSession final : public DebugSink {
   // output levels, chunks sent and playback. They're left out of ToValue().
   static bool IsFrequentEvent(EventKind kind);
   static std::string_view TurnStatusName(TurnStatus status);
+  static std::string_view ToolStatusName(ToolStatus status);
+  // The name of the actor::mojom::ActionResultCode `code`, e.g.
+  // "kTabWentAway", or the number if it isn't a known code.
+  static std::string ActionResultCodeName(int32_t code);
+  static std::string_view ToolEffectName(ToolEffect effect);
+  static std::string_view IssueSeverityName(IssueSeverity severity);
+  static std::string_view IssueCategoryName(IssueCategory category);
 
   // Marks the TTC session as ended. Data stays available for the debug page.
   void End();
@@ -221,6 +343,8 @@ class TtcDebugSession final : public DebugSink {
   Snapshot GetSnapshot() const;
   const std::vector<TimelineEvent>& events() const { return events_; }
   const std::vector<Turn>& turns() const { return turns_; }
+  const std::vector<ToolCall>& tool_calls() const { return tool_calls_; }
+  const std::vector<Issue>& issues() const { return issues_; }
   const TtcSessionAudioRecorder& recorder() const { return recorder_; }
 
   // Everything except audio, for attaching to bugs. This includes the
@@ -248,6 +372,51 @@ class TtcDebugSession final : public DebugSink {
   // ErrorCode, e.g. "SetupTimeout".
   void OnError(std::string_view error);
 
+  // The response to a tool call. A call that never ran (e.g. it was rejected
+  // as busy, cancelled after an earlier call failed, or had malformed
+  // arguments) is recorded as rejected, with the error in the response.
+  void OnToolResponseSent(std::string_view call_id,
+                          bool sent,
+                          std::string_view response_json);
+
+  // Browser-side tool execution (from ToolController via TtcToolCallTracer),
+  // in this order. Only a tool that acts on a tab reports a target:
+  // browser-level tools (e.g. switch_tab) have none.
+  void OnToolDispatched(std::string_view call_id,
+                        std::string_view name,
+                        std::string_view arguments_json);
+  // `verifying` is true if the effect of the tool on `target` will be checked.
+  void OnToolTarget(std::string_view call_id,
+                    const TabSnapshot& target,
+                    bool verifying);
+  // The tool call finished. `target_after` is the tab it acted on, as it was
+  // then, if it reported one.
+  void OnToolSucceeded(std::string_view call_id,
+                       const std::optional<TabSnapshot>& target_after);
+  // `error_code` names the actor error, e.g. "kTabWentAway"; `message` may be
+  // empty.
+  void OnToolFailed(std::string_view call_id,
+                    std::string_view error_code,
+                    std::string_view message,
+                    const std::optional<TabSnapshot>& target_after);
+  void OnToolEffect(std::string_view call_id,
+                    bool verified,
+                    std::string_view detail);
+
+  // An actor journal entry for the session's actor task. `type` is 'B', 'E'
+  // or 'I'.
+  void OnActorJournalEntry(std::string_view event,
+                           char type,
+                           std::string_view details,
+                           bool has_error);
+
+  // Fetching the page context of the voice-focused tab, which shows `url`,
+  // failed with `error`. Recorded as blocked if the page may not share its
+  // context, and as a failure otherwise.
+  void OnPageContextFetchFailed(
+      const GURL& url,
+      page_content_annotations::FetchPageContextError error);
+
  private:
   // Returns `text` cut to at most `max_length` bytes, ending in an ellipsis
   // (U+2026) if it was cut.
@@ -256,6 +425,8 @@ class TtcDebugSession final : public DebugSink {
   // Like Truncate(), in place.
   static void TruncateInPlace(std::string& text,
                               size_t max_length = kMaxTextLength);
+  // `tab` with its URL and title truncated.
+  static TabSnapshot TruncateTab(const TabSnapshot& tab);
 
   // Time since the session started.
   base::TimeDelta Elapsed() const;
@@ -292,9 +463,54 @@ class TtcDebugSession final : public DebugSink {
   void OnWatchdogFired();
   void ComputeStages(Snapshot& snapshot) const;
   void MaybeReportCapReached();
+
+  // Problem tracking (ttc_debug_session_issues.cc).
+  void HandleContextUpdate(const ContextUpdate& update);
+  using Evidence = std::vector<std::pair<std::string, std::string>>;
+  struct IssueSpec {
+    IssueSeverity severity;
+    IssueCategory category;
+    std::string title;
+    std::string detail;
+    Evidence evidence;
+    std::optional<int> tool_call_id;
+  };
+  // Raises the issue `key`, or bumps its count if it is already open.
+  void RaiseIssue(std::string key, IssueSpec spec);
+  // Raises "<kind>:<tool call id>" with the tool call's evidence attached.
+  void RaiseToolIssue(std::string_view kind,
+                      const ToolCall& tool_call,
+                      IssueSeverity severity,
+                      std::string title,
+                      std::string detail);
+  void ResolveIssue(std::string_view key);
+  // Keeps the condition-based issue `key` open exactly while `active`.
+  void SetCondition(std::string_view key,
+                    bool active,
+                    base::FunctionRef<IssueSpec()> spec);
+  Issue* FindOpenIssue(std::string_view key);
+  static std::string ToolIssueKey(std::string_view kind, int tool_call_id);
+  void MarkIssueChanged(const Issue& issue);
+  ToolCall* FindToolCall(std::string_view call_id);
+  // Null if the call is new and kMaxToolCalls is reached.
+  ToolCall* FindOrCreateToolCall(std::string_view call_id,
+                                 std::string_view name);
+  void MarkToolCallChanged(const ToolCall& tool_call);
+  // Records that `call_id` finished with `status`. Null if it can't be
+  // recorded.
+  ToolCall* FinishToolCall(std::string_view call_id,
+                           ToolStatus status,
+                           std::string_view result_code,
+                           std::string_view message,
+                           const std::optional<TabSnapshot>& target_after);
+  ToolCall* RunningToolCall();
+  Evidence ToolEvidence(const ToolCall& tool_call) const;
   // Whether audio arrived after the last playback and wasn't dropped by an
   // interruption.
   bool HasUnplayedAudio() const;
+  void MaybeStartDetectorTimer();
+  void RunDetectors();
+  void AppendProblemsToValue(base::DictValue& dict) const;
   void MaybeStartFlushTimer();
   void Flush();
 
@@ -346,6 +562,12 @@ class TtcDebugSession final : public DebugSink {
   int no_response_turn_ = 0;
   base::OneShotTimer watchdog_;
 
+  std::vector<ToolCall> tool_calls_;
+  std::vector<Issue> issues_;
+  // Tool call awaiting a follow-up from the model after its response.
+  std::optional<int> awaiting_follow_up_;
+  base::RepeatingTimer detector_timer_;
+
   std::vector<TimelineEvent> events_;
   size_t frequent_events_ = 0;
   size_t event_label_bytes_ = 0;
@@ -360,6 +582,10 @@ class TtcDebugSession final : public DebugSink {
   bool items_truncated_reported_ = false;
   // Whether a turn is being dropped, so that it is only counted once.
   bool dropping_turn_ = false;
+  // The last dropped tool call, so that it is only counted once.
+  std::string last_dropped_call_id_;
+  // Keys of dropped issues, so that each is only counted once.
+  std::set<std::string, std::less<>> dropped_issue_keys_;
 
   TtcSessionAudioRecorder recorder_;
   bool cap_reported_ = false;
@@ -367,6 +593,8 @@ class TtcDebugSession final : public DebugSink {
   // Pending observer updates.
   size_t first_unflushed_event_ = 0;
   std::set<int> changed_turns_;
+  std::set<int> changed_tool_calls_;
+  std::set<int> changed_issues_;
   base::RepeatingTimer flush_timer_;
   base::ObserverList<Observer> observers_;
 

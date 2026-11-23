@@ -93,7 +93,6 @@
 #include "components/supervised_user/core/browser/supervised_user_test_environment.h"
 #include "components/supervised_user/core/common/pref_names.h"
 #include "components/supervised_user/core/common/supervised_user_constants.h"
-#include "components/sync/base/features.h"
 #include "components/sync/test/fake_sync_change_processor.h"
 #include "components/sync_preferences/pref_service_syncable.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
@@ -811,8 +810,7 @@ void TestingProfile::CreateProfilePolicyConnector() {
       this, policy::Schema(), policy::Schema(), nullptr);
 
   if (!policy_service_) {
-    std::vector<
-        raw_ptr<policy::ConfigurationPolicyProvider, VectorExperimental>>
+    std::vector<raw_ptr<policy::ConfigurationPolicyProvider, DanglingUntriaged>>
         providers;
     std::unique_ptr<policy::PolicyServiceImpl> policy_service =
         std::make_unique<policy::PolicyServiceImpl>(
@@ -996,11 +994,8 @@ void TestingProfile::AckCrashForTracking() {
 bool TestingProfile::IsSignedIn() {
   signin::IdentityManager* identity_manager =
       IdentityManagerFactory::GetForProfile(this);
-  signin::ConsentLevel consent_level =
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? signin::ConsentLevel::kSignin
-          : signin::ConsentLevel::kSync;
-  return identity_manager && identity_manager->HasPrimaryAccount(consent_level);
+  return identity_manager &&
+         identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin);
 }
 
 storage::SpecialStoragePolicy* TestingProfile::GetSpecialStoragePolicy() {
@@ -1046,11 +1041,6 @@ TestingProfile::GetBrowsingDataRemoverDelegate() {
   // data backends, which are already mocked if considered too heavy-weight
   // for TestingProfile.
   return ChromeBrowsingDataRemoverDelegateFactory::GetForProfile(this);
-}
-
-content::ReduceAcceptLanguageControllerDelegate*
-TestingProfile::GetReduceAcceptLanguageControllerDelegate() {
-  return nullptr;
 }
 
 content::OriginTrialsControllerDelegate*

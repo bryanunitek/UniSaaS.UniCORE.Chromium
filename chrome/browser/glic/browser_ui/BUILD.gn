@@ -7,6 +7,51 @@ import("//chrome/common/features.gni")
 
 # No absolute !is_android wrapper for the whole file.
 
+source_set("modal") {
+  sources = [
+    "glic_modal.cc",
+    "glic_modal.h",
+  ]
+  public_deps = [
+    "//base",
+    "//ui/base",
+    "//ui/base/interaction",
+    "//ui/color:color_headers",
+    "//ui/gfx/geometry",
+    "//url",
+  ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//ui/color",
+  ]
+  if (!is_android) {
+    sources += [ "glic_modal_desktop.cc" ]
+    deps += [
+      "//chrome/browser/ui/tabs:tabs_public",
+      "//chrome/browser/ui/webui:chrome_web_contents_handler",
+      "//skia",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/gfx",
+      "//ui/views",
+      "//ui/views/controls/webview",
+      "//ui/web_dialogs",
+    ]
+  } else {
+    sources += [
+      "glic_modal_android.cc",
+      "glic_modal_android.h",
+    ]
+    deps += [
+      "//chrome/browser/glic/android:jni_headers",
+      "//net",
+      "//third_party/jni_zero",
+      "//ui/android",
+    ]
+  }
+}
+
 source_set("browser_ui") {
   sources = [
     "glic_actor_nudge_controller.h",
@@ -80,9 +125,11 @@ source_set("impl") {
 
   deps = [
     ":browser_ui",
+    ":modal",
     "//chrome/browser/contextual_tasks",
     "//chrome/browser/glic:selection_context",
     "//chrome/browser/glic/browser_ui/activity_list_bubble:controller",
+    "//chrome/browser/glic/common",
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/call_to_action",
     "//components/contextual_tasks/public:feature_list",
@@ -234,10 +281,13 @@ source_set("unit_tests") {
       "glic_selection_widget_controller_unittest.cc",
       "glic_selection_widget_unittest.cc",
       "glic_split_button_controller_unittest.cc",
+      "tab_underline_controller_unittest.cc",
     ]
   }
   deps = [
     ":browser_ui",
+    ":glow",
+    ":glow_impl",
     ":impl",
     "//base/test:test_support",
     "//chrome/browser:global_features",
@@ -264,12 +314,17 @@ source_set("unit_tests") {
       "//chrome/app:generated_resources",
       "//chrome/browser/actor",
       "//chrome/browser/content_settings:content_settings_factory",
+      "//chrome/browser/contextual_tasks",
+      "//chrome/browser/dictation",
+      "//chrome/browser/dictation:test_support",
       "//chrome/browser/glic/suggestions",
+      "//chrome/browser/tab_list:test_support",
       "//chrome/browser/ui/browser_window/test:test_support",
       "//chrome/browser/ui/toasts/api:toasts",
       "//chrome/test/base:chrome_render_view_host_test_harness",
       "//components/content_settings/core/browser",
       "//components/content_settings/core/common",
+      "//components/contextual_tasks/public:feature_list",
       "//components/tabs:test_support",
       "//ui/base",
     ]
@@ -309,6 +364,7 @@ if (!is_android) {
       "//chrome/browser/ui/views/frame",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/tabs/common",
       "//chrome/browser/ui/views/tabs/glic",
       "//chrome/browser/ui/views/tabs/tab",
       "//chrome/common:chrome_features",
@@ -336,6 +392,7 @@ if (!is_android) {
     testonly = true
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
     sources = [
+      "glic_modal_browsertest.cc",
       "glic_toast_browsertest.cc",
       "tab_underline_view_browsertest.cc",
     ]
@@ -343,8 +400,10 @@ if (!is_android) {
       ":browser_ui",
       ":glow",
       ":impl",
+      ":modal",
       "//base",
       "//chrome/app:generated_resources",
+      "//chrome/browser/glic/browser_ui/activity_list_bubble:browser_tests",
       "//chrome/browser/glic/test_support",
       "//chrome/browser/tab_list",
       "//chrome/browser/ui:browser_element_identifiers",
@@ -358,6 +417,7 @@ if (!is_android) {
       "//chrome/common:non_code_constants",
       "//chrome/test:test_support",
       "//components/tabs:public",
+      "//components/zoom",
       "//content/test:test_support",
       "//testing/gmock",
       "//testing/gtest",
@@ -366,6 +426,7 @@ if (!is_android) {
       "//ui/gfx:gfx_switches",
       "//ui/gfx/animation",
       "//ui/views",
+      "//ui/views/controls/webview",
       "//url",
     ]
   }

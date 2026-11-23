@@ -24,6 +24,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.BitmapDrawable;
 import android.os.Build;
 import android.view.LayoutInflater;
@@ -32,6 +34,8 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.annotation.ColorInt;
+import androidx.annotation.IdRes;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.junit.After;
@@ -82,11 +86,20 @@ import org.chromium.chrome.browser.magic_stack.ModuleRegistry;
 import org.chromium.chrome.browser.ntp.NewTabPage.NtpScrollListener;
 import org.chromium.chrome.browser.ntp.search.SearchBoxCoordinator;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager.HomepageStateListener;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinator;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationCoordinatorFactory;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationTestHelper;
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType;
+import org.chromium.chrome.browser.ntp_customization.policy.NtpCustomizationPolicyManager;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpCustomizationPromoManager;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo.NtpThemeColorId;
+import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataUploadImage;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.omnibox.SearchEngineService;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridge;
 import org.chromium.chrome.browser.omnibox.fusebox.ComposeboxQueryControllerBridgeJni;
@@ -115,6 +128,7 @@ import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest;
 import org.chromium.chrome.browser.ui.side_ui.SideUiCoordinator.UiUpdateRequest.UpdateReason;
 import org.chromium.chrome.browser.ui.side_ui.SideUiObserver;
 import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
+import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
 import org.chromium.chrome.test.util.browser.offlinepages.FakeOfflinePageBridge;
 import org.chromium.chrome.test.util.browser.suggestions.SuggestionsDependenciesRule;
 import org.chromium.chrome.test.util.browser.suggestions.mostvisited.FakeMostVisitedSites;
@@ -137,12 +151,15 @@ import org.chromium.components.sync.SyncService;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.WindowAndroid;
+import org.chromium.ui.edge_to_edge.EdgeToEdgeStateProvider;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /** Unit tests for {@link NewTabPageCoordinator}. */
@@ -206,6 +223,8 @@ public class NewTabPageCoordinatorUnitTest {
     private NewTabPageLayout mNewTabPageLayout;
     private NewTabPageCoordinator mCoordinator;
     private BrowserStateBrowserControlsVisibilityDelegate mVisibilityDelegate;
+    private EdgeToEdgeStateProvider mEdgeToEdgeStateProvider;
+
     private final OneshotSupplierImpl<ModuleRegistry> mModuleRegistrySupplier =
             new OneshotSupplierImpl<>();
     private final OneshotSupplierImpl<SideUiStateProvider> mSideUiStateProviderSupplier =
@@ -282,12 +301,18 @@ public class NewTabPageCoordinatorUnitTest {
                 .thenReturn(mVisibilityDelegate);
         when(mBrowserControlsVisibilityManager.getBottomControlsHeight()).thenReturn(100);
 
+        NtpCustomizationConfigManager.setInstanceForTesting(new NtpCustomizationConfigManager());
         createCoordinator();
     }
 
     @After
     public void tearDown() {
+        if (mEdgeToEdgeStateProvider != null) {
+            mEdgeToEdgeStateProvider.detach();
+            mEdgeToEdgeStateProvider = null;
+        }
         mCoordinator.destroy();
+        NtpCustomizationUtils.resetSharedPreferenceForTesting();
     }
 
     @Test
@@ -464,7 +489,6 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     @Config(sdk = Build.VERSION_CODES.R)
-    @Features.EnableFeatures({ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2})
     public void testMaybeTriggerCustomizationBottomSheet_triggersWhenEducationNotShown() {
         var customizationCoordinator = setUpThemeTipTrigger();
 
@@ -478,7 +502,6 @@ public class NewTabPageCoordinatorUnitTest {
 
     @Test
     @Config(sdk = Build.VERSION_CODES.R)
-    @Features.EnableFeatures({ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2})
     public void testMaybeTriggerCustomizationBottomSheet_deferredWhenEducationShown() {
         var customizationCoordinator = setUpThemeTipTrigger();
         BottomBarEducationCoordinator.setEducationShownThisSessionForTesting();
@@ -518,6 +541,9 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     private void createCoordinator(boolean isLff) {
+        if (mCoordinator != null) {
+            mCoordinator.destroy();
+        }
         mNewTabPageLayout =
                 (NewTabPageLayout)
                         LayoutInflater.from(mActivity)
@@ -1111,20 +1137,20 @@ public class NewTabPageCoordinatorUnitTest {
         ChromeFeatureList.NTP_AURORA,
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/3"
     })
-    public void testOptionalButtonVisibility_SwitchBackToGoogle_Canvas() {
+    public void testOptionalButtonVisibility_SwitchBackToGoogle_AddImage() {
         testOptionalButtonVisibilitySwitchBackToGoogleImpl();
     }
 
     /**
-     * Verifies that the Create image chip falls back to the canvas chip when image generation isn't
-     * allowed.
+     * Verifies that the Create image chip falls back to the add image chip when image generation
+     * isn't allowed.
      */
     @Test
     @EnableFeatures({
         ChromeFeatureList.NTP_AURORA,
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/2"
     })
-    public void testOptionalButton_CreateImage_ImageGenNotAllowed_FallsBackToCanvas() {
+    public void testOptionalButton_CreateImage_ImageGenNotAllowed_FallsBackToAddImage() {
         mInputStateSupplier.set(new InputStateBuilder().withAllowedTools().build());
         // Tool availability is checked when the composeplate is created, so recreate the
         // coordinator.
@@ -1135,29 +1161,29 @@ public class NewTabPageCoordinatorUnitTest {
         // The session used to determine the allowed tools is closed right away, and only one is
         // created even though the chip type is queried multiple times during initialization.
         verify(mComposeboxQueryControllerBridge).destroy();
-        verifyOptionalButtonFellBackToCanvas();
+        verifyOptionalButtonFellBackToAddImage();
     }
 
     /**
-     * Verifies that the Create image chip falls back to the canvas chip when no Composebox session
-     * can be created.
+     * Verifies that the Create image chip falls back to the add image chip when no Composebox
+     * session can be created.
      */
     @Test
     @EnableFeatures({
         ChromeFeatureList.NTP_AURORA,
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/2"
     })
-    public void testOptionalButton_CreateImage_NoComposeboxSession_FallsBackToCanvas() {
+    public void testOptionalButton_CreateImage_NoComposeboxSession_FallsBackToAddImage() {
         ComposeboxQueryControllerBridge.setInstanceForTesting(null);
         // Tool availability is checked when the composeplate is created, so recreate the
         // coordinator.
         mCoordinator.destroy();
         createCoordinator();
 
-        verifyOptionalButtonFellBackToCanvas();
+        verifyOptionalButtonFellBackToAddImage();
     }
 
-    private void verifyOptionalButtonFellBackToCanvas() {
+    private void verifyOptionalButtonFellBackToAddImage() {
         assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
         View optionalButton = mNewTabPageLayout.findViewById(R.id.optional_button);
         assertEquals(View.VISIBLE, optionalButton.getVisibility());
@@ -1167,7 +1193,9 @@ public class NewTabPageCoordinatorUnitTest {
                 mActivity.getString(R.string.ntp_action_chip_add_image_accessibility),
                 optionalButton.getContentDescription());
         TextView optionalButtonText = mNewTabPageLayout.findViewById(R.id.optional_button_text);
-        assertEquals(mActivity.getString(R.string.add), optionalButtonText.getText().toString());
+        assertEquals(
+                mActivity.getString(R.string.omnibox_navattach_add_images),
+                optionalButtonText.getText().toString());
 
         // Clicking doesn't enter image generation mode.
         optionalButton.performClick();
@@ -1189,6 +1217,19 @@ public class NewTabPageCoordinatorUnitTest {
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/1"
     })
     public void testComposeplateButtonClicked_ActionChipsEnabled() {
+        testComposeplateButtonClickedImpl(/* expectedFocusSearchBox= */ true);
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/4"
+    })
+    public void testComposeplateButtonClicked_AddImageAndCreateImageChips() {
+        // The add image and create image chips aren't shown yet.
+        assertEquals(
+                View.GONE, mNewTabPageLayout.findViewById(R.id.optional_button).getVisibility());
+
         testComposeplateButtonClickedImpl(/* expectedFocusSearchBox= */ true);
     }
 
@@ -1235,7 +1276,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     /**
-     * Verifies that the gallery chip falls back to the default chip on devices that don't support
+     * Verifies that the add image chip falls back to the default chip on devices that don't support
      * the fusebox.
      */
     @Test
@@ -1243,7 +1284,7 @@ public class NewTabPageCoordinatorUnitTest {
         ChromeFeatureList.NTP_AURORA,
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/3"
     })
-    public void testOptionalButton_Gallery_NonFuseboxDevice_FallsBackToDefault() {
+    public void testOptionalButton_AddImage_NonFuseboxDevice_FallsBackToDefault() {
         testOptionalButtonNonFuseboxDeviceImpl();
     }
 
@@ -1258,8 +1299,34 @@ public class NewTabPageCoordinatorUnitTest {
         assertEquals(View.GONE, optionalButton.getVisibility());
     }
 
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.NTP_AURORA,
+        ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/1"
+    })
+    public void testIncognitoButtonClicked() {
+        // The composeplate is created in setUp() since the default search engine is Google.
+        assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
+        View trailingButton = mNewTabPageLayout.findViewById(R.id.trailing_button);
+        assertEquals(View.VISIBLE, trailingButton.getVisibility());
+        String expectedContentDescription =
+                mActivity.getString(R.string.accessibility_new_incognito_tab_page);
+        assertEquals(expectedContentDescription, trailingButton.getContentDescription());
+        assertEquals(expectedContentDescription, trailingButton.getTooltipText());
+        TextView trailingButtonText = mNewTabPageLayout.findViewById(R.id.trailing_button_text);
+        assertEquals(
+                mActivity.getString(R.string.notification_category_incognito),
+                trailingButtonText.getText().toString());
+
+        clickButtonAndVerifyClickMetric(
+                R.id.trailing_button, ModuleTypeOnStartAndNtp.COMPOSEPLATE_VIEW_INCOGNITO_BUTTON);
+
+        verify(mManager).loadUrl(any(LoadUrlParams.class), /* incognito= */ eq(true));
+    }
+
     /**
-     * Verifies that clicking the Create image chip focuses the search box in image generation mode.
+     * Verifies that clicking the Create image chip focuses the search box in image generation mode
+     * and records the click.
      */
     @Test
     @EnableFeatures({
@@ -1269,9 +1336,9 @@ public class NewTabPageCoordinatorUnitTest {
     public void testCreateImageButtonClicked() {
         // The composeplate is created in setUp() since the default search engine is Google.
         assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
-        View optionalButton = mNewTabPageLayout.findViewById(R.id.optional_button);
-
-        optionalButton.performClick();
+        clickButtonAndVerifyClickMetric(
+                R.id.optional_button,
+                ModuleTypeOnStartAndNtp.COMPOSEPLATE_VIEW_CREATE_IMAGE_BUTTON);
 
         verify(mManager)
                 .focusSearchBox(
@@ -1281,18 +1348,20 @@ public class NewTabPageCoordinatorUnitTest {
                         /* pastedText= */ null);
     }
 
-    /** Verifies that clicking the gallery chip focuses the search box to open the gallery. */
+    /**
+     * Verifies that clicking the add image chip focuses the search box to open the gallery and
+     * records the click.
+     */
     @Test
     @EnableFeatures({
         ChromeFeatureList.NTP_AURORA,
         ChromeFeatureList.NTP_AURORA_V2 + ":action_chips/3"
     })
-    public void testGalleryButtonClicked_focusesSearchBoxForGallery() {
+    public void testAddImageButtonClicked_focusesSearchBoxForGallery() {
         // The composeplate is created in setUp() since the default search engine is Google.
         assertNotNull(mCoordinator.getComposeplateCoordinatorForTesting());
-        View optionalButton = mNewTabPageLayout.findViewById(R.id.optional_button);
-
-        optionalButton.performClick();
+        clickButtonAndVerifyClickMetric(
+                R.id.optional_button, ModuleTypeOnStartAndNtp.COMPOSEPLATE_VIEW_ADD_IMAGE_BUTTON);
 
         verify(mManager)
                 .focusSearchBox(
@@ -1745,10 +1814,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures({
-        ChromeFeatureList.NTP_AURORA,
-        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
-    })
+    @Features.EnableFeatures({ChromeFeatureList.NTP_AURORA})
     public void testOnCustomizedBackgroundChanged_composeplateFlagNotInitialized_earlyExit() {
         setupMockSubCoordinators();
         mCoordinator.setIsComposeplateEnabledForTesting(TriState.NOT_SET);
@@ -1766,10 +1832,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures({
-        ChromeFeatureList.NTP_AURORA,
-        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
-    })
+    @Features.EnableFeatures({ChromeFeatureList.NTP_AURORA})
     public void testOnCustomizedBackgroundChanged_searchBoxNotInitialized_earlyExit() {
         setupMockSubCoordinators();
         mCoordinator.setIsComposeplateEnabledForTesting(TriState.TRUE);
@@ -1819,10 +1882,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.DisableFeatures({
-        ChromeFeatureList.NTP_AURORA,
-        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
-    })
+    @Features.DisableFeatures(ChromeFeatureList.NTP_AURORA)
     public void
             testOnCustomizedBackgroundChanged_searchBox_uninitializedAndShouldNotApply_doesNotApplyBackground() {
         setupMockSubCoordinators();
@@ -1849,7 +1909,6 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void
             testOnCustomizedBackgroundChanged_searchBox_alreadyAppliedAndShouldApply_doesNotReapplyBackground() {
         setupMockSubCoordinators();
@@ -1867,10 +1926,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.DisableFeatures({
-        ChromeFeatureList.NTP_AURORA,
-        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
-    })
+    @Features.DisableFeatures(ChromeFeatureList.NTP_AURORA)
     public void
             testOnCustomizedBackgroundChanged_composeplate_uninitializedAndShouldNotApply_doesNotApplyBackground() {
         setupMockSubCoordinators();
@@ -1896,7 +1952,6 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void
             testOnCustomizedBackgroundChanged_composeplate_alreadyAppliedAndShouldApply_doesNotReapplyBackground() {
         setupMockSubCoordinators();
@@ -1915,7 +1970,6 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void
             testOnCustomizedBackgroundChanged_searchBox_previouslyFalseAndShouldApply_appliesWhiteBackground() {
         setupMockSubCoordinators();
@@ -1962,7 +2016,6 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.EnableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void
             testOnCustomizedBackgroundChanged_composeplate_previouslyFalseAndShouldApply_appliesWhiteBackground() {
         setupMockSubCoordinators();
@@ -1987,10 +2040,7 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.DisableFeatures({
-        ChromeFeatureList.NTP_AURORA,
-        ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2
-    })
+    @Features.DisableFeatures(ChromeFeatureList.NTP_AURORA)
     public void
             testOnCustomizedBackgroundChanged_searchBox_alreadyAppliedAndShouldNotApply_removesWhiteBackground() {
         setupMockSubCoordinators();
@@ -2006,7 +2056,6 @@ public class NewTabPageCoordinatorUnitTest {
     }
 
     @Test
-    @Features.DisableFeatures(ChromeFeatureList.NEW_TAB_PAGE_CUSTOMIZATION_V2)
     public void
             testOnCustomizedBackgroundChanged_composeplate_alreadyAppliedAndShouldNotApply_removesWhiteBackground() {
         setupMockSubCoordinators();
@@ -2324,6 +2373,231 @@ public class NewTabPageCoordinatorUnitTest {
                 mCoordinator.getCurrentNtpFakeSearchBoxTransitionStartOffset());
     }
 
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_LiveThemeSwitchWithEarlierListener() {
+        final int systemTopInset = 50;
+        int toolbarHeightNoShadow =
+                mActivity.getResources().getDimensionPixelSize(R.dimen.toolbar_height_no_shadow);
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+        List<Boolean> observedSupportsEdgeToEdgeInEarlyListener = new ArrayList<>();
+        List<Integer> observedTopInsetInEarlyListener = new ArrayList<>();
+
+        // Register an earlier HomepageStateListener before creating NewTabPageCoordinator,
+        // reproducing EdgeToEdgeControllerImpl and TopInsetCoordinator registering during Activity
+        // initialization before an NTP is created.
+        HomepageStateListener earlyListener =
+                new HomepageStateListener() {
+                    @Override
+                    public void onBackgroundImageChanged(
+                            Bitmap originalBitmap,
+                            BackgroundImageInfo backgroundImageInfo,
+                            boolean fromInitialization,
+                            @NtpBackgroundType int oldType,
+                            @NtpBackgroundType int newType) {
+                        if (fromInitialization) return;
+                        recordStateFromEarlyListener();
+                    }
+
+                    @Override
+                    public void onBackgroundColorChanged(
+                            NtpThemeColorInfo ntpThemeColorInfo,
+                            @ColorInt int backgroundColor,
+                            boolean fromInitialization,
+                            @NtpBackgroundType int oldType,
+                            @NtpBackgroundType int newType) {
+                        if (fromInitialization) return;
+                        recordStateFromEarlyListener();
+                    }
+
+                    @Override
+                    public void onBackgroundReset(@NtpBackgroundType int oldType) {
+                        recordStateFromEarlyListener();
+                    }
+
+                    private void recordStateFromEarlyListener() {
+                        boolean supportsEdgeToEdge = mCoordinator.supportsEdgeToEdgeOnTop();
+                        observedSupportsEdgeToEdgeInEarlyListener.add(supportsEdgeToEdge);
+                        mCoordinator.onToEdgeChange(systemTopInset, supportsEdgeToEdge);
+                        observedTopInsetInEarlyListener.add(mCoordinator.getTopInset());
+                    }
+                };
+        configManager.addListener(earlyListener, mActivity, /* skipNotify= */ true);
+
+        createCoordinator(/* isLff= */ false);
+
+        assertTrue(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+        assertEquals(0, mCoordinator.getTopInset());
+
+        // 1. Live switch: DEFAULT -> CHROME_COLOR.
+        configManager.onBackgroundDataChanged(
+                mActivity,
+                createBlueChromeColorData(),
+                /* shouldNotifySyncedThemeManager= */ false);
+
+        assertEquals(List.of(true), observedSupportsEdgeToEdgeInEarlyListener);
+        assertEquals(List.of(systemTopInset), observedTopInsetInEarlyListener);
+        assertTrue(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+        assertEquals(toolbarHeightNoShadow + systemTopInset, mNewTabPageLayout.getPaddingTop());
+
+        // 2. Live reset: CHROME_COLOR -> DEFAULT.
+        observedSupportsEdgeToEdgeInEarlyListener.clear();
+        observedTopInsetInEarlyListener.clear();
+        configManager.onBackgroundDataChanged(
+                mActivity, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
+
+        assertEquals(List.of(false), observedSupportsEdgeToEdgeInEarlyListener);
+        assertEquals(List.of(0), observedTopInsetInEarlyListener);
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+        assertEquals(toolbarHeightNoShadow, mNewTabPageLayout.getPaddingTop());
+
+        // 3. Live switch: DEFAULT -> IMAGE_FROM_DISK.
+        observedSupportsEdgeToEdgeInEarlyListener.clear();
+        observedTopInsetInEarlyListener.clear();
+        Bitmap bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888);
+        BackgroundImageInfo imageInfo =
+                new BackgroundImageInfo(
+                        new Matrix(),
+                        new Matrix(),
+                        /* portraitWindowSize= */ null,
+                        /* landscapeWindowSize= */ null);
+        NtpBackgroundDataUploadImage uploadImageData =
+                new NtpBackgroundDataUploadImage(
+                        PlatformType.ANDROID,
+                        imageInfo,
+                        bitmap,
+                        /* primaryColor= */ Color.BLUE,
+                        /* fileIdHash= */ "test_file_id_hash");
+        configManager.onBackgroundDataChanged(
+                mActivity, uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
+
+        assertEquals(List.of(true), observedSupportsEdgeToEdgeInEarlyListener);
+        assertEquals(List.of(systemTopInset), observedTopInsetInEarlyListener);
+        assertTrue(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertTrue(mCoordinator.useLightIconTint());
+        assertEquals(toolbarHeightNoShadow + systemTopInset, mNewTabPageLayout.getPaddingTop());
+
+        // 4. Live reset: IMAGE_FROM_DISK -> DEFAULT.
+        observedSupportsEdgeToEdgeInEarlyListener.clear();
+        observedTopInsetInEarlyListener.clear();
+        configManager.onBackgroundDataChanged(
+                mActivity, /* backgroundData= */ null, /* shouldNotifySyncedThemeManager= */ false);
+
+        assertEquals(List.of(false), observedSupportsEdgeToEdgeInEarlyListener);
+        assertEquals(List.of(0), observedTopInsetInEarlyListener);
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+        assertEquals(toolbarHeightNoShadow, mNewTabPageLayout.getPaddingTop());
+
+        // 5. Destroying the coordinator unregisters its listener.
+        configManager.removeListener(earlyListener);
+        assertTrue(configManager.getListenersSizeForTesting() > 0);
+        mCoordinator.destroy();
+        assertEquals(0, configManager.getListenersSizeForTesting());
+        configManager.onBackgroundDataChanged(
+                mActivity, uploadImageData, /* shouldNotifySyncedThemeManager= */ false);
+        assertFalse(mCoordinator.useLightIconTint());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_ConstructedWithActiveCustomThemeOnPhone() {
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+        applyChromeColorTheme();
+
+        createCoordinator(/* isLff= */ false);
+        assertTrue(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertTrue(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+
+        // Also verify construction while an uploaded image is configured on disk (even before its
+        // bitmap finishes async decoding).
+        setupDiskImageBackground();
+        createCoordinator(/* isLff= */ false);
+        assertTrue(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertTrue(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertTrue(mCoordinator.useLightIconTint());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_InitializesConfigManagerOnConstruction() {
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+
+        // Persist COLOR_FROM_HEX without primaryColorLight so ensureInitialized() (triggered by
+        // initHomepageStateListener()) falls back to DEFAULT before observers query
+        // supportsEdgeToEdgeOnTop().
+        NtpCustomizationUtils.setNtpBackgroundTypeToSharedPreference(
+                NtpBackgroundType.COLOR_FROM_HEX);
+        NtpCustomizationConfigManager configManager = new NtpCustomizationConfigManager();
+        NtpCustomizationConfigManager.setInstanceForTesting(configManager);
+        assertEquals(NtpBackgroundType.COLOR_FROM_HEX, configManager.getBackgroundType());
+
+        createCoordinator(/* isLff= */ false);
+
+        assertEquals(NtpBackgroundType.DEFAULT, configManager.getBackgroundType());
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_DisabledOnLff() {
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+        applyChromeColorTheme();
+
+        createCoordinator(/* isLff= */ true);
+
+        assertFalse(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_DisabledWhenWindowNotEdgeToEdge() {
+        applyChromeColorTheme();
+
+        createCoordinator(/* isLff= */ false);
+
+        assertFalse(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+    }
+
+    @Test
+    @Config(sdk = Build.VERSION_CODES.R)
+    public void testSupportsEdgeToEdgeOnTop_DisabledWhenCustomizationDisabledByPolicy() {
+        NtpCustomizationPolicyManager policyManager = mock(NtpCustomizationPolicyManager.class);
+        NtpCustomizationPolicyManager.setInstanceForTesting(policyManager);
+        when(policyManager.isNtpCustomBackgroundEnabled()).thenReturn(false);
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+        configManager.setBackgroundTypeForTesting(NtpBackgroundType.CHROME_COLOR);
+
+        createCoordinator(/* isLff= */ false);
+
+        // Verify behaviorally that NewTabPageCoordinator did not register a HomepageStateListener
+        // when NTP theme customization is disabled by policy.
+        Bitmap bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888);
+        BackgroundImageInfo imageInfo =
+                new BackgroundImageInfo(
+                        new Matrix(),
+                        new Matrix(),
+                        /* portraitWindowSize= */ null,
+                        /* landscapeWindowSize= */ null);
+        configManager.notifyBackgroundImageChanged(
+                bitmap, imageInfo, /* fromInitialization= */ false, NtpBackgroundType.DEFAULT);
+        assertFalse(mCoordinator.supportsEnableEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.supportsEdgeToEdgeOnTop());
+        assertFalse(mCoordinator.useLightIconTint());
+    }
+
     /**
      * Makes the {@link SideUiStateProvider} available to the coordinator created in {@link
      * #setUp()}, and returns the {@link SideUiObserver} it registers. Invocations on {@link
@@ -2346,9 +2620,9 @@ public class NewTabPageCoordinatorUnitTest {
     private NtpCustomizationCoordinator setUpThemeTipTrigger() {
         mCoordinator.destroy();
         createCoordinator(/* isLff= */ false);
-        NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
-        ChromeFeatureList.sNewTabPageCustomizationV2ForceShowTipBottomSheet.setForTesting(true);
-        ChromeFeatureList.sNewTabPageCustomizationV2ShowTipBottomSheet.setForTesting(true);
+        mEdgeToEdgeStateProvider = NtpCustomizationTestHelper.setupEdgeToEdge(mWindowAndroid);
+        ChromeFeatureList.sNewTabPageCustomizationThemeDebugForceShowTipBottomSheet.setForTesting(
+                true);
         NtpCustomizationPromoManager.setEnableForTesting(true);
         NtpCustomizationCoordinatorFactory factory = mock(NtpCustomizationCoordinatorFactory.class);
         NtpCustomizationCoordinatorFactory.setInstanceForTesting(factory);
@@ -2358,5 +2632,33 @@ public class NewTabPageCoordinatorUnitTest {
                 .thenReturn(customizationCoordinator);
         assertFalse(NtpCustomizationUtils.isThemeTipBottomSheetShownFromSharedPreference());
         return customizationCoordinator;
+    }
+
+    private NtpBackgroundDataColor createBlueChromeColorData() {
+        return new NtpBackgroundDataColor(
+                mActivity,
+                PlatformType.ANDROID,
+                NtpThemeColorId.NTP_COLORS_BLUE,
+                /* isChromeColorDailyRefreshEnabled= */ false);
+    }
+
+    private void applyChromeColorTheme() {
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+        configManager.ensureInitialized(mActivity);
+        configManager.onBackgroundDataChanged(
+                mActivity,
+                createBlueChromeColorData(),
+                /* shouldNotifySyncedThemeManager= */ false);
+    }
+
+    private void clickButtonAndVerifyClickMetric(
+            @IdRes int buttonId, @ModuleTypeOnStartAndNtp int expectedModuleType) {
+        HistogramWatcher histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "NewTabPage.Module.Click", expectedModuleType);
+
+        mNewTabPageLayout.findViewById(buttonId).performClick();
+
+        histogramWatcher.assertExpected();
     }
 }

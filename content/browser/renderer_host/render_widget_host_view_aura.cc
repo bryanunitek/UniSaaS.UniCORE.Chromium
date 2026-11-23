@@ -54,6 +54,7 @@
 #include "content/browser/renderer_host/render_widget_host_view_event_handler.h"
 #include "content/browser/renderer_host/unbounded_surface_window_aura.h"
 #include "content/browser/renderer_host/visible_time_request_trigger.h"
+#include "content/common/features.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/device_service.h"
 #include "content/public/browser/render_view_host.h"
@@ -124,7 +125,6 @@
 #include "components/stylus_handwriting/win/features.h"
 #include "content/browser/renderer_host/input/stylus_handwriting_controller_win.h"
 #include "content/browser/renderer_host/legacy_render_widget_host_win.h"
-#include "content/common/features.h"
 #include "ui/accessibility/platform/ax_fragment_root_win.h"
 #include "ui/accessibility/platform/browser_accessibility_manager_win.h"
 #include "ui/accessibility/platform/browser_accessibility_win.h"
@@ -413,10 +413,10 @@ void RenderWidgetHostViewAura::InitAsChild(gfx::NativeView parent_view) {
   CHECK_EQ(widget_type_, WidgetType::kFrame);
   CreateAuraWindow(aura::client::WINDOW_TYPE_CONTROL);
 
-  // Adding the window to a root window can run a nested message loop
-  // (UpdateLegacyWin() on Windows) in which this view is destroyed, and so can
-  // SetInputScope() below. Don't delete it until this returns, but stop using
-  // it once it is destroyed.
+  // Attaching the window to a root window or calling SetInputScope() below may
+  // synchronously destroy this view via native window, focus, or input-method
+  // callbacks (see content/browser/SECURITY.md). Defer deletion until this
+  // returns, and stop using it once destruction is pending.
   ScopedInputDispatchPin pin(this);
   if (parent_view)
     parent_view->AddChild(GetNativeView());
@@ -467,8 +467,8 @@ void RenderWidgetHostViewAura::InitAsChild(gfx::NativeView parent_view) {
     InputScope last_input_scope =
         host->window()->GetProperty(kLastInputScopeKey);
     if (last_input_scope != input_scope) {
-      ui::tsf_inputscope::SetInputScope(GetHostWindowHWND(), input_scope);
       host->window()->SetProperty(kLastInputScopeKey, input_scope);
+      ui::tsf_inputscope::SetInputScope(GetHostWindowHWND(), input_scope);
     }
   }
 #endif
@@ -522,10 +522,10 @@ void RenderWidgetHostViewAura::InitAsPopup(
       ui::OwnedWindowConstraintAdjustment::kAdjustmentFlipY};
   window_->SetProperty(aura::client::kOwnedWindowAnchor, owned_window_anchor);
 
-  // ParentWindowWithContext(), SetBounds() and ShowWithVisibility() can run a
-  // nested message loop (UpdateLegacyWin() on Windows) in which this popup is
-  // closed, e.g. because its parent loses focus or is destroyed. Don't delete
-  // it until this returns, but stop using it once it is closed.
+  // ParentWindowWithContext(), SetBounds(), and ShowWithVisibility() may
+  // synchronously close this popup via native window or focus notifications
+  // (e.g. if its parent loses focus or is destroyed). Defer deletion until this
+  // returns, and stop using it once destruction is pending.
   ScopedInputDispatchPin pin(this);
   aura::Window* root = popup_parent_host_view_->window_->GetRootWindow();
   aura::client::ParentWindowWithContext(window_, root, bounds_in_screen,
@@ -570,6 +570,14 @@ void RenderWidgetHostViewAura::InitAsPopup(
 void RenderWidgetHostViewAura::Hide() {
   window_->Hide();
   visibility_ = Visibility::HIDDEN;
+  // OnOldViewDidNavigatePreCommit() keeps the id of a view that has shown no
+  // content. If the commit swaps in another view instead, drop the id that
+  // the DelegatedFrameHost no longer embeds, so the next show allocates one.
+  if (!has_pre_navigation_content_ && !GetCurrentSurfaceId().is_valid() &&
+      base::FeatureList::IsEnabled(
+          features::kKeepLocalSurfaceIdOnFirstNavigation)) {
+    window_->InvalidateLocalSurfaceId();
+  }
   HideImpl();
 }
 
@@ -653,8 +661,8 @@ void RenderWidgetHostViewAura::HandleBoundsInRootChanged() {
   }
 #if BUILDFLAG(IS_WIN)
   if (legacy_render_widget_host_HWND_) {
-    // `SetBounds()` calls ::SetWindowPos which can spin a nested message loop
-    // on Windows, potentially destroying `this`.
+    // `SetBounds()` calls ::SetWindowPos, which synchronously dispatches window
+    // messages on Windows, potentially destroying `this`.
     base::WeakPtr<RenderWidgetHostViewAura> weak_this(
         weak_ptr_factory_.GetWeakPtr());
     legacy_render_widget_host_HWND_->SetBounds(bounds_in_root);
@@ -813,7 +821,8 @@ void RenderWidgetHostViewAura::HideImpl() {
       if (host && legacy_render_widget_host_HWND_) {
         // We reparent the legacy Chrome_RenderWidgetHostHWND window to the
         // global hidden window on the same lines as Windowed plugin windows.
-        // This can spin a nested event loop that could potentially delete this.
+        // This synchronously dispatches window messages and could potentially
+        // delete `this`.
         base::WeakPtr<RenderWidgetHostViewAura> weak_this(
             weak_ptr_factory_.GetWeakPtr());
         legacy_render_widget_host_HWND_->UpdateParent(ui::GetHiddenWindow());
@@ -1358,6 +1367,13 @@ void RenderWidgetHostViewAura::TransformPointToRootSurface(gfx::PointF* point) {
 gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
   aura::Window* top_level = window_->GetToplevelWindow();
   gfx::Rect bounds(top_level->GetBoundsInScreen());
+  // Exclude the parts of the window that the window manager does not treat as
+  // part of the window (e.g. client-drawn shadows), consistent with
+  // GetBoundsInScreenWithoutTransform(). window.moveTo() and window.resizeTo()
+  // combine these bounds with the requested origin or size.
+  if (const aura::WindowTreeHost* host = top_level->GetHost()) {
+    bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
+  }
 
 #if BUILDFLAG(IS_WIN)
   // TODO(zturner,iyengar): This will break when we remove the legacy hwnd, so a
@@ -1414,7 +1430,14 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreenWithoutTransform() {
 
   aura::Window* top_level = window_->GetToplevelWindow();
   CHECK(top_level);
-  return top_level->GetBoundsInScreenWithoutTransform();
+  gfx::Rect bounds = top_level->GetBoundsInScreenWithoutTransform();
+  // Exclude the parts of the window that the window manager does not treat as
+  // part of the window (e.g. client-drawn shadows), so that window.screenX,
+  // window.outerWidth etc. match the visible window.
+  if (const aura::WindowTreeHost* host = top_level->GetHost()) {
+    bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
+  }
+  return bounds;
 }
 
 void RenderWidgetHostViewAura::WheelEventAck(
@@ -1477,6 +1500,13 @@ void RenderWidgetHostViewAura::GestureEventAck(
 void RenderWidgetHostViewAura::ProcessAckedTouchEvent(
     const input::TouchEventWithLatencyInfo& touch,
     blink::mojom::InputEventResultState ack_result) {
+#if BUILDFLAG(IS_WIN)
+  // A handler must take properties before dispatch. An entry left at ACK time
+  // was not claimed, even if the touch was dropped before reaching a renderer.
+  pending_stylus_handwriting_properties_.erase(
+      touch.event.unique_touch_event_id);
+#endif
+
   aura::WindowTreeHost* window_host = window_->GetHost();
   // |host| is NULL during tests.
   if (!window_host)
@@ -2750,24 +2780,31 @@ bool RenderWidgetHostViewAura::ShouldInitiateStylusWriting() {
   return StylusHandwritingControllerWin::IsHandwritingAPIAvailable();
 }
 
-std::optional<gfx::Vector2dF>
-RenderWidgetHostViewAura::GetStylusHandwritingPixelsPerInch() {
-  if (!last_stylus_handwriting_properties_) {
+std::optional<ui::StylusHandwritingPropertiesWin>
+RenderWidgetHostViewAura::TakeStylusHandwritingProperties(
+    uint32_t touch_start_event_id) {
+  auto it = pending_stylus_handwriting_properties_.find(touch_start_event_id);
+  if (it == pending_stylus_handwriting_properties_.end()) {
     return std::nullopt;
   }
-  return last_stylus_handwriting_properties_->pixels_per_inch;
+  ui::StylusHandwritingPropertiesWin properties = std::move(it->second);
+  pending_stylus_handwriting_properties_.erase(it);
+  return properties;
 }
 
-void RenderWidgetHostViewAura::OnStartStylusWriting() {
+void RenderWidgetHostViewAura::OnStartStylusWriting(
+    const std::optional<input::StylusWritingProperties>& properties) {
   StartStylusWritingImpl(
       this,
       base::BindRepeating(&RenderWidgetHostViewAura::OnFocusHandwritingTarget,
-                          weak_ptr_factory_.GetWeakPtr()));
+                          weak_ptr_factory_.GetWeakPtr()),
+      properties);
 }
 
 void RenderWidgetHostViewAura::StartStylusWritingImpl(
     RenderWidgetHostViewBase* initiating_view,
-    OnFocusHandwritingTargetCallback callback) {
+    OnFocusHandwritingTargetCallback callback,
+    const std::optional<input::StylusWritingProperties>& properties) {
   if (destroy_pending()) {
     return;
   }
@@ -2780,19 +2817,22 @@ void RenderWidgetHostViewAura::StartStylusWritingImpl(
     return;
   }
 
-  if (!last_stylus_handwriting_properties_.has_value()) {
-    mojo::ReportBadMessage(
-        "OnStartStylusWriting(): unexpected state. "
-        "Last stylus handwriting properties are empty");
-    return;
+  const bool use_legacy_properties = !properties;
+  if (use_legacy_properties) {
+    if (!last_stylus_handwriting_properties_) {
+      mojo::ReportBadMessage(
+          "OnStartStylusWriting(): unexpected state. "
+          "Last stylus handwriting properties are empty");
+      return;
+    }
   }
   // Call Windows Text Services Framework Shell Handwriting API.
   // Will call ITfHandwriting::RequestHandwritingForPointer to
   // display ink, then ITfHandwritingRequest::SetInputEvaluation to confirm
-  // intent. RequestHandwritingForPointer is an asynchronous request, however
-  // this method will be called after GestureScrollBegin, so intent can be
-  // confirmed immediately. After intent is confirmed, the API will request
-  // that the focus is updated by calling
+  // intent. RequestHandwritingForPointer is asynchronous, but the caller has
+  // already established intent through scroll or small-gesture eligibility,
+  // so intent can be confirmed immediately. The API will then request that
+  // focus is updated by calling
   // ITfHandwritingSink::FocusHandwritingTarget.
   //
   // To handle ITfHandwritingSink::FocusHandwritingTarget, the browser will
@@ -2810,8 +2850,10 @@ void RenderWidgetHostViewAura::StartStylusWritingImpl(
   // view is destroyed while a focus result is pending.
   handwriting_controller->OnStartStylusWriting(
       initiating_view, std::move(callback),
-      last_stylus_handwriting_properties_.value());
-  last_stylus_handwriting_properties_.reset();
+      properties ? *properties : *last_stylus_handwriting_properties_);
+  if (use_legacy_properties) {
+    last_stylus_handwriting_properties_.reset();
+  }
 }
 
 void RenderWidgetHostViewAura::OnEditElementFocusedForStylusWriting(
@@ -2862,8 +2904,9 @@ void RenderWidgetHostViewAura::OnEditElementFocusedForStylusWriting(
 
 void RenderWidgetHostViewAura::StartStylusWritingFromChildHostView(
     RenderWidgetHostViewBase* view,
-    OnFocusHandwritingTargetCallback callback) {
-  StartStylusWritingImpl(view, std::move(callback));
+    OnFocusHandwritingTargetCallback callback,
+    const std::optional<input::StylusWritingProperties>& properties) {
+  StartStylusWritingImpl(view, std::move(callback), properties);
 }
 
 void RenderWidgetHostViewAura::OnFocusHandwritingTarget(
@@ -2904,6 +2947,11 @@ void RenderWidgetHostViewAura::OnTouchEvent(ui::TouchEvent* event) {
     // handwriting request in OnStartStylusWriting().
     last_stylus_handwriting_properties_ =
         ui::GetStylusHandwritingProperties(*event);
+    if (stylus_handwriting::win::kStylusHandwritingWinSmallGestures.Get() &&
+        last_stylus_handwriting_properties_) {
+      pending_stylus_handwriting_properties_.insert_or_assign(
+          event->unique_event_id(), *last_stylus_handwriting_properties_);
+    }
     TRACE_EVENT2(
         "ime", "RenderWidgetHostViewAura::OnTouchEvent",
         "handwriting_pointer_id",
@@ -2931,6 +2979,13 @@ void RenderWidgetHostViewAura::OnTouchEvent(ui::TouchEvent* event) {
 #endif  // BUILDFLAG(IS_WIN)
 
   event_handler_->OnTouchEvent(event);
+#if BUILDFLAG(IS_WIN)
+  // Invalid or locally consumed touches have no input-router ACK to clear
+  // their staged properties.
+  if (!event->synchronous_handling_disabled()) {
+    pending_stylus_handwriting_properties_.erase(event->unique_event_id());
+  }
+#endif
 }
 
 void RenderWidgetHostViewAura::OnGestureEvent(ui::GestureEvent* event) {
@@ -3070,6 +3125,10 @@ void RenderWidgetHostViewAura::OnRenderFrameMetadataChangedAfterActivation(
     base::TimeTicks activation_time) {
   const cc::RenderFrameMetadata& metadata =
       host()->render_frame_metadata_provider()->LastRenderFrameMetadata();
+
+  if (metadata.local_surface_id && metadata.local_surface_id->is_valid()) {
+    has_pre_navigation_content_ = true;
+  }
 
   // TODO(crbug.com/40219248): Remove toSkColor and make all SkColor4f.
   SetContentBackgroundColor(metadata.root_background_color.toSkColor());
@@ -3503,8 +3562,8 @@ void RenderWidgetHostViewAura::InternalSetBounds(const gfx::Rect& rect) {
                               window_->GetLocalSurfaceId());
 
 #if BUILDFLAG(IS_WIN)
-  // `UpdateLegacyWin()` can spin a nested message loop on Windows, potentially
-  // destroying `this`.
+  // `UpdateLegacyWin()` synchronously dispatches window messages on Windows,
+  // potentially destroying `this`.
   base::WeakPtr<RenderWidgetHostViewAura> weak_this(
       weak_ptr_factory_.GetWeakPtr());
   UpdateLegacyWin();
@@ -3534,8 +3593,8 @@ void RenderWidgetHostViewAura::UpdateLegacyWin() {
   if (legacy_window_destroyed_ || !GetHostWindowHWND())
     return;
 
-  // `Create`, `UpdateParent`, and `SetBounds` can all spin a nested message
-  // loop on Windows, potentially destroying `this`.
+  // `Create`, `UpdateParent`, and `SetBounds` can all synchronously dispatch
+  // window messages on Windows, potentially destroying `this`.
   base::WeakPtr<RenderWidgetHostViewAura> weak_this(
       weak_ptr_factory_.GetWeakPtr());
 
@@ -3598,8 +3657,8 @@ void RenderWidgetHostViewAura::AddedToRootWindow() {
   }
 
 #if BUILDFLAG(IS_WIN)
-  // `UpdateLegacyWin()` can spin a nested message loop on Windows, potentially
-  // destroying `this`.
+  // `UpdateLegacyWin()` synchronously dispatches window messages on Windows,
+  // potentially destroying `this`.
   UpdateLegacyWin();
   if (!weak_this) {
     return;
@@ -3624,8 +3683,8 @@ void RenderWidgetHostViewAura::RemovingFromRootWindow() {
 
 #if BUILDFLAG(IS_WIN)
   // Update the legacy window's parent temporarily to the hidden window. It
-  // will eventually get reparented to the right root. This can spin a nested
-  // event loop that can delete `this`, so do it last.
+  // will eventually get reparented to the right root. This synchronously
+  // dispatches window messages and can delete `this`, so do it last.
   if (legacy_render_widget_host_HWND_) {
     legacy_render_widget_host_HWND_->UpdateParent(ui::GetHiddenWindow());
   }
@@ -3711,7 +3770,14 @@ void RenderWidgetHostViewAura::OnOldViewDidNavigatePreCommit() {
   CHECK(delegated_frame_host_) << "Cannot be invoked during destruction.";
 
   // Invalidate the surface so that we don't attempt to evict it multiple times.
-  window_->InvalidateLocalSurfaceId();
+  // A view that has shown no content keeps its id: the browser may already
+  // embed it, and a new id would make the browser's next frame depend on a
+  // surface that the renderer never submits to.
+  if (has_pre_navigation_content_ ||
+      !base::FeatureList::IsEnabled(
+          features::kKeepLocalSurfaceIdOnFirstNavigation)) {
+    window_->InvalidateLocalSurfaceId();
+  }
   delegated_frame_host_->DidNavigateMainFramePreCommit();
   CancelActiveTouches();
 }
@@ -3977,7 +4043,7 @@ void RenderWidgetHostViewAura::DidNavigate() {
     // LocalSurfaceId.
     window_->InvalidateLocalSurfaceId();
   } else {
-    if (is_first_navigation_) {
+    if (!has_pre_navigation_content_) {
       // The first navigation does not need a new LocalSurfaceID. The renderer
       // can use the ID that was already provided.
       SynchronizeVisualProperties(cc::DeadlinePolicy::UseExistingDeadline(),
@@ -3988,7 +4054,7 @@ void RenderWidgetHostViewAura::DidNavigate() {
     }
   }
   delegated_frame_host_->DidNavigate();
-  is_first_navigation_ = false;
+  has_pre_navigation_content_ = true;
 }
 
 void RenderWidgetHostViewAura::CreateUnboundedSurface(

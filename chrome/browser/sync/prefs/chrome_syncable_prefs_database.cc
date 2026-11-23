@@ -8,7 +8,6 @@
 
 #include "base/containers/fixed_flat_map.h"
 #include "build/build_config.h"
-#include "chrome/browser/accessibility/tree_fixing/pref_names.h"
 #include "chrome/browser/desktop_to_mobile_promos/promos_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/ui/read_anything/read_anything_prefs.h"
@@ -18,7 +17,6 @@
 #include "components/language/core/browser/pref_names.h"
 #include "components/live_caption/pref_names.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
-#include "components/privacy_sandbox/privacy_sandbox_prefs.h"
 #include "components/spellcheck/browser/pref_names.h"
 #include "components/sync/base/data_type.h"
 #include "components/sync_preferences/syncable_prefs_database.h"
@@ -37,6 +35,10 @@
 #include "components/user_manager/user_manager_pref_names.h"
 #include "components/variations/service/google_groups_manager_prefs.h"
 #include "ui/events/ash/pref_names.h"
+#endif
+
+#if BUILDFLAG(IS_ANDROID)
+#include "components/feed/core/shared_prefs/pref_names.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -225,7 +227,7 @@ enum {
   kPerformanceTracingEnabled = 100163,
   kPluginsAlwaysOpenPdfExternally = 100164,
   // kPrivacySandboxApisEnabled = 100165, (deprecated)
-  kPrivacySandboxRelatedWebsiteSetsEnabled = 100166,
+  // kPrivacySandboxRelatedWebsiteSetsEnabled = 100166, (deprecated)
   // kPrivacySandboxManuallyControlled = 100167, (deprecated)
   kPromptForDownload = 100168,
   kProtectedContentDefault = 100169,
@@ -387,7 +389,7 @@ enum {
   kOfficeMoveConfirmationShownForCloudToDriveSyncable = 100321,
   kOfficeMoveConfirmationShownForCloudToOneDriveSyncable = 100322,
   kPinnedCastMigrationComplete = 100323,
-  kAccessibilityAXTreeFixingEnabled = 100324,
+  // kAccessibilityAXTreeFixingEnabled = 100324, (deprecated)
   // kTabSearchMigrationComplete = 100325, (deprecated)
   kReadAloudPlaybackMode = 100326,
   kPinSplitTabButton = 100327,
@@ -451,6 +453,9 @@ enum {
   kExtensionsPinnedByDefault = 100385,
   kAudioFocusEnforcementEnabled = 100386,
   kTtcAutoPinnedMigration = 100387,
+  kGlicSmartSelectionAutoPinnedMigration = 100388,
+  kArticlesListVisibleOnPhone = 100389,
+  kArticlesListVisibleOnTablet = 100390,
   // See components/sync_preferences/README.md about adding new entries here.
   // vvvvv IMPORTANT! vvvvv
   // Note to the reviewer: IT IS YOUR RESPONSIBILITY to ensure that new syncable
@@ -466,6 +471,16 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
     std::string_view,
     sync_preferences::SyncablePrefMetadata>({
 #if BUILDFLAG(IS_ANDROID)
+    {feed::prefs::kArticlesListVisibleOnPhone,
+     {syncable_prefs_ids::kArticlesListVisibleOnPhone, syncer::PREFERENCES,
+      sync_preferences::PrefSensitivity::kNone,
+      sync_preferences::MergeBehavior::kNone,
+      sync_preferences::WriteBehavior::kWriteToBoth}},
+    {feed::prefs::kArticlesListVisibleOnTablet,
+     {syncable_prefs_ids::kArticlesListVisibleOnTablet, syncer::PREFERENCES,
+      sync_preferences::PrefSensitivity::kNone,
+      sync_preferences::MergeBehavior::kNone,
+      sync_preferences::WriteBehavior::kWriteToBoth}},
     {language::prefs::kAppLanguagePromptShown,
      {syncable_prefs_ids::kAppLanguagePromptShown, syncer::PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
@@ -700,6 +715,11 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
     {prefs::kTtcAutoPinnedMigration,
      {syncable_prefs_ids::kTtcAutoPinnedMigration, syncer::PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
+      sync_preferences::MergeBehavior::kNone,
+      sync_preferences::WriteBehavior::kWriteToBoth}},
+    {prefs::kGlicSmartSelectionAutoPinnedMigration,
+     {syncable_prefs_ids::kGlicSmartSelectionAutoPinnedMigration,
+      syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -1431,7 +1451,7 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kChromeOSReleaseNotesVersion,
+    {ash::prefs::kChromeOSReleaseNotesVersion,
      {syncable_prefs_ids::kChromeOSReleaseNotesVersion, syncer::OS_PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
@@ -1516,22 +1536,22 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
       syncer::OS_PRIORITY_PREFERENCES, sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kTextToSpeechLangToVoiceName,
+    {ash::prefs::kTextToSpeechLangToVoiceName,
      {syncable_prefs_ids::kTextToSpeechLangToVoiceName, syncer::OS_PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kTextToSpeechPitch,
+    {ash::prefs::kTextToSpeechPitch,
      {syncable_prefs_ids::kTextToSpeechPitch, syncer::OS_PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kTextToSpeechRate,
+    {ash::prefs::kTextToSpeechRate,
      {syncable_prefs_ids::kTextToSpeechRate, syncer::OS_PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kTextToSpeechVolume,
+    {ash::prefs::kTextToSpeechVolume,
      {syncable_prefs_ids::kTextToSpeechVolume, syncer::OS_PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
@@ -1777,11 +1797,6 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
       syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kAccessibilityAXTreeFixingEnabled,
-     {syncable_prefs_ids::kAccessibilityAXTreeFixingEnabled,
-      syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
-      sync_preferences::MergeBehavior::kNone,
-      sync_preferences::WriteBehavior::kWriteToBoth}},
     {prefs::kAccessibilityMainNodeAnnotationsEnabled,
      {syncable_prefs_ids::kAccessibilityMainNodeAnnotationsEnabled,
       syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
@@ -1862,11 +1877,6 @@ constexpr auto kChromeSyncablePrefsAllowlist = base::MakeFixedFlatMap<
     {prefs::kPluginsAlwaysOpenPdfExternally,
      {syncable_prefs_ids::kPluginsAlwaysOpenPdfExternally, syncer::PREFERENCES,
       sync_preferences::PrefSensitivity::kNone,
-      sync_preferences::MergeBehavior::kNone,
-      sync_preferences::WriteBehavior::kWriteToBoth}},
-    {prefs::kPrivacySandboxRelatedWebsiteSetsEnabled,
-     {syncable_prefs_ids::kPrivacySandboxRelatedWebsiteSetsEnabled,
-      syncer::PREFERENCES, sync_preferences::PrefSensitivity::kNone,
       sync_preferences::MergeBehavior::kNone,
       sync_preferences::WriteBehavior::kWriteToBoth}},
     {prefs::kPromptForDownload,

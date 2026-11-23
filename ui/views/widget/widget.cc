@@ -280,6 +280,10 @@ Widget::~Widget() {
   // is unnecessary.
   is_destroying_ = true;
   widget_closed_ = true;
+  // `override_close_` is still set here when the owner destroys the widget
+  // directly via `widget_.reset()` without calling `Close()`. Reset it now so
+  // native widget teardown below cannot run it during `~Widget()`.
+  override_close_.Reset();
   autosize_task_factory_.InvalidateWeakPtrs();
 
   // The following Notification order is preserved here:
@@ -332,7 +336,6 @@ Widget::~Widget() {
   CHECK(widget_destroying_handled_);
   CHECK(native_widget_destroyed_);
 
-  RemoveObserver(&root_view_->GetViewAccessibility());
   // Destroy RootView after the native widget, so in case the WidgetDelegate is
   // a View in the RootView hierarchy it gets destroyed as a WidgetDelegate
   // first.
@@ -682,11 +685,6 @@ void Widget::InitAccessibility() {
   // connected to the RootView will be able to send accessible events.
   root_view_->GetViewAccessibility().SetRootViewIsReadyToNotifyEvents();
 
-  // We need to add the RootView's ViewAccessibility as an observer of the
-  // widget, so that when the widget is closed, the accessible data is set
-  // accordingly.
-  AddObserver(&root_view_->GetViewAccessibility());
-
   ax_mode_observation_.Observe(&ui::AXPlatform::GetInstance());
 
   // Must be called after `root_view_` is initialized.
@@ -761,10 +759,6 @@ void Widget::ViewHierarchyChanged(const ViewHierarchyChangedDetails& details) {
   if (!details.is_add) {
     if (details.child == dragged_view_) {
       dragged_view_ = nullptr;
-    }
-    FocusManager* focus_manager = GetFocusManager();
-    if (focus_manager) {
-      focus_manager->ViewRemoved(details.child);
     }
     if (native_widget_) {
       native_widget_->ViewRemoved(details.child);
@@ -1003,21 +997,33 @@ void Widget::SetShape(std::unique_ptr<ShapeRects> shape) {
 }
 
 void Widget::CloseWithReason(ClosedReason closed_reason) {
-  // This logic intentionally exists before the 5 early returns below. If a
-  // client does not want a Widget to Close(), the client should not call
-  // Close(). Each of the cases below is to handle client-specific cases that
-  // added logic into this class, rather than modifying the client to not call
-  // Close().
-  if (override_close_) {
-    std::move(override_close_).Run(closed_reason);
-    return;
-  }
-
   if (widget_closed_) {
     // It appears we can hit this code path if you close a modal dialog then
     // close the last browser before the destructor is hit, which triggers
     // invoking Close again.
     return;
+  }
+
+  // This logic intentionally exists before the 4 early returns below. If a
+  // client does not want a Widget to Close(), the client should not call
+  // Close(). Each of the cases below is to handle client-specific cases that
+  // added logic into this class, rather than modifying the client to not call
+  // Close().
+  if (override_close_) {
+    auto override_close = std::move(override_close_);
+    // Cancelling a callback via `WeakPtr` invalidation does not make it null.
+    // Skip cancelled callbacks so the `return` below does not swallow the close
+    // request after a no-op `Run()`.
+    if (!override_close.IsCancelled()) {
+      const ClosedReason previous_closed_reason = closed_reason_;
+      closed_reason_ = closed_reason;
+      auto weak_this = GetWeakPtr();
+      std::move(override_close).Run(closed_reason);
+      if (weak_this && !widget_closed_) {
+        closed_reason_ = previous_closed_reason;
+      }
+      return;
+    }
   }
   if (block_close_) {
     return;
@@ -1052,6 +1058,9 @@ void Widget::CloseWithReason(ClosedReason closed_reason) {
   ax_mode_observation_.Reset();
 
   ScopedCallStackLock on_stack(this);
+  if (root_view_) {
+    root_view_->GetViewAccessibility().OnWidgetClosed(this);
+  }
   observers_.Notify(&WidgetObserver::OnWidgetClosing, this);
 
   internal::AnyWidgetObserverSingleton::GetInstance()->OnAnyWidgetClosing(this);
@@ -1083,6 +1092,9 @@ void Widget::CloseNow() {
 
   {
     ScopedCallStackLock on_stack(this);
+    if (root_view_) {
+      root_view_->GetViewAccessibility().OnWidgetClosed(this);
+    }
     observers_.Notify(&WidgetObserver::OnWidgetClosing, this);
     internal::AnyWidgetObserverSingleton::GetInstance()->OnAnyWidgetClosing(
         this);
@@ -2448,11 +2460,24 @@ void Widget::OnScrollEvent(ui::ScrollEvent* event) {
   ui::ScrollEvent event_copy(*event);
   SendEventToSink(&event_copy);
 
+  // `ui::ScrollEvent` also represents fling events (`kScrollFlingStart` and
+  // `kScrollFlingCancel`), which should not be converted into mouse wheel
+  // events.
+  if (event_copy.type() != ui::EventType::kScroll) {
+    return;
+  }
+
   // Convert unhandled ui::EventType::kScroll events into
-  // ui::EventType::kMousewheel events.
-  if (!event_copy.handled() && event_copy.type() == ui::EventType::kScroll) {
-    ui::MouseWheelEvent wheel(*event);
-    OnMouseEvent(&wheel);
+  // ui::EventType::kMousewheel events, and report whether either one was
+  // handled so that callers do not convert the event again.
+  if (event_copy.handled()) {
+    event->SetHandled();
+    return;
+  }
+  ui::MouseWheelEvent wheel(*event);
+  OnMouseEvent(&wheel);
+  if (wheel.handled()) {
+    event->SetHandled();
   }
 }
 
@@ -2756,6 +2781,12 @@ void Widget::SetAllowScreenshots(bool allow) {
   if (native_widget_) {
     native_widget_->SetAllowScreenshots(allow);
   }
+  allow_screenshots_changed_callbacks_.Notify(allow);
+}
+
+base::CallbackListSubscription Widget::RegisterAllowScreenshotsChangedCallback(
+    base::RepeatingCallback<void(bool)> callback) {
+  return allow_screenshots_changed_callbacks_.Add(std::move(callback));
 }
 
 bool Widget::AreScreenshotsAllowed() {
@@ -3008,7 +3039,7 @@ void Widget::ClearFocusManagerFromWidget() {
   // We are being removed from a window hierarchy.  Treat this as
   // the root_view_ being removed.
   if (focus_manager) {
-    focus_manager->ViewRemoved(root_view_.get());
+    focus_manager->ViewRemoved(root_view_.get(), /*new_parent=*/nullptr);
     CHECK(root_view_);
     // Also notify the view tree in the child widget
     // to perform actions when focus is cleared.
@@ -3076,6 +3107,9 @@ void Widget::HandleWidgetDestroyed() {
 
   ax_mode_observation_.Reset();
 
+  if (root_view_) {
+    root_view_->GetViewAccessibility().OnWidgetClosed(this);
+  }
   observers_.Notify(&WidgetObserver::OnWidgetDestroyed, this);
 
   native_widget_destroyed_ = true;

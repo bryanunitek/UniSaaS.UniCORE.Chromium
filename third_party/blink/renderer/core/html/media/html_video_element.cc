@@ -113,9 +113,6 @@ constexpr int kVisibilityThreshold = 10000;
 
 constexpr base::TimeDelta kTemporaryResourceDeletionDelay = base::Seconds(3);
 
-// If enabled, VideoTiming is held as a strong member of HTMLVideoElement.
-BASE_FEATURE(kKeepVideoTimingAlive, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.
 //
@@ -127,19 +124,30 @@ enum class PictureInPictureSizeConstraintResult {
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/media/enums.xml:PictureInPictureSizeConstraintResult)
 
+AtomicString GetDefaultPosterURLFromSettings(const Document& document) {
+  return document.GetSettings()
+             ? AtomicString(document.GetSettings()->GetDefaultVideoPosterURL())
+             : g_null_atom;
+}
+
+KURL CompletePosterURL(const Document& document,
+                       const AtomicString& poster_url) {
+  StringView url = StripLeadingAndTrailingHtmlSpaces(poster_url);
+  if (url.empty()) {
+    return KURL();
+  }
+  return document.CompleteURL(url);
+}
+
 }  // namespace
 
 HTMLVideoElement::HTMLVideoElement(Document& document)
     : HTMLMediaElement(html_names::kVideoTag, document),
+      default_poster_url_(GetDefaultPosterURLFromSettings(document)),
       cache_deleting_timer_(
           GetDocument().GetTaskRunner(TaskType::kInternalMedia),
           this,
           &HTMLVideoElement::ResetCache) {
-  if (document.GetSettings()) {
-    default_poster_url_ =
-        AtomicString(document.GetSettings()->GetDefaultVideoPosterURL());
-  }
-
   custom_controls_fullscreen_detector_ =
       MakeGarbageCollected<MediaCustomControlsFullscreenDetector>(*this);
 
@@ -156,7 +164,6 @@ void HTMLVideoElement::Trace(Visitor* visitor) const {
   visitor->Trace(wake_lock_);
   visitor->Trace(remoting_interstitial_);
   visitor->Trace(picture_in_picture_interstitial_);
-  visitor->Trace(video_timing_);
   visitor->Trace(cache_deleting_timer_);
   Supplementable<HTMLVideoElement>::Trace(visitor);
   HTMLMediaElement::Trace(visitor);
@@ -183,7 +190,6 @@ Node::InsertionNotificationRequest HTMLVideoElement::InsertedInto(
         AdTracker::AdScriptAncestry ad_script_ancestry;
         if (!IsAdRelated() &&
             ad_tracker->IsAdScriptInStack(
-                AdTracker::StackType::kTopOnly,
                 /*ignore_monkey_patch=*/
                 AdTracker::MonkeyPatchableApi::kNodeAppendChild,
                 &ad_script_ancestry)) {
@@ -798,6 +804,7 @@ void HTMLVideoElement::OnFirstFrame(base::TimeTicks frame_time,
   // picture-in-picture video may return false here.
   if (layout_object &&
       layout_object->FirstFragment().HasLocalBorderBoxProperties()) {
+    // PaintTiming manages the lifetime of `video_timing`.
     VideoTiming* video_timing = MakeGarbageCollected<VideoTiming>();
     video_timing->SetFirstVideoFrameTime(frame_time);
     video_timing->SetIsSufficientContentLoadedForPaint();
@@ -809,12 +816,6 @@ void HTMLVideoElement::OnFirstFrame(base::TimeTicks frame_time,
         *layout_object, videoVisibleSize(), *video_timing,
         layout_object->FirstFragment().LocalBorderBoxProperties(),
         layout_object->AbsoluteBoundingBoxRect());
-
-    if (base::FeatureList::IsEnabled(kKeepVideoTimingAlive)) {
-      // Keep VideoTiming alive as a strong member so it isn't garbage collected
-      // before being reported as LCP.
-      video_timing_ = video_timing;
-    }
   }
 
   MaybeEnterImmersivePictureInPicture();
@@ -869,6 +870,8 @@ void HTMLVideoElement::DidExitFullscreen() {
 }
 
 void HTMLVideoElement::DidMoveToNewDocument(Document& old_document) {
+  default_poster_url_ = GetDefaultPosterURLFromSettings(GetDocument());
+
   if (image_loader_) {
     image_loader_->ElementDidMoveToNewDocument();
   }
@@ -900,6 +903,8 @@ unsigned HTMLVideoElement::webkitDecodedFrameCount() const {
 
 void HTMLVideoElement::DidChangeIsInCanvasSubtree(
     CanvasSubtreePropagation propagation_behavior) {
+  // Reachable from slot assignment recalc; see "Recalc hooks" in
+  // slot_assignment.h.
   HTMLMediaElement::DidChangeIsInCanvasSubtree(propagation_behavior);
   if (IsInCanvasSubtree()) {
     UpdateLayoutObject();
@@ -917,11 +922,11 @@ unsigned HTMLVideoElement::webkitDroppedFrameCount() const {
 }
 
 KURL HTMLVideoElement::PosterImageURL() const {
-  StringView url = StripLeadingAndTrailingHtmlSpaces(ImageSourceURL());
-  if (url.empty()) {
-    return KURL();
-  }
-  return GetDocument().CompleteURL(url);
+  return CompletePosterURL(GetDocument(), ImageSourceURL());
+}
+
+KURL HTMLVideoElement::DefaultPosterImageURL() const {
+  return CompletePosterURL(GetDocument(), default_poster_url_);
 }
 
 bool HTMLVideoElement::IsDefaultPosterImageURL() const {

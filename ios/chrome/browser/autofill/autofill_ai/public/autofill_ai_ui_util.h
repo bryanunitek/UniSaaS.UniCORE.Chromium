@@ -30,6 +30,11 @@ struct AutofillAiEntityFooterContent {
   // The subset of link URLs originating from legal disclosure messages, used
   // for funnel metrics logging.
   std::vector<GURL> legal_message_urls;
+  // The message IDs of all localized strings used to build the storage notice,
+  // template first (matching desktop's `GetWalletImportPromptNotice()`).
+  // Recorded by the Consent Auditor when the user accepts a Wallet save, so
+  // that the logged consent matches the displayed text.
+  std::vector<int> consent_string_ids;
 };
 
 // Returns the default icon for the Autofill AI entity type.
@@ -59,26 +64,6 @@ NSString* GetDialogTitleForViewEntity(EntityTypeName entity_type_name);
 // Returns the title for a dialog to edit an entity.
 NSString* GetDialogTitleForEditEntity(EntityTypeName entity_type_name);
 
-// Wraps `text` in the "BEGIN_LINK"/"END_LINK" delimiters that iOS UI
-// components parse to turn a range of text into a tappable link. The
-// delimiters are consumed by `ParseStringWithLinks()`, which pairs each tagged
-// range with the URL at the same index in the owning view's `urls` array. See
-// ios/chrome/common/string_util.h.
-NSString* WrapInLinkTags(NSString* text);
-
-// Returns the text of `legal_message` with each valid link wrapped in link tags
-// by `WrapInLinkTags()`, appending the corresponding URLs to `urls`
-// in the order their tags appear in the returned string. Ranges that are
-// invalid or that overlap a previous one, as well as links with an invalid URL,
-// are emitted as plain text so that the number of tags always matches the
-// number of appended URLs.
-// TODO(crbug.com/573949431): Refactor to take `std::vector<GURL>&` instead of
-// `NSMutableArray<CrURL*>*` once AutofillAIEntityEditTableViewController is
-// refactored.
-NSString* TextForDisclosureLegalMessageAppendingURLsTo(
-    AutofillLegalMessageLine* legal_message,
-    NSMutableArray<CrURL*>* urls);
-
 // Returns the complete footer content for `entity`: combines the storage notice
 // and any formatted `legal_messages` separated by a blank line, and returns
 // both the complete list of link `urls` and the subset of GURL belonging to
@@ -88,30 +73,6 @@ AutofillAiEntityFooterContent GetEntityFooterContent(
     bool is_update,
     const std::u16string& user_email,
     NSArray<AutofillLegalMessageLine*>* legal_messages);
-
-// Returns the footer text for saving an entity to Wallet, formatted with
-// `user_email`, and appends the corresponding link URLs to `urls` (if non-nil)
-// in the order their tags appear in the returned string.
-NSString* GetSaveEntityToWalletFooterTextAppendingURLsTo(
-    const std::u16string& user_email,
-    bool is_private_pass,
-    NSMutableArray<CrURL*>* urls);
-// TODO(crbug.com/573949431): Remove this overload once
-// AutofillAIEntityEditTableViewController is refactored.
-NSString* GetSaveEntityToWalletFooterTextAppendingURLsTo(
-    NSString* user_email,
-    bool is_private_pass,
-    NSMutableArray<CrURL*>* urls);
-
-// Returns the footer text for updating an entity saved in Wallet, formatted
-// with `user_email`, and appends the corresponding link URL to `urls` (if
-// non-nil).
-NSString* GetUpdateEntitySavedInWalletFooterTextAppendingURLsTo(
-    const std::u16string& user_email,
-    NSMutableArray<CrURL*>* urls);
-NSString* GetUpdateEntitySavedInWalletFooterTextAppendingURLsTo(
-    NSString* user_email,
-    NSMutableArray<CrURL*>* urls);
 
 // Returns the URL for "manage your info" link for save to wallet footer.
 GURL GetManageYourInfoURL();
@@ -131,13 +92,13 @@ UIImage* GetWalletLogo(CGFloat point_size, UIColor* tint_color);
 // saves. `title` is the desired text to display (e.g., "Add Passport").
 UIView* CreateBrandedTitleForWalletSave(NSString* title);
 
-// Returns the message ID for the subtitle shown in the save-to-wallet dialog.
-// Exposed so the Consent Auditor records the exact string shown in the UI.
-int GetSaveToWalletSubtitleStringId(bool is_private_pass);
-
 // Returns the message ID for the accept button in the save entity dialog.
 // Exposed so the Consent Auditor records the exact string shown in the UI.
 int GetSaveEntityAcceptButtonStringId();
+
+// Returns whether two arrays of `CrURL` are equal by comparing their `GURL`
+// values.
+bool AreCrURLArraysEqual(NSArray<CrURL*>* array1, NSArray<CrURL*>* array2);
 
 }  // namespace autofill
 

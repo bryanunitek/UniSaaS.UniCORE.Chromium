@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <utility>
 
 #include "ash/constants/ash_features.h"
 #include "base/base64url.h"
@@ -286,12 +287,8 @@ std::string CryptAuthFeatureTypeToGcmHash(CryptAuthFeatureType feature_type) {
   auto hash = crypto::hash::Sha256(
       base::as_byte_span(CryptAuthFeatureTypeToString(feature_type)));
 
-  std::string hash_base64url;
-  base::Base64UrlEncode(base::span(hash).first(8u),
-                        base::Base64UrlEncodePolicy::OMIT_PADDING,
-                        &hash_base64url);
-
-  return hash_base64url;
+  return base::Base64UrlEncode(base::span(hash).first(8u),
+                               base::Base64UrlEncodePolicy::OMIT_PADDING);
 }
 
 std::optional<CryptAuthFeatureType> CryptAuthFeatureTypeFromGcmHash(
@@ -300,16 +297,12 @@ std::optional<CryptAuthFeatureType> CryptAuthFeatureTypeFromGcmHash(
   // messages to the CryptAuthFeatureType enum.
   static const base::NoDestructor<
       base::flat_map<std::string, CryptAuthFeatureType>>
-      hash_to_feature_map([] {
-        base::flat_map<std::string, CryptAuthFeatureType> hash_to_feature_map;
-        for (CryptAuthFeatureType feature_type :
-             GetAllCryptAuthFeatureTypes()) {
-          hash_to_feature_map.insert_or_assign(
-              CryptAuthFeatureTypeToGcmHash(feature_type), feature_type);
-        }
-
-        return hash_to_feature_map;
-      }());
+      hash_to_feature_map(base::MakeFlatMap<std::string, CryptAuthFeatureType>(
+          GetAllCryptAuthFeatureTypes(), /*comp=*/{},
+          [](CryptAuthFeatureType feature_type) {
+            return std::make_pair(CryptAuthFeatureTypeToGcmHash(feature_type),
+                                  feature_type);
+          }));
 
   auto it = hash_to_feature_map->find(feature_type_hash);
 

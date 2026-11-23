@@ -75,6 +75,9 @@ BASE_FEATURE(kPaymentRequestRejectTooSmallWindows,
 BASE_FEATURE(kPaymentHandlerDialogUseInitiatorInUrlLoad,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kPaymentHandlerDialogUseFrameOriginAsInitiator,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kPaymentHandlerHtmlHeadThemeColor,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -99,6 +102,9 @@ BASE_FEATURE(kPaymentRequestEnforceLNAWithClientSecurityState,
 // documents reset the once-per-navigation activationless PaymentRequest.show()
 // allowance.
 BASE_FEATURE(kPaymentRequestResetActivationlessShowOnReload,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kPaymentHandlerPageInfoThemeColor,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace features

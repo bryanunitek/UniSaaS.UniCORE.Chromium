@@ -13,6 +13,7 @@
 #include "base/run_loop.h"
 #include "base/strings/cstring_view.h"
 #include "base/strings/string_util.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "components/services/font_data/public/mojom/font_data_service.mojom.h"
@@ -44,6 +45,8 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
     receivers_.Add(this, proxy.InitWithNewPipeAndPassReceiver());
     return proxy;
   }
+
+  void ClearReceivers() { receivers_.Clear(); }
 
   void MatchFamilyName(const std::string& family_name,
                        font_data_service::mojom::TypefaceStylePtr style,
@@ -420,6 +423,41 @@ TEST_P(FontDataManagerUnitTest, MatchFamilyStyle) {
   EXPECT_EQ(test_font_data_service_app_.legacy_make_typeface_call_count(), 1u);
 }
 
+TEST_P(FontDataManagerUnitTest, MatchFamilyStyleColorEmoji) {
+  const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
+#if BUILDFLAG(IS_WIN)
+  constexpr char kEmojiFamilyName[] = "Segoe UI Emoji";
+#else
+  constexpr char kEmojiFamilyName[] = "Noto Color Emoji";
+#endif
+
+  const sk_sp<SkTypeface> expected_typeface =
+      skia::MakeTypefaceFromName(kEmojiFamilyName, style);
+  ASSERT_TRUE(expected_typeface);
+
+  const sk_sp<SkTypeface> result =
+      skia_font_manager_->matchFamilyStyle(kEmojiFamilyName, style);
+  ASSERT_TRUE(result);
+
+  SkString result_family_name;
+  result->getFamilyName(&result_family_name);
+  EXPECT_STREQ(result_family_name.c_str(), kEmojiFamilyName);
+
+  // Both text-default (U+263A) and emoji-default (U+1F600) codepoints must
+  // resolve to the same non-zero glyph IDs as the direct SkFontMgr typeface.
+  constexpr SkUnichar kWhiteSmilingFace = 0x263A;
+  constexpr SkUnichar kGrinningFace = 0x1F600;
+  EXPECT_NE(result->unicharToGlyph(kWhiteSmilingFace), 0);
+  EXPECT_EQ(result->unicharToGlyph(kWhiteSmilingFace),
+            expected_typeface->unicharToGlyph(kWhiteSmilingFace));
+  EXPECT_NE(result->unicharToGlyph(kGrinningFace), 0);
+  EXPECT_EQ(result->unicharToGlyph(kGrinningFace),
+            expected_typeface->unicharToGlyph(kGrinningFace));
+
+  EXPECT_GT(result->countTables(), 0);
+  EXPECT_EQ(result->countTables(), expected_typeface->countTables());
+}
+
 TEST_P(FontDataManagerUnitTest, MatchFamilyStyleCacheIgnoresAsciiCase) {
   const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
 #if BUILDFLAG(IS_WIN)
@@ -650,6 +688,34 @@ TEST_P(FontDataManagerUnitTest, GetFamilyName) {
   // output parameter.
   skia_font_manager_->getFamilyName(2, &empty_family_name);
   EXPECT_TRUE(empty_family_name.isEmpty());
+}
+
+TEST_F(FontDataManagerUnitTestBase, DisconnectHandler) {
+  EXPECT_TRUE(skia_font_manager_->IsFontServiceConnected());
+
+  test_font_data_service_app_.ClearReceivers();
+
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !skia_font_manager_->IsFontServiceConnected(); }));
+}
+
+TEST_F(FontDataManagerUnitTestBase, IsFontServiceConnectedSyncFailure) {
+  EXPECT_TRUE(skia_font_manager_->IsFontServiceConnected());
+
+  // A missing font while the Mojo service is still connected returns nullptr
+  // over a successful sync IPC and must not mark the service disconnected.
+  test_font_data_service_app_.set_unmatched_family("MissingFont");
+  EXPECT_FALSE(
+      skia_font_manager_->matchFamilyStyle("MissingFont", SkFontStyle()));
+  EXPECT_TRUE(skia_font_manager_->IsFontServiceConnected());
+
+  test_font_data_service_app_.ClearReceivers();
+  // Attempting to match a font after the receiver closes fails the sync Mojo
+  // IPC itself and must immediately mark the font service disconnected without
+  // waiting for the disconnect task to be dispatched on the message loop.
+  EXPECT_FALSE(
+      skia_font_manager_->matchFamilyStyle("NonexistentFont", SkFontStyle()));
+  EXPECT_FALSE(skia_font_manager_->IsFontServiceConnected());
 }
 
 INSTANTIATE_TEST_SUITE_P(All, FontDataManagerUnitTest, testing::Bool());

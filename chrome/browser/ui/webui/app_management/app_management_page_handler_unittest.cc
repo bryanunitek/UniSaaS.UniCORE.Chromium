@@ -45,7 +45,6 @@
 #include "chrome/browser/ash/apps/apk_web_app_service.h"
 #include "chrome/browser/ui/webui/app_management/app_management_page_handler_chromeos.h"
 #include "chrome/browser/web_applications/isolated_web_apps/test/isolated_web_app_builder.h"
-#include "chrome/browser/web_applications/isolated_web_apps/update/isolated_web_app_update_manager.h"
 #include "chromeos/ash/experiences/arc/app/arc_app_constants.h"
 #include "chromeos/ash/experiences/arc/test/fake_app_instance.h"
 #include "chromeos/ash/experiences/arc/test/fake_intent_helper_instance.h"
@@ -546,8 +545,7 @@ TEST_P(AppManagementPageHandlerTestBase,
   web_app_info2->user_display_mode =
       web_app::mojom::UserDisplayMode::kStandalone;
 
-  std::string app_id2 =
-      web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
+  web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
 
   if (LinkCapturingEnabledByDefault()) {
     EXPECT_TRUE(IsAppPreferred(app_id1));
@@ -693,8 +691,7 @@ TEST_P(AppManagementPageHandlerTestBase,
   web_app_info2->user_display_mode =
       web_app::mojom::UserDisplayMode::kStandalone;
 
-  std::string app_id2 =
-      web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
+  web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
 
   // The result should be empty since app_id2 is a shortcut app.
   std::vector<std::string> overlapping_apps =
@@ -741,8 +738,7 @@ TEST_P(AppManagementPageHandlerTestBase, DifferentScopeNoOverlap) {
   web_app_info2->user_display_mode =
       web_app::mojom::UserDisplayMode::kStandalone;
 
-  std::string app_id2 =
-      web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
+  web_app::test::InstallWebApp(profile(), std::move(web_app_info2));
 
   // The result should be empty since none of the apps have the same scope.
   std::vector<std::string> overlapping_apps =

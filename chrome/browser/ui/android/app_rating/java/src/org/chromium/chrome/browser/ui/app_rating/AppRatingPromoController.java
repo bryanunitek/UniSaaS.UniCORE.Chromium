@@ -18,7 +18,6 @@ import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.feature_engagement.UiFormat;
-import org.chromium.components.prefs.PrefService;
 import org.chromium.components.segmentation_platform.ClassificationResult;
 import org.chromium.components.segmentation_platform.InputContext;
 import org.chromium.components.segmentation_platform.PredictionOptions;
@@ -71,8 +70,7 @@ public class AppRatingPromoController {
         }
 
         // Check if the enterprise policy AppStoreRatingEnabled is disabled.
-        PrefService localState = LocalStatePrefs.get();
-        if (localState == null || !localState.getBoolean(Pref.APP_RATING_POLICY_ENABLED)) {
+        if (!LocalStatePrefs.get().getBoolean(Pref.APP_RATING_POLICY_ENABLED)) {
             return false;
         }
 
@@ -88,7 +86,9 @@ public class AppRatingPromoController {
         Tracker tracker = TrackerFactory.getTrackerForProfile(profile);
         // Check if the 72-hour cooldown has passed (without actually claiming the UI yet).
         // This fails fast to avoid waking up the Segmentation Service unnecessarily.
-        if (!tracker.wouldTriggerHelpUi(FeatureConstants.APP_RATING_PROMPT_FEATURE)) {
+        FeatureProperties featureProperties = new FeatureProperties(UiFormat.DIALOG);
+        if (!tracker.wouldTriggerHelpUi(
+                FeatureConstants.APP_RATING_PROMPT_FEATURE, featureProperties)) {
             return false;
         }
 
@@ -135,12 +135,7 @@ public class AppRatingPromoController {
         // This is necessary because another promo might have been triggered while we were waiting
         // for the async segmentation result.
         if (mTracker != null) {
-            boolean isCooldownEnabled = TrackerFactory.isInterruptiveCooldownGroupEnabled();
-            FeatureProperties featureProperties =
-                    new FeatureProperties(
-                            UiFormat.DIALOG,
-                            /* isBlockedByCooldownGroup= */ isCooldownEnabled,
-                            /* blocksCooldownGroup= */ isCooldownEnabled);
+            FeatureProperties featureProperties = new FeatureProperties(UiFormat.DIALOG);
             if (!mTracker.shouldTriggerHelpUi(
                     FeatureConstants.APP_RATING_PROMPT_FEATURE, featureProperties)) {
                 return;

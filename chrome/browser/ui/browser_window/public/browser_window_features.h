@@ -27,8 +27,10 @@
 #include <memory>
 
 #include "base/memory/raw_ptr.h"
+#include "build/branding_buildflags.h"
 #include "chrome/common/buildflags.h"
 #include "extensions/buildflags/buildflags.h"
+#include "services/on_device_model/public/cpp/buildflags.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 
 class ActorBorderViewController;
@@ -74,6 +76,7 @@ class DataSharingBubbleController;
 class DesktopBrowserWindowCapabilities;
 class DevtoolsUIController;
 class EmbedderBrowserWindowFeatures;
+class ExclusiveAccessContext;
 class ExclusiveAccessManager;
 class ExtensionInstalledWatcher;
 class ExtensionKeybindingRegistryViews;
@@ -118,7 +121,6 @@ class TranslateController;
 class UnloadController;
 class UpgradeNotificationController;
 class VerticalTabIphController;
-class WebUIBrowserExclusiveAccessContext;
 class WebUIBrowserSidePanelUI;
 class WindowFeatureController;
 class WindowMetadataController;
@@ -143,6 +145,10 @@ class OverscrollPrefManager;
 
 #if BUILDFLAG(ENABLE_EXTENSIONS) && (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC))
 class DefaultSearchExtensionControlledController;
+#endif
+
+#if BUILDFLAG(USE_ON_DEVICE_MODEL_SERVICE) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
+class AIPageActionController;
 #endif
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -373,6 +379,8 @@ class BrowserWindowFeatures {
   std::unique_ptr<DesktopBrowserWindowCapabilities>
       desktop_browser_window_capabilities_;
 
+  // The context must outlive the manager, which borrows it.
+  std::unique_ptr<ExclusiveAccessContext> exclusive_access_context_;
   std::unique_ptr<ExclusiveAccessManager> exclusive_access_manager_;
   std::unique_ptr<ExtensionInstalledWatcher> extension_installed_watcher_;
 
@@ -508,8 +516,6 @@ class BrowserWindowFeatures {
       split_tab_highlight_controller_;
 
   // Members owned only when a WebUIBrowserWindow is used.
-  std::unique_ptr<WebUIBrowserExclusiveAccessContext>
-      webui_browser_exclusive_access_context_;
   std::unique_ptr<WebUIBrowserSidePanelUI> webui_browser_side_panel_ui_;
 
   // Platform-specific members.
@@ -557,6 +563,10 @@ class BrowserWindowFeatures {
       default_search_extension_controlled_controller_;
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
+
+#if BUILDFLAG(USE_ON_DEVICE_MODEL_SERVICE) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  std::unique_ptr<AIPageActionController> ai_page_action_controller_;
+#endif
 
   // Non-owning references.
   // TODO(crbug.com/423956131): Remove this.

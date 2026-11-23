@@ -112,7 +112,10 @@ import org.chromium.components.tab_group_sync.EitherId.EitherGroupId;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.tab_groups.TabGroupColorId;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.KeyboardVisibilityDelegate;
+import org.chromium.ui.KeyboardVisibilityDelegate.KeyboardVisibilityListener;
+import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.text.EmptyTextWatcher;
@@ -178,14 +181,10 @@ public class TabGridDialogMediator
         /** Cleanup post hiding dialog. */
         void postHiding();
 
-        /**
-         * @return Whether or not the TabGridDialog consumed the event.
-         */
+        /** Returns whether or not the TabGridDialog consumed the event. */
         boolean handleBackPressed();
 
-        /**
-         * @return Whether the TabGridDialog is visible.
-         */
+        /** Returns whether the TabGridDialog is visible. */
         boolean isVisible();
 
         /** A supplier that returns if the dialog is currently showing or animating. */
@@ -248,6 +247,7 @@ public class TabGridDialogMediator
     private final Callback<@Nullable List<GroupMember>> mOnGroupMembersChanged =
             this::onGroupMembersChanged;
     private final Activity mActivity;
+    private final KeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
     private final DialogController mDialogController;
     private final PropertyModel mModel;
     private final NullableObservableSupplier<TabModel> mCurrentTabModelSupplier;
@@ -278,7 +278,7 @@ public class TabGridDialogMediator
     private LazyOneshotSupplier<TabListEditorController> mTabListEditorControllerSupplier;
     private @Nullable TabGridContextMenuCoordinator mTabGridContextMenuCoordinator;
     private boolean mTabListEditorSetup;
-    private KeyboardVisibilityDelegate.KeyboardVisibilityListener mKeyboardVisibilityListener;
+    private KeyboardVisibilityListener mKeyboardVisibilityListener;
     private boolean mIsUpdatingTitle;
     private long mTitleFocusGainedTimeMs;
     private @Nullable String mCurrentGroupModifiedTitle;
@@ -291,6 +291,7 @@ public class TabGridDialogMediator
 
     TabGridDialogMediator(
             Activity activity,
+            WindowAndroid windowAndroid,
             DialogController dialogController,
             PropertyModel model,
             NullableObservableSupplier<TabModel> currentTabModelSupplier,
@@ -307,6 +308,7 @@ public class TabGridDialogMediator
             Supplier<@Nullable TabBookmarker> tabBookmarkerSupplier,
             Supplier<@Nullable ShareDelegate> shareDelegateSupplier) {
         mActivity = activity;
+        mKeyboardVisibilityDelegate = windowAndroid.getKeyboardDelegate();
         mDialogController = dialogController;
         mModel = model;
         mCurrentTabModelSupplier = currentTabModelSupplier;
@@ -787,8 +789,7 @@ public class TabGridDialogMediator
     public void destroy() {
         removeTabModelObserver(assumeNonNull(mCurrentTabModelSupplier.get()));
         mCurrentTabModelSupplier.removeObserver(mOnTabModelChanged);
-        KeyboardVisibilityDelegate.getInstance()
-                .removeKeyboardVisibilityListener(mKeyboardVisibilityListener);
+        mKeyboardVisibilityDelegate.removeKeyboardVisibilityListener(mKeyboardVisibilityListener);
         mHandler.removeCallbacks(mDeferredKeyboardHiddenRunnable);
         if (mTransitiveSharedGroupObserver != null) {
             mTransitiveSharedGroupObserver
@@ -821,8 +822,9 @@ public class TabGridDialogMediator
         if (mCurrentTabGroupId != null) {
             TabModel tabModel = mCurrentTabModelSupplier.get();
             assumeNonNull(tabModel);
-            if (tabModel.containsTabGroup(mCurrentTabGroupId)) {
-                tabModel.setTabGroupColor(mCurrentTabGroupId, selectedColor);
+            if (tabModel.containsTabGroup(TabGroupId.fromOptionalToken(mCurrentTabGroupId))) {
+                tabModel.setTabGroupColor(
+                        TabGroupId.fromRawToken(mCurrentTabGroupId), selectedColor);
             }
         }
     }
@@ -857,7 +859,9 @@ public class TabGridDialogMediator
         assumeNonNull(tabModel);
         @TabGroupColorId int color = TabGroupColorId.GREY;
         if (mCurrentTabGroupId != null) {
-            color = tabModel.getTabGroupColorWithFallback(mCurrentTabGroupId);
+            color =
+                    tabModel.getTabGroupColorWithFallback(
+                            TabGroupId.fromRawToken(mCurrentTabGroupId));
         }
         mModel.set(TabGridDialogProperties.TAB_GROUP_COLOR_ID, color);
         updateTitle(tabCount);
@@ -870,7 +874,7 @@ public class TabGridDialogMediator
         assumeNonNull(tabModel);
         String storedTitle =
                 mCurrentTabGroupId != null
-                        ? tabModel.getTabGroupTitle(mCurrentTabGroupId)
+                        ? tabModel.getTabGroupTitle(TabGroupId.fromRawToken(mCurrentTabGroupId))
                         : UNSET_TAB_GROUP_TITLE;
         if (!isTitleUnset(storedTitle)) {
             mModel.set(
@@ -1000,27 +1004,30 @@ public class TabGridDialogMediator
     @EnsuresNonNull("mKeyboardVisibilityListener")
     private void setupToolbarEditText() {
         mKeyboardVisibilityListener =
-                isShowing -> {
-                    if (isShowing) {
-                        mHandler.removeCallbacks(mDeferredKeyboardHiddenRunnable);
-                        return;
+                new KeyboardVisibilityListener() {
+                    @Override
+                    public void keyboardObscuringChanged(boolean isObscuring) {
+                        if (isObscuring) {
+                            mHandler.removeCallbacks(mDeferredKeyboardHiddenRunnable);
+                            return;
+                        }
+                        long remainingMs =
+                                mTitleFocusGainedTimeMs
+                                        + KEYBOARD_SHOW_SETTLE_MS
+                                        - SystemClock.uptimeMillis();
+                        if (mModel.get(TabGridDialogProperties.IS_TITLE_TEXT_FOCUSED)
+                                && remainingMs > 0) {
+                            // Likely a transient hide while the IME is still starting; re-check
+                            // once
+                            // the settle window has elapsed. See KEYBOARD_SHOW_SETTLE_MS.
+                            mHandler.removeCallbacks(mDeferredKeyboardHiddenRunnable);
+                            mHandler.postDelayed(mDeferredKeyboardHiddenRunnable, remainingMs);
+                            return;
+                        }
+                        onKeyboardHidden();
                     }
-                    long remainingMs =
-                            mTitleFocusGainedTimeMs
-                                    + KEYBOARD_SHOW_SETTLE_MS
-                                    - SystemClock.uptimeMillis();
-                    if (mModel.get(TabGridDialogProperties.IS_TITLE_TEXT_FOCUSED)
-                            && remainingMs > 0) {
-                        // Likely a transient hide while the IME is still starting; re-check once
-                        // the settle window has elapsed. See KEYBOARD_SHOW_SETTLE_MS.
-                        mHandler.removeCallbacks(mDeferredKeyboardHiddenRunnable);
-                        mHandler.postDelayed(mDeferredKeyboardHiddenRunnable, remainingMs);
-                        return;
-                    }
-                    onKeyboardHidden();
                 };
-        KeyboardVisibilityDelegate.getInstance()
-                .addKeyboardVisibilityListener(mKeyboardVisibilityListener);
+        mKeyboardVisibilityDelegate.addKeyboardVisibilityListener(mKeyboardVisibilityListener);
 
         TextWatcher textWatcher =
                 new EmptyTextWatcher() {
@@ -1061,7 +1068,7 @@ public class TabGridDialogMediator
     private void onDeferredKeyboardHidden() {
         if (!mModel.get(TabGridDialogProperties.IS_TITLE_TEXT_FOCUSED)) return;
         View decorView = mActivity.getWindow().getDecorView();
-        if (KeyboardVisibilityDelegate.getInstance().isKeyboardObscuring(decorView)) return;
+        if (mKeyboardVisibilityDelegate.isKeyboardObscuring(decorView)) return;
         onKeyboardHidden();
     }
 
@@ -1290,11 +1297,13 @@ public class TabGridDialogMediator
     }
 
     private List<Tab> getTabsInGroup(@Nullable Token tabGroupId) {
-        return assumeNonNull(mCurrentTabModelSupplier.get()).getTabsInGroup(tabGroupId);
+        return assumeNonNull(mCurrentTabModelSupplier.get())
+                .getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
     }
 
     private int getTabCountForGroup(@Nullable Token tabGroupId) {
-        return assumeNonNull(mCurrentTabModelSupplier.get()).getTabCountForGroup(tabGroupId);
+        return assumeNonNull(mCurrentTabModelSupplier.get())
+                .getTabCountForGroup(TabGroupId.fromOptionalToken(tabGroupId));
     }
 
     private void saveCurrentGroupModifiedTitle() {
@@ -1302,7 +1311,7 @@ public class TabGridDialogMediator
 
         TabModel tabModel = mCurrentTabModelSupplier.get();
         assumeNonNull(tabModel);
-        if (!tabModel.containsTabGroup(mCurrentTabGroupId)) return;
+        if (!tabModel.containsTabGroup(TabGroupId.fromOptionalToken(mCurrentTabGroupId))) return;
         assumeNonNull(mCurrentTabGroupId);
 
         int tabsCount = getTabCountForGroup(mCurrentTabGroupId);
@@ -1311,7 +1320,7 @@ public class TabGridDialogMediator
                         mActivity, mCurrentGroupModifiedTitle, tabsCount)) {
             // When dialog title is unset or was unchanged, delete previously stored title and
             // restore default title.
-            tabModel.deleteTabGroupTitle(mCurrentTabGroupId);
+            tabModel.deleteTabGroupTitle(TabGroupId.fromRawToken(mCurrentTabGroupId));
 
             String originalTitle = TabGroupTitleUtils.getDefaultTitle(mActivity, tabsCount);
             mModel.set(
@@ -1325,12 +1334,14 @@ public class TabGridDialogMediator
             mModel.set(TabGridDialogProperties.HEADER_TITLE, originalTitle);
             // Setting the tab group title to unset ensures the default title isn't saved, but
             // observers downstream will update to the correct default title.
-            tabModel.setTabGroupTitle(mCurrentTabGroupId, UNSET_TAB_GROUP_TITLE);
+            tabModel.setTabGroupTitle(
+                    TabGroupId.fromRawToken(mCurrentTabGroupId), UNSET_TAB_GROUP_TITLE);
             mCurrentGroupModifiedTitle = null;
             RecordUserAction.record("TabGridDialog.ResetTabGroupName");
             return;
         }
-        tabModel.setTabGroupTitle(mCurrentTabGroupId, mCurrentGroupModifiedTitle);
+        tabModel.setTabGroupTitle(
+                TabGroupId.fromRawToken(mCurrentTabGroupId), mCurrentGroupModifiedTitle);
         mModel.set(
                 TabGridDialogProperties.COLLAPSE_BUTTON_CONTENT_DESCRIPTION,
                 mActivity
@@ -1356,7 +1367,12 @@ public class TabGridDialogMediator
             boolean reselect = !model.isIncognitoBranded() && snapshot == mReselectableSnapshot;
             mReselectableSnapshot = null;
             UndoClosureRestorer.restoreClosure(
-                    model, snapshot, reselect, mActivity, mSnackbarManager);
+                    model,
+                    snapshot,
+                    reselect,
+                    mActivity,
+                    mSnackbarManager,
+                    mDataSharingTabManager.getTabGroupUiActionHandler());
             return;
         }
         if (actionData instanceof Integer tabId) {
@@ -1477,8 +1493,7 @@ public class TabGridDialogMediator
         ResettersForTesting.register(() -> mCurrentTabGroupId = oldValue);
     }
 
-    KeyboardVisibilityDelegate.KeyboardVisibilityListener
-            getKeyboardVisibilityListenerForTesting() {
+    KeyboardVisibilityListener getKeyboardVisibilityListenerForTesting() {
         return mKeyboardVisibilityListener;
     }
 

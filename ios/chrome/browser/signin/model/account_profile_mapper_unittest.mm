@@ -21,7 +21,7 @@
 #import "base/time/time.h"
 #import "base/uuid.h"
 #import "components/prefs/pref_service.h"
-#import "ios/chrome/app/change_profile_commands.h"
+#import "ios/chrome/app/test/fake_change_profile_commands.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/mutable_profile_attributes_storage_ios.h"
@@ -43,48 +43,6 @@
 using testing::_;
 using testing::Ne;
 using testing::UnorderedElementsAre;
-
-@interface FakeChangeProfileCommands : NSObject <ChangeProfileCommands>
-
-- (instancetype)initWithProfileManager:(ProfileManagerIOS*)manager
-    NS_DESIGNATED_INITIALIZER;
-- (instancetype)init NS_UNAVAILABLE;
-
-- (void)shutdown;
-
-@property(nonatomic, readonly) BOOL deleteProfileCalled;
-
-@end
-
-@implementation FakeChangeProfileCommands {
-  raw_ptr<ProfileManagerIOS> _manager;
-}
-
-- (instancetype)initWithProfileManager:(ProfileManagerIOS*)manager {
-  if ((self = [super init])) {
-    DCHECK(manager);
-    _manager = manager;
-  }
-  return self;
-}
-
-- (void)shutdown {
-  _manager = nullptr;
-}
-
-- (void)changeProfile:(std::string_view)profileName
-             forScene:(SceneState*)sceneState
-               reason:(ChangeProfileReason)reason
-         continuation:(ChangeProfileContinuation)continuation {
-  NOTREACHED();
-}
-
-- (void)deleteProfile:(std::string_view)profileName {
-  _deleteProfileCalled = YES;
-  _manager->MarkProfileForDeletion(profileName);
-}
-
-@end
 
 namespace {
 
@@ -995,7 +953,6 @@ TEST_F(AccountProfileMapperTest,
       system_identity_manager_, profile_manager_.get(),
       GetApplicationContext()->GetLocalState());
   account_profile_mapper_->SetChangeProfileCommandsHandler(handler);
-  ASSERT_FALSE(handler.deleteProfileCalled);
 
   // A personal and a managed account get added.
   system_identity_manager_->AddIdentity(gmail_identity1);
@@ -1029,7 +986,8 @@ TEST_F(AccountProfileMapperTest,
   account_profile_mapper_->AddObserver(&mock_observer,
                                        original_personal_profile_name);
   EXPECT_CALL(mock_observer, OnIdentitiesInProfileChanged());
-  EXPECT_FALSE(handler.deleteProfileCalled);
+  EXPECT_FALSE(profile_manager_->IsProfileMarkedForDeletion(
+      original_managed_profile_name));
 
   // Simulate that the user signs in with the managed account, and chooses to
   // take existing local data along, i.e. convert the personal profile into a
@@ -1052,7 +1010,8 @@ TEST_F(AccountProfileMapperTest,
       /*known_profile_names=*/{new_personal_profile_name});
   EXPECT_NE(new_personal_profile_name, original_personal_profile_name);
   EXPECT_EQ(new_managed_profile_name, original_personal_profile_name);
-  EXPECT_TRUE(handler.deleteProfileCalled);
+  EXPECT_TRUE(profile_manager_->IsProfileMarkedForDeletion(
+      original_managed_profile_name));
 
   // The accounts should be assigned to the appropriate *new* profiles.
   EXPECT_NSEQ(expected_identities_personal,
@@ -1071,12 +1030,13 @@ TEST_F(AccountProfileMapperTest,
 TEST_F(AccountProfileMapperTest, FetchesHostedDomainAsynchronously) {
   // Setup FakeSystemIdentityManager to *not* synchronously return hosted
   // domains.
-  system_identity_manager_->OverrideGetHostedDomainImplementation(
-      base::BindRepeating(
-          [](id<SystemIdentity> identity,
-             SystemIdentityManager::HostedDomainCallback callback) {
-            std::move(callback).Run(@"google.com", nil);
-          }));
+  base::ScopedClosureRunner reset_hosted_domain_override =
+      system_identity_manager_->OverrideGetHostedDomainImplementation(
+          base::BindRepeating(
+              [](id<SystemIdentity> identity,
+                 SystemIdentityManager::HostedDomainCallback callback) {
+                std::move(callback).Run(@"google.com", nil);
+              }));
 
   account_profile_mapper_ = std::make_unique<AccountProfileMapper>(
       system_identity_manager_, profile_manager_.get(),
@@ -1128,15 +1088,16 @@ TEST_F(AccountProfileMapperTest, RetriesHostedDomainFetchWithBackoff) {
                                        code:123
                                    userInfo:nil];
   size_t num_hosted_domain_errors_returned = 0;
-  system_identity_manager_->OverrideGetHostedDomainImplementation(
-      base::BindRepeating(
-          [](NSError* error, size_t* num_errors_returned,
-             id<SystemIdentity> identity,
-             SystemIdentityManager::HostedDomainCallback callback) {
-            ++(*num_errors_returned);
-            std::move(callback).Run(nil, error);
-          },
-          error, &num_hosted_domain_errors_returned));
+  base::ScopedClosureRunner reset_hosted_domain_override =
+      system_identity_manager_->OverrideGetHostedDomainImplementation(
+          base::BindRepeating(
+              [](NSError* error, size_t* num_errors_returned,
+                 id<SystemIdentity> identity,
+                 SystemIdentityManager::HostedDomainCallback callback) {
+                ++(*num_errors_returned);
+                std::move(callback).Run(nil, error);
+              },
+              error, &num_hosted_domain_errors_returned));
 
   account_profile_mapper_ = std::make_unique<AccountProfileMapper>(
       system_identity_manager_, profile_manager_.get(),
@@ -1158,7 +1119,7 @@ TEST_F(AccountProfileMapperTest, RetriesHostedDomainFetchWithBackoff) {
   EXPECT_EQ(num_hosted_domain_errors_returned, 2u);
 
   // Now let the next retry succeed.
-  system_identity_manager_->OverrideGetHostedDomainImplementation({});
+  reset_hosted_domain_override.RunAndReset();
   task_environment_.FastForwardBy(base::Seconds(2));
 
   // A managed profile should have been created, and the account assigned to it.
@@ -1179,15 +1140,16 @@ TEST_F(AccountProfileMapperTest, StopsRetryingHostedDomainFetches) {
                                        code:123
                                    userInfo:nil];
   size_t num_hosted_domain_errors_returned = 0;
-  system_identity_manager_->OverrideGetHostedDomainImplementation(
-      base::BindRepeating(
-          [](NSError* error, size_t* num_errors_returned,
-             id<SystemIdentity> identity,
-             SystemIdentityManager::HostedDomainCallback callback) {
-            ++(*num_errors_returned);
-            std::move(callback).Run(nil, error);
-          },
-          error, &num_hosted_domain_errors_returned));
+  base::ScopedClosureRunner reset_hosted_domain_override =
+      system_identity_manager_->OverrideGetHostedDomainImplementation(
+          base::BindRepeating(
+              [](NSError* error, size_t* num_errors_returned,
+                 id<SystemIdentity> identity,
+                 SystemIdentityManager::HostedDomainCallback callback) {
+                ++(*num_errors_returned);
+                std::move(callback).Run(nil, error);
+              },
+              error, &num_hosted_domain_errors_returned));
 
   account_profile_mapper_ = std::make_unique<AccountProfileMapper>(
       system_identity_manager_, profile_manager_.get(),
@@ -1206,8 +1168,6 @@ TEST_F(AccountProfileMapperTest, StopsRetryingHostedDomainFetches) {
   EXPECT_EQ(num_hosted_domain_errors_returned, 5u);
   EXPECT_EQ(profile_attributes_storage()->GetNumberOfProfiles(), 1u);
   EXPECT_NSEQ(@[], GetIdentitiesForProfile(kPersonalProfileName));
-
-  system_identity_manager_->OverrideGetHostedDomainImplementation({});
 }
 
 // Tests that `Signin.IOSAccountProfileMappingStartupState` is not recorded when
@@ -2238,12 +2198,13 @@ TEST_F(AccountProfileMapperCleanupTest,
   // populates the cache, and then runs on the next startup.
   constexpr char kManagedProfile3[] = "33333333-3333-3333-3333-333333333333";
   account_profile_mapper_.reset();
-  system_identity_manager_->OverrideGetHostedDomainImplementation(
-      base::BindRepeating(
-          [](id<SystemIdentity> identity,
-             SystemIdentityManager::HostedDomainCallback callback) {
-            std::move(callback).Run(@"google.com", nil);
-          }));
+  base::ScopedClosureRunner reset_hosted_domain_override =
+      system_identity_manager_->OverrideGetHostedDomainImplementation(
+          base::BindRepeating(
+              [](id<SystemIdentity> identity,
+                 SystemIdentityManager::HostedDomainCallback callback) {
+                std::move(callback).Run(@"google.com", nil);
+              }));
   system_identity_manager_->AddIdentity(google_identity);
   ASSERT_EQ(system_identity_manager_->GetCachedHostedDomainForIdentity(
                 google_identity),

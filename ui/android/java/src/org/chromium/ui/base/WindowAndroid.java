@@ -171,8 +171,7 @@ public class WindowAndroid
     private final @Nullable LifetimeAssert mLifetimeAssert;
     private @Nullable IntentRequestTrackerImpl mIntentRequestTracker;
 
-    private KeyboardVisibilityDelegate mKeyboardVisibilityDelegate =
-            KeyboardVisibilityDelegate.getInstance();
+    private @Nullable KeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
 
     private @Nullable InsetObserver mInsetObserver;
 
@@ -279,9 +278,11 @@ public class WindowAndroid
          * Called before a keyboard event is dispatched to the page.
          *
          * @param event The KeyEvent to handle.
-         * @return true if the event was handled and should be consumed.
+         * @return The {@link KeyEventPreHandleResult} indicating whether the event was handled, not
+         *     handled, or is a non-reserved shortcut.
          */
-        boolean preHandleKeyboardEvent(KeyEvent event);
+        @KeyEventPreHandleResult
+        int preHandleKeyboardEvent(KeyEvent event);
 
         /**
          * Called to handle a keyboard event if it wasn't handled by the page.
@@ -1201,6 +1202,9 @@ public class WindowAndroid
     @CalledByNative
     @Override
     public void destroy() {
+        if (mInsetObserver != null && mWindowInsetObserver != null) {
+            mInsetObserver.removeObserver(mWindowInsetObserver);
+        }
         long now = SystemClock.uptimeMillis();
         // This is safe to call even if the window was not occluded before destruction.
         updateMetricsOnUnoccluded();
@@ -1247,7 +1251,8 @@ public class WindowAndroid
         mUnownedUserDataHost.destroy();
         mApplicationBottomInsetSupplier.destroy();
 
-        if (KeyboardVisibilityDelegate.getInstance() == mKeyboardVisibilityDelegate) {
+        if (mKeyboardVisibilityDelegate != null
+                && KeyboardVisibilityDelegate.getInstance() == mKeyboardVisibilityDelegate) {
             KeyboardVisibilityDelegate.setInstance(new KeyboardVisibilityDelegate() {});
         }
 
@@ -1349,7 +1354,9 @@ public class WindowAndroid
      * @return a {@link KeyboardVisibilityDelegate} specific for this window.
      */
     public KeyboardVisibilityDelegate getKeyboardDelegate() {
-        return mKeyboardVisibilityDelegate;
+        return mKeyboardVisibilityDelegate != null
+                ? mKeyboardVisibilityDelegate
+                : KeyboardVisibilityDelegate.getInstance();
     }
 
     /**

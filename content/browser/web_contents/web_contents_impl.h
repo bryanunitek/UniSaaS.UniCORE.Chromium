@@ -90,7 +90,6 @@
 #include "third_party/blink/public/mojom/page/page_visibility_state.mojom-shared.h"
 #include "ui/accessibility/ax_location_and_scroll_updates.h"
 #include "ui/accessibility/ax_mode.h"
-#include "ui/accessibility/ax_node.h"
 #include "ui/accessibility/platform/inspect/ax_event_recorder.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-forward.h"
@@ -99,6 +98,7 @@
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
 #include "ui/base/ui_base_types.h"
 #include "ui/color/color_provider_source_observer.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/native_theme/native_theme_observer.h"
 #include "url/origin.h"
@@ -169,6 +169,7 @@ class TextInputManager;
 class TouchEmulatorImpl;
 class WakeLockContextHost;
 class WebContentsDelegate;
+class WebContentsGuard;
 class WebContentsImpl;
 class WebContentsView;
 enum class PictureInPictureResult;
@@ -281,11 +282,11 @@ class CONTENT_EXPORT WebContentsImpl
   void CancelActiveAndPendingDialogs();
 
   // Informs the render view host and the BrowserPluginEmbedder, if present, of
-  // a Drag Source End.
-  void DragSourceEndedAt(float client_x,
-                         float client_y,
-                         float screen_x,
-                         float screen_y,
+  // a Drag Source End. `client_point` and `screen_point` must either both be
+  // set or both be omitted (when the drag was rejected before starting a system
+  // drag session).
+  void DragSourceEndedAt(const std::optional<gfx::PointF>& client_point,
+                         const std::optional<gfx::PointF>& screen_point,
                          ui::mojom::DragOperation operation,
                          RenderWidgetHost* source_rwh);
 
@@ -475,7 +476,6 @@ class CONTENT_EXPORT WebContentsImpl
                              size_t max_nodes,
                              base::TimeDelta timeout,
                              AXTreeSnapshotPolicy policy) override;
-  ui::AXTreeUpdate RequestAXTreeSnapshotWithinBrowserProcess() override;
   uint64_t GetUploadSize() override;
   uint64_t GetUploadPosition() override;
   const std::string& GetEncoding() override;
@@ -795,9 +795,6 @@ class CONTENT_EXPORT WebContentsImpl
   std::string DumpAccessibilityTree(
       ui::AXApiType::Type api_type,
       std::vector<ui::AXPropertyFilter> property_filters) override;
-  void ApplyAXTreeFixingResult(ui::AXTreeID tree_id,
-                               ui::AXNodeID node_id,
-                               ax::mojom::Role role) override;
   void RecordAccessibilityEvents(
       bool start_recording,
       std::optional<ui::AXEventCallback> callback) override;
@@ -1077,7 +1074,8 @@ class CONTENT_EXPORT WebContentsImpl
       base::RepeatingCallback<bool(const GURL&,
                                    const std::optional<UrlMatchType>&)>,
       base::RepeatingCallback<void(NavigationHandle&)>,
-      bool allow_reuse) override;
+      bool allow_reuse,
+      std::unique_ptr<NavigationUIData> navigation_ui_data) override;
   void CancelAllPrerendering() override;
   bool IsAllowedToStartPrerendering() override;
   void BackNavigationLikely(
@@ -1344,6 +1342,7 @@ class CONTENT_EXPORT WebContentsImpl
   RenderFrameHostImpl* GetProspectiveOuterDocument() override;
   FrameTree* LoadingTree() override;
   void SetFocusedFrame(FrameTreeNode* node, SiteInstanceGroup* source) override;
+  void DidChangeFocusedFrame() override;
   FrameTree* GetOwnedDocumentPictureInPictureFrameTree() override;
   FrameTree* GetDocumentPictureInPictureOpenerFrameTree() override;
   std::optional<int64_t> GetPrivilegedContentsFeatureId() override;
@@ -1381,7 +1380,7 @@ class CONTENT_EXPORT WebContentsImpl
   void NotifyBeforeFormRepostWarningShow() override;
 
   // Activate this WebContents and show a form repost warning.
-  void ActivateAndShowRepostFormWarningDialog() override;
+  bool ActivateAndShowRepostFormWarningDialog() override;
 
   void MediaMutedStatusChanged(const MediaPlayerId& id, bool muted);
 
@@ -1679,7 +1678,7 @@ class CONTENT_EXPORT WebContentsImpl
     return pointer_lock_widget_;
   }
 
-  const std::set<raw_ptr<RenderFrameHostImpl, SetExperimental>>&
+  const std::set<raw_ptr<RenderFrameHostImpl, DanglingUntriaged>>&
   fullscreen_frames_for_testing() const {
     return fullscreen_frames_;
   }
@@ -1729,6 +1728,7 @@ class CONTENT_EXPORT WebContentsImpl
 
   friend class WebContentsObserver;
   friend class WebContents;  // To implement factory methods.
+  friend class WebContentsGuard;
 
   friend class RenderFrameHostImplBeforeUnloadBrowserTest;
   friend class WebContentsImplBrowserTest;
@@ -2345,6 +2345,13 @@ class CONTENT_EXPORT WebContentsImpl
   // A scope that disallows custom cursors has expired.
   void DisallowCustomCursorScopeExpired();
 
+  // Schedules a coalesced task to resync `TextInputManager`'s active view with
+  // focus. Focus changes can happen during destructors, `CommitPending()`, or
+  // input filtering, where running IME observers (which may spin nested message
+  // loops or destroy `this`) synchronously is unsafe.
+  void UpdateFocusedViewForTextInputManager();
+  void HandleFocusedViewUpdateForTextInputManager();
+
   // WarmUp a spare render process for future navigations.
   void WarmUpAndroidSpareRenderer();
 
@@ -2354,11 +2361,6 @@ class CONTENT_EXPORT WebContentsImpl
   // Cancel any pending dialogs created from the delegate's
   // JavascriptDialogManager.
   void CancelDialogManagerDialogs(bool reset_state);
-
-  // Recursively constructs a vector of AXNodeData objects for the children of
-  // the given |node|.
-  void RecursivelyConstructAXTree(ui::AXNode* node,
-                                  std::vector<ui::AXNodeData>& nodes);
 
   void StartRecordingAccessibilityEvents(ui::AXApiType::Type api_type,
                                          ui::AXEventCallback callback);
@@ -2413,7 +2415,7 @@ class CONTENT_EXPORT WebContentsImpl
 
   // This map holds widgets that were created on behalf of the renderer but
   // haven't been shown yet.
-  std::map<GlobalRoutingID, raw_ptr<RenderWidgetHost, CtnExperimental>>
+  std::map<GlobalRoutingID, raw_ptr<RenderWidgetHost, DanglingUntriaged>>
       pending_widgets_;
 
   // Watches for the destruction of items in `pending_widgets_`.
@@ -2650,7 +2652,7 @@ class CONTENT_EXPORT WebContentsImpl
   // All live RenderWidgetHostImpls that are created by this object and may
   // outlive it.
   base::flat_map<viz::FrameSinkId,
-                 raw_ptr<RenderWidgetHostImpl, SetExperimental>>
+                 raw_ptr<RenderWidgetHostImpl, DanglingUntriaged>>
       created_widgets_;
 
   // Process id of the shown fullscreen widget, or kInvalidUniqueID if there is
@@ -2826,7 +2828,7 @@ class CONTENT_EXPORT WebContentsImpl
 
   // Stores a set of frames that are fullscreen.
   // See https://fullscreen.spec.whatwg.org.
-  std::set<raw_ptr<RenderFrameHostImpl, SetExperimental>> fullscreen_frames_;
+  std::set<raw_ptr<RenderFrameHostImpl, DanglingUntriaged>> fullscreen_frames_;
 
   // Store an ID for the frame that is currently fullscreen, or an invalid ID if
   // there is none.
@@ -2980,6 +2982,8 @@ class CONTENT_EXPORT WebContentsImpl
 
   // True while `SetColorProviderSource()` is updating the observed source.
   bool is_setting_color_provider_source_ = false;
+
+  bool focused_view_update_scheduled_ = false;
 
   base::WeakPtrFactory<WebContentsImpl> loading_weak_factory_{this};
   base::WeakPtrFactory<WebContentsImpl> weak_factory_{this};

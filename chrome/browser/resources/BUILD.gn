@@ -25,6 +25,7 @@ group("resources") {
     "glic/experimental_opt_in:resources",
     "saved_tab_groups_unsupported:resources",
     "segmentation_internals:resources",
+    "//components/browser_apis/tab_strip/resources",
     "//components/enterprise/connectors/resources",
   ]
 
@@ -66,7 +67,6 @@ group("resources") {
       "actor_overlay:resources",
       "app_service_internals:resources",
       "autofill_ml_internals:resources",
-      "bookmarks:resources",
       "certificate_manager:resources",
       "content_settings:resources",
       "contextual_cueing/internals:resources",
@@ -120,6 +120,8 @@ group("resources") {
         "media_router/cast_feedback:resources",
       ]
     }
+  } else {
+    public_deps += [ "tabstrip_ntb:resources" ]
   }
 
   if (is_chromeos) {
@@ -216,16 +218,12 @@ group("resources") {
     public_deps += [ "certificate_viewer:resources" ]
   }
 
+  if (enable_webui_bookmarks) {
+    public_deps += [ "bookmarks:resources" ]
+  }
+
   if (enable_webui_history) {
     public_deps += [ "history:resources" ]
-  }
-
-  if (enable_webui_tabstrip_ntb) {
-    public_deps += [ "tabstrip_ntb:resources" ]
-  }
-
-  if (!is_android || enable_webui_tabstrip_ntb) {
-    public_deps += [ "//components/browser_apis/tab_strip/resources" ]
   }
 
   if (enable_compose) {
@@ -388,6 +386,9 @@ if (!is_android) {
         "office_web_app_resources.pak",
       ]
       output_dir = "$root_gen_dir/chrome"
+
+      # TODO(crbug.com/584115494): Remove once grit() adds this dependency.
+      public_deps = [ "//ui/base:webui_resource_path" ]
     }
   }
 

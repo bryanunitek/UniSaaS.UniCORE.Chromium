@@ -49,7 +49,6 @@ class MediaVideoVisibilityTracker;
 class MediaRemotingInterstitial;
 class PictureInPictureInterstitial;
 class StaticBitmapImage;
-class VideoTiming;
 class VideoWakeLock;
 
 class CORE_EXPORT HTMLVideoElement final
@@ -111,9 +110,16 @@ class CORE_EXPORT HTMLVideoElement final
 
   KURL PosterImageURL() const override;
 
+  // Returns the default poster image URL for the document, or an empty KURL if
+  // none is set.
+  // TODO(crbug.com/40174114): Remove this once default poster image URL is
+  // removed.
+  KURL DefaultPosterImageURL() const;
+
   // Returns whether the current poster image URL is the default for the
   // document.
-  // TODO(1190335): Remove this once default poster image URL is removed.
+  // TODO(crbug.com/40174114): Remove this once default poster image URL is
+  // removed.
   bool IsDefaultPosterImageURL() const;
 
   // Helper for GetSourceImageForCanvas() and other external callers who want a
@@ -295,9 +301,6 @@ class CORE_EXPORT HTMLVideoElement final
 
   Member<MediaRemotingInterstitial> remoting_interstitial_;
   Member<PictureInPictureInterstitial> picture_in_picture_interstitial_;
-
-  // TODO(crbug.com/454082773): Remove once MediaTiming lifetime is fixed.
-  Member<VideoTiming> video_timing_;
 
   AtomicString default_poster_url_;
 

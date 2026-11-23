@@ -4,6 +4,7 @@
 
 #include "gpu/command_buffer/service/raster_decoder.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -15,10 +16,21 @@
 
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
+#include "base/containers/span.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/raw_span.h"
+#include "build/build_config.h"
+#include "cc/paint/paint_cache.h"
+#include "cc/paint/paint_flags.h"
+#include "cc/paint/paint_op.h"
 #include "cc/paint/paint_op_buffer.h"
+#include "cc/paint/paint_op_buffer_serializer.h"
+#include "gpu/command_buffer/client/client_font_manager.h"
+#include "gpu/command_buffer/client/client_test_helper.h"
+#include "gpu/command_buffer/common/buffer.h"
+#include "gpu/command_buffer/common/discardable_handle.h"
 #include "gpu/command_buffer/common/gles2_cmd_utils.h"
 #include "gpu/command_buffer/common/mailbox.h"
 #include "gpu/command_buffer/common/raster_cmd_format.h"
@@ -33,11 +45,18 @@
 #include "gpu/command_buffer/service/shared_image/test_image_backing.h"
 #include "gpu/command_buffer/service/test_helper.h"
 #include "gpu/config/gpu_preferences.h"
+#include "skia/ext/font_utils.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkColorSpace.h"
+#include "third_party/skia/include/core/SkFont.h"
+#include "third_party/skia/include/core/SkGraphics.h"
 #include "third_party/skia/include/core/SkImage.h"
 #include "third_party/skia/include/core/SkSurface.h"
+#include "third_party/skia/include/core/SkTextBlob.h"
 #include "third_party/skia/include/gpu/ganesh/GrBackendSemaphore.h"
 #include "third_party/skia/include/gpu/ganesh/GrBackendSurface.h"
 #include "third_party/skia/include/gpu/ganesh/gl/GrGLBackendSurface.h"
@@ -272,13 +291,13 @@ class RasterDecoderOOPTest : public testing::Test, public DecoderClient {
   void HandleReturnData(base::span<const uint8_t> data) override {}
 
   std::unique_ptr<RasterDecoder> CreateDecoder() {
-    command_buffer_service_ = std::make_unique<FakeCommandBufferServiceBase>();
+    command_buffer_service_ =
+        std::make_unique<testing::NiceMock<MockClientCommandBuffer>>();
     auto decoder = RasterDecoder::Create(
         this, command_buffer_service_.get(), &outputter_, gpu_feature_info_,
         GpuPreferences(), /*memory_tracker=*/nullptr, &shared_image_manager_,
         context_state_, /*is_privileged=*/true);
-    CHECK_EQ(decoder->Initialize(/*lose_context_when_out_of_memory=*/false),
-             ContextResult::kSuccess);
+    CHECK_EQ(decoder->Initialize(), ContextResult::kSuccess);
     return decoder;
   }
 
@@ -357,7 +376,7 @@ class RasterDecoderOOPTest : public testing::Test, public DecoderClient {
  protected:
   GpuFeatureInfo gpu_feature_info_;
   gles2::TraceOutputter outputter_;
-  std::unique_ptr<FakeCommandBufferServiceBase> command_buffer_service_;
+  std::unique_ptr<MockClientCommandBuffer> command_buffer_service_;
   MemoryTypeTracker memory_tracker_;
   scoped_refptr<SharedContextState> context_state_;
   gpu::Mailbox client_texture_mailbox_;
@@ -954,6 +973,130 @@ TEST_P(RasterDecoderOOPCopyGLErrorTest, ClearWhenSourceUnavailable) {
   EXPECT_EQ(!raise_gl_error(), representation->IsCleared());
 }
 
+namespace {
+
+// Source backing which counts attempts to produce a Skia representation, e.g.
+// to check that a command doesn't produce one (which can allocate, see
+// CompoundImageBacking) before validating its arguments.
+class CountingProduceSkiaTestImageBacking : public TestImageBacking {
+ public:
+  CountingProduceSkiaTestImageBacking(const Mailbox& mailbox,
+                                      const SharedImageInfo& si_info)
+      : TestImageBacking(mailbox, si_info, /*estimated_size=*/0) {
+    SetCleared();
+  }
+
+  int produce_skia_count() const { return produce_skia_count_; }
+
+ protected:
+  std::unique_ptr<SkiaGaneshImageRepresentation> ProduceSkiaGanesh(
+      SharedImageManager* manager,
+      MemoryTypeTracker* tracker,
+      scoped_refptr<SharedContextState> context_state) override {
+    ++produce_skia_count_;
+    return nullptr;
+  }
+
+  std::unique_ptr<SkiaGraphiteImageRepresentation> ProduceSkiaGraphite(
+      SharedImageManager* manager,
+      MemoryTypeTracker* tracker,
+      scoped_refptr<SharedContextState> context_state) override {
+    ++produce_skia_count_;
+    return nullptr;
+  }
+
+ private:
+  int produce_skia_count_ = 0;
+};
+
+}  // namespace
+
+// Readbacks must validate their arguments and shared memory before producing
+// the source image. Each param runs a readback whose last shared memory check
+// fails (true), or a valid readback as a control (false).
+class RasterDecoderOOPReadbackOrderTest
+    : public RasterDecoderOOPTest,
+      public testing::WithParamInterface<bool> {
+ public:
+  bool invalid_shm() const { return GetParam(); }
+
+  void SetUp() override {
+    RasterDecoderOOPTest::SetUp();
+    source_mailbox_ = Mailbox::Generate();
+    SharedImageInfo si_info(viz::SinglePlaneFormat::kRGBA_8888, gfx::Size(2, 2),
+                            gfx::ColorSpace::CreateSRGB(),
+                            kTopLeft_GrSurfaceOrigin, kPremul_SkAlphaType,
+                            SHARED_IMAGE_USAGE_RASTER_READ, "TestLabel");
+    auto backing = std::make_unique<CountingProduceSkiaTestImageBacking>(
+        source_mailbox_, si_info);
+    source_backing_ = backing.get();
+    source_ref_ =
+        shared_image_manager()->Register(std::move(backing), &memory_tracker_);
+  }
+
+  void TearDown() override {
+    source_backing_ = nullptr;
+    source_ref_.reset();
+    RasterDecoderOOPTest::TearDown();
+  }
+
+  // Checks that the source was only produced for the valid readback.
+  void ExpectProducedOnlyIfValid() {
+    if (invalid_shm()) {
+      EXPECT_EQ(GL_INVALID_OPERATION, GetGLError());
+      EXPECT_EQ(0, source_backing_->produce_skia_count());
+    } else {
+      // The backing can't produce a Skia representation, so the readback fails
+      // after producing it.
+      EXPECT_EQ(GL_INVALID_VALUE, GetGLError());
+      EXPECT_EQ(1, source_backing_->produce_skia_count());
+    }
+  }
+
+ protected:
+  // Past the end of the shared memory buffer.
+  static constexpr GLuint kOutOfRangeOffset = 4096;
+
+  Mailbox source_mailbox_;
+  raw_ptr<CountingProduceSkiaTestImageBacking> source_backing_ = nullptr;
+  std::unique_ptr<SharedImageRepresentationFactoryRef> source_ref_;
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         RasterDecoderOOPReadbackOrderTest,
+                         testing::Bool());
+
+TEST_P(RasterDecoderOOPReadbackOrderTest, ARGB) {
+  using Result = cmds::ReadbackARGBImagePixelsINTERNALImmediate::Result;
+  const GLuint pixels_offset =
+      invalid_shm() ? kOutOfRangeOffset : sizeof(Result);
+  auto& cmd = *GetImmediateAs<cmds::ReadbackARGBImagePixelsINTERNALImmediate>();
+  cmd.Init(/*src_x=*/0, /*src_y=*/0, /*plane_index=*/0, /*dst_width=*/2,
+           /*dst_height=*/2, /*row_bytes=*/8, kRGBA_8888_SkColorType,
+           kPremul_SkAlphaType, shared_memory_id_, shared_memory_offset_,
+           /*color_space_offset=*/pixels_offset, pixels_offset,
+           source_mailbox_.name);
+  EXPECT_EQ(error::kNoError,
+            ExecuteImmediateCmd(cmd, sizeof(source_mailbox_.name)));
+  ExpectProducedOnlyIfValid();
+}
+
+TEST_P(RasterDecoderOOPReadbackOrderTest, YUV) {
+  using Result = cmds::ReadbackARGBImagePixelsINTERNALImmediate::Result;
+  // 2x2 Y plane followed by 1x1 U and V planes.
+  const GLuint y_offset = sizeof(Result);
+  const GLuint u_offset = y_offset + 4;
+  const GLuint v_offset = invalid_shm() ? kOutOfRangeOffset : u_offset + 1;
+  auto& cmd = *GetImmediateAs<cmds::ReadbackYUVImagePixelsINTERNALImmediate>();
+  cmd.Init(/*src_x=*/0, /*src_y=*/0, /*src_width=*/2, /*src_height=*/2,
+           /*dst_width=*/2, /*dst_height=*/2, shared_memory_id_,
+           shared_memory_offset_, y_offset, /*y_stride=*/2, u_offset,
+           /*u_stride=*/1, v_offset, /*v_stride=*/1, source_mailbox_.name);
+  EXPECT_EQ(error::kNoError,
+            ExecuteImmediateCmd(cmd, sizeof(source_mailbox_.name)));
+  ExpectProducedOnlyIfValid();
+}
+
 TEST_F(RasterDecoderOOPTest, CopySharedImageOddSizeMultiplanar) {
   gpu::Mailbox source_mailbox = gpu::Mailbox::Generate();
   SharedImageInfo source_si_info(
@@ -1081,6 +1224,47 @@ TEST_F(RasterDecoderOOPTest,
   }
 }
 
+// WritePixels only supports single-plane destinations (multiplanar images are
+// written with WritePixelsYUV). A multiplanar destination must produce a GL
+// error rather than crash the GPU process.
+TEST_F(RasterDecoderOOPTest, WritePixelsMultiplanarDestinationFails) {
+  gpu::Mailbox dest_mailbox = gpu::Mailbox::Generate();
+  SharedImageInfo dest_si_info(
+      viz::MultiPlaneFormat::kNV12, gfx::Size(2, 2),
+      gfx::ColorSpace::CreateREC709(), kTopLeft_GrSurfaceOrigin,
+      kOpaque_SkAlphaType,
+      SHARED_IMAGE_USAGE_RASTER_READ | SHARED_IMAGE_USAGE_RASTER_WRITE,
+      "TestLabel");
+  auto dest_backing_unique =
+      std::make_unique<CpuSurfaceTestImageBacking>(dest_mailbox, dest_si_info);
+  auto dest_ref = shared_image_manager()->Register(
+      std::move(dest_backing_unique), &memory_tracker_);
+
+  // One byte per pixel, matching the Y plane of NV12.
+  constexpr GLuint kWidth = 2;
+  constexpr GLuint kHeight = 2;
+  // SAFETY: the shared memory buffer is kSharedBufferSize bytes, far larger
+  // than the kWidth * kHeight bytes written here.
+  std::ranges::fill(UNSAFE_BUFFERS(base::span(
+                        static_cast<uint8_t*>(shared_memory_address_.get()),
+                        kWidth * kHeight)),
+                    0x42);
+
+  auto& cmd = *GetImmediateAs<cmds::WritePixelsINTERNALImmediate>();
+  cmd.Init(/*x_offset=*/0, /*y_offset=*/0, kWidth, kHeight,
+           /*src_row_bytes=*/kWidth, kAlpha_8_SkColorType, kPremul_SkAlphaType,
+           shared_memory_id_, shared_memory_offset_,
+           /*pixels_offset=*/0, reinterpret_cast<GLbyte*>(&dest_mailbox));
+  EXPECT_EQ(error::kNoError, ExecuteImmediateCmd(cmd, sizeof(dest_mailbox)));
+  EXPECT_EQ(GL_INVALID_OPERATION, GetGLError());
+
+  SharedImageRepresentationFactory repr_factory(shared_image_manager(),
+                                                nullptr);
+  auto dest_repr = repr_factory.ProduceSkia(dest_mailbox, context_state_.get());
+  ASSERT_TRUE(dest_repr);
+  EXPECT_FALSE(dest_repr->IsCleared());
+}
+
 TEST_F(RasterDecoderOOPTest, MakeCurrentAndDestroyWithGrContextTypeNone) {
   gpu::GpuDriverBugWorkarounds workarounds;
   scoped_refptr<gl::GLShareGroup> share_group = new gl::GLShareGroup();
@@ -1104,8 +1288,7 @@ TEST_F(RasterDecoderOOPTest, MakeCurrentAndDestroyWithGrContextTypeNone) {
       this, &command_buffer_service, &outputter_, gpu_feature_info_,
       GpuPreferences(), /*memory_tracker=*/nullptr, &shared_image_manager_,
       none_context_state, /*is_privileged=*/true);
-  ASSERT_EQ(decoder->Initialize(/*lose_context_when_out_of_memory=*/false),
-            ContextResult::kSuccess);
+  ASSERT_EQ(decoder->Initialize(), ContextResult::kSuccess);
 
   // Simulate another GL context becoming current on the thread before
   // RasterDecoder is destroyed.
@@ -1115,6 +1298,108 @@ TEST_F(RasterDecoderOOPTest, MakeCurrentAndDestroyWithGrContextTypeNone) {
   EXPECT_TRUE(decoder->MakeCurrent());
   EXPECT_TRUE(none_context_state->IsCurrent(nullptr));
   decoder->Destroy(/*have_context=*/true);
+}
+
+namespace {
+
+class TestFontBufferClient : public ClientFontManager::Client {
+ public:
+  explicit TestFontBufferClient(base::span<uint8_t> buffer) : buffer_(buffer) {}
+  base::span<uint8_t> MapFontBuffer(uint32_t size) override {
+    mapped_size_ = size;
+    return base::span(buffer_).first(size);
+  }
+  uint32_t TakeMappedSize() { return std::exchange(mapped_size_, 0u); }
+
+ private:
+  base::raw_span<uint8_t> buffer_;
+  uint32_t mapped_size_ = 0u;
+};
+
+}  // namespace
+
+#if BUILDFLAG(IS_FUCHSIA) && defined(ARCH_CPU_ARM64) && !defined(NDEBUG)
+// SwiftShader crashes when running this test on ARM64 debug builds on Fuchsia,
+// see crbug.com/40194695.
+#define MAYBE_DeserializesFontsWhenBeginRasterFails \
+  DISABLED_DeserializesFontsWhenBeginRasterFails
+#else
+#define MAYBE_DeserializesFontsWhenBeginRasterFails \
+  DeserializesFontsWhenBeginRasterFails
+#endif
+TEST_F(RasterDecoderOOPTest, MAYBE_DeserializesFontsWhenBeginRasterFails) {
+  absl::Cleanup purge_fonts = [] { SkGraphics::PurgeFontCache(); };
+  int32_t raster_shm_id = 0;
+  int32_t font_shm_id = 0;
+  auto raster_buf = command_buffer_service_->CreateTransferBufferHelper(
+      16384, &raster_shm_id);
+  auto font_buf =
+      command_buffer_service_->CreateTransferBufferHelper(16384, &font_shm_id);
+  TestFontBufferClient font_client(font_buf->as_byte_span());
+  ClientFontManager font_manager(&font_client, command_buffer_service_.get());
+  cc::ClientPaintCache paint_cache(std::numeric_limits<size_t>::max());
+  SkFont font(skia::DefaultTypeface(), 16.0f);
+
+  auto serialize_tile = [&](const char* text) {
+    cc::PaintOpBuffer ops;
+    ops.push<cc::DrawTextBlobOp>(SkTextBlob::MakeFromString(text, font), 2.0f,
+                                 20.0f, cc::PaintFlags());
+    const Capabilities caps = decoder_->GetCapabilities();
+    cc::PaintOp::SerializeOptions options;
+    options.paint_cache = &paint_cache;
+    options.strike_server = font_manager.strike_server();
+    options.color_space = SkColorSpace::MakeSRGB();
+    options.context_supports_distance_field_text =
+        caps.context_supports_distance_field_text;
+    options.max_texture_size = caps.max_texture_size;
+    cc::SimpleBufferSerializer serializer(raster_buf->as_byte_span(), options);
+    serializer.Serialize(ops);
+    font_manager.Serialize();
+    return std::pair{static_cast<uint32_t>(serializer.written()),
+                     font_client.TakeMappedSize()};
+  };
+  auto run_tile = [&](const Mailbox& mailbox, GLint expected_begin_err,
+                      uint32_t raster_size, uint32_t font_size,
+                      GLint expected_raster_err) {
+    auto& begin = *GetImmediateAs<cmds::BeginRasterCHROMIUMImmediate>();
+    begin.Init(0, 0, 0, 1, /*needs_clear=*/true, 0, kNoMSAA, false, 1.0f,
+               mailbox.name);
+    EXPECT_EQ(error::kNoError,
+              ExecuteImmediateCmd(begin, sizeof(mailbox.name)));
+    EXPECT_EQ(expected_begin_err, GetGLError());
+
+    cmds::RasterCHROMIUM raster;
+    raster.Init(raster_shm_id, 0, raster_size, font_shm_id, 0, font_size);
+    EXPECT_EQ(error::kNoError, ExecuteCmd(decoder_.get(), raster));
+    EXPECT_EQ(expected_raster_err, GetGLError());
+
+    cmds::EndRasterCHROMIUM end;
+    end.Init();
+    EXPECT_EQ(error::kNoError, ExecuteCmd(decoder_.get(), end));
+    EXPECT_EQ(expected_raster_err, GetGLError());
+  };
+
+  int32_t handle_shm_id =
+      command_buffer_service_->GetNextFreeTransferBufferId();
+  auto [raster_size1, font_size1] = serialize_tile("A");
+  ASSERT_GT(font_size1, 0u);
+  ServiceDiscardableHandle handle(
+      command_buffer_service_->GetTransferBuffer(handle_shm_id), 0,
+      handle_shm_id);
+  EXPECT_TRUE(handle.IsLockedForTesting());
+
+  // Tile 1 fails BeginRasterCHROMIUM (`!sk_surface_`); its font delta must
+  // still be deserialized and unlocked so Tile 2's glyph delta succeeds.
+  run_tile(Mailbox::Generate(), GL_INVALID_VALUE, raster_size1, font_size1,
+           GL_INVALID_OPERATION);
+  EXPECT_FALSE(handle.IsLockedForTesting());
+
+  auto [raster_size2, font_size2] = serialize_tile("B");
+  ASSERT_GT(font_size2, 0u);
+  Mailbox valid_mailbox =
+      CreateMailbox(viz::SinglePlaneFormat::kRGBA_8888, 32, 32, false);
+  run_tile(valid_mailbox, GL_NO_ERROR, raster_size2, font_size2, GL_NO_ERROR);
+  EXPECT_FALSE(handle.IsLockedForTesting());
 }
 
 }  // namespace raster

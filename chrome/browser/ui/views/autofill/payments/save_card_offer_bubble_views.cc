@@ -128,8 +128,9 @@ bool SaveCardOfferBubbleViews::IsDialogButtonEnabled(
   if (cardholder_name_textfield_) {
     // Make sure we are not requesting cardholder name and expiration date at
     // the same time.
-    CHECK(!month_input_dropdown_ && !year_input_dropdown_,
-          base::NotFatalUntil::M162);
+    // TODO(crbug.com/582603918): CHECK-exclusion: Convert to a CHECK once we
+    // are confident it won't be triggered.
+    DCHECK(!month_input_dropdown_ && !year_input_dropdown_);
     // If requesting the user confirm the name, it cannot be blank and must be
     // a valid cardholder name.
     std::u16string trimmed_text;
@@ -169,10 +170,16 @@ void SaveCardOfferBubbleViews::AddedToWidget() {
     case PaymentsBubbleType::kUploadCardholderNameUpdate:
     case PaymentsBubbleType::kUploadInProgress:
     case PaymentsBubbleType::kUploadComplete:
-      lottie_resource_id = base::FeatureList::IsEnabled(
-                               features::kAutofillEnableWalletBrandingV2)
-                               ? IDR_AUTOFILL_SAVE_CARD_TO_WALLET_LOTTIE
-                               : IDR_AUTOFILL_SAVE_CARD_SECURE_LOTTIE;
+      if (base::FeatureList::IsEnabled(
+              features::kAutofillEnableWalletBrandingV2)) {
+        lottie_resource_id =
+            base::FeatureList::IsEnabled(
+                features::kAutofillEnableGradientGoogleLogos)
+                ? IDR_AUTOFILL_SAVE_CARD_TO_WALLET_GRADIENT_LOTTIE
+                : IDR_AUTOFILL_SAVE_CARD_TO_WALLET_LOTTIE;
+      } else {
+        lottie_resource_id = IDR_AUTOFILL_SAVE_CARD_SECURE_LOTTIE;
+      }
       break;
     case PaymentsBubbleType::kLocalCvcSave:
     case PaymentsBubbleType::kUploadCvcSave:

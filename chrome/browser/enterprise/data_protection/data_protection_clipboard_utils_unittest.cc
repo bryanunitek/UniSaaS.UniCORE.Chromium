@@ -4,6 +4,10 @@
 
 #include "chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.h"
 
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 #include <variant>
 
 #include "base/functional/function_ref.h"
@@ -16,18 +20,20 @@
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile_manager.h"
-#include "components/dom_distiller/core/url_constants.h"
-#include "components/dom_distiller/core/url_utils.h"
 #include "components/enterprise/connectors/core/features.h"
 #include "components/enterprise/data_controls/content/browser/last_replaced_clipboard_data.h"
 #include "components/enterprise/data_controls/core/browser/features.h"
 #include "components/enterprise/data_controls/core/browser/test_utils.h"
 #include "components/policy/core/common/cloud/dm_token.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/web_distiller/core/url_constants.h"
+#include "components/web_distiller/core/url_utils.h"
 #include "content/public/browser/clipboard_types.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/drop_data.h"
+#include "content/public/test/back_forward_cache_util.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_renderer_host.h"
@@ -35,14 +41,18 @@
 #include "content/public/test/web_contents_tester.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/clipboard/clipboard_monitor.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
+#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/data_transfer_policy/data_transfer_policy_controller.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/image/image_unittest_util.h"
 #include "ui/gfx/skia_util.h"
+#include "url/gurl.h"
 #if defined(TOOLKIT_VIEWS)
 #include "ui/views/layout/layout_provider.h"
 #endif
@@ -146,6 +156,40 @@ class DataProtectionClipboardTest : public testing::Test {
         *contents()->GetPrimaryMainFrame());
   }
 
+  // A tab in a different profile than `contents()`.
+  content::WebContents* other_profile_contents() {
+    if (!other_profile_web_contents_) {
+      content::WebContents::CreateParams params(
+          profile_manager_.CreateTestingProfile("other-test-user"));
+      other_profile_web_contents_ = content::WebContents::Create(params);
+    }
+    return other_profile_web_contents_.get();
+  }
+
+  content::ClipboardEndpoint OtherProfileDestinationEndpoint() {
+    return content::ClipboardEndpoint::ForFrame(
+        ui::DataTransferEndpoint(GURL("https://destination.com")),
+        base::BindLambdaForTesting(
+            [this]() { return other_profile_contents()->GetBrowserContext(); }),
+        *other_profile_contents()->GetPrimaryMainFrame());
+  }
+
+  // Tracks `text` as having been replaced in the OS clipboard with
+  // `restriction_level` for the current clipboard sequence number, as a copy
+  // from a tab of `profile_` would, and returns the metadata of a paste of it.
+  ui::ClipboardMetadata TrackReplacedClipboardText(
+      std::u16string text,
+      data_controls::CopyRestrictionLevel restriction_level) {
+    content::ClipboardPasteData data;
+    data.text = std::move(text);
+    data_controls::LastReplacedClipboardDataObserver::GetInstance()
+        ->AddDataToNextSeqno(std::move(data), restriction_level);
+    ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+    return {.size = 1234,
+            .format_type = ui::ClipboardFormatType::PlainTextType(),
+            .seqno = data_controls::GetLastReplacedClipboardData().seqno};
+  }
+
   content::ClipboardEndpoint CopyEndpoint(GURL url) {
     return content::ClipboardEndpoint::ForFrame(
         ui::DataTransferEndpoint(std::move(url)),
@@ -182,6 +226,7 @@ class DataProtectionClipboardTest : public testing::Test {
   TestingProfileManager profile_manager_;
   raw_ptr<TestingProfile> profile_;
   std::unique_ptr<content::WebContents> web_contents_;
+  std::unique_ptr<content::WebContents> other_profile_web_contents_;
   base::test::ScopedFeatureList scoped_features_;
 #if defined(TOOLKIT_VIEWS)
   std::unique_ptr<views::LayoutProvider> layout_provider_ =
@@ -208,16 +253,17 @@ class DataProtectionClipboardDistilledURLTest
 
     const GURL article_url("https://source.com/article.html");
     const GURL distiller_url =
-        dom_distiller::url_utils::GetDistillerViewUrlFromUrl(
-            dom_distiller::kDomDistillerScheme, article_url, "title");
+        web_distiller::url_utils::GetDistillerViewUrlFromUrl(
+            web_distiller::kWebDistillerScheme, article_url, "title");
 
     content::WebContentsTester::For(test_web_contents_.get())
         ->NavigateAndCommit(distiller_url);
   }
 
-  void SetBlockCopyingFromSourceURLRule() {
-    data_controls::SetDataControls(profile_->GetPrefs(), {
-                                                             R"({
+  void SetBlockCopyingFromSourceURLRule(bool machine_scope = true) {
+    data_controls::SetDataControls(profile_->GetPrefs(),
+                                   {
+                                       R"({
         "sources": {
           "urls": ["source.com"]
         },
@@ -227,7 +273,8 @@ class DataProtectionClipboardDistilledURLTest
         "restrictions": [
           {"class": "CLIPBOARD", "level": "BLOCK"}
         ]
-    })"});
+    })"},
+                                   machine_scope);
   }
 
   void SetWarnCopyingFromSourceURLRule() {
@@ -428,6 +475,66 @@ TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
   EXPECT_FALSE(future.Get());
 }
 
+TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
+       KeptInManagedProfile_PasteInSourceProfile) {
+  ui::ClipboardMetadata metadata = TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
+
+  // Pasting in the profile the data was copied from restores it.
+  base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+  auto source = SourceEndpoint();
+  auto destination = DestinationEndpoint();
+  EXPECT_TRUE(IsPastePolicyCheckRequired(source, destination, metadata));
+  PasteIfAllowedByPolicy(source, destination, metadata,
+                         MakeClipboardPasteData("placeholder", "", {}),
+                         future.GetCallback());
+  auto paste_data = future.Get();
+  ASSERT_TRUE(paste_data);
+  EXPECT_EQ(paste_data->text, u"kept");
+}
+
+TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
+       KeptInManagedProfile_PasteInOtherProfile) {
+  ui::ClipboardMetadata metadata = TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
+
+  // Another profile is outside of the boundary the data was kept in, so it
+  // gets what the OS clipboard holds instead.
+  base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+  auto source = SourceEndpoint();
+  auto destination = OtherProfileDestinationEndpoint();
+  EXPECT_TRUE(IsPastePolicyCheckRequired(source, destination, metadata));
+  PasteIfAllowedByPolicy(source, destination, metadata,
+                         MakeClipboardPasteData("placeholder", "", {}),
+                         future.GetCallback());
+  auto paste_data = future.Get();
+  ASSERT_TRUE(paste_data);
+  EXPECT_EQ(paste_data->text, u"placeholder");
+
+  // The same tab still gets the original data.
+  content::ClipboardPasteData same_tab_data;
+  ReplaceSameTabClipboardDataIfRequiredByPolicy(metadata.seqno, same_tab_data);
+  EXPECT_EQ(same_tab_data.text, u"kept");
+}
+
+TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
+       KeptInManagedBrowser_PasteInOtherProfile) {
+  ui::ClipboardMetadata metadata = TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+
+  // Data kept in the whole browser is restored in any of its profiles.
+  base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+  auto source = SourceEndpoint();
+  auto destination = OtherProfileDestinationEndpoint();
+  EXPECT_TRUE(IsPastePolicyCheckRequired(source, destination, metadata));
+  PasteIfAllowedByPolicy(source, destination, metadata,
+                         MakeClipboardPasteData("placeholder", "", {}),
+                         future.GetCallback());
+  auto paste_data = future.Get();
+  ASSERT_TRUE(paste_data);
+  EXPECT_EQ(paste_data->text, u"kept");
+}
+
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
        PasteFrameUrlChainUsesInitiatingFrame) {
@@ -463,6 +570,83 @@ TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
 
   ASSERT_EQ(frame_url_chain.size(), 1);
   EXPECT_EQ(frame_url_chain[0], "https://initiating.com/");
+}
+
+TEST_F(DataProtectionPasteIfAllowedByPolicyTest,
+       AccessPointMatchesDragAndDrop) {
+  policy::SetDMTokenForTesting(policy::DMToken::CreateValidToken("dm_token"));
+  constexpr char kPolicy[] = R"(
+      {
+        "service_provider": "google",
+        "enable": [
+          {
+            "url_list": ["*"],
+            "tags": ["dlp"]
+          }
+        ],
+        "block_until_verdict": 1
+      })";
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(),
+      enterprise_connectors::AnalysisConnector::BULK_DATA_ENTRY, kPolicy);
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(),
+      enterprise_connectors::AnalysisConnector::FILE_ATTACHED, kPolicy);
+
+  std::optional<enterprise_connectors::DeepScanAccessPoint>
+      captured_access_point;
+  enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
+      base::BindLambdaForTesting(
+          [&captured_access_point](
+              content::WebContents* contents,
+              enterprise_connectors::ContentAnalysisDelegate::Data data,
+              enterprise_connectors::ContentAnalysisDelegate::CompletionCallback
+                  callback,
+              enterprise_connectors::DeepScanAccessPoint access_point) {
+            captured_access_point = access_point;
+            return enterprise_connectors::test::FakeContentAnalysisDelegate::
+                Create(base::DoNothing(),
+                       base::BindRepeating([](const std::string&,
+                                              const base::FilePath&) {
+                         return enterprise_connectors::test::
+                             FakeContentAnalysisDelegate::SuccessfulResponse(
+                                 {"dlp"});
+                       }),
+                       "dm_token", contents, std::move(data),
+                       std::move(callback), access_point);
+          }));
+
+  auto run_paste = [&](ui::ClipboardMetadata metadata,
+                       content::ClipboardPasteData data) {
+    captured_access_point.reset();
+    base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+    PasteIfAllowedByPolicy(NoBrowserContextSourceEndpoint(),
+                           DestinationEndpoint(), metadata, std::move(data),
+                           future.GetCallback());
+    EXPECT_TRUE(future.Wait());
+    return captured_access_point;
+  };
+
+  EXPECT_EQ(run_paste({.size = 100, .is_drag_and_drop = false},
+                      MakeClipboardPasteData(std::string(100, 'a'), "", {})),
+            enterprise_connectors::DeepScanAccessPoint::PASTE);
+  EXPECT_EQ(run_paste({.size = 100, .is_drag_and_drop = true},
+                      MakeClipboardPasteData(std::string(100, 'a'), "", {})),
+            enterprise_connectors::DeepScanAccessPoint::DRAG_AND_DROP);
+  EXPECT_EQ(
+      run_paste({.format_type = ui::ClipboardFormatType::FilenamesType(),
+                 .is_drag_and_drop = false},
+                MakeClipboardPasteData(
+                    "", "", {base::FilePath(FILE_PATH_LITERAL("file.txt"))})),
+      enterprise_connectors::DeepScanAccessPoint::PASTE);
+  EXPECT_EQ(
+      run_paste({.format_type = ui::ClipboardFormatType::FilenamesType(),
+                 .is_drag_and_drop = true},
+                MakeClipboardPasteData(
+                    "", "", {base::FilePath(FILE_PATH_LITERAL("file.txt"))})),
+      enterprise_connectors::DeepScanAccessPoint::DRAG_AND_DROP);
+
+  enterprise_connectors::ContentAnalysisDelegate::ResetFactoryForTesting();
 }
 #endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 
@@ -593,6 +777,70 @@ TEST_F(DataProtectionIsClipboardCopyAllowedByPolicyTest, StringReplacement) {
   ReplaceSameTabClipboardDataIfRequiredByPolicy(new_metadata.seqno,
                                                 same_tab_data);
   EXPECT_TRUE(same_tab_data.empty());
+}
+
+// A copy kept in managed Chrome by a Data Controls rule is tracked with the
+// scope of the rule's policy: the whole browser for a machine-level policy,
+// and only the profile the copy was made from for a profile-level one, which
+// decides whether other profiles get the data back when pasting it.
+class DataProtectionDataControlsReplacementScopeTest
+    : public DataProtectionClipboardTest {
+ public:
+  // Copies text from a `profile_` tab with a rule keeping it in managed Chrome
+  // set at the given scope, and returns the metadata of a paste of it.
+  ui::ClipboardMetadata CopyWithOsClipboardBlockRule(bool machine_scope) {
+    data_controls::SetDataControls(profile_->GetPrefs(), {R"({
+        "sources": {
+          "urls": ["source.com"]
+        },
+        "destinations": {
+          "os_clipboard": true
+        },
+        "restrictions": [
+          {"class": "CLIPBOARD", "level": "BLOCK"}
+        ]
+      })"},
+                                   machine_scope);
+
+    base::test::TestFuture<const ui::ClipboardFormatType&,
+                           const content::ClipboardPasteData&,
+                           std::optional<std::u16string>>
+        copy_future;
+    IsClipboardCopyAllowedByPolicy(
+        CopyEndpoint(GURL("https://source.com")), CopyMetadata(),
+        MakeClipboardPasteData("kept", "", {}), copy_future.GetCallback());
+    EXPECT_TRUE(copy_future.Get<std::optional<std::u16string>>());
+
+    // Ties the kept data to the sequence number of the replacement.
+    ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+    return {.size = 1234,
+            .format_type = ui::ClipboardFormatType::PlainTextType(),
+            .seqno = data_controls::GetLastReplacedClipboardData().seqno};
+  }
+
+  std::u16string PasteInOtherProfile(const ui::ClipboardMetadata& metadata) {
+    base::test::TestFuture<std::optional<content::ClipboardPasteData>> future;
+    PasteIfAllowedByPolicy(
+        SourceEndpoint(), OtherProfileDestinationEndpoint(), metadata,
+        MakeClipboardPasteData("placeholder", "", {}), future.GetCallback());
+    return future.Get().value_or(content::ClipboardPasteData()).text;
+  }
+};
+
+TEST_F(DataProtectionDataControlsReplacementScopeTest, MachineLevelRule) {
+  ui::ClipboardMetadata metadata =
+      CopyWithOsClipboardBlockRule(/*machine_scope=*/true);
+  EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+  EXPECT_EQ(PasteInOtherProfile(metadata), u"kept");
+}
+
+TEST_F(DataProtectionDataControlsReplacementScopeTest, ProfileLevelRule) {
+  ui::ClipboardMetadata metadata =
+      CopyWithOsClipboardBlockRule(/*machine_scope=*/false);
+  EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
+  EXPECT_EQ(PasteInOtherProfile(metadata), u"placeholder");
 }
 
 TEST_F(DataProtectionIsClipboardCopyAllowedByPolicyTest,
@@ -1252,7 +1500,10 @@ TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest, CopyContentAna
             data_controls::CopyRestrictionLevel::kBlocked);
 }
 
-TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest, CopyContentAnalysisWarned) {
+// `contents()` isn't in a browser window, so it can't show the copy warning
+// toast. The warned copy should be blocked rather than wait on the user.
+TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest,
+       CopyContentAnalysisWarned_BlockedWithoutToast) {
   enterprise_connectors::test::SetAnalysisConnector(
       profile_->GetPrefs(),
       enterprise_connectors::AnalysisConnector::DATA_COPIED,
@@ -1289,77 +1540,18 @@ TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest, CopyContentAna
   IsClipboardCopyAllowedByPolicy(
       CopyEndpoint(GURL("https://source.com")), CopyMetadata(),
       MakeClipboardPasteData(std::string(100, 'a'), "", {}), future.GetCallback());
-
-  // Wait until the tracker is populated, then bypass and clear it.
-  while (!enterprise_connectors::CopyWarningDelegateTracker::FromWebContents(
-      contents())) {
-    base::RunLoop().RunUntilIdle();
-  }
-
-  enterprise_connectors::CopyWarningDelegateTracker::BypassAndClear(contents());
-
-  EXPECT_EQ(future.Get<0>(), ui::ClipboardFormatType::PlainTextType());
-  EXPECT_EQ(future.Get<1>().text, std::u16string(100, 'a'));
-  auto replacement = future.Get<2>();
-  // Verify that the copy was allowed.
-  EXPECT_FALSE(replacement.has_value());
-  ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
-}
-
-TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest, CopyContentAnalysisWarnedCancelled) {
-  enterprise_connectors::test::SetAnalysisConnector(
-      profile_->GetPrefs(),
-      enterprise_connectors::AnalysisConnector::DATA_COPIED,
-      R"(
-        {
-          "service_provider": "google",
-          "enable": [
-            {
-              "url_list": ["*"],
-              "tags": ["dlp"]
-            }
-          ],
-          "block_until_verdict": 1
-        })");
-  enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
-      base::BindRepeating(
-          &enterprise_connectors::test::FakeContentAnalysisDelegate::Create,
-          base::DoNothing(),
-          base::BindRepeating([](const std::string&, const base::FilePath&) {
-            return enterprise_connectors::test::FakeContentAnalysisDelegate::
-                DlpResponse(
-                    enterprise_connectors::ContentAnalysisResponse::Result::
-                        SUCCESS,
-                    "dlp",
-                    enterprise_connectors::ContentAnalysisResponse::Result::
-                        TriggeredRule::WARN);
-          }),
-          "dm_token"));
-
-  base::test::TestFuture<const ui::ClipboardFormatType&,
-                         const content::ClipboardPasteData&,
-                         std::optional<std::u16string>>
-      future;
-  IsClipboardCopyAllowedByPolicy(
-      CopyEndpoint(GURL("https://source.com")), CopyMetadata(),
-      MakeClipboardPasteData(std::string(100, 'a'), "", {}), future.GetCallback());
-
-  // Wait until the tracker is populated, then cancel and clear it.
-  while (!enterprise_connectors::CopyWarningDelegateTracker::FromWebContents(
-      contents())) {
-    base::RunLoop().RunUntilIdle();
-  }
-
-  enterprise_connectors::CopyWarningDelegateTracker::CancelAndClear(contents());
 
   EXPECT_EQ(future.Get<0>(), ui::ClipboardFormatType::PlainTextType());
   EXPECT_TRUE(future.Get<1>().text.empty());
   auto replacement = future.Get<2>();
-  // Verify that the copy was blocked due to cancellation.
+  // Verify that the copy was blocked.
   EXPECT_TRUE(replacement.has_value());
   EXPECT_EQ(*replacement,
             l10n_util::GetStringUTF16(
                 IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_BLOCKED_MESSAGE));
+  // Nothing is left waiting on the user.
+  EXPECT_FALSE(enterprise_connectors::CopyWarningDelegateTracker::GetDelegate(
+      contents()));
   ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
   EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
             data_controls::CopyRestrictionLevel::kBlocked);
@@ -1411,8 +1603,78 @@ TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest, CopyContentAna
       l10n_util::GetStringUTF16(
           IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_KEPT_IN_MANAGED_CHROME_MESSAGE));
   ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+  // The policy applies to the whole browser, so the data isn't confined to the
+  // profile it was copied from.
   EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
-            data_controls::CopyRestrictionLevel::kKeptInManagedChrome);
+            data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+}
+
+TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest,
+       CopyContentAnalysisKeptInManagedChrome_ProfileLevelPolicy) {
+  enterprise_connectors::test::SetAnalysisConnector(
+      profile_->GetPrefs(),
+      enterprise_connectors::AnalysisConnector::DATA_COPIED,
+      R"(
+        {
+          "service_provider": "google",
+          "enable": [
+            {
+              "url_list": ["*"],
+              "tags": ["dlp"]
+            }
+          ],
+          "block_until_verdict": 1
+        })");
+  // Scans made for a policy applied at the profile level, as opposed to the
+  // browser level, are flagged as such in their settings.
+  enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
+      base::BindLambdaForTesting(
+          [](content::WebContents* web_contents,
+             enterprise_connectors::ContentAnalysisDelegate::Data data,
+             enterprise_connectors::ContentAnalysisDelegate::CompletionCallback
+                 callback,
+             enterprise_connectors::DeepScanAccessPoint access_point) {
+            data.settings.per_profile = true;
+            return enterprise_connectors::test::FakeContentAnalysisDelegate::
+                Create(base::DoNothing(),
+                       base::BindRepeating([](const std::string&,
+                                              const base::FilePath&) {
+                         return enterprise_connectors::test::
+                             FakeContentAnalysisDelegate::DlpResponse(
+                                 enterprise_connectors::
+                                     ContentAnalysisResponse::Result::SUCCESS,
+                                 "dlp",
+                                 enterprise_connectors::
+                                     ContentAnalysisResponse::Result::
+                                         TriggeredRule::KEEP_IN_MANAGED_CHROME);
+                       }),
+                       "dm_token", web_contents, std::move(data),
+                       std::move(callback), access_point);
+          }));
+
+  base::test::TestFuture<const ui::ClipboardFormatType&,
+                         const content::ClipboardPasteData&,
+                         std::optional<std::u16string>>
+      future;
+  IsClipboardCopyAllowedByPolicy(
+      CopyEndpoint(GURL("https://source.com")), CopyMetadata(),
+      MakeClipboardPasteData(std::string(100, 'a'), "", {}),
+      future.GetCallback());
+
+  EXPECT_EQ(future.Get<0>(), ui::ClipboardFormatType::PlainTextType());
+  EXPECT_TRUE(future.Get<1>().text.empty());
+  auto replacement = future.Get<2>();
+  EXPECT_TRUE(replacement.has_value());
+  EXPECT_EQ(
+      *replacement,
+      l10n_util::GetStringUTF16(
+          IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_KEPT_IN_MANAGED_CHROME_MESSAGE));
+  ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+  // Other profiles are outside of what a profile-level policy manages, so the
+  // data is kept in the profile it was copied from.
+  EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
+  enterprise_connectors::ContentAnalysisDelegate::ResetFactoryForTesting();
 }
 
 TEST_F(DataProtectionIsClipboardCopyAllowedByContentAnalysisTest,
@@ -1875,6 +2137,30 @@ TEST_F(DataProtectionClipboardDistilledURLTest, ReplaceCopyFromFindBar_Block) {
   EXPECT_TRUE(ReplaceCopyFromFindBar(u"text", test_web_contents_.get(),
                                      &copy_replacement));
   EXPECT_FALSE(copy_replacement.empty());
+
+  // The rule's policy applies to the whole browser, so that is where the copy
+  // is kept.
+  ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+  EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+  EXPECT_EQ(
+      data_controls::GetLastReplacedClipboardData().clipboard_paste_data.text,
+      u"text");
+}
+
+TEST_F(DataProtectionClipboardDistilledURLTest,
+       ReplaceCopyFromFindBar_BlockByProfileLevelRule) {
+  SetBlockCopyingFromSourceURLRule(/*machine_scope=*/false);
+  std::u16string copy_replacement;
+  EXPECT_TRUE(ReplaceCopyFromFindBar(u"text", test_web_contents_.get(),
+                                     &copy_replacement));
+  EXPECT_FALSE(copy_replacement.empty());
+
+  // The rule's policy only applies to the profile the copy was made from, so
+  // the copy is kept in that profile alone.
+  ui::ClipboardMonitor::GetInstance()->NotifyClipboardDataChanged();
+  EXPECT_EQ(data_controls::GetLastReplacedClipboardData().restriction_level,
+            data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
 }
 
 TEST_F(DataProtectionClipboardDistilledURLTest, ReplaceCopyFromFindBar_Warn) {
@@ -1934,7 +2220,10 @@ TEST_F(DataProtectionClipboardDistilledURLTest,
 
 TEST_F(DataProtectionClipboardDistilledURLTest, CopyTextToClipboard_Allowed) {
   ui::Clipboard::GetForCurrentThread()->Clear(ui::ClipboardBuffer::kCopyPaste);
-  CopyTextToClipboard(test_web_contents_->GetPrimaryMainFrame(), u"test text");
+  base::test::TestFuture<bool> copied_future;
+  CopyTextToClipboard(*test_web_contents_->GetPrimaryMainFrame(), u"test text",
+                      copied_future.GetCallback());
+  EXPECT_TRUE(copied_future.Get());
 
   base::test::TestFuture<std::u16string> future;
   ui::Clipboard::GetForCurrentThread()->ReadText(
@@ -1946,7 +2235,10 @@ TEST_F(DataProtectionClipboardDistilledURLTest, CopyTextToClipboard_Allowed) {
 TEST_F(DataProtectionClipboardDistilledURLTest, CopyTextToClipboard_Block) {
   SetBlockCopyingFromSourceURLRule();
   ui::Clipboard::GetForCurrentThread()->Clear(ui::ClipboardBuffer::kCopyPaste);
-  CopyTextToClipboard(test_web_contents_->GetPrimaryMainFrame(), u"test text");
+  base::test::TestFuture<bool> copied_future;
+  CopyTextToClipboard(*test_web_contents_->GetPrimaryMainFrame(), u"test text",
+                      copied_future.GetCallback());
+  EXPECT_FALSE(copied_future.Get());
 
   base::test::TestFuture<std::u16string> future;
   ui::Clipboard::GetForCurrentThread()->ReadText(
@@ -2013,6 +2305,212 @@ TEST_F(DataProtectionClipboardTest, PrepopulateFindBarTextAllowed) {
 
   EXPECT_TRUE(PrepopulateFindBarTextAllowed(source, destination_allowed));
   EXPECT_FALSE(PrepopulateFindBarTextAllowed(source, destination_blocked));
+}
+
+namespace {
+
+// A clipboard whose `ReadData()` is held until `ResumeReadData()`, as the
+// Windows and X11 clipboards answer it asynchronously. This lets a test change
+// the destination of a find bar paste while the clipboard's source is read.
+class DeferredReadDataClipboard : public ui::TestClipboard {
+ public:
+  void ReadData(const ui::ClipboardFormatType& format,
+                const std::optional<ui::DataTransferEndpoint>& data_dst,
+                ReadDataCallback callback) const override {
+    ASSERT_FALSE(has_pending_read());
+    pending_format_ = format;
+    pending_data_dst_ = data_dst;
+    pending_callback_ = std::move(callback);
+  }
+
+  bool has_pending_read() const { return !pending_callback_.is_null(); }
+
+  void ResumeReadData() {
+    ASSERT_TRUE(has_pending_read());
+    ui::TestClipboard::ReadData(std::exchange(pending_format_, {}),
+                                std::exchange(pending_data_dst_, std::nullopt),
+                                std::move(pending_callback_));
+  }
+
+ private:
+  mutable ui::ClipboardFormatType pending_format_;
+  mutable std::optional<ui::DataTransferEndpoint> pending_data_dst_;
+  mutable ReadDataCallback pending_callback_;
+};
+
+// Tests for `ReplacePasteToFindBar()` with data tracked as replaced in the OS
+// clipboard by a copy made from `source_page_`.
+class DataProtectionClipboardFindBarTest : public DataProtectionClipboardTest {
+ public:
+  void SetUp() override {
+    DataProtectionClipboardTest::SetUp();
+    source_page_ =
+        content::WebContentsTester::CreateTestWebContents(profile_, nullptr);
+    content::WebContentsTester::For(source_page_.get())
+        ->NavigateAndCommit(GURL("https://source.com"));
+    other_profile_page_ = content::WebContentsTester::CreateTestWebContents(
+        profile_manager_.CreateTestingProfile("find-bar-other-user"), nullptr);
+    content::WebContentsTester::For(other_profile_page_.get())
+        ->NavigateAndCommit(GURL("https://other.com"));
+  }
+
+  void TearDown() override {
+    // Frees the default test clipboard from `SetUp()`, or one installed by
+    // `UseDeferredReadDataClipboard()` and any read it still holds, so that
+    // neither the clipboard nor a pending read outlives the test.
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    DataProtectionClipboardTest::TearDown();
+  }
+
+  // Replaces the clipboard with one that holds `ReadData()`. Call this before
+  // writing to the clipboard, as its data doesn't carry over.
+  DeferredReadDataClipboard& UseDeferredReadDataClipboard() {
+    ui::Clipboard::DestroyClipboardForCurrentThread();
+    auto clipboard = std::make_unique<DeferredReadDataClipboard>();
+    DeferredReadDataClipboard& clipboard_ref = *clipboard;
+    ui::Clipboard::SetClipboardForCurrentThread(std::move(clipboard));
+    return clipboard_ref;
+  }
+
+  // Puts `text` in the OS clipboard as a copy from `source_page_` would, so
+  // that the source of the clipboard resolves to that page.
+  void WriteClipboardTextFromSourcePage(std::u16string text) {
+    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste,
+                                     std::make_unique<ui::DataTransferEndpoint>(
+                                         source_page_->GetLastCommittedURL()));
+    content::AddSourceDataToClipboardWriter(
+        writer, *source_page_->GetPrimaryMainFrame());
+    writer.WriteText(std::move(text));
+  }
+
+  std::optional<std::u16string> ReplacePasteToFindBarOf(
+      content::WebContents* web_contents) {
+    base::test::TestFuture<std::optional<std::u16string>> future;
+    ReplacePasteToFindBar(web_contents, future.GetCallback());
+    return future.Get();
+  }
+
+ protected:
+  content::RenderViewHostTestEnabler test_render_host_factories_;
+  std::unique_ptr<content::WebContents> source_page_;
+  std::unique_ptr<content::WebContents> other_profile_page_;
+};
+
+}  // namespace
+
+TEST_F(DataProtectionClipboardFindBarTest, NoReplacedData) {
+  WriteClipboardTextFromSourcePage(u"text");
+  EXPECT_FALSE(ReplacePasteToFindBarOf(source_page_.get()));
+  EXPECT_FALSE(ReplacePasteToFindBarOf(other_profile_page_.get()));
+}
+
+TEST_F(DataProtectionClipboardFindBarTest, KeptInManagedBrowser) {
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+
+  // Data kept in the whole browser is restored in the find bar of any profile.
+  EXPECT_EQ(ReplacePasteToFindBarOf(source_page_.get()), u"kept");
+  EXPECT_EQ(ReplacePasteToFindBarOf(other_profile_page_.get()), u"kept");
+}
+
+TEST_F(DataProtectionClipboardFindBarTest, KeptInManagedProfile) {
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedProfile);
+
+  // Data kept in the profile it was copied from is only restored in the find
+  // bar of that profile.
+  EXPECT_EQ(ReplacePasteToFindBarOf(source_page_.get()), u"kept");
+  EXPECT_FALSE(ReplacePasteToFindBarOf(other_profile_page_.get()));
+}
+
+TEST_F(DataProtectionClipboardFindBarTest, Blocked) {
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(u"blocked",
+                             data_controls::CopyRestrictionLevel::kBlocked);
+
+  // Blocked data is never restored in the find bar, even for the page it was
+  // copied from, as it could then be copied back out of the find bar.
+  EXPECT_FALSE(ReplacePasteToFindBarOf(source_page_.get()));
+  EXPECT_FALSE(ReplacePasteToFindBarOf(other_profile_page_.get()));
+}
+
+TEST_F(DataProtectionClipboardFindBarTest, OngoingScan) {
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(u"scanning",
+                             data_controls::CopyRestrictionLevel::kOngoingScan);
+
+  EXPECT_FALSE(ReplacePasteToFindBarOf(source_page_.get()));
+  EXPECT_FALSE(ReplacePasteToFindBarOf(other_profile_page_.get()));
+}
+
+TEST_F(DataProtectionClipboardFindBarTest, DestinationAliveAfterClipboardRead) {
+  DeferredReadDataClipboard& clipboard = UseDeferredReadDataClipboard();
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+
+  base::test::TestFuture<std::optional<std::u16string>> future;
+  ReplacePasteToFindBar(source_page_.get(), future.GetCallback());
+  ASSERT_TRUE(clipboard.has_pending_read());
+  EXPECT_FALSE(future.IsReady());
+
+  clipboard.ResumeReadData();
+  EXPECT_EQ(future.Get(), u"kept");
+}
+
+TEST_F(DataProtectionClipboardFindBarTest,
+       DestinationTabClosedDuringClipboardRead) {
+  DeferredReadDataClipboard& clipboard = UseDeferredReadDataClipboard();
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+  std::unique_ptr<content::WebContents> destination =
+      content::WebContentsTester::CreateTestWebContents(profile_, nullptr);
+  content::WebContentsTester::For(destination.get())
+      ->NavigateAndCommit(GURL("https://destination.com"));
+
+  base::test::TestFuture<std::optional<std::u16string>> future;
+  ReplacePasteToFindBar(destination.get(), future.GetCallback());
+  ASSERT_TRUE(clipboard.has_pending_read());
+
+  destination.reset();
+  clipboard.ResumeReadData();
+
+  // The find bar's tab is gone, so the replaced data isn't restored.
+  ASSERT_TRUE(future.IsReady());
+  EXPECT_FALSE(future.Get());
+}
+
+TEST_F(DataProtectionClipboardFindBarTest,
+       DestinationFrameReplacedDuringClipboardRead) {
+  DeferredReadDataClipboard& clipboard = UseDeferredReadDataClipboard();
+  WriteClipboardTextFromSourcePage(u"placeholder");
+  TrackReplacedClipboardText(
+      u"kept", data_controls::CopyRestrictionLevel::kKeptInManagedBrowser);
+  std::unique_ptr<content::WebContents> destination =
+      content::WebContentsTester::CreateTestWebContents(profile_, nullptr);
+  // A page kept in the back/forward cache keeps its frame alive.
+  content::DisableBackForwardCacheForTesting(
+      destination.get(), content::BackForwardCache::TEST_REQUIRES_NO_CACHING);
+  content::WebContentsTester::For(destination.get())
+      ->NavigateAndCommit(GURL("https://destination.com"));
+  const content::GlobalRenderFrameHostId initial_frame_id =
+      destination->GetPrimaryMainFrame()->GetGlobalId();
+
+  base::test::TestFuture<std::optional<std::u16string>> future;
+  ReplacePasteToFindBar(destination.get(), future.GetCallback());
+  ASSERT_TRUE(clipboard.has_pending_read());
+
+  content::WebContentsTester::For(destination.get())
+      ->NavigateAndCommit(GURL("https://other-destination.com"));
+  // The tab is still open, but the frame the paste was made into is gone.
+  ASSERT_FALSE(content::RenderFrameHost::FromID(initial_frame_id));
+  clipboard.ResumeReadData();
+
+  ASSERT_TRUE(future.IsReady());
+  EXPECT_FALSE(future.Get());
 }
 
 class DataProtectionClipboardInitialEmptyDocumentPopupTest

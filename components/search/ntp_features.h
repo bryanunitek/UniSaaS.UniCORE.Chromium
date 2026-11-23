@@ -49,7 +49,6 @@ BASE_DECLARE_FEATURE(kNtpComponentExtension);
 extern const base::FeatureParam<bool> kNtpComponentExtensionUseComponentUpdater;
 BASE_DECLARE_FEATURE(kNtpCustomizeChromeAutoOpen);
 BASE_DECLARE_FEATURE(kNtpCustomizeWebUiAndroid);
-BASE_DECLARE_FEATURE(kNtpDisableBrowserInitiatedLinks);
 BASE_DECLARE_FEATURE(kNtpDriveModule);
 BASE_DECLARE_FEATURE(kNtpDriveModuleHistorySyncRequirement);
 BASE_DECLARE_FEATURE(kNtpDriveModuleLink);
@@ -68,6 +67,7 @@ BASE_DECLARE_FEATURE(kNtpOutlookCalendarModule);
 BASE_DECLARE_FEATURE(kNtpOneGoogleBar);
 BASE_DECLARE_FEATURE(kNtpScaledActionChips);
 BASE_DECLARE_FEATURE(kNtpScaledActionChipsSmall);
+BASE_DECLARE_FEATURE(kNtpScaledActionChipsUncappedWidth);
 BASE_DECLARE_FEATURE(kNtpActionChipsSuggestTimeout);
 BASE_DECLARE_FEATURE(kNtpSharepointModule);
 enum class NtpSharepointModuleDataType {
@@ -107,6 +107,9 @@ BASE_DECLARE_FEATURE(kNtpThreadsRail);
 BASE_DECLARE_FEATURE(kNtpEnableInstantApiAndroid);
 BASE_DECLARE_FEATURE(kNtpShortcutsReorder);
 BASE_DECLARE_FEATURE(kNtpLazyLoadComposebox);
+BASE_DECLARE_FEATURE(kNtpWidgetPlatform);
+BASE_DECLARE_FEATURE(kNtpLaunchpadWidget);
+BASE_DECLARE_FEATURE(kKeepNtpRendererAlive);
 
 // Parameter for controlling the luminosity difference for NTP elements on light
 // backgrounds.
@@ -316,11 +319,6 @@ extern const base::FeatureParam<int> kBookmarkBarCountThreshold;
 // are updated.
 extern const base::FeatureParam<base::TimeDelta>
     kBookmarkBarMinStalenessTimeInterval;
-
-// Parameter determining whether the Threads Rail is shown in hybrid mode: the
-// folded state is rendered natively by Chrome, while the expanded state is
-// rendered by GWS.
-extern const base::FeatureParam<bool> kNtpThreadsRailHybridParam;
 
 // Parameter determining the debounce duration before preloading the expanded
 // Threads Rail iframe on hover or focus, in milliseconds.

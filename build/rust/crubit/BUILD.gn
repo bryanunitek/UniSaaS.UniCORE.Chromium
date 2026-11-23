@@ -5,6 +5,7 @@
 import("//build/config/c++/c++.gni")
 import("//build/rust/rust_api_from_cpp.gni")
 import("//build/rust/rust_static_library.gni")
+import("//build/toolchain/toolchain.gni")
 import("//build_overrides/crubit.gni")
 
 # Public C++ APIs provided by Crubit.
@@ -15,6 +16,22 @@ group("crubit") {
     "$crubit_src_dir/support/rs_std:rs_std_cpp",
     "//build/rust/std:std_bindings",
   ]
+}
+
+# C++ annotations from `third_party/crubit/support/annotations.h` (e.g.
+# `CRUBIT_UNSAFE_BITWISE_RELOCATABLE`).  Unlike `:crubit` above, this target is
+# header-only and doesn't depend on Rust, so foundational C++ libraries
+# (e.g. `//base` or `//url`) can use it.
+group("annotations") {
+  # `all_dependent_configs` (rather than `public_configs`) are needed, because
+  # headers that use the annotations (e.g. `//url/gurl.h`) may be included
+  # (indirectly) by targets that don't have a chain of `public_deps` to this
+  # target.
+  all_dependent_configs = [
+    ":public_config",
+    "$crubit_src_dir:config",
+  ]
+  public_deps = [ "$crubit_src_dir/support:annotations" ]
 }
 
 config("public_config") {
@@ -165,11 +182,12 @@ if (enable_rust_api_from_cpp) {
     # Some standard library types (e.g. `std::unique_ptr`) are defined in
     # internal libc++ headers.
     #
-    # TODO(crbug.com/40226863): Cover all libc++ headers (e.g. `libcxx_headers`
+    # TODO(crbug.com/582820843): Cover all libc++ headers (e.g. `libcxx_headers`
     # from `//buildtools/third_party/libc++/libcxx_headers.gni`).  This requires
     # first covering all the public headers from Crubit's `headers.bzl`
     # (otherwise the generated C++ code may refer to types like
-    # `std::input_iterator_tag` without including their public header).
+    # `std::input_iterator_tag` without including their public header).  This
+    # also requires solving the IWYU problem described in crbug.com/582820843
     internal_headers = [
       "${libcxx_prefix}/include/__compare/ordering.h",
       "${libcxx_prefix}/include/__fwd/string_view.h",
@@ -197,6 +215,19 @@ if (enable_rust_api_from_cpp) {
           "${crubit_src_dir}/support/cc_std_impl/vector.rs",
           "${crubit_src_dir}/support/cc_std_impl/vector_partial_eq.rs",
         ]
+
+        # TODO(https://crbug.com/588019925): Unconditionally include these in
+        # the CL that rolls Crubit past the addition of `variant*.rs` (ToT
+        # Crubit is built only when `rust_force_head_revision` is true; pinned
+        # Crubit does not yet contain these files).
+        if (rust_force_head_revision) {
+          sources += [
+            "${crubit_src_dir}/support/cc_std_impl/variant.rs",
+            "${crubit_src_dir}/support/cc_std_impl/variant_coproduct.rs",
+            "${crubit_src_dir}/support/cc_std_impl/variant_enums.rs",
+            "${crubit_src_dir}/support/cc_std_impl/variant_internal.rs",
+          ]
+        }
         mod = "std"
       },
     ]
@@ -206,6 +237,16 @@ if (enable_rust_api_from_cpp) {
     # `__configuration/abi.h`).  `vector.rs` supports this layout only when the
     # `len_capacity_encoding` feature is enabled.
     crate_features = [ "len_capacity_encoding" ]
+
+    # We already **allow** `impl_trait_in_assoc_type` unstable Rust feature,
+    # but the generated `cc_std` bindings do not **enable** this feature
+    # (this is arguably a bug in Crubit - see b/588457635).  As a workaround,
+    # we use GN build rules to enable this feature.
+    #
+    # TODO(b/588457635): Remove once Crubit emits
+    # `#![feature(impl_trait_in_assoc_type)]` in `.rs` generated for `cc_std`
+    # bindings.
+    unstable_rust_features = [ "impl_trait_in_assoc_type" ]
   }
 
   source_set("cc_std_empty_target") {

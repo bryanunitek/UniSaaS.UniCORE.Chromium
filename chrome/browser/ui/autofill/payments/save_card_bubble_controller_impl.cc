@@ -35,6 +35,7 @@
 #include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
+#include "components/autofill/core/browser/metrics/payments/cardholder_name_update_flow_metrics.h"
 #include "components/autofill/core/browser/metrics/payments/credit_card_save_metrics.h"
 #include "components/autofill/core/browser/metrics/payments/credit_card_save_metrics_desktop.h"
 #include "components/autofill/core/browser/metrics/payments/manage_cards_prompt_metrics.h"
@@ -88,7 +89,10 @@ static bool g_ignore_window_activation_for_testing = false;
 
 SaveCardBubbleControllerImpl::SaveCardBubbleControllerImpl(
     content::WebContents* web_contents)
-    : AutofillBubbleControllerBase(web_contents),
+    : AutofillBubbleControllerBase(
+          web_contents,
+          PageActionConfig{.action_id = kActionShowPaymentsBubbleOrPage,
+                           .should_manage_visibility = true}),
       content::WebContentsUserData<SaveCardBubbleControllerImpl>(*web_contents),
       payments_data_manager_(PersonalDataManagerFactory::GetForBrowserContext(
                                  web_contents->GetBrowserContext())
@@ -168,7 +172,23 @@ void SaveCardBubbleControllerImpl::OfferUploadSave(
   }
 
   // Don't show the bubble if it's already visible or cannot be shown.
-  if (bubble_view() || !MaySetUpBubble() || !GetAutofillBubbleHandler()) {
+  std::optional<autofill_metrics::SaveCardPromptOffer> not_shown_reason;
+  if (bubble_view()) {
+    not_shown_reason =
+        autofill_metrics::SaveCardPromptOffer::kNotShownAnotherPromptShowing;
+  } else if (!MaySetUpBubble()) {
+    not_shown_reason =
+        autofill_metrics::SaveCardPromptOffer::kNotShownAnotherPromptQueued;
+  } else if (!GetAutofillBubbleHandler()) {
+    not_shown_reason = autofill_metrics::SaveCardPromptOffer::
+        kNotShownBubbleHandlerUnavailable;
+  }
+  if (not_shown_reason) {
+    if (options.card_save_type == payments::PaymentsAutofillClient::
+                                      CardSaveType::kCardholderNameUpdateOnly) {
+      autofill_metrics::LogCardholderNameUpdateFlowPromptOffer(
+          *not_shown_reason);
+    }
     return;
   }
 
@@ -276,14 +296,6 @@ void SaveCardBubbleControllerImpl::ShowConfirmationBubbleView(
   // Show upload confirmation bubble.
   CheckPreconditionsBeforeShowing();
   QueueOrShowBubble();
-
-  // Auto close confirmation bubble when card saved is successful.
-  if (card_saved) {
-    auto_close_confirmation_timer_.Start(
-        FROM_HERE, kAutoCloseConfirmationBubbleWaitSec,
-        base::BindOnce(&SaveCardBubbleControllerImpl::HideSaveCardBubble,
-                       weak_ptr_factory_.GetWeakPtr()));
-  }
 }
 
 base::OnceClosure SaveCardBubbleControllerImpl::
@@ -542,8 +554,15 @@ void SaveCardBubbleControllerImpl::OnSaveButton(
       base::TrimWhitespace(
           user_provided_card_details.cardholder_name, base::TRIM_ALL,
           &user_provided_card_details_with_trimmed_name.cardholder_name);
-      // TODO(crbug.com/564568880): Log prompt result and loading view metrics
-      // for the cardholder name fix flow.
+      // Log the prompt result now because the bubble isn't closed right after
+      // `OnSaveButton()` for upload saves.
+      if (!is_reshow_) {
+        autofill_metrics::LogCardholderNameUpdateFlowPromptResult(
+            PaymentsUiClosedReason::kAccepted);
+      }
+      autofill_metrics::LogCardholderNameUpdateFlowCardholderNameWasEdited(
+          user_provided_card_details_with_trimmed_name.cardholder_name !=
+          card_.GetRawInfo(CREDIT_CARD_NAME_FULL));
       current_bubble_type_ = PaymentsBubbleType::kUploadInProgress;
       std::move(upload_save_card_prompt_callback_)
           .Run(payments::PaymentsAutofillClient::SaveCardOfferUserDecision::
@@ -608,6 +627,12 @@ void SaveCardBubbleControllerImpl::ShowPaymentsSettingsPage() {
 }
 
 void SaveCardBubbleControllerImpl::OnBubbleDiscarded() {
+  if (current_bubble_type_ == PaymentsBubbleType::kUploadCardholderNameUpdate &&
+      !was_bubble_shown_) {
+    autofill_metrics::LogCardholderNameUpdateFlowPromptOffer(
+        autofill_metrics::SaveCardPromptOffer::kNotShownQueuedButNeverShown);
+    return;
+  }
   LogBubbleCloseMetrics(was_bubble_shown_
                             ? PaymentsUiClosedReason::kNotInteracted
                             : PaymentsUiClosedReason::kUnknown);
@@ -642,6 +667,13 @@ void SaveCardBubbleControllerImpl::LogBubbleCloseMetrics(
           !payments_data_manager_->GetCreditCards().empty());
       break;
     case PaymentsBubbleType::kUploadInProgress:
+      if (options_.card_save_type ==
+          payments::PaymentsAutofillClient::CardSaveType::
+              kCardholderNameUpdateOnly) {
+        // TODO(crbug.com/564568880): Log loading view metrics for the
+        // cardholder name update flow.
+        break;
+      }
       autofill_metrics::LogCreditCardUploadLoadingViewResultMetric(
           legacy_metric);
       break;
@@ -657,8 +689,10 @@ void SaveCardBubbleControllerImpl::LogBubbleCloseMetrics(
           legacy_metric, confirmation_ui_params_->is_success);
       break;
     case PaymentsBubbleType::kUploadCardholderNameUpdate:
-      // TODO(crbug.com/564568880): Log prompt result metrics for the cardholder
-      // name fix flow.
+      if (!is_reshow_) {
+        autofill_metrics::LogCardholderNameUpdateFlowPromptResult(
+            closed_reason);
+      }
       break;
     case PaymentsBubbleType::kInactive:
     case PaymentsBubbleType::kManageCards:
@@ -824,61 +858,48 @@ SaveCardBubbleControllerImpl::IgnoreWindowActivationForTesting() {
   return base::AutoReset<bool>(&g_ignore_window_activation_for_testing, true);
 }
 
-void SaveCardBubbleControllerImpl::OnVisibilityChanged(
-    content::Visibility visibility) {
-  if (IsBubbleManagerEnabled()) {
-    // BubbleManager will handle the effects of tab changes.
-    return;
-  }
-
-  if (visibility == content::Visibility::VISIBLE &&
-      (was_url_opened_ ||
-       current_bubble_type_ == PaymentsBubbleType::kUploadComplete)) {
-    ReshowBubble(/*is_user_gesture=*/false);
-  } else if (visibility == content::Visibility::HIDDEN) {
-    HideBubble(/*initiated_by_bubble_manager=*/false);
-  }
-}
-
 bool SaveCardBubbleControllerImpl::ShouldReshowOnTabVisible() const {
   return was_url_opened_ ||
          current_bubble_type_ == PaymentsBubbleType::kUploadComplete;
 }
 
 #if !BUILDFLAG(IS_ANDROID)
-std::optional<actions::ActionId>
-SaveCardBubbleControllerImpl::GetActionIdForPageAction() {
-  return kActionShowPaymentsBubbleOrPage;
-}
-
 std::optional<std::u16string>
 SaveCardBubbleControllerImpl::GetPageActionTooltipText() {
   return GetSavePaymentIconTooltipText();
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-void SaveCardBubbleControllerImpl::DoShowBubble() {
+AutofillBubbleBase* SaveCardBubbleControllerImpl::DoShowBubble() {
   if (!IsWebContentsActive()) {
-    return;
+    return nullptr;
   }
 
   AutofillBubbleHandler* autofill_bubble_handler = GetAutofillBubbleHandler();
   CHECK(autofill_bubble_handler);
+  AutofillBubbleBase* bubble = nullptr;
   if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
-    SetBubbleView(*autofill_bubble_handler->ShowSaveCardConfirmationBubble(
-        web_contents(), this));
+    bubble = autofill_bubble_handler->ShowSaveCardConfirmationBubble(
+        web_contents(), this);
+    // Auto close confirmation bubble when card saved is successful.
+    if (confirmation_ui_params_->is_success) {
+      auto_close_confirmation_timer_.Start(
+          FROM_HERE, kAutoCloseConfirmationBubbleWaitSec,
+          base::BindOnce(&SaveCardBubbleControllerImpl::HideSaveCardBubble,
+                         weak_ptr_factory_.GetWeakPtr()));
+    }
   } else {
-    SetBubbleView(*autofill_bubble_handler->ShowSaveCreditCardBubble(
-        web_contents(), this, is_triggered_by_user_gesture_));
+    bubble = autofill_bubble_handler->ShowSaveCreditCardBubble(
+        web_contents(), this, is_triggered_by_user_gesture_);
   }
-  CHECK(bubble_view());
+  CHECK(bubble);
 
   // Do not log metrics for re-shows triggered by link clicks.
   // TODO(issuetracker.google.com/316391673): Determine whether we should log
   // metrics when using `was_url_opened_`.
   if (was_url_opened_) {
     was_url_opened_ = false;
-    return;
+    return bubble;
   }
 
   switch (current_bubble_type_) {
@@ -916,23 +937,27 @@ void SaveCardBubbleControllerImpl::DoShowBubble() {
           /*is_shown=*/true, confirmation_ui_params_->is_success);
       break;
     case PaymentsBubbleType::kUploadCardholderNameUpdate:
-      // TODO(crbug.com/564568880): Log prompt offer metrics for the cardholder
-      // name fix flow.
+      if (!is_reshow_) {
+        autofill_metrics::LogCardholderNameUpdateFlowPromptOffer(
+            autofill_metrics::SaveCardPromptOffer::kShown);
+      }
       break;
     case PaymentsBubbleType::kUploadInProgress:
       break;
     case PaymentsBubbleType::kInactive:
       NOTREACHED();
   }
+  return bubble;
 }
 
 bool SaveCardBubbleControllerImpl::CanBeReshown() const {
-  if (was_url_opened_ &&
-      current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
-    return true;
+  if (current_bubble_type_ == PaymentsBubbleType::kInactive) {
+    return false;
   }
-  return current_bubble_type_ != PaymentsBubbleType::kUploadComplete &&
-         current_bubble_type_ != PaymentsBubbleType::kInactive;
+  if (current_bubble_type_ == PaymentsBubbleType::kUploadComplete) {
+    return !IsShowingBubble() || was_url_opened_;
+  }
+  return true;
 }
 
 BubbleType SaveCardBubbleControllerImpl::GetBubbleType() const {
@@ -1007,8 +1032,8 @@ void SaveCardBubbleControllerImpl::ShowIconOnly() {
           is_upload_save_, is_reshow_);
       break;
     case PaymentsBubbleType::kUploadCardholderNameUpdate:
-      // TODO(crbug.com/564568880): Log prompt offer metrics for the cardholder
-      // name fix flow.
+      // The cardholder name update prompt is always shown, so it's never
+      // offered as an icon only.
       break;
     case PaymentsBubbleType::kUploadInProgress:
     case PaymentsBubbleType::kUploadComplete:

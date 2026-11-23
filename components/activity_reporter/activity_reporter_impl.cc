@@ -2,23 +2,29 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "components/activity_reporter/activity_reporter_impl.h"
+
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/check.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/sequence_checker.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "base/time/clock.h"
+#include "base/time/default_clock.h"
 #include "base/time/time.h"
 #include "base/version.h"
 #include "base/version_info/channel.h"
@@ -48,6 +54,9 @@ namespace {
 // buckets 0 through 10, with an overflow bucket for larger counts.
 constexpr int kIncompleteReportsExclusiveMax = 11;
 
+// The minimum time between two reports.
+constexpr base::TimeDelta kMinReportInterval = base::Hours(5);
+
 InitialDateLastActiveState ToState(int dla) {
   if (dla == update_client::kDateUnknown) {
     return InitialDateLastActiveState::kUnknown;
@@ -71,28 +80,20 @@ class ActivityReporterImpl final : public ActivityReporter {
       base::RepeatingCallback<std::string()> brand_provider,
       base::RepeatingClosure updater_active_callback,
       bool per_user_install)
-      : pref_service_provider_(pref_service_provider),
+      : configurator_(base::MakeRefCounted<ActivityReporterConfigurator>(
+            std::move(pref_service_provider),
+            std::move(network_fetcher_factory),
+            channel_provider,
+            per_user_install)),
+        update_client_(update_client::UpdateClientFactory(configurator_)),
         updater_active_callback_(std::move(updater_active_callback)),
-        channel_provider_(channel_provider),
-        brand_provider_(std::move(brand_provider)) {
-    scoped_refptr<ActivityReporterConfigurator> configurator =
-        base::MakeRefCounted<ActivityReporterConfigurator>(
-            std::move(pref_service_provider), network_fetcher_factory,
-            std::move(channel_provider), per_user_install);
-    update_client::PersistedData* data = configurator->GetPersistedData();
-    if (data) {
-      const int dla = data->GetDateLastActive(std::string(kChromeActivityId));
-      base::UmaHistogramEnumeration(
-          "ActivityReporter.InitialDateLastActiveState", ToState(dla));
-      if (dla == update_client::kDateUnknown) {
-        // Unlike the daynum written after an update check, this write is not
-        // explicitly committed: if it is lost, the next launch re-derives it
-        // from the unknown state and sends the same first-time ping.
-        data->SetDateLastActive(std::string(kChromeActivityId),
-                                update_client::kDateFirstTime);
-      }
-    }
-    update_client_ = update_client::UpdateClientFactory(configurator);
+        channel_provider_(std::move(channel_provider)),
+        brand_provider_(std::move(brand_provider)),
+        clock_(base::DefaultClock::GetInstance()) {
+    base::UmaHistogramEnumeration(
+        "ActivityReporter.InitialDateLastActiveState",
+        ToState(configurator_->GetPersistedData()->GetDateLastActive(
+            std::string(kChromeActivityId))));
   }
 
   ActivityReporterImpl(
@@ -100,12 +101,23 @@ class ActivityReporterImpl final : public ActivityReporter {
       scoped_refptr<update_client::UpdateClient> update_client,
       base::RepeatingCallback<version_info::Channel()> channel_provider,
       base::RepeatingCallback<std::string()> brand_provider,
-      base::RepeatingClosure updater_active_callback)
-      : pref_service_provider_(std::move(pref_service_provider)),
-        update_client_(update_client),
+      base::RepeatingClosure updater_active_callback,
+      const base::Clock* clock)
+      :  // Gives `PrepareFirstReport()` the persisted data and
+         // `OnCheckForUpdateComplete()` the pref service. The injected
+         // `update_client` doesn't use this configurator.
+        configurator_(base::MakeRefCounted<ActivityReporterConfigurator>(
+            std::move(pref_service_provider),
+            /*network_fetcher_factory=*/nullptr,
+            channel_provider,
+            /*per_user_install=*/false)),
+        update_client_(std::move(update_client)),
         updater_active_callback_(std::move(updater_active_callback)),
         channel_provider_(std::move(channel_provider)),
-        brand_provider_(std::move(brand_provider)) {}
+        brand_provider_(std::move(brand_provider)),
+        clock_(clock) {
+    CHECK(clock_);
+  }
 
   ~ActivityReporterImpl() override {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -125,10 +137,16 @@ class ActivityReporterImpl final : public ActivityReporter {
          base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
         updater_active_callback_);
 #endif
-    const base::Time now = base::Time::Now();
-    if (last_reported_ && now - *last_reported_ < base::Hours(5)) {
+    const base::Time now = clock_->Now();
+    // A last report time in the future means the clock moved back, so it can't
+    // throttle this report.
+    if (last_reported_ && *last_reported_ <= now &&
+        now - *last_reported_ < kMinReportInterval) {
       // The last report was too recent; don't send another.
       return;
+    }
+    if (!last_reported_) {
+      PrepareFirstReport();
     }
     last_reported_ = now;
 #if BUILDFLAG(IS_WIN)
@@ -138,7 +156,7 @@ class ActivityReporterImpl final : public ActivityReporter {
 #endif
     ++incomplete_reports_;
     update_client_->CheckForUpdate(
-        std::string{kChromeActivityId},
+        std::string(kChromeActivityId),
         base::BindOnce(
             [](version_info::Channel channel, const std::string& brand,
                const std::vector<std::string>& ids,
@@ -149,13 +167,14 @@ class ActivityReporterImpl final : public ActivityReporter {
                   components;
               for (const std::string& id : ids) {
                 if (id == kChromeActivityId) {
-                  update_client::CrxComponent component;
-                  component.app_id = kChromeActivityId;
-                  component.brand = brand;
-                  component.channel = version_info::GetChannelString(channel);
-                  component.updates_enabled = false;
-                  component.version = version_info::GetVersion();
-                  components.push_back(std::move(component));
+                  components.emplace_back(update_client::CrxComponent{
+                      .app_id = std::string(kChromeActivityId),
+                      .version = version_info::GetVersion(),
+                      .brand = brand,
+                      .updates_enabled = false,
+                      .channel =
+                          std::string(version_info::GetChannelString(channel)),
+                  });
                 } else {
                   components.push_back(std::nullopt);
                 }
@@ -169,13 +188,27 @@ class ActivityReporterImpl final : public ActivityReporter {
   }
 
  private:
+  // Marks the first report of this session as the browser's first-ever active
+  // report if the browser has no persisted DateLastActive. Does nothing if the
+  // pref service provider returns null.
+  void PrepareFirstReport() {
+    update_client::PersistedData* data = configurator_->GetPersistedData();
+    const std::string app_id(kChromeActivityId);
+    if (data->GetDateLastActive(app_id) == update_client::kDateUnknown) {
+      // The pref store's scheduled write, or `OnCheckForUpdateComplete()` if it
+      // runs first, commits this write. If the write is lost before then, the
+      // next launch finds the date unknown and sends the same first-time ping.
+      data->SetDateLastActive(app_id, update_client::kDateFirstTime);
+    }
+  }
+
   // Flushes the prefs written by the update check (even on error) so they
   // survive an early browser termination.
   void OnCheckForUpdateComplete(update_client::Error) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     CHECK_GT(incomplete_reports_, 0);
     --incomplete_reports_;
-    if (PrefService* pref_service = pref_service_provider_.Run()) {
+    if (PrefService* pref_service = configurator_->GetPrefService()) {
       pref_service->CommitPendingWrite();
     }
   }
@@ -183,18 +216,18 @@ class ActivityReporterImpl final : public ActivityReporter {
   SEQUENCE_CHECKER(sequence_checker_);
   std::optional<base::Time> last_reported_;
   int incomplete_reports_ = 0;
-  base::RepeatingCallback<PrefService*()> pref_service_provider_;
+  const scoped_refptr<ActivityReporterConfigurator> configurator_;
   scoped_refptr<update_client::UpdateClient> update_client_;
   base::RepeatingClosure updater_active_callback_;
   base::RepeatingCallback<version_info::Channel()> channel_provider_;
   base::RepeatingCallback<std::string()> brand_provider_;
+  const raw_ptr<const base::Clock> clock_;
   base::WeakPtrFactory<ActivityReporterImpl> weak_factory_{this};
 };
 
 }  // namespace
 
-// Must be called on a SequencedTaskRunner.
-std::unique_ptr<ActivityReporter> CreateActivityReporter(
+std::unique_ptr<ActivityReporter> CreateActivityReporterImpl(
     base::RepeatingCallback<PrefService*()> pref_service_provider,
     scoped_refptr<update_client::NetworkFetcherFactory> network_fetcher_factory,
     base::RepeatingCallback<version_info::Channel()> channel_provider,
@@ -202,7 +235,7 @@ std::unique_ptr<ActivityReporter> CreateActivityReporter(
     base::RepeatingClosure updater_active_callback,
     bool per_user_install) {
   return std::make_unique<ActivityReporterImpl>(
-      std::move(pref_service_provider), network_fetcher_factory,
+      std::move(pref_service_provider), std::move(network_fetcher_factory),
       std::move(channel_provider), std::move(brand_provider),
       std::move(updater_active_callback), per_user_install);
 }
@@ -212,11 +245,12 @@ std::unique_ptr<ActivityReporter> CreateActivityReporterForTesting(
     scoped_refptr<update_client::UpdateClient> update_client,
     base::RepeatingCallback<version_info::Channel()> channel_provider,
     base::RepeatingCallback<std::string()> brand_provider,
-    base::RepeatingClosure updater_active_callback) {
+    base::RepeatingClosure updater_active_callback,
+    const base::Clock* clock) {
   return std::make_unique<ActivityReporterImpl>(
-      std::move(pref_service_provider), update_client,
+      std::move(pref_service_provider), std::move(update_client),
       std::move(channel_provider), std::move(brand_provider),
-      std::move(updater_active_callback));
+      std::move(updater_active_callback), clock);
 }
 
 }  // namespace activity_reporter

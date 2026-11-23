@@ -133,6 +133,7 @@ class NavigatorDelegate;
 class PrefetchedSignedExchangeCache;
 class PrerenderHostRegistry;
 class RenderFrameHostCSPContext;
+class ServiceWorkerClient;
 class ServiceWorkerMainResourceHandle;
 class SubframeHistoryNavigationThrottle;
 
@@ -1050,6 +1051,11 @@ class CONTENT_EXPORT NavigationRequest
   // Must only be called after ReadyToCommitNavigation().
   blink::mojom::PolicyContainerPtr CreatePolicyContainerForBlink();
 
+  // Returns the ServiceWorkerClient committed for this navigation, or nullptr
+  // if no ServiceWorkerClient was committed (e.g. for error pages, sandboxed
+  // documents, or non-eligible schemes).
+  base::WeakPtr<ServiceWorkerClient> GetCommittedServiceWorkerClient() const;
+
   // Returns a new refptr to this navigation's PolicyContainerHost.
   //
   // Must only be called after ReadyToCommitNavigation().
@@ -1498,12 +1504,6 @@ class CONTENT_EXPORT NavigationRequest
   void set_resume_commit_closure(base::OnceClosure closure) {
     resume_commit_closure_ = std::move(closure);
   }
-
-  // Records metrics for `GetFrameHostForNavigation()` attempts that failed due
-  // to this `NavigationRequest` being in the pending commit state.
-  // `commit_attempt` should be true if `GetFrameHostForNavigation()` failed
-  // when trying to get a RenderFrameHost when committing a navigation.
-  void RecordMetricsForBlockedGetFrameHostAttempt(bool commit_attempt);
 
   // Creates a WebUI object for this navigation and saves it in `web_ui_`. Later
   // on, the WebUI created will be moved to `frame_host` (if `frame_host` is
@@ -3728,11 +3728,6 @@ class CONTENT_EXPORT NavigationRequest
     // When this `NavigationRequest` caused its speculative RenderFrameHost to
     // enter pending commit.
     base::TimeTicks start_time;
-    // How many `GetFrameHostForNavigation()` calls failed in total.
-    int blocked_count = 0;
-    // How many `GetFrameHostForNavigation()` calls failed when trying to assign
-    // a final `RenderFrameHost` for commit.
-    int blocked_commit_count = 0;
   };
   PendingCommitMetrics pending_commit_metrics_;
 
@@ -4013,6 +4008,15 @@ class CONTENT_EXPORT NavigationRequest
   // Set to true if an early navigation failure has already been recorded
   // for this navigation, preventing duplicate recordings in the destructor.
   bool early_navigation_failure_recorded_ = false;
+
+  // Cryptographic non-opaque origin computed via `GetOriginToCommit()` at
+  // `WillProcessResponse()` when a primary main-frame navigation carries an
+  // active `DeclarativePerformanceObserver` policy. Remains `std::nullopt`
+  // before `WillProcessResponse()` or when the response will not commit a
+  // secure non-opaque document (e.g., 204/downloads, page activations, or
+  // sandboxed/PDF/MHTML opaque origins), allowing `~NavigationRequest()` to
+  // flush post-header aborts after `net_error_` becomes `net::ERR_ABORTED`.
+  std::optional<url::Origin> declarative_performance_observer_origin_;
 
   // A token that will be used to retrieve the InitiatorNavigationState of the
   // document created by this navigation at commit time (if any). Note that this

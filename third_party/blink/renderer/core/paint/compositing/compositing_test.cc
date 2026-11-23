@@ -32,6 +32,7 @@
 #include "third_party/blink/renderer/core/page/focus_controller.h"
 #include "third_party/blink/renderer/core/paint/paint_layer.h"
 #include "third_party/blink/renderer/core/paint/paint_layer_scrollable_area.h"
+#include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/svg_names.h"
 #include "third_party/blink/renderer/core/testing/fake_remote_frame_host.h"
 #include "third_party/blink/renderer/core/testing/scoped_mock_overlay_scrollbars.h"
@@ -44,7 +45,10 @@
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+#include "third_party/blink/renderer/platform/web_test_support.h"
 #include "third_party/blink/renderer/platform/wtf/text/base64.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkCanvas.h"
 
 namespace blink {
 
@@ -616,6 +620,104 @@ TEST_P(CompositingTest, CompositedOverlayScrollbarUnderNonFastBorderRadius) {
                   .PaintProperties()
                   ->VerticalScrollbarEffect());
   EXPECT_EQ(1u, CcLayersByName(RootCcLayer(), "Synthesized Clip").size());
+}
+
+TEST_P(CompositingTest,
+       DynamicBorderRadiusAcrossPaintContainmentWithNonOverlayScrollbar) {
+  USE_NON_OVERLAY_SCROLLBARS_OR_QUIT();
+  ScopedWebTestMode non_web_test(false);
+  InitializeWithHTML(*WebView()->MainFrameImpl()->GetFrame(), R"HTML(
+    <div id="outer" style="width: 150px; height: 150px; overflow: hidden">
+      <div style="contain: paint">
+        <div id="scroller" style="width: 100px; height: 100px;
+                                  overflow: scroll; will-change: transform">
+          <div style="height: 2000px">Content</div>
+        </div>
+      </div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhases();
+
+  auto* scroller_box = To<LayoutBox>(GetLayoutObjectById("scroller"));
+  const auto scrollbar_id =
+      scroller_box->GetScrollableArea()->GetScrollbarElementId(
+          kVerticalScrollbar);
+  auto find_scrollbar_layer = [&]() -> const cc::Layer* {
+    for (const auto& layer : RootCcLayer()->children()) {
+      if (layer->element_id() == scrollbar_id) {
+        return layer.get();
+      }
+    }
+    return nullptr;
+  };
+
+  const cc::Layer* scrollbar_layer = find_scrollbar_layer();
+  ASSERT_TRUE(scrollbar_layer);
+  if (!scrollbar_layer->AppliesMaskFilterInfo()) {
+    return;
+  }
+
+  // Dynamically adding border-radius outside a paint containment boundary does
+  // not re-run PrePaint inside the isolated subtree, so PropertyTreeManager
+  // must still isolate the scrollbar into its own render surface.
+  GetElementById("outer")->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("width: 150px; height: 150px; overflow: hidden; "
+                   "border-radius: 10px"));
+  UpdateAllLifecyclePhases();
+
+  scrollbar_layer = find_scrollbar_layer();
+  ASSERT_TRUE(scrollbar_layer);
+  const auto& effect_tree = LayerTreeHost()->property_trees()->effect_tree();
+  const cc::EffectNode& scrollbar_effect =
+      effect_tree.Node(scrollbar_layer->effect_tree_index());
+  EXPECT_TRUE(scrollbar_effect.HasRenderSurface());
+  EXPECT_EQ(cc::RenderSurfaceReason::kRoundedCorner,
+            scrollbar_effect.render_surface_reason);
+  EXPECT_TRUE(scrollbar_effect.mask_filter_info.IsEmpty());
+  EXPECT_FALSE(
+      effect_tree.Node(scrollbar_effect.parent_id).mask_filter_info.IsEmpty());
+}
+
+TEST_P(CompositingTest, NonOverlayScrollbarUnderBackdropFilterAndBorderRadius) {
+  USE_NON_OVERLAY_SCROLLBARS_OR_QUIT();
+  ScopedWebTestMode non_web_test(false);
+  InitializeWithHTML(*WebView()->MainFrameImpl()->GetFrame(), R"HTML(
+    <div style="width: 200px; height: 200px; border-radius: 10px;
+                overflow: hidden">
+      <div style="backdrop-filter: blur(5px)">
+        <div id="scroller" style="width: 100px; height: 100px;
+                                  overflow: scroll; will-change: transform">
+          <div style="height: 2000px">Content</div>
+        </div>
+      </div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhases();
+
+  auto* scroller_box = To<LayoutBox>(GetLayoutObjectById("scroller"));
+  const auto scrollbar_id =
+      scroller_box->GetScrollableArea()->GetScrollbarElementId(
+          kVerticalScrollbar);
+  const cc::Layer* scrollbar_layer = nullptr;
+  for (const auto& layer : RootCcLayer()->children()) {
+    if (layer->element_id() == scrollbar_id) {
+      scrollbar_layer = layer.get();
+      break;
+    }
+  }
+  ASSERT_TRUE(scrollbar_layer);
+  if (!scrollbar_layer->AppliesMaskFilterInfo()) {
+    return;
+  }
+
+  const auto& effect_tree = LayerTreeHost()->property_trees()->effect_tree();
+  const cc::EffectNode& scrollbar_effect =
+      effect_tree.Node(scrollbar_layer->effect_tree_index());
+  EXPECT_TRUE(scrollbar_effect.HasRenderSurface());
+  EXPECT_EQ(cc::RenderSurfaceReason::kRoundedCorner,
+            scrollbar_effect.render_surface_reason);
+  EXPECT_TRUE(scrollbar_effect.mask_filter_info.IsEmpty());
 }
 
 // https://crbug.com/1459318
@@ -4949,6 +5051,94 @@ TEST_P(CompositingSimTest, CanvasDrawElementLayersWithScrollableDrawnElement) {
   EXPECT_FALSE(scroller_layer->main_thread_scroll_hit_test_region().IsEmpty());
   EXPECT_EQ(gfx::Rect(0, 0, 100, 100),
             scroller_layer->main_thread_scroll_hit_test_region().bounds());
+}
+
+namespace {
+
+SkBitmap PlaybackToBitmap(const cc::PaintRecord& record,
+                          int width,
+                          int height) {
+  SkBitmap bitmap;
+  bitmap.allocN32Pixels(width, height);
+  bitmap.eraseColor(SK_ColorTRANSPARENT);
+  SkCanvas sk_canvas(bitmap);
+  record.Playback(&sk_canvas);
+  return bitmap;
+}
+
+}  // namespace
+
+TEST_P(CompositingSimTest, CanvasDrawElementDocumentDomainIsolation) {
+  ScopedCanvasDrawElementForTest forced_canvas_draw_element_feature(true);
+  ScopedPaintUnderInvalidationCheckingForTest under_invalidation_checking(true);
+
+  SimRequest main_resource("https://a.example.com/test.html", "text/html");
+  SimRequest same_origin_sub("https://a.example.com/same.html", "text/html");
+  SimRequest cross_origin_sub("https://b.example.com/cross.html", "text/html");
+  LoadURL("https://a.example.com/test.html");
+  main_resource.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0; }</style>
+    <canvas id="canvas" width="100" height="100" content=drawable>
+      <div id="target" drawable
+           style="width: 100px; height: 100px; background: rgb(0, 0, 255);">
+        <iframe id="same" src="https://a.example.com/same.html"
+                style="display: block; width: 50px; height: 50px; border: none;"></iframe>
+        <iframe id="cross" src="https://b.example.com/cross.html"
+                style="display: block; width: 50px; height: 50px; border: none;"></iframe>
+      </div>
+    </canvas>
+  )HTML");
+  same_origin_sub.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0; }</style>
+    <div style="position: relative; z-index: 1; transform: translateX(1px);
+                width: 50px; height: 50px; background: rgb(255, 0, 0);"></div>
+  )HTML");
+  cross_origin_sub.Complete(R"HTML(
+    <!DOCTYPE html>
+    <style>body { margin: 0; background: rgb(0, 255, 0); }</style>
+  )HTML");
+  Compositor().BeginFrame();
+
+  Element* target = GetElementById("target");
+  Document* same_doc =
+      To<HTMLIFrameElement>(GetElementById("same"))->contentDocument();
+  Document* cross_doc =
+      To<HTMLIFrameElement>(GetElementById("cross"))->contentDocument();
+
+  auto playback_target = [&]() {
+    auto record = paint_artifact_compositor()->GetCanvasDrawablePaintRecord(
+        target->GetDomNodeId());
+    EXPECT_TRUE(record);
+    return PlaybackToBitmap(record->record, 100, 100);
+  };
+
+  // Initially, `same` paints red while `cross` is skipped.
+  SkBitmap initial = playback_target();
+  EXPECT_EQ(initial.getColor(10, 10), SkColorSetRGB(255, 0, 0));
+  EXPECT_EQ(initial.getColor(10, 60), SkColorSetRGB(0, 0, 255));
+
+  // Relaxing `document.domain` only on the parent makes `same` cross-origin to
+  // its parent, dynamically invalidating descendant PaintLayer subsequences and
+  // omitting `same`.
+  ClassicScript::CreateUnspecifiedScript("document.domain = 'example.com';")
+      ->RunScript(GetDocument().domWindow());
+  Compositor().BeginFrame();
+  SkBitmap asymmetric = playback_target();
+  EXPECT_EQ(asymmetric.getColor(10, 10), SkColorSetRGB(0, 0, 255));
+  EXPECT_EQ(asymmetric.getColor(10, 60), SkColorSetRGB(0, 0, 255));
+
+  // Relaxing `document.domain` on both subframes restores `same`, while `cross`
+  // (`b.example.com`) remains omitted despite `document.domain` access.
+  ClassicScript::CreateUnspecifiedScript("document.domain = 'example.com';")
+      ->RunScript(same_doc->domWindow());
+  ClassicScript::CreateUnspecifiedScript("document.domain = 'example.com';")
+      ->RunScript(cross_doc->domWindow());
+  Compositor().BeginFrame();
+  SkBitmap both_relaxed = playback_target();
+  EXPECT_EQ(both_relaxed.getColor(10, 10), SkColorSetRGB(255, 0, 0));
+  EXPECT_EQ(both_relaxed.getColor(10, 60), SkColorSetRGB(0, 0, 255));
 }
 
 }  // namespace blink

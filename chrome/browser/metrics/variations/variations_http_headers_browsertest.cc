@@ -48,7 +48,6 @@
 #include "components/prefs/pref_service.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
-#include "components/sync/base/features.h"
 #include "components/variations/pref_names.h"
 #include "components/variations/proto/layer.pb.h"
 #include "components/variations/proto/study.pb.h"
@@ -171,6 +170,7 @@ VariationsSeed CreateTestSeedWithLimitedEntropyLayer(
   filter->add_platform(Study::PLATFORM_LINUX);
   filter->add_platform(Study::PLATFORM_CHROMEOS);
   filter->add_platform(Study::PLATFORM_ANDROID);
+  filter->add_platform(Study::PLATFORM_ANDROID_DESKTOP);
 
   Study some_study = base_study;
   some_study.set_name(kSomeStudyName);
@@ -195,12 +195,13 @@ VariationsSeed CreateTestSeedWithLimitedEntropyLayer(
 
 #if BUILDFLAG(IS_ANDROID)
 TabModel* FindTabModelForProfile(content::BrowserContext* context) {
-  for (TabModel* model : TabModelList::models()) {
-    if (model->GetProfile() == context) {
-      return model;
-    }
-  }
-  return nullptr;
+  TabModel* found = nullptr;
+  TabModelList::ForEach(Profile::FromBrowserContext(context),
+                        [&found](TabModel* model) {
+                          found = model;
+                          return false;
+                        });
+  return found;
 }
 
 void OpenUrlInNewTab(content::BrowserContext* context,
@@ -969,10 +970,7 @@ IN_PROC_BROWSER_TEST_F(VariationsHttpHeadersBrowserTest, UserSignedIn) {
       chrome_test_utils::GetProfile(this));
 
   adaptor.identity_test_env()->MakePrimaryAccountAvailable(
-      "main_email@gmail.com",
-      syncer::IsReplaceSyncPromosWithSignInPromosEnabled()
-          ? signin::ConsentLevel::kSignin
-          : signin::ConsentLevel::kSync);
+      "main_email@gmail.com", signin::ConsentLevel::kSignin);
 
   ASSERT_TRUE(NavigateToURL(GetGoogleUrl(server())));
 

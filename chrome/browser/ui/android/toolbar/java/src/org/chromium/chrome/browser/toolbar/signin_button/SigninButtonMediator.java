@@ -72,8 +72,6 @@ import org.chromium.ui.listmenu.ListMenuButton;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
 
-import java.util.Objects;
-
 /**
  * The mediator for a signin button on the NTP toolbar. Listens for sign in state changes and drives
  * corresponding changes to the property model values which back the SigninButton view
@@ -170,10 +168,9 @@ final class SigninButtonMediator
         mThemeColorProvider = themeColorProvider;
         mOnSigninTapped = onSigninTapped;
         mActivityFocusTint = mThemeColorProvider.getActivityFocusTint();
-        mThemeColorProvider.addTintObserver(this);
-        mModel.set(
-                SigninButtonProperties.IS_ENABLED,
-                Objects.equals(mThemeColorProvider.getTint(), mActivityFocusTint));
+        float unfocusedAlpha = mThemeColorProvider.getUnfocusedAlpha();
+        mModel.set(SigninButtonProperties.IS_ENABLED, unfocusedAlpha == 1.0f);
+        mModel.set(SigninButtonProperties.BUTTON_ALPHA, unfocusedAlpha);
     }
 
     /**
@@ -230,10 +227,10 @@ final class SigninButtonMediator
     public void onTintChanged(
             @Nullable ColorStateList tint,
             @Nullable ColorStateList activityFocusTint,
+            float unfocusedAlpha,
             @BrandedColorScheme int brandedColorScheme) {
-        // If activityFocusTint is different from tint, the toolbar thinks we are inactive.
-        boolean isWindowActive = Objects.equals(tint, activityFocusTint);
-        mModel.set(SigninButtonProperties.IS_ENABLED, isWindowActive);
+        mModel.set(SigninButtonProperties.IS_ENABLED, unfocusedAlpha == 1.0f);
+        mModel.set(SigninButtonProperties.BUTTON_ALPHA, unfocusedAlpha);
 
         // The avatar icon tint needs to be manually set.
         mActivityFocusTint = activityFocusTint;
@@ -529,7 +526,6 @@ final class SigninButtonMediator
     public void destroy() {
         setProfile(null);
         mProfileSupplier.removeObserver(mProfileSupplierObserver);
-        mThemeColorProvider.removeTintObserver(this);
     }
 
     // TODO(crbug.com/522145863): Remove when AI tier is launched.

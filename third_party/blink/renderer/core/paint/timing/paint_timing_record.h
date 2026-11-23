@@ -10,7 +10,6 @@
 #include <type_traits>
 
 #include "base/time/time.h"
-#include "third_party/blink/public/platform/web_url_request.h"
 #include "third_party/blink/renderer/core/core_export.h"
 #include "third_party/blink/renderer/core/paint/timing/effective_visual_size_result.h"
 #include "third_party/blink/renderer/core/paint/timing/lcp_objects.h"
@@ -20,12 +19,22 @@
 #include "third_party/blink/renderer/platform/heap/member.h"
 #include "third_party/blink/renderer/platform/wtf/casting.h"
 #include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/gfx/geometry/rect_f.h"
 
 namespace blink {
+class LayoutObject;
 class MediaTiming;
 class Node;
 class SoftNavigationContext;
 class TracedValue;
+
+struct HeapTimeTicks : public GarbageCollected<HeapTimeTicks> {
+  explicit HeapTimeTicks(base::TimeTicks value) : value(value) {}
+
+  void Trace(Visitor*) const {}
+
+  base::TimeTicks value;
+};
 
 class CORE_EXPORT PaintTimingRecord
     : public GarbageCollected<PaintTimingRecord> {
@@ -100,7 +109,7 @@ class CORE_EXPORT PaintTimingRecord
   }
 
  private:
-  const WeakMember<Node> node_;
+  const Member<Node> node_;
   const WeakMember<LayoutObject> node_layout_object_;
   const gfx::RectF root_visual_rect_;
   bool is_needed_for_lcp_ = false;
@@ -124,6 +133,7 @@ class CORE_EXPORT TextRecord final : public PaintTimingRecord {
     return effective_visual_size_;
   }
 
+  // See element_timing_utils::ComputeIntersectionRect().
   const gfx::RectF& ElementTimingRect() const { return element_timing_rect_; }
 
   bool WasPreviouslyReported() const { return was_previously_reported_; }
@@ -166,10 +176,6 @@ class CORE_EXPORT ImageRecord final : public PaintTimingRecord {
   // determine whether the image is a potential LCP candidate.
   double EntropyForLCP() const { return effective_visual_size_result_.entropy; }
 
-  // Returns the image's loading priority. Will return `std::nullopt` if there
-  // is no `media_timing`.
-  std::optional<WebURLRequest::Priority> RequestPriority() const;
-
   // Returns or sets whether the image is sufficiently loaded to be considered
   // for reporting. This is set for all media based on the `media_timing_`'s
   // IsSufficientContentLoadedForPaint(), except for animated images with
@@ -189,17 +195,15 @@ class CORE_EXPORT ImageRecord final : public PaintTimingRecord {
   base::TimeTicks LoadTime() const { return load_time_; }
   void SetLoadTime(base::TimeTicks value) { load_time_ = value; }
 
-  // Returns or sets the first animated frame time. This is set for the first
-  // video or animated image frame, and it's used for metrics (independently of
-  // the `PaintTimingRecord`).
-  base::TimeTicks FirstAnimatedFrameTime() const {
-    return first_animated_frame_time_;
+  // Returns or sets the metrics timestamp override. This is set for the first
+  // video or first animated image frame to override the web-exposed
+  // presentation time for metrics.
+  HeapTimeTicks* MetricsTimestampOverride() const {
+    return metrics_timestamp_override_;
   }
-  void SetFirstAnimatedFrameTime(base::TimeTicks value) {
-    first_animated_frame_time_ = value;
-  }
-  bool HasFirstAnimatedFrameTime() const {
-    return !first_animated_frame_time_.is_null();
+  void SetMetricsTimestampOverride(base::TimeTicks value) {
+    CHECK(!metrics_timestamp_override_);
+    metrics_timestamp_override_ = MakeGarbageCollected<HeapTimeTicks>(value);
   }
 
   MediaRecordIdHash Hash() const { return hash_; }
@@ -213,10 +217,10 @@ class CORE_EXPORT ImageRecord final : public PaintTimingRecord {
 
  private:
   const WeakMember<const LayoutObject> image_generating_layout_object_;
-  const WeakMember<const MediaTiming> media_timing_;
+  const Member<const MediaTiming> media_timing_;
+  Member<HeapTimeTicks> metrics_timestamp_override_;
   const MediaRecordIdHash hash_;
   base::TimeTicks load_time_;
-  base::TimeTicks first_animated_frame_time_;
   bool is_sufficiently_loaded_for_reporting_ = false;
   const bool is_cors_same_origin_;
   const EffectiveVisualSizeResult effective_visual_size_result_;

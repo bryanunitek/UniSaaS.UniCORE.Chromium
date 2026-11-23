@@ -45,7 +45,7 @@ export class SmartSearchElement extends CrLitElement {
   }
 
   protected accessor searchQuery_: string = '';
-  protected accessor results_: SmartSearchResult[] = [];
+  private accessor results_: SmartSearchResult[] = [];
   protected accessor selectedIds_: Set<string> = new Set();
   protected accessor isSearching_: boolean = false;
   protected accessor hasSearched_: boolean = false;
@@ -162,7 +162,7 @@ export class SmartSearchElement extends CrLitElement {
   // Only web pages are openable, matching the browser-side filter in
   // `PageHandler::OpenUrlsInTabGroup()`. This also covers the `window.open`
   // fallback, which would otherwise bypass that filter.
-  protected isValidUrl_(urlStr: string): boolean {
+  private isValidUrl_(urlStr: string): boolean {
     if (!urlStr) {
       return false;
     }

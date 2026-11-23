@@ -42,10 +42,10 @@ source_set("browser_tests") {
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/bookmarks",
     "//chrome/browser/browser_actuator/internals",
+    "//chrome/browser/contextual_tasks:test_support",
     "//chrome/browser/glic/public:features",
     "//chrome/browser/ui:ui_features",
     "//chrome/browser/ui/tabs/tab_group_home:constants",
-    "//chrome/test:test_support",
     "//chrome/test/base:chrome_test_utils",
     "//chrome/test/base:test_switches",
     "//chrome/test/base:testing_browser_process",
@@ -55,6 +55,7 @@ source_set("browser_tests") {
     "//components/contextual_tasks/public",
     "//components/metrics_services_manager",
     "//components/notebooks/public",
+    "//components/omnibox/browser:test_support",
     "//components/prefs",
     "//components/ukm",
     "//components/ukm:ukm_test_helper",
@@ -68,10 +69,14 @@ source_set("browser_tests") {
 
   if (!is_android) {
     deps += [
+      "//chrome/browser/media",
+      "//chrome/browser/renderer_context_menu:test_support",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/webui/net_internals:test_support",
+      "//chrome/test/base:ui_test_utils",
+      "//components/policy/core/common:test_support",
     ]
   }
 
@@ -87,7 +92,7 @@ source_set("browser_tests") {
     ]
   }
 
-  if (enable_webui_tabstrip_ntb) {
+  if (is_android) {
     sources += [ "tabstrip_ntb/tabstrip_ntb_browsertest.cc" ]
     deps += [
       "//chrome/browser/flags:flags_android",
@@ -205,7 +210,11 @@ source_set("browser_tests") {
       "//components/history_clusters/core",
       "//services/network/public/mojom:url_loader_base",
       "//ui/webui",
+      "//ui/webui:buildflags",
     ]
+    if (enable_webui_ntp) {
+      deps += [ "//chrome/browser/ui/webui/cr_components/most_visited" ]
+    }
   }
 
   if (enable_dice_support || is_chromeos) {
@@ -217,6 +226,7 @@ source_set("browser_tests") {
       "intro/intro_browsertest.cc",
       "search_engine_choice/search_engine_choice_browsertest.cc",
     ]
+    deps += [ "//chrome/browser/glic/public:provider_features" ]
   }
 
   if (enable_extensions_core) {
@@ -240,6 +250,14 @@ source_set("browser_tests") {
     deps += [
       "//ash/webui/common:trusted_types_util",
       "//ash/webui/connectivity_diagnostics",
+      "//ash/webui/diagnostics_ui:url_constants",
+      "//ash/webui/firmware_update_ui:url_constants",
+      "//ash/webui/graduation:url_constants",
+      "//ash/webui/os_feedback_ui:url_constants",
+      "//ash/webui/print_management:url_constants",
+      "//ash/webui/scanning:url_constants",
+      "//ash/webui/shortcut_customization_ui:url_constants",
+      "//chrome/browser/ash/login/test:test_support",
       "//chrome/browser/ui/webui/ash/cloud_upload:browser_tests",
     ]
     sources += [
@@ -336,6 +354,7 @@ source_set("browser_tests") {
     deps += [ "//components/skills:features" ]
     if (is_chrome_branded) {
       sources += [ "ai_overlay_dialog/ai_overlay_dialog_browsertest.cc" ]
+      deps += [ "//chrome/browser/ttc/core" ]
     }
   }
 
@@ -396,8 +415,6 @@ source_set("browser_tests") {
       "//components/password_manager/content/common",
       "//components/performance_manager",
       "//components/privacy_sandbox:features",
-      "//components/privacy_sandbox/privacy_sandbox_attestations",
-      "//components/privacy_sandbox/privacy_sandbox_attestations:test_support",
       "//components/safe_browsing/core/common",
       "//components/search",
       "//components/site_engagement/content",
@@ -431,7 +448,6 @@ source_set("browser_tests") {
   }
   if (enable_compose) {
     sources += [ "compose/compose_browsertest.cc" ]
-    deps += [ "//components/compose/core/browser:features" ]
   }
 
   if (enable_webui_certificate_viewer) {
@@ -464,6 +480,7 @@ source_set("browser_tests") {
     deps += [
       "//chrome/browser/permissions",
       "//components/zoom",
+      "//net:test_support",
       "//third_party/blink/public/common",
     ]
 
@@ -508,11 +525,17 @@ source_set("interactive_ui_tests") {
     deps += [
       "//chrome/browser/contextual_tasks:user_data",
       "//chrome/browser/resources/contextual_tasks/extension:resources",
+      "//chrome/browser/signin:identity_test_support",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/frame:multi_contents_view",
       "//chrome/browser/ui/views/frame:multi_contents_view_mini_toolbar",
+      "//chrome/browser/ui/views/test:test_support",
       "//chrome/test/data/webui:composebox_pixel_test_support",
       "//components/contextual_search:test_support",
+      "//components/omnibox/browser:test_support",
+      "//components/signin/public/identity_manager:test_support",
+      "//ui/native_theme:test_support",
     ]
   }
 
@@ -540,15 +563,13 @@ source_set("interactive_ui_tests") {
 
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
 
-  deps += [
-    "//chrome/test:test_support",
-    "//chrome/test/base:web_ui_mocha_browser_test",
-  ]
+  deps += [ "//chrome/test/base:web_ui_mocha_browser_test" ]
 
   if (enable_webui_ntp) {
     deps += [
       "//chrome/browser/autocomplete:aim_eligibility_service",
       "//chrome/browser/ui/webui/new_tab_page/composebox/variations",
+      "//components/omnibox/browser:test_support",
       "//components/search",
       "//third_party/omnibox_proto",
     ]
@@ -558,19 +579,23 @@ source_set("interactive_ui_tests") {
     deps += [
       "//chrome/browser/contextual_tasks:test_support",
       "//chrome/browser/contextual_tasks:ui",
+      "//chrome/browser/profiles:profile",
       "//chrome/browser/ui:ui_features",
+      "//chrome/test/base:web_ui_test_support",
       "//components/contextual_tasks/public",
       "//components/history_clusters/core",
       "//components/password_manager/content/common",
+      "//ui/webui",
+      "//ui/webui:buildflags",
     ]
+    if (enable_webui_ntp) {
+      deps += [ "//chrome/browser/ui/webui/cr_components/most_visited" ]
+    }
   }
 
   if (enable_compose) {
     sources += [ "compose/compose_focus_interactive_uitest.cc" ]
-    deps += [
-      "//chrome/browser/compose",
-      "//components/compose/core/browser:features",
-    ]
+    deps += [ "//chrome/browser/compose" ]
   }
 }
 
@@ -597,6 +622,9 @@ grit("resources") {
   ]
 
   output_dir = "$root_gen_dir/chrome"
+
+  # TODO(crbug.com/584115494): Remove once grit() adds this dependency.
+  public_deps = [ "//ui/base:webui_resource_path" ]
 }
 
 generate_grd("build_chai_grdp") {
@@ -1101,7 +1129,7 @@ generate_grd("build_grd") {
     grdp_files += [ "$target_gen_dir/guest_view_shared/resources.grdp" ]
   }
 
-  if (enable_webui_tabstrip_ntb) {
+  if (is_android) {
     deps += [ "tabstrip_ntb:build_grdp" ]
     grdp_files += [ "$target_gen_dir/tabstrip_ntb/resources.grdp" ]
   }
@@ -1117,9 +1145,15 @@ if (!is_android) {
       "webui_composebox_pixel_test.cc",
       "webui_composebox_pixel_test.h",
     ]
+    public_deps = [
+      "//base/i18n:test_support",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/test/interaction",
+      "//content/test:test_support",
+      "//ui/base/interaction:test_support",
+    ]
     deps = [
       "//chrome/browser/ui/views/frame:browser_view_header",
-      "//chrome/test:test_support",
       "//ui/native_theme:test_support",
       "//ui/views/controls/webview",
     ]

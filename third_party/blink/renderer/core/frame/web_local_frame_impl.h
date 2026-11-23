@@ -66,6 +66,7 @@
 #include "third_party/blink/public/platform/web_file_system_type.h"
 #include "third_party/blink/public/web/web_history_commit_type.h"
 #include "third_party/blink/public/web/web_local_frame.h"
+#include "third_party/blink/public/web/web_local_frame_metrics_observer.h"
 #include "third_party/blink/public/web/web_local_frame_observer.h"
 #include "third_party/blink/public/web/web_navigation_control.h"
 #include "third_party/blink/public/web/web_performance_metrics_for_nested_contexts.h"
@@ -108,7 +109,7 @@ struct ContextMenuData;
 struct WebAssociatedURLLoaderOptions;
 struct WebPrintParams;
 
-// Implementation of WebFrame, note that this is a reference counted object.
+// Implementation of WebFrame for local frames.
 class CORE_EXPORT WebLocalFrameImpl final
     : public GarbageCollected<WebLocalFrameImpl>,
       public WebNavigationControl {
@@ -309,10 +310,9 @@ class CORE_EXPORT WebLocalFrameImpl final
   void UsageCountChromeCSI(const WebString& metric) override;
   bool DispatchedPagehideAndStillHidden() const override;
 #if BUILDFLAG(IS_ANDROID)
-  void PostEmbedderMessageEvent(
-      const WebSecurityOrigin& target_origin,
-      std::vector<MessagePortDescriptor> ports,
-      base::UnsafeSharedMemoryRegion region) override;
+  void PostEmbedderMessageEvent(const WebSecurityOrigin& target_origin,
+                                std::vector<MessagePortDescriptor> ports,
+                                base::UnsafeSharedMemoryRegion region) override;
 #endif
   FrameScheduler* Scheduler() const override;
   scheduler::WebAgentGroupScheduler* GetAgentGroupScheduler() const override;
@@ -366,8 +366,6 @@ class CORE_EXPORT WebLocalFrameImpl final
       const std::vector<uint32_t>* pages = nullptr) override;
   gfx::Rect GetSelectionBoundsRectForTesting() const override;
   gfx::Point GetPositionInViewportForTesting() const override;
-  void WasHidden() override;
-  void WasShown() override;
   void SetAllowsCrossBrowsingInstanceFrameLookup() override;
   void NotifyUserActivation(
       mojom::blink::UserActivationNotificationType notification_type) override;
@@ -596,8 +594,42 @@ class CORE_EXPORT WebLocalFrameImpl final
   // Functions to add and remove observers for this object.
   void AddObserver(WebLocalFrameObserver* observer);
   void RemoveObserver(WebLocalFrameObserver* observer);
+  void AddMetricsObserver(WebLocalFrameMetricsObserver* observer);
+  void RemoveMetricsObserver(WebLocalFrameMetricsObserver* observer);
 
   void WillSendSubmitEvent(const WebFormElement& form);
+  void WasHidden();
+  void WasShown();
+  void DidSetPageLifecycleState(BFCacheStateChange bfcache_change);
+  void OnMainFrameAdRectangleChanged(int element_id, const gfx::Rect& ad_rect);
+  void DidChangePerformanceTiming();
+  void DidObserveUserInteraction(base::TimeTicks max_event_start,
+                                 base::TimeTicks max_event_queued_main_thread,
+                                 base::TimeTicks max_event_processing_start,
+                                 base::TimeTicks max_event_commit_finish,
+                                 base::TimeTicks max_event_end,
+                                 uint64_t interaction_offset,
+                                 uint64_t performance_timeline_navigation_id);
+  void DidChangeCpuTiming(base::TimeDelta time, base::TimeDelta ad_time);
+  void DidObserveLoadingBehavior(LoadingBehaviorFlag behavior);
+  void DidObserveJavaScriptFrameworks(
+      const JavaScriptFrameworkDetectionResult& result);
+  void DidObserveSubresourceLoad(
+      const SubresourceLoadMetrics& subresource_load_metrics);
+  void DidObserveNewFeatureUsage(const UseCounterFeature& feature);
+  void DidObserveSoftNavigation(SoftNavigationMetricsForReporting metrics);
+  void DidObserveSoftNavigationFirstContentfulPaint(
+      uint64_t performance_timeline_navigation_id,
+      base::TimeDelta first_contentful_paint);
+  void DidObserveSoftLargestContentfulPaint(
+      const LargestContentfulPaintDetailsForReporting& lcp);
+  void DidObserveLayoutShift(double score,
+                             bool after_input_or_scroll,
+                             uint64_t performance_timeline_navigation_id);
+  void DidAddMessageToConsole(const WebConsoleMessage& message,
+                              const WebString& source_name,
+                              unsigned source_line,
+                              const WebString& stack_trace);
 
  protected:
   // WebLocalFrame protected overrides:
@@ -754,6 +786,7 @@ class CORE_EXPORT WebLocalFrameImpl final
 
   // All the registered observers.
   base::ObserverList<WebLocalFrameObserver, true> observers_;
+  base::ObserverList<WebLocalFrameMetricsObserver, true> metrics_observers_;
 };
 
 template <>

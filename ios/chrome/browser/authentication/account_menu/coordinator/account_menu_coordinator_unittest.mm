@@ -21,7 +21,6 @@
 #import "ios/chrome/browser/shared/model/browser/browser_provider_interface.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
-#import "ios/chrome/browser/shared/public/commands/browser_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
@@ -29,16 +28,21 @@
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
+#import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
+#import "ios/chrome/browser/shared/public/snackbar/snackbar_message_action.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity.h"
 #import "ios/chrome/browser/signin/model/fake_system_identity_manager.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
+#import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/web/public/test/web_task_environment.h"
+#import "testing/gtest_mac.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
+#import "ui/base/l10n/l10n_util.h"
 
 namespace {
 
@@ -76,10 +80,7 @@ class AccountMenuCoordinatorTest : public PlatformTest {
         AuthenticationServiceFactory::GetDefaultFactory());
     builder.AddTestingFactory(
         SyncServiceFactory::GetInstance(),
-        base::BindRepeating(
-            [](ProfileIOS* profile) -> std::unique_ptr<KeyedService> {
-              return std::make_unique<syncer::MockSyncService>();
-            }));
+        base::BindOnce(&std::make_unique<syncer::MockSyncService>));
     profile_ = profile_manager_.AddProfileWithBuilder(std::move(builder));
     scene_state_ = [[FakeSceneState alloc] initWithProfile:profile_.get()];
     Browser* browser = scene_state_.browserProviderInterface.currentBrowser;
@@ -101,8 +102,6 @@ class AccountMenuCoordinatorTest : public PlatformTest {
         OCMStrictProtocolMock(@protocol(HelpCommands));
     mock_settings_commands_handler_ =
         OCMStrictProtocolMock(@protocol(SettingsCommands));
-    mock_browser_commands_handler_ =
-        OCMStrictProtocolMock(@protocol(BrowserCommands));
     mock_browser_coordinator_commands_handler_ =
         OCMStrictProtocolMock(@protocol(BrowserCoordinatorCommands));
     CommandDispatcher* dispatcher = browser->GetCommandDispatcher();
@@ -114,8 +113,6 @@ class AccountMenuCoordinatorTest : public PlatformTest {
                              forProtocol:@protocol(HelpCommands)];
     [dispatcher startDispatchingToTarget:mock_settings_commands_handler_
                              forProtocol:@protocol(SettingsCommands)];
-    [dispatcher startDispatchingToTarget:mock_browser_commands_handler_
-                             forProtocol:@protocol(BrowserCommands)];
     [dispatcher
         startDispatchingToTarget:mock_browser_coordinator_commands_handler_
                      forProtocol:@protocol(BrowserCoordinatorCommands)];
@@ -167,7 +164,6 @@ class AccountMenuCoordinatorTest : public PlatformTest {
     EXPECT_OCMOCK_VERIFY((id)mediator_);
     EXPECT_OCMOCK_VERIFY((id)view_controller_);
     EXPECT_OCMOCK_VERIFY((id)mock_scene_handler_);
-    EXPECT_OCMOCK_VERIFY((id)mock_browser_commands_handler_);
     EXPECT_OCMOCK_VERIFY((id)mock_browser_coordinator_commands_handler_);
     EXPECT_OCMOCK_VERIFY((id)mock_settings_commands_handler_);
     EXPECT_OCMOCK_VERIFY((id)mock_snackbar_commands_handler_);
@@ -188,7 +184,6 @@ class AccountMenuCoordinatorTest : public PlatformTest {
   id<SnackbarCommands> mock_snackbar_commands_handler_;
   id<HelpCommands> mock_help_commands_handler_;
   id<SettingsCommands> mock_settings_commands_handler_;
-  id<BrowserCommands> mock_browser_commands_handler_;
   FakeSceneState* scene_state_;
   id<BrowserCoordinatorCommands> mock_browser_coordinator_commands_handler_;
   AccountMenuViewController* view_controller_;
@@ -275,14 +270,21 @@ TEST_F(AccountMenuCoordinatorTest, testEditAccountList) {
   AssertOpenAndStop();
 }
 
-// Tests that `signOutFromTargetRect` requests the delegate to be stopped and
-// shows a snackbar and calls its completion.
+// Tests that `signOutFromTargetRect` requests the delegate to be stopped,
+// shows a snackbar with an undo action that triggers undo sign-out, and calls
+// its completion.
 TEST_F(AccountMenuCoordinatorTest, testSignOut) {
   base::RunLoop run_loop;
   base::RepeatingClosure closure = run_loop.QuitClosure();
   CGRect rect = CGRect();
+  __block SnackbarMessage* snackbar_message = nil;
   OCMExpect([mock_snackbar_commands_handler_
-      showSnackbarMessageOverBrowserToolbar:[OCMArg isNotNil]]);
+      showSnackbarMessageOverBrowserToolbar:[OCMArg
+                                                checkWithBlock:^BOOL(
+                                                    SnackbarMessage* message) {
+                                                  snackbar_message = message;
+                                                  return YES;
+                                                }]]);
   [coordinator_ signOutFromTargetRect:rect
                            completion:^(BOOL success, SceneState* scene_state) {
                              EXPECT_TRUE(success);
@@ -290,7 +292,16 @@ TEST_F(AccountMenuCoordinatorTest, testSignOut) {
                              closure.Run();
                            }];
   run_loop.Run();
+  ASSERT_NE(snackbar_message, nil);
+  ASSERT_NE(snackbar_message.action, nil);
+  EXPECT_NSEQ(snackbar_message.action.title,
+              l10n_util::GetNSString(IDS_IOS_SIGNIN_SNACKBAR_UNDO));
+  ASSERT_NE(snackbar_message.action.handler, nil);
   EXPECT_EQ(authentication_service()->GetPrimaryIdentity(), nil);
+
+  OCMExpect([mock_scene_handler_
+      showUndoSignoutFromSnackbarForIdentity:kPrimaryIdentity]);
+  snackbar_message.action.handler();
 }
 
 // Tests that `mediatorWantsToBeDismissed` requests to the delegate to stop the

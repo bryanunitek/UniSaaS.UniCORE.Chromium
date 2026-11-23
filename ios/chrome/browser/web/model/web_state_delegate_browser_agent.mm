@@ -26,6 +26,8 @@
 #import "ios/chrome/browser/enterprise/proxy/model/proxy_service_controller.h"
 #import "ios/chrome/browser/enterprise/proxy/model/proxy_service_controller_factory.h"
 #import "ios/chrome/browser/geolocation/model/geolocation_manager.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/util/actor_dialog_utils.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/overlays/model/public/overlay_callback_manager.h"
@@ -183,6 +185,25 @@ std::optional<web::PermissionDecision> DetermineDomainLevelDecision(
   return std::nullopt;
 }
 
+// Maps a `web::Permission` array to the corresponding
+// `IOSDialogDuringActuation` bucket, or `std::nullopt` if none match.
+std::optional<IOSDialogDuringActuation> DialogForPermissions(
+    NSArray<NSNumber*>* permissions) {
+  const bool has_camera = [permissions containsObject:@(web::PermissionCamera)];
+  const bool has_microphone =
+      [permissions containsObject:@(web::PermissionMicrophone)];
+  if (has_camera && has_microphone) {
+    return IOSDialogDuringActuation::kCameraAndMicrophonePermission;
+  }
+  if (has_camera) {
+    return IOSDialogDuringActuation::kCameraPermission;
+  }
+  if (has_microphone) {
+    return IOSDialogDuringActuation::kMicrophonePermission;
+  }
+  return std::nullopt;
+}
+
 // Asynchronously invokes the permission decision handler to prevent
 // re-entrancy issues with WebKit.
 void PostPermissionDecision(web::WebStatePermissionDecisionHandler handler,
@@ -281,6 +302,13 @@ web::WebState* WebStateDelegateBrowserAgent::CreateNewWebState(
   }
 
   if (ShouldDropWindowRequests(web_state_list_->GetActiveWebState())) {
+    return nullptr;
+  }
+
+  // Keep actor-controlled tabs bound to their tab by redirecting new-window
+  // requests in-place instead of opening a new tab or blocking a popup.
+  ActorTabHelper* actor_helper = ActorTabHelper::FromWebState(source);
+  if (actor_helper && actor_helper->MaybeHandleNewTabRequest(url)) {
     return nullptr;
   }
 
@@ -428,6 +456,18 @@ void WebStateDelegateBrowserAgent::HandlePermissionsDecisionRequest(
     return;
   }
 
+  if (ShouldSuppressDialogDuringActuation(
+          source, ActorSuppressedDialogType::kPermissions)) {
+    RecordPermissionRequestResolution(
+        permissions, IOSPermissionRequestResolution::kDeniedDuringActuation);
+    if (std::optional<IOSDialogDuringActuation> dialog =
+            DialogForPermissions(permissions)) {
+      RecordDialogSuppressedDuringActuation(*dialog);
+    }
+    handler(web::PermissionDecisionDeny);
+    return;
+  }
+
   if (IsDomainLevelSitePermissionsEnabled()) {
     if (!source->IsVisible()) {
       RecordPermissionRequestResolution(
@@ -471,6 +511,14 @@ void WebStateDelegateBrowserAgent::RequestGeolocationPermission(
     web::WebState* source,
     const GURL& origin,
     web::WebStatePermissionDecisionHandler handler) {
+  if (ShouldSuppressDialogDuringActuation(
+          source, ActorSuppressedDialogType::kPermissions)) {
+    RecordDialogSuppressedDuringActuation(
+        IOSDialogDuringActuation::kGeolocationPermission);
+    handler(web::PermissionDecisionDeny);
+    return;
+  }
+
   CLAuthorizationStatus status =
       [GeolocationManager sharedInstance].authorizationStatus;
 

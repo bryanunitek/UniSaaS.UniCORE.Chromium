@@ -13,6 +13,7 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Bitmap.CompressFormat;
 import android.graphics.Color;
@@ -27,6 +28,7 @@ import android.view.View;
 
 import androidx.annotation.CheckResult;
 import androidx.annotation.ColorInt;
+import androidx.annotation.StringRes;
 import androidx.annotation.StyleRes;
 import androidx.annotation.VisibleForTesting;
 
@@ -50,6 +52,7 @@ import org.chromium.chrome.browser.omnibox.fusebox.Fusebox.FuseboxLayoutMode;
 import org.chromium.chrome.browser.omnibox.fusebox.Fusebox.FuseboxState;
 import org.chromium.chrome.browser.omnibox.fusebox.Fusebox.PopupState;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.AiModeActivationSource;
+import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.DrivePermissionDeniedReason;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.FuseboxAttachmentButtonType;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.MobileFuseboxPickerOutcome;
 import org.chromium.chrome.browser.omnibox.fusebox.FuseboxMetrics.SetActiveModelSource;
@@ -58,8 +61,9 @@ import org.chromium.chrome.browser.omnibox.fusebox.FuseboxProperties.BackgroundS
 import org.chromium.chrome.browser.omnibox.fusebox.PopupButtonData.PopupButtonType;
 import org.chromium.chrome.browser.omnibox.fusebox.consent.DriveConsentDialog;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxResourceProvider;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.Profile;
-import org.chromium.chrome.browser.profiles.ProfileIntentUtils;
+import org.chromium.chrome.browser.profiles.ProfileTokenUtils;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.utilities.TabLoadingService;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
@@ -91,6 +95,7 @@ import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.omnibox.ToolConfigProto.ToolConfig;
 import org.chromium.components.omnibox.ToolModeProtoIntDef.ToolMode;
 import org.chromium.components.omnibox.ToolModeUtils;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.KeyNavigationUtil;
 import org.chromium.ui.base.MimeTypeUtils;
 import org.chromium.ui.base.WindowAndroid;
@@ -418,6 +423,18 @@ class FuseboxMediator implements BackPressHandler {
         updateFuseboxState();
     }
 
+    /** Called when the current Omnibox session concludes with a user navigation. */
+    void onUserNavigated() {
+        if (!isInInputSession()) {
+            return;
+        }
+        if (mInput.isFuseboxPopupUsed()
+                && !mProfile.isOffTheRecord()
+                && ToolModeUtils.isAimRequest(mInput.getRequestType())) {
+            UserPrefs.get(mProfile).setBoolean(Pref.FUSEBOX_AIM_QUERY_SUBMITTED, true);
+        }
+    }
+
     private void setAutocompleteInput(@Nullable AutocompleteInput input) {
         if (mInput != null) {
             mInput.getRequestTypeSupplier().removeObserver(mOnAutocompleteRequestTypeChanged);
@@ -686,6 +703,7 @@ class FuseboxMediator implements BackPressHandler {
         // Prevent rapid clicks from "showing" the popup more than once.
         if (mModel.get(FuseboxProperties.POPUP_STATE) != PopupState.HIDDEN) return;
         mPopupItemSelected = false;
+        mInput.setFuseboxPopupUsed();
 
         boolean shouldShowBottomSheetPopup = OmniboxFeatures.shouldShowBottomSheetPopup();
         updateModelForCurrentTab();
@@ -948,7 +966,7 @@ class FuseboxMediator implements BackPressHandler {
             FuseboxMetrics.recordTabPickerOutcome(MobileFuseboxPickerOutcome.LOCAL_ERROR);
             return;
         }
-        ProfileIntentUtils.addProfileToIntent(mProfile, intent);
+        ProfileTokenUtils.addProfileToIntent(mProfile, intent);
 
         beginPickerInteraction(FuseboxAttachmentButtonType.TAB_PICKER);
         TabLoadingService.getInstance().checkpointLoadDurations(mModelList.getAttachedTabIds());
@@ -1171,7 +1189,7 @@ class FuseboxMediator implements BackPressHandler {
                 .setType(PopupButtonType.TOOL)
                 .setOnClicked(this::onDynamicButtonClicked)
                 .setText(mContext.getString(R.string.ai_mode_entrypoint_label))
-                .setSubtext(getToolSubtext(ToolMode.TOOL_MODE_UNSPECIFIED))
+                .setSubtext(getToolSubtext(ToolMode.TOOL_MODE_UNSPECIFIED, /* menuTooltip= */ null))
                 .setIconId(IconResourceIds.SEARCH_LOUPE_WITH_SPARKLE)
                 .setEnabled(true)
                 .setSelected(selected)
@@ -1179,19 +1197,47 @@ class FuseboxMediator implements BackPressHandler {
                 .build();
     }
 
+    /**
+     * Returns the subtext to display for {@code toolMode}, preferring {@code menuTooltip} for
+     * eligible tools and falling back to client-defined strings.
+     */
     @VisibleForTesting
-    String getToolSubtext(@ToolMode int toolMode) {
+    String getToolSubtext(@ToolMode int toolMode, @Nullable String menuTooltip) {
         if (!OmniboxFeatures.hasAccordion()) {
             return "";
         }
 
+        if (canUseMenuTooltipAsSubtext(toolMode) && !TextUtils.isEmpty(menuTooltip)) {
+            return menuTooltip;
+        }
+
+        @StringRes
+        int resId =
+                switch (toolMode) {
+                    case ToolMode.TOOL_MODE_UNSPECIFIED -> R.string.fusebox_ai_mode_subtext;
+                    case ToolMode.TOOL_MODE_IMAGE_GEN -> R.string.fusebox_create_image_subtext;
+                    case ToolMode.TOOL_MODE_CANVAS -> R.string.fusebox_canvas_subtext;
+                    case ToolMode.TOOL_MODE_GEMINI_PRO -> R.string.fusebox_ptm_tool_subtext;
+                    default -> Resources.ID_NULL;
+                };
+        return resId != Resources.ID_NULL ? mResourceProvider.getString(resId) : "";
+    }
+
+    /** Returns whether the server menu tooltip of {@code toolMode} can be shown as its subtext. */
+    private static boolean canUseMenuTooltipAsSubtext(@ToolMode int toolMode) {
         return switch (toolMode) {
-            case ToolMode.TOOL_MODE_UNSPECIFIED ->
-                    mContext.getString(R.string.fusebox_ai_mode_subtext);
-            case ToolMode.TOOL_MODE_IMAGE_GEN ->
-                    mContext.getString(R.string.fusebox_create_image_subtext);
-            case ToolMode.TOOL_MODE_CANVAS -> mContext.getString(R.string.fusebox_canvas_subtext);
-            default -> "";
+            // The menu tooltips of these tools hold longer desktop hover descriptions rather than
+            // short mobile subtexts. Keep their client strings until ToolConfig adds a dedicated
+            // subtext field.
+            case ToolMode.TOOL_MODE_UNSPECIFIED,
+                    ToolMode.TOOL_MODE_DEEP_SEARCH,
+                    ToolMode.TOOL_MODE_CANVAS,
+                    ToolMode.TOOL_MODE_IMAGE_GEN,
+                    ToolMode.TOOL_MODE_IMAGE_GEN_UPLOAD ->
+                    false;
+            // Other tools, including future launches, use the server menu tooltip by default so
+            // their subtexts can be configured without client changes.
+            default -> true;
         };
     }
 
@@ -1319,7 +1365,11 @@ class FuseboxMediator implements BackPressHandler {
         switch (status) {
             case DisclaimerStatus.ACCEPTED -> launchDrivePicker(mProfile);
             case DisclaimerStatus.NOT_ACCEPTED -> showDriveConsentDialog(mProfile);
-            case DisclaimerStatus.RESTRICTED -> onDrivePermissionDenied();
+            case DisclaimerStatus.RESTRICTED -> {
+                FuseboxMetrics.recordDrivePermissionDeniedReason(
+                        DrivePermissionDeniedReason.ACCOUNT_RESTRICTED);
+                onDrivePermissionDenied();
+            }
         }
     }
 
@@ -1588,11 +1638,10 @@ class FuseboxMediator implements BackPressHandler {
         List<PopupButtonData> pinnedToolButtonDataList = new ArrayList<>();
         if (inputState != null) {
             if (!mIsDesktopPlatform) {
-                if (OmniboxFeatures.hasFuseboxPinnedSection()) {
-                    pinnedToolButtonDataList.add(createAiModeToolButtonData());
-                } else {
-                    toolButtonDataList.add(createAiModeToolButtonData());
-                }
+                (shouldPinToolButton(ToolMode.TOOL_MODE_UNSPECIFIED)
+                                ? pinnedToolButtonDataList
+                                : toolButtonDataList)
+                        .add(createAiModeToolButtonData());
             }
 
             for (ToolConfig toolConfig : inputState.getToolConfigs()) {
@@ -1616,19 +1665,21 @@ class FuseboxMediator implements BackPressHandler {
                                         || toolMode != ToolMode.TOOL_MODE_CANVAS);
                 boolean hasColor = !shouldTintRequestTypeButtonIcon(iconId);
 
-                toolButtonDataList.add(
+                PopupButtonData buttonData =
                         new PopupButtonData.Builder()
                                 .setType(PopupButtonType.TOOL)
                                 .setOnClicked(this::onDynamicButtonClicked)
                                 .setText(label)
-                                .setSubtext(getToolSubtext(toolMode))
+                                .setSubtext(getToolSubtext(toolMode, tooltip))
                                 .setIconId(iconId)
                                 .setEnabled(enabled)
                                 .setSelected(selected)
                                 .setProtoId(toolMode)
                                 .setHasColor(hasColor)
                                 .setTooltip(tooltip)
-                                .build());
+                                .build();
+                (shouldPinToolButton(toolMode) ? pinnedToolButtonDataList : toolButtonDataList)
+                        .add(buttonData);
             }
         }
 
@@ -1655,10 +1706,18 @@ class FuseboxMediator implements BackPressHandler {
 
         List<PopupButtonData> modelButtonDataList = new ArrayList<>();
         if (inputState != null) {
+            // inputState.activeModel stays set so the user's model resumes after leaving the tool.
+            // Hide the selection checkmark while an incompatible tool is active.
+            boolean modelSelectionAllowed = isModelSelectionAllowed(inputState);
+            boolean showActiveModel = isAimRequest && modelSelectionAllowed;
             for (ModelConfig modelConfig : inputState.getModelConfigs()) {
                 int modelMode = modelConfig.getModelValue();
                 if (inputState.isModelVisible(modelMode)) {
-                    boolean selected = isAimRequest && inputState.activeModel == modelMode;
+                    boolean selected = showActiveModel && inputState.activeModel == modelMode;
+                    // TODO(crbug.com/584861500): Rely on inputState.isModelEnabled() alone once
+                    // InputStateModel populates disabledModels for disable_active_model_selection
+                    // and isModelEnabled() respects it.
+                    boolean enabled = modelSelectionAllowed && inputState.isModelEnabled(modelMode);
                     String tooltip = modelConfig.getMenuTooltip();
                     int iconId =
                             modelConfig.hasIcon() && modelConfig.getIcon().hasIconId()
@@ -1670,7 +1729,7 @@ class FuseboxMediator implements BackPressHandler {
                                     .setOnClicked(this::onDynamicButtonClicked)
                                     .setText(modelConfig.getMenuLabel())
                                     .setIconId(iconId)
-                                    .setEnabled(inputState.isModelEnabled(modelMode))
+                                    .setEnabled(enabled)
                                     .setSelected(selected)
                                     .setProtoId(modelMode)
                                     .setTooltip(tooltip)
@@ -1689,6 +1748,16 @@ class FuseboxMediator implements BackPressHandler {
         mModel.set(
                 FuseboxProperties.POPUP_MODEL_BUTTON_DATA_LIST,
                 showModelPicker ? modelButtonDataList : List.of());
+    }
+
+    private static boolean shouldPinToolButton(@ToolMode int toolMode) {
+        if (!OmniboxFeatures.hasFuseboxPinnedSection()) {
+            return false;
+        }
+        return switch (toolMode) {
+            case ToolMode.TOOL_MODE_UNSPECIFIED, ToolMode.TOOL_MODE_GEMINI_PRO -> true;
+            default -> false;
+        };
     }
 
     private void updateAttachmentConfigs(@Nullable InputState inputState) {
@@ -1799,6 +1868,15 @@ class FuseboxMediator implements BackPressHandler {
             }
         }
         return imageGenFallback;
+    }
+
+    /**
+     * Returns whether selecting a model is allowed while the active tool is selected. Returns true
+     * unless the active tool specifies that it is not compatible with selectable models.
+     */
+    private static boolean isModelSelectionAllowed(InputState inputState) {
+        ToolConfig toolConfig = getActiveToolConfig(inputState);
+        return toolConfig == null || !toolConfig.getDisableActiveModelSelection();
     }
 
     private String getNavigateButtonContentDescription(@Nullable ToolConfig toolConfig) {

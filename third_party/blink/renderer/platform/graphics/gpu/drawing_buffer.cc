@@ -49,6 +49,7 @@
 #include "base/trace_event/process_memory_dump.h"
 #include "build/build_config.h"
 #include "cc/layers/texture_layer.h"
+#include "cc/trees/layer_tree_host.h"
 #include "components/viz/common/resources/shared_image_format.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
 #include "components/viz/common/resources/transferable_resource.h"
@@ -417,8 +418,9 @@ void DrawingBuffer::SetIsInHiddenPage(bool hidden) {
 }
 
 bool DrawingBuffer::RequiresAlphaChannelToBePreserved() {
-  return client_->DrawingBufferClientIsBoundForDraw() &&
-         DefaultBufferRequiresAlphaChannelToBePreserved();
+  return client_ && !destruction_in_progress_ &&
+         DefaultBufferRequiresAlphaChannelToBePreserved() &&
+         client_->DrawingBufferClientIsBoundForDraw();
 }
 
 bool DrawingBuffer::DefaultBufferRequiresAlphaChannelToBePreserved() {
@@ -490,56 +492,20 @@ bool DrawingBuffer::PrepareTransferableResource(
     return false;
   }
 
-  if (IsUsingGpuCompositing()) {
-    gpu::SyncToken sync_token;
-    auto shared_image =
-        ExportSharedImageFromBackBuffer(sync_token, out_release_callback);
-    if (!shared_image) {
-      return false;
-    }
-
-    // Populate the output TransferableResource from the SharedImage.
-    *out_resource = viz::TransferableResource::Make(
-        shared_image, viz::TransferableResource::ResourceSource::kDrawingBuffer,
-        sync_token);
-    out_resource->hdr_metadata = hdr_metadata_;
-  } else {
-    // Populate the TransferableResource with a SharedImage for the software
-    // compositor.
-    scoped_refptr<gpu::ClientImage> resource =
-        CreateOrRecycleSoftwareResource();
-    if (!resource || !resource->GetSharedImage()) {
-      return false;
-    }
-
-    auto mapping = resource->GetSharedImage()->Map();
-    if (!mapping) {
-      return false;
-    }
-
-    ReadBackFramebuffer(
-        mapping->GetMemoryForPlane(0), resource->GetSharedImage()->format(),
-        kPremul_SkAlphaType, kBottomLeft_GrSurfaceOrigin, kBackBuffer);
-
-    *out_resource = viz::TransferableResource::Make(
-        resource->GetSharedImage(),
-        viz::TransferableResource::ResourceSource::kDrawingBuffer,
-        resource->GetSyncToken());
-
-    out_resource->hdr_metadata = hdr_metadata_;
-
-    // This holds a ref on the DrawingBuffer that will keep it alive until the
-    // mailbox is released (and while the release callback is running). It also
-    // owns the resource.
-    *out_release_callback = base::BindOnce(
-        &DrawingBuffer::MailboxReleasedSoftware, weak_factory_.GetWeakPtr(),
-        software_resource_pool_->GetWeakPtr(), std::move(resource));
-
-    contents_changed_ = false;
-    if (preserve_drawing_buffer_ == kDiscard) {
-      SetBufferClearNeeded(true);
-    }
+  gpu::SyncToken sync_token;
+  auto shared_image =
+      IsUsingGpuCompositing()
+          ? ExportSharedImageFromBackBuffer(sync_token, out_release_callback)
+          : ExportSoftwareSharedImageFromBackBuffer(sync_token,
+                                                    out_release_callback);
+  if (!shared_image) {
+    return false;
   }
+
+  *out_resource = viz::TransferableResource::Make(
+      shared_image, viz::TransferableResource::ResourceSource::kDrawingBuffer,
+      sync_token);
+  out_resource->hdr_metadata = hdr_metadata_;
 
   return true;
 }
@@ -734,6 +700,42 @@ void DrawingBuffer::MailboxReleasedSoftware(
   pool->ReleaseImage(std::move(resource));
 }
 
+scoped_refptr<gpu::ClientSharedImage>
+DrawingBuffer::ExportSoftwareSharedImageFromBackBuffer(
+    gpu::SyncToken& sync_token,
+    viz::ReleaseCallback* out_release_callback) {
+  scoped_refptr<gpu::ClientImage> resource = CreateOrRecycleSoftwareResource();
+  if (!resource || !resource->GetSharedImage()) {
+    return nullptr;
+  }
+
+  auto mapping = resource->GetSharedImage()->Map();
+  if (!mapping) {
+    return nullptr;
+  }
+
+  ReadBackFramebuffer(mapping->GetMemoryForPlane(0),
+                      resource->GetSharedImage()->format(), kPremul_SkAlphaType,
+                      kBottomLeft_GrSurfaceOrigin, kBackBuffer);
+
+  auto shared_image = resource->GetSharedImage();
+  sync_token = resource->GetSyncToken();
+
+  // This holds a ref on the DrawingBuffer that will keep it alive until the
+  // mailbox is released (and while the release callback is running). It also
+  // owns the resource.
+  *out_release_callback = base::BindOnce(
+      &DrawingBuffer::MailboxReleasedSoftware, weak_factory_.GetWeakPtr(),
+      software_resource_pool_->GetWeakPtr(), std::move(resource));
+
+  contents_changed_ = false;
+  if (preserve_drawing_buffer_ == kDiscard) {
+    SetBufferClearNeeded(true);
+  }
+
+  return shared_image;
+}
+
 scoped_refptr<StaticBitmapImage> DrawingBuffer::TransferToStaticBitmapImage() {
   ScopedStateRestorer scoped_state_restorer(this);
 
@@ -871,7 +873,9 @@ DrawingBuffer::ExportLowLatencyCanvasResource() {
   return base::MakeRefCounted<ExportedCanvasResource>(
       back_color_buffer_->shared_image, sync_token,
       viz::TransferableResource::ResourceSource::kDrawingBuffer, hdr_metadata_,
-      viz::ReleaseCallback(), context_provider_->GetWeakPtr());
+      context_provider_->GetWeakPtr(), /*accelerated_raster=*/true,
+      /*wait_sync_token=*/base::NullCallback(), viz::ReleaseCallback(),
+      /*use_legacy_external_canvas_resource_bitmap_path=*/true);
 }
 
 scoped_refptr<StaticBitmapImage> DrawingBuffer::ExportLowLatencyBitmap() {
@@ -903,11 +907,14 @@ scoped_refptr<ExportedCanvasResource> DrawingBuffer::ExportCanvasResource() {
     return nullptr;
   }
 
-  CHECK(IsUsingGpuCompositing());
+  const bool using_gpu_compositing = IsUsingGpuCompositing();
   gpu::SyncToken sync_token;
   viz::ReleaseCallback out_release_callback;
   scoped_refptr<gpu::ClientSharedImage> client_si =
-      ExportSharedImageFromBackBuffer(sync_token, &out_release_callback);
+      using_gpu_compositing
+          ? ExportSharedImageFromBackBuffer(sync_token, &out_release_callback)
+          : ExportSoftwareSharedImageFromBackBuffer(sync_token,
+                                                    &out_release_callback);
   if (!client_si) {
     return nullptr;
   }
@@ -915,7 +922,11 @@ scoped_refptr<ExportedCanvasResource> DrawingBuffer::ExportCanvasResource() {
   return base::MakeRefCounted<ExportedCanvasResource>(
       client_si, sync_token,
       viz::TransferableResource::ResourceSource::kDrawingBuffer, hdr_metadata_,
-      std::move(out_release_callback), context_provider_->GetWeakPtr());
+      using_gpu_compositing ? context_provider_->GetWeakPtr() : nullptr,
+      /*accelerated_raster=*/using_gpu_compositing,
+      /*wait_sync_token=*/base::NullCallback(), std::move(out_release_callback),
+      /*use_legacy_external_canvas_resource_bitmap_path=*/
+      using_gpu_compositing);
 }
 
 DrawingBuffer::ColorBuffer::ColorBuffer(
@@ -1394,6 +1405,9 @@ void DrawingBuffer::OnMemoryDump(
 }
 
 cc::Layer* DrawingBuffer::CcLayer() {
+  if (destruction_in_progress_) {
+    return nullptr;
+  }
   if (!layer_) {
     layer_ = cc::TextureLayer::Create(this);
     if (client_) {
@@ -1411,8 +1425,14 @@ cc::Layer* DrawingBuffer::CcLayer() {
 }
 
 void DrawingBuffer::ClearCcLayer() {
-  if (layer_)
-    layer_->ClearTexture();
+  if (layer_) {
+    if (auto* host = layer_->layer_tree_host();
+        host && host->in_will_commit()) {
+      host->ScheduleLayerForPostCommitDisposal(layer_);
+    }
+    layer_->ClearClient();
+    layer_ = nullptr;
+  }
 
   gl_->Flush();
 }
@@ -1420,6 +1440,7 @@ void DrawingBuffer::ClearCcLayer() {
 void DrawingBuffer::BeginDestruction() {
   DCHECK(!destruction_in_progress_);
   destruction_in_progress_ = true;
+  client_ = nullptr;
 
   ClearCcLayer();
   if (color_buffer_pool_) {
@@ -1456,8 +1477,6 @@ void DrawingBuffer::BeginDestruction() {
   depth_stencil_buffer_ = 0;
   multisample_fbo_ = 0;
   fbo_ = 0;
-
-  client_ = nullptr;
 }
 
 bool DrawingBuffer::ReallocateDefaultFramebuffer(const gfx::Size& size,
@@ -1689,20 +1708,10 @@ bool DrawingBuffer::ResizeFramebufferInternal(GLenum requested_format,
   switch (requested_format_) {
     case GL_RGB8:
       color_buffer_format_ = viz::SinglePlaneFormat::kRGBX_8888;
-      // The following workarounds are used in order of importance; the
-      // first is a correctness issue, the second a major performance
-      // issue, and the third a minor performance issue.
-      if (ContextProvider()->GetGpuFeatureInfo().IsWorkaroundEnabled(
-              gpu::DISABLE_GL_RGB_FORMAT)) {
-        // This configuration will
-        //  - allow invalid CopyTexImage to RGBA targets
-        //  - fail valid FramebufferBlit from RGB targets
-        // https://crbug.com/776269
-        color_buffer_format_ = viz::SinglePlaneFormat::kRGBA_8888;
-      } else if (WantExplicitResolve() &&
-                 ContextProvider()->GetGpuFeatureInfo().IsWorkaroundEnabled(
-                     gpu::DISABLE_WEBGL_RGB_MULTISAMPLING_USAGE)) {
-        // This configuration avoids the above issues because
+      if (WantExplicitResolve() &&
+          ContextProvider()->GetGpuFeatureInfo().IsWorkaroundEnabled(
+              gpu::DISABLE_WEBGL_RGB_MULTISAMPLING_USAGE)) {
+        // This configuration avoids the following issues:
         //  - CopyTexImage is invalid from multisample renderbuffers
         //  - FramebufferBlit is invalid to multisample renderbuffers
         color_buffer_format_ = viz::SinglePlaneFormat::kRGBA_8888;
@@ -1818,17 +1827,6 @@ void DrawingBuffer::ResolveMultisampleFramebufferInternal() {
 
     gl_->BlitFramebufferCHROMIUM(0, 0, width, height, 0, 0, width, height,
                                  GL_COLOR_BUFFER_BIT, filter);
-
-    // On old AMD GPUs on OS X, glColorMask doesn't work correctly for
-    // multisampled renderbuffers and the alpha channel can be overwritten.
-    // Clear the alpha channel of |m_fbo|.
-    if (DefaultBufferRequiresAlphaChannelToBePreserved() &&
-        ContextProvider()->GetGpuFeatureInfo().IsWorkaroundEnabled(
-            gpu::DISABLE_MULTISAMPLING_COLOR_MASK_USAGE)) {
-      gl_->ClearColor(0, 0, 0, 1);
-      gl_->ColorMask(false, false, false, true);
-      gl_->Clear(GL_COLOR_BUFFER_BIT);
-    }
   }
 
   gl_->BindFramebuffer(GL_FRAMEBUFFER, fbo_);
@@ -1919,13 +1917,16 @@ void DrawingBuffer::ReallocateDepthStencilRenderbuffer(const gfx::Size& size) {
 void DrawingBuffer::RestoreFramebufferBindings() {
   // Can be called with ScopedDrawingBufferBinder on the stack after
   // context loss. Null checking client_ is insufficient.
-  if (destruction_in_progress_) {
+  if (!client_ || destruction_in_progress_) {
     return;
   }
   client_->DrawingBufferClientRestoreFramebufferBinding();
 }
 
 void DrawingBuffer::RestoreAllState() {
+  if (!client_ || destruction_in_progress_) {
+    return;
+  }
   client_->DrawingBufferClientRestoreScissorTest();
   client_->DrawingBufferClientRestoreMaskAndClearValues();
   client_->DrawingBufferClientRestorePixelPackParameters();
@@ -2435,7 +2436,7 @@ DrawingBuffer::ScopedStateRestorer::ScopedStateRestorer(
   drawing_buffer_->state_restorer_ = this;
 
   Client* client = drawing_buffer_->client_;
-  if (!client) {
+  if (!client || drawing_buffer_->destruction_in_progress_) {
     return;
   }
   client->DrawingBufferClientInterruptPixelLocalStorage();

@@ -170,6 +170,12 @@ DEFINE_VARIATION_PARAM(kIPHMostVisitedTilesCustomizationPinFeature,
                        "IPH_MostVisitedTilesCustomizationPin");
 DEFINE_VARIATION_PARAM(kIPHNewTabPageThemeCustomizationFeature,
                        "IPH_NewTabPageThemeCustomization");
+DEFINE_VARIATION_PARAM(kIPHNewTabPageThemeCustomizationMagicStackFeature,
+                       "IPH_NewTabPageThemeCustomizationMagicStack");
+DEFINE_VARIATION_PARAM(kIPHNtpFuseboxAnimationFeature,
+                       "IPH_NtpFuseboxAnimation");
+DEFINE_VARIATION_PARAM(kIPHOnStartupSettingsNewLabel,
+                       "IPH_OnStartupSettingsNewLabel");
 DEFINE_VARIATION_PARAM(kIPHPageInfoFeature, "IPH_PageInfo");
 DEFINE_VARIATION_PARAM(kIPHPageInfoStoreInfoFeature, "IPH_PageInfoStoreInfo");
 DEFINE_VARIATION_PARAM(kIPHPageZoomFeature, "IPH_PageZoom");
@@ -294,8 +300,8 @@ DEFINE_VARIATION_PARAM(kIPHiOSPromoEphemeralThemeFeature,
 DEFINE_VARIATION_PARAM(kIPHiOSPromoContextualDefaultBrowserGeminiFeature,
                        "IPH_iOSPromoContextualDefaultBrowserGemini");
 DEFINE_VARIATION_PARAM(kIPHiOSPromoLevelUpFeature, "IPHiOSPromoLevelUpFeature");
-DEFINE_VARIATION_PARAM(kIPHiOSPromoAccountSwitchingFeature,
-                       "IPH_iOSPromoAccountSwitching");
+DEFINE_VARIATION_PARAM(kIPHAccountSwitchingPromoFeature,
+                       "IPH_AccountSwitchingPromo");
 DEFINE_VARIATION_PARAM(kIPHiOSPromoSigninFullscreenFeature,
                        "IPH_iOSPromoSigninFullscreen");
 DEFINE_VARIATION_PARAM(kIPHiOSPromoPostRestoreFeature,
@@ -365,8 +371,6 @@ DEFINE_VARIATION_PARAM(kIPHiOSDefaultBrowserBannerPromoFeature,
                        "IPH_iOSDefaultBrowserBannerPromoFeature");
 DEFINE_VARIATION_PARAM(kIPHiOSDefaultBrowserOffCyclePromoFeature,
                        "IPH_iOSDefaultBrowserOffCyclePromo");
-DEFINE_VARIATION_PARAM(kIPHiOSOneTimeDefaultBrowserNotificationFeature,
-                       "IPH_iOSOneTimeDefaultBrowserNotification");
 DEFINE_VARIATION_PARAM(kIPHiOSReminderNotificationsOverflowMenuBubbleFeature,
                        "IPH_iOSReminderNotificationsOverflowMenuBubbleFeature");
 DEFINE_VARIATION_PARAM(
@@ -661,6 +665,8 @@ DEFINE_VARIATION_PARAM(kIPHiOSTabGroupsDesktopFeature,
                        "IPH_iOSTabGroupsDesktop");
 DEFINE_VARIATION_PARAM(kIPHiOSPriceTrackingDesktopFeature,
                        "IPH_iOSPriceTrackingDesktop");
+DEFINE_VARIATION_PARAM(kIPHiOSSafetyPromoDesktopFeature,
+                       "IPH_iOSSafetyPromoDesktop");
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(IS_WIN)
@@ -752,6 +758,9 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
         VARIATION_ENTRY(kIPHMicToolbarFeature),
         VARIATION_ENTRY(kIPHMostVisitedTilesCustomizationPinFeature),
         VARIATION_ENTRY(kIPHNewTabPageThemeCustomizationFeature),
+        VARIATION_ENTRY(kIPHNewTabPageThemeCustomizationMagicStackFeature),
+        VARIATION_ENTRY(kIPHNtpFuseboxAnimationFeature),
+        VARIATION_ENTRY(kIPHOnStartupSettingsNewLabel),
         VARIATION_ENTRY(kIPHPageInfoFeature),
         VARIATION_ENTRY(kIPHPageInfoStoreInfoFeature),
         VARIATION_ENTRY(kIPHPageSummaryPdfMenuFeature),
@@ -784,6 +793,7 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
         VARIATION_ENTRY(kIPHTabGroupsRemoteGroupFeature),
         VARIATION_ENTRY(kIPHTabGroupsSurfaceFeature),
         VARIATION_ENTRY(kIPHTabGroupsSurfaceOnHideFeature),
+        VARIATION_ENTRY(kIPHTabPickerSelectTabsFeature),
         VARIATION_ENTRY(kIPHTabSwitcherAddToGroup),
         VARIATION_ENTRY(kIPHTabSwitcherButtonFeature),
         VARIATION_ENTRY(kIPHTabSwitcherButtonSwitchIncognitoFeature),
@@ -802,6 +812,7 @@ inline constexpr flags_ui::FeatureEntry::FeatureVariation
         VARIATION_ENTRY(kIPHiOSPasswordPromoDesktopFeature),
         VARIATION_ENTRY(kIPHiOSPaymentPromoDesktopFeature),
         VARIATION_ENTRY(kIPHiOSPriceTrackingDesktopFeature),
+        VARIATION_ENTRY(kIPHiOSSafetyPromoDesktopFeature),
         VARIATION_ENTRY(kIPHiOSTabGroupsDesktopFeature),
 // keep-sorted end
 #endif  // BUILDFLAG(IS_ANDROID)

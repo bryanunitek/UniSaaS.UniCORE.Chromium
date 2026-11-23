@@ -2,7 +2,7 @@ Name: cpuinfo
 Short Name: cpuinfo
 URL: https://github.com/pytorch/cpuinfo
 Version: N/A
-Revision: 731932997e55e84900e6f95aefb6edd167b0edcc
+Revision: fd8b912165dfffccb4f652610a0a19afc51d98ee
 Update Mechanism: Autoroll
 License: BSD-2-Clause
 License File: src/LICENSE

@@ -35,6 +35,7 @@
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+#include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "components/tabs/public/tab_collection_storage.h"
 #include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_group.h"
@@ -43,6 +44,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/models/list_selection_model.h"
 #include "ui/gfx/animation/tween.h"
+#include "ui/gfx/geometry/outsets.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/scroll_view.h"
@@ -71,18 +73,16 @@ std::unique_ptr<TabGroupView::LayoutManager> CreateTabGroupViewLayout(
   }
   return std::make_unique<TabGroupViewHorizontalLayout>();
 }
+}  // namespace
 
-// Progress of one group's half of a direct switch between focused groups. The
-// outgoing group plays over [0, kFocusSwitchHandoffProgress] of the motion and
-// the incoming group over [kFocusSwitchHandoffProgress, 1].
-float GetFocusSwitchPhaseProgress(float progress, bool is_incoming) {
-  constexpr float kHandoff = TabGroupView::kFocusSwitchHandoffProgress;
+// static
+float TabGroupView::GetFocusSwitchPhaseProgress(float progress,
+                                                bool is_incoming) {
+  constexpr float kHandoff = kFocusSwitchHandoffProgress;
   return is_incoming
              ? std::clamp((progress - kHandoff) / (1.0f - kHandoff), 0.0f, 1.0f)
              : std::clamp(progress / kHandoff, 0.0f, 1.0f);
 }
-
-}  // namespace
 
 TabGroupView::TabGroupView(TabCollectionNode* collection_node)
     : DraggedTabsContainer(
@@ -113,6 +113,7 @@ TabGroupView::TabGroupView(TabCollectionNode* collection_node)
                                         TabCollectionAnimatingLayoutManager>(
           CreateTabGroupViewLayout(orientation_),
           *this,
+          *collection_node_->GetController(),
           collection_node->GetController()->animation_coordinator(),
           orientation_ == TabStripOrientation::kHorizontal
               ? TabCollectionAnimatingLayoutManager::AnimationAxis::kHorizontal
@@ -193,6 +194,23 @@ void TabGroupView::OnThemeChanged() {
   OnDataChanged();
 }
 
+void TabGroupView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  TabCollectionZOrderManager::OnBoundsChanged(previous_bounds);
+  if (orientation_ != TabStripOrientation::kHorizontal || !parent()) {
+    return;
+  }
+  // The header's separators are painted by the parent and extend past this
+  // view's bounds, so repaint the parent around both the previous and the new
+  // bounds, not only inside them.
+  const gfx::Outsets separator_outsets =
+      gfx::Outsets::VH(0, TabGroupStyle::GetLeadingGroupHeaderPadding());
+  for (const gfx::Rect& group_bounds : {previous_bounds, bounds()}) {
+    gfx::Rect dirty_rect = parent()->GetMirroredRect(group_bounds);
+    dirty_rect.Outset(separator_outsets);
+    parent()->SchedulePaintInRect(dirty_rect);
+  }
+}
+
 void TabGroupView::OnGestureEvent(ui::GestureEvent* event) {
   if (event->type() == ui::EventType::kGestureLongTap) {
     ui::GestureEvent converted_event(*event, static_cast<views::View*>(this),
@@ -208,6 +226,7 @@ void TabGroupView::ToggleCollapsedState(
   if (!collection_node_) {
     return;
   }
+  CHECK(!IsGroupFocused());
 
   const bool is_currently_collapsed = IsCollapsed();
   std::optional<int> new_override;
@@ -229,8 +248,7 @@ void TabGroupView::ToggleCollapsedState(
       // Collapsing a trailing group adds trailing header padding; otherwise it
       // reduces trailing overlap from `GetTabOverlap()` to header overlap.
       const int collapsed_trailing_space =
-          IsGroupFocused() ||
-                  closing_helper->IsLastVisibleUnpinnedChild(collection_node_)
+          closing_helper->IsLastVisibleUnpinnedChild(collection_node_)
               ? TabGroupStyle::GetTrailingGroupHeaderPadding()
               : TabStyle::Get()->GetTabOverlap() -
                     TabGroupStyle::GetTabGroupOverlapAdjustment();
@@ -276,20 +294,6 @@ std::unique_ptr<views::Widget> TabGroupView::ShowGroupEditorBubble(
       stop_context_menu_propagation);
 }
 
-bool TabGroupView::IsDragging() const {
-  if (!collection_node_ || !collection_node_->GetController()) {
-    return false;
-  }
-  return GetDragHandler().IsDragging();
-}
-
-bool TabGroupView::IsViewDragging(const views::View& child_view) const {
-  if (!collection_node_ || !collection_node_->GetController()) {
-    return false;
-  }
-  return GetDragHandler().IsViewDragging(child_view);
-}
-
 bool TabGroupView::ShouldAnimateOpacityForAddAndRemove(
     const views::View& child_view) const {
   if (orientation_ == TabStripOrientation::kHorizontal) {
@@ -315,13 +319,6 @@ void TabGroupView::OnAnimationEnded() {
   if (tab_group_visual_data_.is_collapsed()) {
     UpdateChildVisibilityForCollapseState(true);
   }
-}
-
-bool TabGroupView::ShouldAnimateLayout() {
-  if (!collection_node_) {
-    return false;
-  }
-  return collection_node_->GetController()->ShouldAnimateLayout();
 }
 
 bool TabGroupView::IsValid() const {
@@ -363,7 +360,7 @@ void TabGroupView::OnTabCountChanged() {
 }
 
 void TabGroupView::ResetCollectionNode() {
-  HideHoverCard(TabSlotController::HoverCardUpdateType::kTabRemoved);
+  HideHoverCard(HoverCardUpdateType::kTabRemoved);
   focus_animation_subscription_ = {};
   node_destroyed_subscription_ = {};
   collapsed_state_changed_subscription_ = {};
@@ -381,6 +378,7 @@ void TabGroupView::OnDataChanged() {
   const tabs::TabGroupData& tab_group_data =
       tab_group_data_observer_->tab_group_data();
   is_ephemeral_ = GetTabGroupFromNode(collection_node_)->is_ephemeral();
+  was_focused_ = IsGroupFocused();
   const bool has_collapse_state_changed =
       tab_group_visual_data_.is_collapsed() !=
       tab_group_data.visual_data.is_collapsed();
@@ -394,19 +392,22 @@ void TabGroupView::OnDataChanged() {
   group_header_->OnDataChanged(tab_group_data);
 
   std::optional<base::AutoReset<bool>> allow_animation;
-  if (has_collapse_state_changed) {
+  if (has_collapse_state_changed && !was_focused_) {
     allow_animation.emplace(
         collection_node_->GetController()->ScopedAnimateLayout());
   }
 
   // If the tab group is not collapsed (or if we are not animating the collapse)
   // update child visibility immediately.
-  if (!tab_group_visual_data_.is_collapsed() || !ShouldAnimateLayout()) {
+  if (!tab_group_visual_data_.is_collapsed() ||
+      !collection_node_->GetController()->ShouldAnimateLayout()) {
     UpdateChildVisibilityForCollapseState(
         tab_group_visual_data_.is_collapsed());
   }
 
   group_line_->SchedulePaint();
+  // Collapsed, focused and paint-as-active state affect the header separators.
+  SchedulePaintSeparators();
 
   InvalidateLayout();
 }
@@ -416,7 +417,7 @@ void TabGroupView::OnFocusAnimationUpdated(
     BrowserAnimationUpdate status) {
   const FocusTransitionRole role = GetFocusTransitionRole();
   if (role == FocusTransitionRole::kNone) {
-    if (is_focus_animating_) {
+    if (is_focus_animating_ || was_focused_ != IsGroupFocused()) {
       FinishFocusAnimation();
     }
     return;
@@ -500,6 +501,8 @@ void TabGroupView::SetIsCollapsed(bool is_collapsed) {
   }
   is_collapsed_ = is_collapsed;
   InvalidateLayout();
+  // The header's separators depend on the collapsed state.
+  SchedulePaintSeparators();
 }
 
 void TabGroupView::UpdateChildVisibilityForCollapseState(bool collapsed) {
@@ -515,6 +518,58 @@ void TabGroupView::UpdateChildVisibilityForCollapseState(bool collapsed) {
 
 bool TabGroupView::IsCollapsed() const {
   return tab_group_visual_data_.is_collapsed();
+}
+
+TabStyle::SeparatorOpacities TabGroupView::GetSeparatorOpacities() const {
+  if (!collection_node_ || !collection_node_->GetController()) {
+    return {};
+  }
+  const TabStripCollectionController* const controller =
+      collection_node_->GetController();
+  // Use the collapsed state the group is laid out with: while the collapse
+  // animation runs, the group's tabs are still visible. In focus mode, and
+  // while entering or leaving it, only the focused group is shown, expanded.
+  const bool is_collapsed = is_collapsed_ &&
+                            !controller->GetFocusedGroup().has_value() &&
+                            !controller->GetFocusTransition().has_value();
+  const bool is_dragging = !GetVisible() || !group_header_->GetVisible() ||
+                           controller->IsViewDragging(*this);
+
+  // Find the tab following this group in the model. It only affects the
+  // separator of a collapsed group, so skip the lookup otherwise.
+  const TabStyleViewDelegate* adjacent_tab = nullptr;
+  if (const tabs::TabInterface* last_tab =
+          is_collapsed ? GetTabGroup().GetLastTab() : nullptr) {
+    if (const TabCollectionNode* adjacent_node =
+            controller->GetAdjacentTab(last_tab, /*leading=*/false)) {
+      if (const auto* tab_view =
+              views::AsViewClass<TabView>(adjacent_node->view())) {
+        adjacent_tab = tab_view->tab_styling()->delegate();
+      }
+    }
+  }
+
+  return TabGroupStyle::GetSeparatorOpacities(
+      is_collapsed, is_dragging, controller->GetTabCount(), adjacent_tab);
+}
+
+gfx::Rect TabGroupView::GetSeparatorReferenceBounds() const {
+  // Unlike a tab, the header's bounds only cover the chip. Place the header's
+  // separators as if it were a tab spanning the chip plus the tab overlap on
+  // each side, so they line up with the separators painted by tabs.
+  const gfx::Rect header_bounds = group_header_->GetMirroredBounds();
+  const int padding = TabGroupStyle::GetLeadingGroupHeaderPadding();
+  return gfx::Rect(header_bounds.x() - padding, 0,
+                   header_bounds.width() + 2 * padding,
+                   TabStyle::Get()->GetStandardHeight());
+}
+
+void TabGroupView::SchedulePaintSeparators() {
+  if (orientation_ != TabStripOrientation::kHorizontal || !parent()) {
+    return;
+  }
+  parent()->SchedulePaintInRect(
+      ConvertRectToParent(GetSeparatorReferenceBounds()));
 }
 
 views::ScrollView* TabGroupView::GetScrollViewForContainer() const {
@@ -635,29 +690,25 @@ const tabs::TabGroupData& TabGroupView::GetTabGroupData() const {
   return tab_group_data_observer_->tab_group_data();
 }
 
-void TabGroupView::UpdateHoverCard(int update_type) const {
+void TabGroupView::UpdateHoverCard(HoverCardUpdateType update_type) const {
   if (!collection_node_ || !group_header_) {
     return;
   }
 
   if (TabHoverCardController* hover_card_controller =
           collection_node_->GetController()->GetHoverCardController()) {
-    hover_card_controller->UpdateHoverCard(
-        group_header_,
-        static_cast<TabSlotController::HoverCardUpdateType>(update_type));
+    hover_card_controller->UpdateHoverCard(group_header_, update_type);
   }
 }
 
-void TabGroupView::HideHoverCard(int update_type) const {
+void TabGroupView::HideHoverCard(HoverCardUpdateType update_type) const {
   if (!collection_node_) {
     return;
   }
 
   if (TabHoverCardController* hover_card_controller =
           collection_node_->GetController()->GetHoverCardController()) {
-    hover_card_controller->UpdateHoverCard(
-        nullptr,
-        static_cast<TabSlotController::HoverCardUpdateType>(update_type));
+    hover_card_controller->UpdateHoverCard(nullptr, update_type);
   }
 }
 
@@ -722,8 +773,7 @@ bool TabGroupView::ShouldUseFocusedHeaderStyle() const {
   // During a direct switch between groups, the outgoing group also keeps its
   // focused header style while the container shrinks it away.
   return is_ephemeral_ || IsGroupFocused() ||
-         (is_focus_animating_ &&
-          GetFocusTransitionRole() == FocusTransitionRole::kSwitchingFocus);
+         GetFocusTransitionRole() == FocusTransitionRole::kSwitchingFocus;
 }
 
 float TabGroupView::GetFocusProgress() const {
@@ -747,7 +797,8 @@ bool TabGroupView::ShouldShowGroupLine() const {
 }
 
 bool TabGroupView::ShouldShowUnfocusButton() const {
-  return IsGroupFocused() || is_focus_animating_;
+  return IsGroupFocused() ||
+         GetFocusTransitionRole() != FocusTransitionRole::kNone;
 }
 
 int TabGroupView::GetFocusSwitchSlideOffset() const {

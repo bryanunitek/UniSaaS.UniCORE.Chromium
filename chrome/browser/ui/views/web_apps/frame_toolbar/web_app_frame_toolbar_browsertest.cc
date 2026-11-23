@@ -1998,7 +1998,7 @@ IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarBrowserTest_WindowControlsOverlay,
     GTEST_SKIP();
   }
 
-  auto app_id = InstallAndLaunchFullyDraggableWebApp();
+  InstallAndLaunchFullyDraggableWebApp();
   ToggleWindowControlsOverlayAndWait();
 
   BrowserView* browser_view = helper()->browser_view();
@@ -2074,7 +2074,7 @@ IN_PROC_BROWSER_TEST_F(
   if (views::test::IsOzoneBubblesUsingPlatformWidgets()) {
     GTEST_SKIP();
   }
-  auto app_id = InstallAndLaunchFullyDraggableWebApp();
+  InstallAndLaunchFullyDraggableWebApp();
   ToggleWindowControlsOverlayAndWait();
   BrowserView* browser_view = helper()->browser_view();
   auto* app_controller =
@@ -2356,7 +2356,7 @@ IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarBrowserTest_WindowControlsOverlay,
 // app's window.
 IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarBrowserTest_WindowControlsOverlay,
                        DownloadIconVisibilityForAppDownload) {
-  webapps::AppId app_id = InstallAndLaunchWebApp();
+  InstallAndLaunchWebApp();
   ToggleWindowControlsOverlayAndWait();
 
   BrowserWindowInterface* non_app_browser = CreateBrowser(profile());
@@ -2395,7 +2395,7 @@ IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarBrowserTest_WindowControlsOverlay,
 // app's window.
 IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarBrowserTest_WindowControlsOverlay,
                        DownloadIconVisibilityForRegularDownload) {
-  webapps::AppId app_id = InstallAndLaunchWebApp();
+  InstallAndLaunchWebApp();
   ToggleWindowControlsOverlayAndWait();
 
   BrowserWindowInterface* non_app_browser = CreateBrowser(profile());
@@ -2965,6 +2965,7 @@ class WebAppFrameToolbarBrowserTest_AdditionalWindowingControls
   }
 
   void EnterFullscreenAndVerify(content::WebContents* web_contents) {
+    web_contents->GetRenderWidgetHostView()->SetHasFocusForTesting(true);
     EXPECT_EQ(EvalFullscreenRequest(web_contents),
               "document.documentElement.requestFullscreen() succeeded.");
     EXPECT_TRUE(helper()->browser_view()->IsFullscreen());
@@ -4202,17 +4203,13 @@ class WebAppFrameToolbarBrowserTest_ScopeExtensionsOriginText
       }
 #if !BUILDFLAG(IS_LINUX)
       // Match the platform restriction on InScopePWAPopupsHaveCorrectSize.
+      // The toolbar decision for an about:blank popup is made from the
+      // inherited origin as soon as the window exists, before the requested
+      // popup size is applied in OnReceivedInitialURL(), so the content area
+      // keeps its requested size whether or not the toolbar is shown.
       controller->UpdateCustomTabBarVisibility(false);
-      const gfx::Size actual_size =
-          BrowserWindow::FromBrowser(popup_browser)->GetContentsSize();
-      EXPECT_EQ(size.width(), actual_size.width());
-      if (should_show_toolbar) {
-        // Record the current content-height loss without depending on a
-        // platform-specific toolbar height.
-        EXPECT_LT(actual_size.height(), size.height());
-      } else {
-        EXPECT_EQ(size.height(), actual_size.height());
-      }
+      EXPECT_EQ(size,
+                BrowserWindow::FromBrowser(popup_browser)->GetContentsSize());
 #endif
       web_app::CloseAndWait(popup_browser);
     }
@@ -4528,7 +4525,7 @@ class WebAppFrameToolbarUninstallButtonTest
 
 IN_PROC_BROWSER_TEST_F(WebAppFrameToolbarUninstallButtonTest, ButtonExists) {
   const GURL app_url("https://test.org");
-  webapps::AppId app_id = helper()->InstallAndLaunchWebApp(browser(), app_url);
+  helper()->InstallAndLaunchWebApp(browser(), app_url);
 
   WebAppToolbarButtonContainer* toolbar_right_container =
       helper()->web_app_frame_toolbar()->get_right_container_for_testing();

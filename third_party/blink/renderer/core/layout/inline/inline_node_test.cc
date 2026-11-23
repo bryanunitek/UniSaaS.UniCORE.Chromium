@@ -261,8 +261,7 @@ TEST_F(InlineNodeTest, ShareInlineTextContentLargeNotSharedWhenCollapsed) {
     }
     builder.Append("word");
   }
-  String content = builder.ToString();
-  SetupHtml("t", WrapInDiv(/*style=*/"", content));
+  SetupHtml("t", WrapInDiv(/*style=*/"", builder));
   InlineNodeForTest node = CreateInlineNode();
   node.CollectInlines();
   const auto* layout_text = To<LayoutText>(layout_object_.Get());
@@ -1498,6 +1497,27 @@ TEST_F(InlineNodeTest, SegmentRanges) {
   EXPECT_EQ(ToEndOffsetList(segments->Ranges(8, 10, 1)), expect_8_10);
   Vector<unsigned> expect_9_12 = {12u};
   EXPECT_EQ(ToEndOffsetList(segments->Ranges(9, 12, 1)), expect_9_12);
+}
+
+// Latin Extended letters and General Punctuation should take the fast path,
+// and get the same segment as RunSegmenter gives.
+TEST_F(InlineNodeTest, SegmentLatinAndPunctuation) {
+  for (const bool enabled : {false, true}) {
+    ScopedLayoutSegmentationFastPathForLatinAndPunctuationForTest scope(
+        enabled);
+    SetupHtml(
+        "t",
+        u"<div id=t>\u201C\u0152uvres\u201D \u2014 Swann\u2019s\u2026</div>");
+    const InlineNodeData* data = layout_block_flow_->GetInlineNodeData();
+    EXPECT_EQ(data->HasNonOrc16BitCharacters(), !enabled);
+    EXPECT_FALSE(data->segments);
+    ASSERT_EQ(Items().size(), 1u);
+    EXPECT_EQ(Items()[0]->CreateRunSegmenterRange().script, USCRIPT_LATIN);
+  }
+
+  SetupHtml("t", u"<div id=t>Swann\u2019s \u03A9</div>");
+  EXPECT_TRUE(
+      layout_block_flow_->GetInlineNodeData()->HasNonOrc16BitCharacters());
 }
 
 // https://crbug.com/1275383

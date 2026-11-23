@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import '/shared/icon_from_table.js';
+import './icons.js';
 import '//resources/cr_elements/cr_icon/cr_icon.js';
 import './toolbar_chip_button.js';
 
@@ -84,6 +85,8 @@ export class PageActionIconElement extends PageActionIconElementBase {
       glowUpEnabled: {type: Boolean},
 
       activeIconAnimation_: {type: String, state: true},
+
+      buttonTabIndex: {type: Number},
     };
   }
 
@@ -92,6 +95,7 @@ export class PageActionIconElement extends PageActionIconElementBase {
   }
 
   accessor forceFocusRing: boolean = false;
+  accessor buttonTabIndex: number = 0;
 
   protected accessor chipStyleOverride_: string|null = null;
 
@@ -248,6 +252,16 @@ export class PageActionIconElement extends PageActionIconElementBase {
         }
       }
     }
+  }
+
+  protected effectiveTabIndex_(): number {
+    // The AIM button is always tab-focusable, regardless of global
+    // keyboard navigation setting.
+    if (this.state.pageActionId === PageActionId.kActionAiMode) {
+      return 0;
+    }
+
+    return this.buttonTabIndex;
   }
 
   protected isIconAnimating_(): boolean {

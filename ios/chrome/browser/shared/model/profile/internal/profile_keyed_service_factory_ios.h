@@ -13,7 +13,6 @@
 #include "base/types/pass_key.h"
 #include "components/keyed_service/core/keyed_service_factory.h"
 #include "ios/chrome/browser/shared/model/profile/profile_keyed_service_traits.h"
-#include "ios/chrome/browser/shared/model/profile/test/testing_factories.h"
 
 class ProfileIOS;
 class RefcountedProfileKeyedServiceFactoryIOS;
@@ -65,9 +64,8 @@ class ProfileKeyedServiceFactoryIOS : public KeyedServiceFactory {
   // A callback that returns the instance of a KeyedService for a given
   // ProfileIOS instance. This is used for testing where the test wants
   // to create a specific test double for a service.
-  using TestingFactory = KeyedServiceTestingFactoryIOS;
-  using TestingFactoryByPtr = KeyedServiceTestingFactoryIOSByPtr;
-  using TestingFactoryByRef = KeyedServiceTestingFactoryIOSByRef;
+  using TestingFactory =
+      base::OnceCallback<std::unique_ptr<KeyedService>(ProfileIOS&)>;
 
   // Constructor accepts zero or more traits.
   template <typename... Traits>
@@ -89,11 +87,7 @@ class ProfileKeyedServiceFactoryIOS : public KeyedServiceFactory {
   // SetTestingFactory() are allowed; previous services will be shut down.
   void SetTestingFactory(PassKey pass_key,
                          ProfileIOS& profile,
-                         TestingFactoryByPtr testing_factory);
-
-  void SetTestingFactory(PassKey pass_key,
-                         ProfileIOS& profile,
-                         TestingFactoryByRef testing_factory);
+                         TestingFactory testing_factory);
 
  protected:
   // Helper that casts the value returned by GetKeyedServiceForProfile() to the
@@ -109,13 +103,8 @@ class ProfileKeyedServiceFactoryIOS : public KeyedServiceFactory {
   virtual void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
   // Creates a new instance of the service for `profile`.
-  // TODO(crbug.com/576182342): Remove overloads and make pure virtual
-  // once all sub-classes have been converted to override the overload
-  // accepting a ProfileIOS& instead of a ProfileIOS*.
   virtual std::unique_ptr<KeyedService> BuildServiceInstanceFor(
-      ProfileIOS& profile) const;
-  virtual std::unique_ptr<KeyedService> BuildServiceInstanceFor(
-      ProfileIOS* profile) const;
+      ProfileIOS& profile) const = 0;
 
   // The main public interface for declaring dependencies between services
   // created by factories.

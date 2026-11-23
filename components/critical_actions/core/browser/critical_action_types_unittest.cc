@@ -28,6 +28,22 @@ TEST(CriticalActionTypesTest, LabelsAndTooltipsForActionTypes) {
   EXPECT_EQ(form_action.GetTooltip(),
             l10n_util::GetStringUTF8(IDS_HISTORY_CRITICAL_ACTION_FORM_TOOLTIP));
 
+  CriticalActionEntry contact_info_action;
+  contact_info_action.action_type = ActionType::kFormFillContactInfo;
+  EXPECT_EQ(contact_info_action.GetLabel(),
+            l10n_util::GetStringUTF8(IDS_HISTORY_CRITICAL_ACTION_FORM_FILLED));
+  EXPECT_EQ(contact_info_action.GetTooltip(),
+            l10n_util::GetStringUTF8(IDS_HISTORY_CRITICAL_ACTION_FORM_TOOLTIP));
+
+  CriticalActionEntry payments_action;
+  payments_action.action_type = ActionType::kFormFillPayments;
+  EXPECT_EQ(payments_action.GetLabel(),
+            l10n_util::GetStringUTF8(
+                IDS_HISTORY_CRITICAL_ACTION_CARD_DETAILS_FILLED));
+  EXPECT_EQ(
+      payments_action.GetTooltip(),
+      l10n_util::GetStringUTF8(IDS_HISTORY_CRITICAL_ACTION_PAYMENTS_TOOLTIP));
+
   CriticalActionEntry download_action;
   download_action.action_type = ActionType::kDownload;
   EXPECT_EQ(download_action.GetLabel(),
@@ -125,6 +141,34 @@ TEST(CriticalActionTypesTest, LabelsAndTooltipsForActionTypes) {
   unknown_action.action_type = ActionType::kUnknown;
   EXPECT_EQ(unknown_action.GetLabel(), "");
   EXPECT_EQ(unknown_action.GetTooltip(), "");
+}
+
+TEST(CriticalActionTypesTest, BuilderSetsConversationAnchorId) {
+  const base::Time timestamp = base::Time::FromTimeT(1700000000);
+
+  CriticalActionEntry with_anchor = CriticalActionEntry::Builder()
+                                        .SetCriticalActionId("id_1")
+                                        .SetTimestamp(timestamp)
+                                        .SetActionType(ActionType::kFormFill)
+                                        .SetActionSource(ActionSource::kActor)
+                                        .SetConversationId("conv_1")
+                                        .SetConversationAnchorId("turn_42")
+                                        .Build();
+  EXPECT_EQ(with_anchor.conversation_anchor_id, "turn_42");
+
+  CriticalActionEntry without_anchor =
+      CriticalActionEntry::Builder()
+          .SetCriticalActionId("id_1")
+          .SetTimestamp(timestamp)
+          .SetActionType(ActionType::kFormFill)
+          .SetActionSource(ActionSource::kActor)
+          .SetConversationId("conv_1")
+          .Build();
+  EXPECT_TRUE(without_anchor.conversation_anchor_id.empty());
+
+  // Entries that differ only in `conversation_anchor_id` must not compare
+  // equal.
+  EXPECT_NE(with_anchor, without_anchor);
 }
 
 }  // namespace

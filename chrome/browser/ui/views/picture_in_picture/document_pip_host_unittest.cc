@@ -19,6 +19,7 @@
 #include "chrome/browser/ui/exclusive_access/exclusive_access_bubble.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/recently_audible_helper.h"
 #include "chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.h"
 #include "chrome/browser/ui/views/frame/scrim_view.h"
 #include "chrome/browser/ui/views/picture_in_picture/document_pip_contents_view.h"
@@ -65,6 +66,10 @@
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/views/widget/desktop_aura/desktop_window_tree_host_linux.h"
+#endif
+
+#if BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/chromeos/policy/dlp/dlp_content_tab_helper.h"
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
@@ -258,8 +263,15 @@ class DocumentPipHostTest : public ChromeViewsTestBase {
 
   content::WebContents* opener() { return opener_web_contents_.get(); }
 
+  views::View* GetContentsView(DocumentPipHost* host) {
+    return static_cast<DocumentPipWidgetDelegate*>(
+               host->GetWidget()->widget_delegate())
+        ->GetDocumentPipContentsView();
+  }
+
   // Creates a DocumentPipHost attached to the opener with a PiP widget open.
-  DocumentPipHost* CreateHostAndOpenPipWindow() {
+  DocumentPipHost* CreateHostAndOpenPipWindow(
+      DocumentPipShowMode show_mode = DocumentPipShowMode::kActivate) {
     DocumentPipHost::CreateForWebContents(opener());
     auto* host = DocumentPipHost::FromWebContents(opener());
     auto child =
@@ -275,7 +287,7 @@ class DocumentPipHostTest : public ChromeViewsTestBase {
             MakeDefaultPipOptions(),
             display::Screen::Get()->GetPrimaryDisplay());
     host->CreateAndShowPipWindow(std::move(child), MakeDefaultPipOptions(),
-                                 MakeDefaultInitialBounds());
+                                 MakeDefaultInitialBounds(), show_mode);
     return host;
   }
 
@@ -316,6 +328,32 @@ TEST_F(DocumentPipHostTest, Accessors) {
   EXPECT_EQ(400u, host->GetPipOptions().width);
   EXPECT_EQ(300u, host->GetPipOptions().height);
 }
+
+TEST_F(DocumentPipHostTest, AttachesRecentlyAudibleHelperToChildWebContents) {
+  DocumentPipHost* host = CreateHostAndOpenPipWindow();
+  ASSERT_TRUE(host);
+
+  RecentlyAudibleHelper* audible_helper =
+      RecentlyAudibleHelper::FromWebContents(host->GetChildWebContents());
+  ASSERT_TRUE(audible_helper);
+  EXPECT_FALSE(audible_helper->WasRecentlyAudible());
+
+  audible_helper->SetRecentlyAudibleForTesting();
+  EXPECT_TRUE(audible_helper->WasRecentlyAudible());
+}
+
+#if BUILDFLAG(IS_CHROMEOS)
+TEST_F(DocumentPipHostTest, AttachesDlpContentTabHelperToChildWebContents) {
+  auto ignore_dlp_rules_manager =
+      policy::DlpContentTabHelper::IgnoreDlpRulesManagerForTesting();
+
+  DocumentPipHost* host = CreateHostAndOpenPipWindow();
+  ASSERT_TRUE(host);
+
+  EXPECT_NE(nullptr, policy::DlpContentTabHelper::FromWebContents(
+                         host->GetChildWebContents()));
+}
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 namespace {
@@ -439,7 +477,7 @@ TEST_F(DocumentPipHostTest, ExtensionWindowSerializationScrubsTabMetadata) {
   auto value = controller->CreateWindowValueForExtension(
       nullptr, WindowController::kDontPopulateTabs, context);
   EXPECT_EQ(controller->GetWindowId(), value.FindInt("id"));
-  EXPECT_EQ("popup", *value.FindString("type"));
+  EXPECT_EQ("normal", *value.FindString("type"));
   EXPECT_EQ("normal", *value.FindString("state"));
   EXPECT_EQ(false, value.FindBool("incognito"));
   EXPECT_EQ(true, value.FindBool("alwaysOnTop"));
@@ -494,10 +532,10 @@ TEST_F(DocumentPipHostTest, ExtensionWindowVisibilityAndOptionsWithoutBrowser) {
   using extensions::WindowController;
   EXPECT_TRUE(
       controller->MatchesFilter(WindowController::GetFilterFromWindowTypes(
-          {extensions::api::windows::WindowType::kPopup})));
+          {extensions::api::windows::WindowType::kNormal})));
   EXPECT_FALSE(
       controller->MatchesFilter(WindowController::GetFilterFromWindowTypes(
-          {extensions::api::windows::WindowType::kNormal})));
+          {extensions::api::windows::WindowType::kPopup})));
 }
 
 TEST_F(DocumentPipHostTest,
@@ -861,7 +899,8 @@ TEST_F(DocumentPipHostTest, ReopenAfterClose) {
   auto new_child =
       content::WebContentsTester::CreateTestWebContents(&profile_, nullptr);
   host->CreateAndShowPipWindow(std::move(new_child), MakeDefaultPipOptions(),
-                               MakeDefaultInitialBounds());
+                               MakeDefaultInitialBounds(),
+                               DocumentPipShowMode::kActivate);
 
   EXPECT_TRUE(host->GetWidget());
   EXPECT_TRUE(host->GetChildWebContents());
@@ -1142,6 +1181,28 @@ TEST_F(DocumentPipHostTest, OpenPipWindowFocusesContents) {
   if (!host->GetWidget()->IsActive()) {
     host->OnWidgetActivationChanged(host->GetWidget(), /*active=*/true);
   }
+  EXPECT_TRUE(contents_view->HasFocus() ||
+              contents_view->Contains(
+                  host->GetWidget()->GetFocusManager()->GetFocusedView()) ||
+              contents_view->Contains(
+                  host->GetWidget()->GetFocusManager()->GetStoredFocusView()));
+}
+
+// A window opened inactive (e.g. by Auto PiP) must not focus its contents until
+// it is activated; the first activation afterwards restores focus as usual.
+TEST_F(DocumentPipHostTest, OpenPipWindowInactiveDoesNotFocusContents) {
+  DocumentPipHost* host =
+      CreateHostAndOpenPipWindow(DocumentPipShowMode::kInactive);
+  ASSERT_TRUE(host);
+
+  auto* contents_view = GetContentsView(host);
+  ASSERT_TRUE(contents_view);
+  EXPECT_FALSE(host->GetWidget()->IsActive());
+  EXPECT_FALSE(contents_view->HasFocus());
+
+  host->OnWidgetActivationChanged(host->GetWidget(), /*active=*/true);
+  // Whether the focus manager reports the view as focused or only as stored
+  // depends on whether the platform activates the test widget synchronously.
   EXPECT_TRUE(contents_view->HasFocus() ||
               contents_view->Contains(
                   host->GetWidget()->GetFocusManager()->GetFocusedView()) ||
@@ -1834,7 +1895,8 @@ TEST_F(DocumentPipHostTest, CreateAndShowPipWindow_NoOpWhileAlreadyOpen) {
       content::WebContentsTester::CreateTestWebContents(&profile_, nullptr);
   content::WebContentsDestroyedWatcher second_child_watcher(second_child.get());
   host->CreateAndShowPipWindow(std::move(second_child), MakeDefaultPipOptions(),
-                               MakeDefaultInitialBounds());
+                               MakeDefaultInitialBounds(),
+                               DocumentPipShowMode::kActivate);
 
   // The existing widget/child are unchanged, and the second child was
   // dropped.

@@ -129,6 +129,7 @@ chromium-metrics-reviews@google.com.
   <variant name=".AuthError" summary="Auth error."/>
   <variant name=".BookmarkLimitReached" summary="Bookmark limit reached."/>
   <variant name=".ClientOutOfDate" summary="Client out of date."/>
+  <variant name=".DeviceManagementError" summary="Device management error."/>
   <variant name=".PassphraseRequired" summary="Passphrase required."/>
   <variant name=".TrustedVaultKeyRequiredForEverything"
       summary="Trusted vault keys required for everything."/>
@@ -334,7 +335,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.BatchUpload.Requests3" enum="SyncDataTypes"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>ankushkush@google.com</owner>
   <owner>src/components/sync/OWNERS</owner>
   <summary>
@@ -602,26 +603,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Sync.BootstrapTokenDecryptionResult" enum="BooleanSuccess"
-    expires_after="2026-12-27">
-  <owner>mtatarski@google.com</owner>
-  <owner>src/components/sync/OWNERS</owner>
-  <summary>
-    Records the success or failure of decrypting the sync bootstrap token. This
-    token is used to decrypt sync data when a custom passphrase is set.
-  </summary>
-</histogram>
-
-<histogram name="Sync.BootstrapTokenEncryptionResult" enum="BooleanSuccess"
-    expires_after="2026-12-27">
-  <owner>mtatarski@google.com</owner>
-  <owner>src/components/sync/OWNERS</owner>
-  <summary>
-    Records the success or failure of encrypting the sync bootstrap token. This
-    token is used to decrypt sync data when a custom passphrase is set.
-  </summary>
-</histogram>
-
 <histogram name="Sync.ClearMetadataWhileStopped{ClearTime}"
     enum="SyncDataTypes" expires_after="2027-04-13">
   <owner>ankushkush@google.com</owner>
@@ -665,7 +646,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.CommitResponse{SyncDataType}" enum="SyncerErrorValues"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>rushans@google.com</owner>
   <owner>treib@chromium.org</owner>
   <summary>
@@ -727,7 +708,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.ConfigureDataTypes" enum="SyncDataTypes"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>mastiz@chromium.org</owner>
   <owner>treib@chromium.org</owner>
   <summary>
@@ -893,8 +874,8 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.DataTypeActiveForSyncToSigninMigration{SyncDataType}"
-    enum="BooleanActive" expires_after="2026-12-06">
-  <owner>treib@chromium.org</owner>
+    enum="BooleanActive" expires_after="2027-06-06">
+  <owner>mmrashad@google.com</owner>
   <owner>mastiz@chromium.org</owner>
   <summary>
     The Sync-the-feature &quot;active&quot; status of {SyncDataType} for the
@@ -1039,7 +1020,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.DataTypeNumUnsyncedEntities{Event}{SyncDataType}"
-    units="entities" expires_after="2027-03-07">
+    units="entities" expires_after="2027-05-09">
   <owner>treib@chromium.org</owner>
   <owner>src/components/sync/OWNERS</owner>
   <summary>
@@ -1271,6 +1252,27 @@ chromium-metrics-reviews@google.com.
     not counting this client) of a non-primary account. Recorded at most once
     per day (30 seconds after profile initialization) for every non-primary
     account.
+
+    Kept alongside NumberOfAdditionalClients3 for comparison and continuity.
+    Unlike version 3, this version does not deduplicate stale pre-reset entities
+    from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.NonPrimaryAccount.NumberOfAdditionalClients3"
+    units="clients" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the number of additional syncing clients (i.e.
+    not counting this client) of a non-primary account. Recorded at most once
+    per day (30 seconds after profile initialization) for every non-primary
+    account.
+
+    Supersedes NumberOfAdditionalClients2 by excluding previous entities
+    corresponding to the current device (which can exist e.g. due to device
+    resets).
   </summary>
 </histogram>
 
@@ -1284,6 +1286,27 @@ chromium-metrics-reviews@google.com.
     not counting this client) of a non-primary account which are opted in to
     history sync. Recorded at most once per day (30 seconds after profile
     initialization) for every non-primary account.
+
+    Kept alongside NumberOfAdditionalClientsWithHistoryOptIn3 for comparison and
+    continuity. Unlike version 3, this version does not deduplicate stale
+    pre-reset entities from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.NonPrimaryAccount.NumberOfAdditionalClientsWithHistoryOptIn3"
+    units="clients" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the number of additional syncing clients (i.e.
+    not counting this client) of a non-primary account which are opted in to
+    history sync. Recorded at most once per day (30 seconds after profile
+    initialization) for every non-primary account.
+
+    Supersedes NumberOfAdditionalClientsWithHistoryOptIn2 by excluding previous
+    entities corresponding to the current device (which can exist e.g. due to
+    device resets).
   </summary>
 </histogram>
 
@@ -1325,6 +1348,28 @@ chromium-metrics-reviews@google.com.
     Multiple clients with the same platform and form factor are recorded
     individually. Recorded at most once per day (30 seconds after profile
     initialization), but with one sample per other client.
+
+    Kept alongside PlatformAndFormFactorOfAdditionalClient3 for comparison and
+    continuity. Unlike version 3, this version does not deduplicate stale
+    pre-reset entities from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.NonPrimaryAccount.PlatformAndFormFactorOfAdditionalClient3"
+    enum="SyncDeviceStatisticsPlatformAndFormFactor" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the platform and form factor of each additional
+    syncing client (i.e. not counting this client) of each non-primary account.
+    Multiple clients with the same platform and form factor are recorded
+    individually. Recorded at most once per day (30 seconds after profile
+    initialization), but with one sample per other client.
+
+    Supersedes PlatformAndFormFactorOfAdditionalClient2 by excluding previous
+    entities corresponding to the current device (which can exist e.g. due to
+    device resets).
   </summary>
 </histogram>
 
@@ -1339,6 +1384,28 @@ chromium-metrics-reviews@google.com.
     clients with the same platform are recorded individually. Recorded at most
     once per day (30 seconds after profile initialization), but with one sample
     per other client.
+
+    Kept alongside PlatformOfAdditionalClient3 for comparison and continuity.
+    Unlike version 3, this version does not deduplicate stale pre-reset entities
+    from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.NonPrimaryAccount.PlatformOfAdditionalClient3"
+    enum="SyncDeviceStatisticsPlatform" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the platform of each additional syncing client
+    (i.e. not counting this client) of each non-primary account. Multiple
+    clients with the same platform are recorded individually. Recorded at most
+    once per day (30 seconds after profile initialization), but with one sample
+    per other client.
+
+    Supersedes PlatformOfAdditionalClient2 by excluding previous entities
+    corresponding to the current device (which can exist e.g. due to device
+    resets).
   </summary>
 </histogram>
 
@@ -1350,6 +1417,24 @@ chromium-metrics-reviews@google.com.
     Device statistics: Records the overall outcome, i.e. whether primary and/or
     non-primary accounts have other syncing devices. Recorded at most once per
     day (30 seconds after profile initialization).
+
+    Kept alongside Overall3 for comparison and continuity. Unlike version 3,
+    this version does not deduplicate stale pre-reset entities from the current
+    device against the current device.
+  </summary>
+</histogram>
+
+<histogram name="Sync.DeviceStatistics.Outcome.Overall3"
+    enum="SyncDeviceStatisticsOutcome" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the overall outcome, i.e. whether primary and/or
+    non-primary accounts have other syncing devices. Recorded at most once per
+    day (30 seconds after profile initialization).
+
+    Supersedes Overall2 by excluding previous entities corresponding to the
+    current device (which can exist e.g. due to device resets).
   </summary>
 </histogram>
 
@@ -1373,6 +1458,25 @@ chromium-metrics-reviews@google.com.
     Device statistics: Records the history opt-in status of the primary account,
     across this device and any other signed-in-to-Chrome devices. Recorded at
     most once per day (30 seconds after profile initialization).
+
+    Kept alongside HistoryOptIn3 for comparison and continuity. Unlike version
+    3, this version does not deduplicate stale pre-reset entities from the
+    current device against the current device.
+  </summary>
+</histogram>
+
+<histogram name="Sync.DeviceStatistics.Outcome.PrimaryAccount.HistoryOptIn3"
+    enum="SyncDeviceStatisticsHistoryOptInDevicesSummary"
+    expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the history opt-in status of the primary account,
+    across this device and any other signed-in-to-Chrome devices. Recorded at
+    most once per day (30 seconds after profile initialization).
+
+    Supersedes HistoryOptIn2 by excluding previous entities corresponding to the
+    current device (which can exist e.g. due to device resets).
   </summary>
 </histogram>
 
@@ -1399,6 +1503,26 @@ chromium-metrics-reviews@google.com.
     Device statistics: Records the multi-device readiness of the primary
     account, i.e. whether there are other signed-in-to-Chrome devices. Recorded
     at most once per day (30 seconds after profile initialization).
+
+    Kept alongside MultiDeviceReadiness3 for comparison and continuity. Unlike
+    version 3, this version does not deduplicate stale pre-reset entities from
+    the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.PrimaryAccount.MultiDeviceReadiness3"
+    enum="SyncDeviceStatisticsMultiDeviceReadiness" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the multi-device readiness of the primary
+    account, i.e. whether there are other signed-in-to-Chrome devices. Recorded
+    at most once per day (30 seconds after profile initialization).
+
+    Supersedes MultiDeviceReadiness2 by excluding previous entities
+    corresponding to the current device (which can exist e.g. due to device
+    resets).
   </summary>
 </histogram>
 
@@ -1425,6 +1549,26 @@ chromium-metrics-reviews@google.com.
     Device statistics: Records the number of additional syncing clients (i.e.
     not counting this client) of the primary account. Recorded at most once per
     day (30 seconds after profile initialization).
+
+    Kept alongside NumberOfAdditionalClients3 for comparison and continuity.
+    Unlike version 3, this version does not deduplicate stale pre-reset entities
+    from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.PrimaryAccount.NumberOfAdditionalClients3"
+    units="clients" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the number of additional syncing clients (i.e.
+    not counting this client) of the primary account. Recorded at most once per
+    day (30 seconds after profile initialization).
+
+    Supersedes NumberOfAdditionalClients2 by excluding previous entities
+    corresponding to the current device (which can exist e.g. due to device
+    resets).
   </summary>
 </histogram>
 
@@ -1438,6 +1582,27 @@ chromium-metrics-reviews@google.com.
     not counting this client) of the primary account which are opted in to
     history sync. Recorded at most once per day (30 seconds after profile
     initialization).
+
+    Kept alongside NumberOfAdditionalClientsWithHistoryOptIn3 for comparison and
+    continuity. Unlike version 3, this version does not deduplicate stale
+    pre-reset entities from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.PrimaryAccount.NumberOfAdditionalClientsWithHistoryOptIn3"
+    units="clients" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the number of additional syncing clients (i.e.
+    not counting this client) of the primary account which are opted in to
+    history sync. Recorded at most once per day (30 seconds after profile
+    initialization).
+
+    Supersedes NumberOfAdditionalClientsWithHistoryOptIn2 by excluding previous
+    entities corresponding to the current device (which can exist e.g. due to
+    device resets).
   </summary>
 </histogram>
 
@@ -1479,6 +1644,28 @@ chromium-metrics-reviews@google.com.
     Multiple clients with the same platform and form factor are recorded
     individually. Recorded at most once per day (30 seconds after profile
     initialization), but with one sample per other client.
+
+    Kept alongside PlatformAndFormFactorOfAdditionalClient3 for comparison and
+    continuity. Unlike version 3, this version does not deduplicate stale
+    pre-reset entities from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.PrimaryAccount.PlatformAndFormFactorOfAdditionalClient3"
+    enum="SyncDeviceStatisticsPlatformAndFormFactor" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the platform and form factor of each additional
+    syncing client (i.e. not counting this client) of the primary account.
+    Multiple clients with the same platform and form factor are recorded
+    individually. Recorded at most once per day (30 seconds after profile
+    initialization), but with one sample per other client.
+
+    Supersedes PlatformAndFormFactorOfAdditionalClient2 by excluding previous
+    entities corresponding to the current device (which can exist e.g. due to
+    device resets).
   </summary>
 </histogram>
 
@@ -1493,6 +1680,28 @@ chromium-metrics-reviews@google.com.
     with the same platform are recorded individually. Recorded at most once per
     day (30 seconds after profile initialization), but with one sample per other
     client.
+
+    Kept alongside PlatformOfAdditionalClient3 for comparison and continuity.
+    Unlike version 3, this version does not deduplicate stale pre-reset entities
+    from the current device against the current device.
+  </summary>
+</histogram>
+
+<histogram
+    name="Sync.DeviceStatistics.Outcome.PrimaryAccount.PlatformOfAdditionalClient3"
+    enum="SyncDeviceStatisticsPlatform" expires_after="2027-11-15">
+  <owner>treib@chromium.org</owner>
+  <owner>src/components/sync/OWNERS</owner>
+  <summary>
+    Device statistics: Records the platform of each additional syncing client
+    (i.e. not counting this client) of the primary account. Multiple clients
+    with the same platform are recorded individually. Recorded at most once per
+    day (30 seconds after profile initialization), but with one sample per other
+    client.
+
+    Supersedes PlatformOfAdditionalClient2 by excluding previous entities
+    corresponding to the current device (which can exist e.g. due to device
+    resets).
   </summary>
 </histogram>
 
@@ -1548,16 +1757,6 @@ chromium-metrics-reviews@google.com.
     Records the result of the download updates step of the sync cycle. This
     metric is recorded only once per sync cycle and records the last error
     encountered during the cycle.
-  </summary>
-</histogram>
-
-<histogram name="Sync.EncryptorReceivedTime" units="ms"
-    expires_after="2026-12-27">
-  <owner>mtatarski@google.com</owner>
-  <owner>treib@chromium.org</owner>
-  <summary>
-    The time between SyncServiceImpl::TryStart() being called and the encryptor
-    being received from OSCryptAsync.
   </summary>
 </histogram>
 
@@ -1670,7 +1869,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.InitialState2" enum="SyncInitialState"
-    expires_after="2027-03-14">
+    expires_after="2027-05-16">
   <owner>treib@chromium.org</owner>
   <owner>mastiz@chromium.org</owner>
   <summary>
@@ -1761,7 +1960,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.InvalidationsInitializationTime" units="ms"
-    expires_after="2027-02-04">
+    expires_after="2027-05-09">
   <owner>rushans@google.com</owner>
   <owner>treib@chromium.org</owner>
   <summary>
@@ -1936,26 +2135,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Sync.NigoriStorageDecryptionResult" enum="BooleanSuccess"
-    expires_after="2026-12-27">
-  <owner>mtatarski@google.com</owner>
-  <owner>src/components/sync/OWNERS</owner>
-  <summary>
-    Records the success or failure of decrypting the Nigori local data from
-    disk. This data contains sync's encryption keys.
-  </summary>
-</histogram>
-
-<histogram name="Sync.NigoriStorageEncryptionResult" enum="BooleanSuccess"
-    expires_after="2026-12-27">
-  <owner>mtatarski@google.com</owner>
-  <owner>src/components/sync/OWNERS</owner>
-  <summary>
-    Records the success or failure of encrypting the Nigori local data to disk.
-    This data contains sync's encryption keys.
-  </summary>
-</histogram>
-
 <histogram
     name="Sync.NonReflectionUpdateFreshnessPossiblySkewed2{SyncDataType}"
     units="ms" expires_after="2027-04-04">
@@ -2074,7 +2253,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.PendingInvalidationStatus"
-    enum="PendingInvalidationStatus" expires_after="2027-03-07">
+    enum="PendingInvalidationStatus" expires_after="2027-05-09">
   <owner>shabdan@google.com</owner>
   <owner>rushans@google.com</owner>
   <summary>
@@ -2262,7 +2441,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.SearchEngine.AddedKeywordHasAccountData" enum="Boolean"
-    expires_after="2027-03-07">
+    expires_after="2027-05-09">
   <owner>ankushkush@google.com</owner>
   <owner>mahmadi@chromium.org</owner>
   <summary>
@@ -2293,7 +2472,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.SearchEngine.DuplicateIsDefaultSearchProvider"
-    enum="Boolean" expires_after="2027-03-07">
+    enum="Boolean" expires_after="2027-05-09">
   <owner>ankushkush@google.com</owner>
   <owner>mahmadi@chromium.org</owner>
   <summary>
@@ -2780,7 +2959,8 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.SyncToSigninMigrationOutcome.EncryptedBookmarksFileMove"
-    enum="PlatformFileError" expires_after="2027-04-25">
+    enum="PlatformFileError" expires_after="2027-07-01">
+  <owner>arichiv@chromium.org</owner>
   <owner>treib@chromium.org</owner>
   <owner>mastiz@chromium.org</owner>
   <owner>plcoirier@chromium.org</owner>
@@ -2995,7 +3175,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Sync.TrustedVaultAddKeysSuccessfully"
-    enum="TrustedVaultUserActionTrigger" expires_after="2027-03-07">
+    enum="TrustedVaultUserActionTrigger" expires_after="2027-05-09">
   <owner>thomasth@google.com</owner>
   <owner>src/components/sync/OWNERS</owner>
   <summary>

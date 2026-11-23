@@ -24,6 +24,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_string_value_serializer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/metrics/field_trial.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -253,6 +254,7 @@ VariationsSeed CreateTestSeedWithCountryFilter() {
   Study::Filter* filter = study->mutable_filter();
   filter->add_country(kTestSeedCountry);
   filter->add_platform(Study::PLATFORM_ANDROID);
+  filter->add_platform(Study::PLATFORM_ANDROID_DESKTOP);
   return seed;
 }
 
@@ -987,6 +989,52 @@ TEST_F(FieldTrialCreatorTest, SetUpFieldTrials_NullSeed) {
   // Verify metrics.
   histogram_tester.ExpectUniqueSample("Variations.SeedUsage",
                                       SeedUsage::kNullSeedUsed, 1);
+}
+
+TEST_F(FieldTrialCreatorTest,
+       SetUpFieldTrials_NullSeedDoesNotReadSafeSeedFile) {
+  metrics::TestEnabledStateProvider enabled_state_provider(
+      /*consent=*/true, /*enabled=*/true);
+  auto metrics_state_manager = metrics::MetricsStateManager::Create(
+      local_state(), &enabled_state_provider, std::wstring(),
+      user_data_dir_path());
+  metrics_state_manager->InstantiateFieldTrialList();
+  SetUpSeedFileTrial(kSeedFilesGroup);
+  ASSERT_TRUE(base::FieldTrialList::CreateFieldTrial(
+      kSafeSeedStartupReadTrial, kSafeSeedStartupReadTreatmentGroup));
+
+  const base::FilePath safe_seed_file =
+      user_data_dir_path().AppendASCII("VariationsSafeSeedV2");
+  ASSERT_TRUE(base::WriteFile(safe_seed_file, "must remain unread"));
+
+  MockEntropyProviders entropy_providers(
+      MockEntropyProviders::Results{.low_entropy = kAlwaysUseLastGroup});
+  base::HistogramTester histogram_tester;
+  auto seed_store = std::make_unique<VariationsSeedStore>(
+      local_state(), /*initial_seed=*/nullptr,
+      /*signature_verification_enabled_on_load=*/false,
+      /*signature_verification_enabled_on_receive=*/false,
+      std::make_unique<VariationsSafeSeedStore>(
+          local_state(), user_data_dir_path(), version_info::Channel::DEV,
+          &entropy_providers),
+      version_info::Channel::DEV, user_data_dir_path(), &entropy_providers);
+  TestVariationsServiceClient variations_service_client;
+  VariationsFieldTrialCreator field_trial_creator(&variations_service_client,
+                                                  std::move(seed_store));
+  NiceMock<MockSafeSeedManager> safe_seed_manager(local_state());
+  ON_CALL(safe_seed_manager, GetSeedType())
+      .WillByDefault(Return(SeedType::kNullSeed));
+  PlatformFieldTrials platform_field_trials;
+
+  EXPECT_FALSE(field_trial_creator.SetUpFieldTrials(
+      /*variation_ids=*/{},
+      std::vector<base::FeatureList::FeatureOverrideInfo>(),
+      std::make_unique<base::FeatureList>(), metrics_state_manager.get(),
+      &platform_field_trials, &safe_seed_manager,
+      /*add_entropy_source_to_variations_ids=*/true, entropy_providers));
+  EXPECT_TRUE(base::FieldTrialList::IsTrialActive(kSafeSeedStartupReadTrial));
+  histogram_tester.ExpectTotalCount("Variations.SeedFileReadResult.Safe", 0);
+  EXPECT_TRUE(base::PathExists(safe_seed_file));
 }
 
 TEST_F(FieldTrialCreatorTest, LoadSeedFromTestSeedJsonPath) {
@@ -1992,17 +2040,136 @@ constexpr Study::FormFactor kAllFormFactors[] = {
     Study::DESKTOP,     Study::PHONE, Study::TABLET,    Study::KIOSK,
     Study::MEET_DEVICE, Study::TV,    Study::AUTOMOTIVE};
 
-// A test seed that enables form-factor specific features across all platforms
-// and channels. I.e. the __Desktop feature is enabled only on the Desktop form
-// factor, the __Phone feature is enabled only on the Phone form factor, and so
-// forth.  The seed applies to all platforms and all channels, except "unknown".
+// A gzipped, base64-encoded VariationsSeed that enables form-factor-specific
+// features across all platforms and channels (except "unknown"). I.e. the
+// __Desktop feature is enabled only on the Desktop form factor, the __Phone
+// feature is enabled only on the Phone form factor, and so forth:
+//
+// study: {
+//   name: "Auto"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Auto" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: AUTOMOTIVE
+//   }
+// }
+// study: {
+//   name: "Desktop"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Desktop" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: DESKTOP
+//   }
+// }
+// study: {
+//   name: "Kiosk"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Kiosk" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: KIOSK
+//   }
+// }
+// study: {
+//   name: "Meet"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Meet" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: MEET_DEVICE
+//   }
+// }
+// study: {
+//   name: "Phone"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Phone" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: PHONE
+//   }
+// }
+// study: {
+//   name: "TV"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__TV" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: TV
+//   }
+// }
+// study: {
+//   name: "Tablet"
+//   consistency: PERMANENT
+//   experiment: {
+//     name: "EnabledLaunch"
+//     probability_weight: 1
+//     feature_association: { enable_feature: "__Tablet" }
+//   }
+//   filter: {
+//     channel: [CANARY, DEV, BETA, STABLE]
+//     platform: [PLATFORM_WINDOWS, PLATFORM_MAC, PLATFORM_LINUX,
+//                PLATFORM_CHROMEOS, PLATFORM_ANDROID, PLATFORM_IOS,
+//                PLATFORM_ANDROID_WEBVIEW, PLATFORM_FUCHSIA,
+//                PLATFORM_ANDROID_DESKTOP]
+//     form_factor: TABLET
+//   }
+// }
 constexpr char kFormFactorTestSeedData[] =
-    "H4sIAAAAAAAA/4TPT2vCQBAF8Gz+Z0qh7K20lVAvcxdkLzksVmRjLVqDPQ6xXTQoSakJ/"
-    "fplrbeAe34zP96D4Xox2b115cfvWlZSqp1ScpVlw/FsLCfL0Wj1ozI+BV92bSNY/"
-    "gC307rcHvXXa9nVn/s7to0hJDLx+yB1Upa6qYcOMnTRwwR9DDDECGMR8jlEL/"
-    "p0aJtvwfJBX7qBhOhyYcEcPoNgXjWng2D5Y59KICI65xbIM+"
-    "MWWrdXxpnYwvimz3Lf1PpKn3NugRiX4BYbwfL7vhKCT1RsLETAFYSF+"
-    "TSjnvoMQEz0f2Ch3Gevro5/AQAA//8RFDdTJQIAAA==";
+    "H4sIAAAAAAAC/33PS2vCQBQF4EweE72lUGYnWgm6uXtB3IQyRAnT1uIj6HKI7aBBSUQT+vfN"
+    "BHeBWZ97P86B8XYZHX+qdP+/5Rnn4igEX4fheBpPebSaTNY3EbIIXF6VxYx89uF1kaeHi/r7"
+    "Tqv89/RGDh2gUup4MwisgAR24KCFBG100EUPKfoIM8oE+HN1P5fFtXaGbecFulI+L4yUxRbg"
+    "fWXF/VxDgzbUBV/KJjcyjp61VKo0zNKxEXF1l9WpyJWhS5MbGcI+wE52tdFrGxRcKZOdEfBY"
+    "DDTRf3rOexsB6NRIc2CE7JGTZ5cHWiLSixcCAAA=";
 constexpr char kFormFactorTestSeedSignature[] = "";  // Deliberately empty.
 
 INSTANTIATE_TEST_SUITE_P(All,

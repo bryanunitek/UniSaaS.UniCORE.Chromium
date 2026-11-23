@@ -13,6 +13,7 @@ import androidx.annotation.Px;
 import androidx.annotation.VisibleForTesting;
 
 import org.jni_zero.CalledByNative;
+import org.jni_zero.CalledByNativeForTesting;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.JniPtr;
 import org.jni_zero.JniRawPtr;
@@ -27,6 +28,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ui.ActorControlCoordinator;
 import org.chromium.chrome.browser.actor.ui.ActorControlStateTracker;
 import org.chromium.chrome.browser.glic.R;
+import org.chromium.chrome.browser.glic.settings.GlicNavigationUtils;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab_bottom_sheet.CoBrowseComponentProvider;
@@ -38,6 +40,7 @@ import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetContent;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetManager;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetSkeletonCoordinator;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetUtils;
+import org.chromium.components.browser_ui.util.CustomTabLauncher;
 import org.chromium.components.browser_ui.widget.text.TextViewWithCompoundDrawables;
 
 /**
@@ -47,40 +50,51 @@ import org.chromium.components.browser_ui.widget.text.TextViewWithCompoundDrawab
 @JNINamespace("glic")
 @NullMarked
 public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvider {
-    @JniType("::glic::GlicSidePanelCoordinatorAndroid")
-    interface NativeGlicSidePanelCoordinatorAndroid extends JniTypeToken {}
+    @JniType("::glic::GlicCoBrowseViews")
+    interface NativeGlicCoBrowseViews extends JniTypeToken {}
 
     private final Profile mProfile;
-    private @Nullable JniRawPtr<NativeGlicSidePanelCoordinatorAndroid> mNativeCoordinator;
+    private @Nullable JniRawPtr<NativeGlicCoBrowseViews> mNativeCoBrowseViews;
     @VisibleForTesting boolean mShowNativeFre;
     private @Nullable ActorControlStateTracker mActorControlStateTracker;
+    private @Nullable GlicBottomSheetContent mActiveContent;
 
     /** JNI static factory method to create the provider. */
     @CalledByNative
     private static GlicBottomSheetComponentProvider createProvider(
-            Profile profile, JniRawPtr<NativeGlicSidePanelCoordinatorAndroid> nativeCoordinator) {
-        return new GlicBottomSheetComponentProvider(profile, nativeCoordinator);
+            Profile profile, JniRawPtr<NativeGlicCoBrowseViews> nativeCoBrowseViews) {
+        return new GlicBottomSheetComponentProvider(profile, nativeCoBrowseViews);
     }
 
     GlicBottomSheetComponentProvider(
-            Profile profile,
-            @Nullable JniRawPtr<NativeGlicSidePanelCoordinatorAndroid> nativeCoordinator) {
+            Profile profile, @Nullable JniRawPtr<NativeGlicCoBrowseViews> nativeCoBrowseViews) {
         mProfile = profile;
-        mNativeCoordinator = nativeCoordinator;
+        mNativeCoBrowseViews = nativeCoBrowseViews;
     }
 
     @CalledByNative
     void configureNativeFre(boolean showNativeFre) {
         mShowNativeFre = showNativeFre;
+        if (showNativeFre) {
+            mountNativeFreOnActiveContent();
+        } else if (mActiveContent != null) {
+            mActiveContent.teardownNativeFre();
+        }
+    }
+
+    @CalledByNativeForTesting
+    boolean isNativeFreShowingForTesting() {
+        return mActiveContent != null && mActiveContent.isNativeFreShowingForTesting(); // IN-TEST
     }
 
     @Override
     public void destroy() {
-        if (mNativeCoordinator != null) {
-            mNativeCoordinator.release();
-            mNativeCoordinator = null;
+        if (mNativeCoBrowseViews != null) {
+            mNativeCoBrowseViews.release();
+            mNativeCoBrowseViews = null;
         }
         configureNativeFre(false);
+        mActiveContent = null;
         if (mActorControlStateTracker != null) {
             mActorControlStateTracker.destroy();
             mActorControlStateTracker = null;
@@ -91,6 +105,16 @@ public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvid
     public boolean setupPlaceholderView(TextViewWithCompoundDrawables placeholder) {
         GlicUiUtils.setupPlaceholderView(placeholder);
         return true;
+    }
+
+    @Override
+    public @Nullable View createLoadingPlaceholderView(
+            Context context,
+            @ColorInt int backgroundColor,
+            @ColorInt int placeholderElemColor,
+            Runnable onCloseClicked) {
+        return GlicLoadingPlaceholderView.create(
+                context, backgroundColor, placeholderElemColor, onCloseClicked);
     }
 
     @Override
@@ -113,15 +137,38 @@ public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvid
             @Px int peekViewHeight,
             @IdRes int peekViewContainerId,
             Runnable onBackPressed) {
-        return new GlicBottomSheetContent(
-                contentView,
-                defaultHeightRatio,
-                fullHeightRatio,
-                backgroundColor,
-                peekViewHeight,
-                peekViewContainerId,
-                onBackPressed,
-                mProfile);
+        GlicBottomSheetContent content =
+                new GlicBottomSheetContent(
+                        contentView,
+                        defaultHeightRatio,
+                        fullHeightRatio,
+                        backgroundColor,
+                        peekViewHeight,
+                        peekViewContainerId,
+                        onBackPressed,
+                        mProfile);
+        if (mActiveContent != null) {
+            mActiveContent.teardownNativeFre();
+        }
+        mActiveContent = content;
+        content.setDestroyCallback(
+                () -> {
+                    if (mActiveContent == content) {
+                        mActiveContent = null;
+                    }
+                });
+        if (mShowNativeFre) {
+            mountNativeFreOnActiveContent();
+        }
+        return content;
+    }
+
+    private void mountNativeFreOnActiveContent() {
+        if (mActiveContent == null) return;
+        CustomTabLauncher customTabLauncher = GlicNavigationUtils.getCustomTabLauncher();
+        assert customTabLauncher != null;
+        if (customTabLauncher == null) return;
+        mActiveContent.mountNativeFre(customTabLauncher, this::notifyNativeFreAccepted);
     }
 
     @Override
@@ -146,13 +193,13 @@ public class GlicBottomSheetComponentProvider implements CoBrowseComponentProvid
     @VisibleForTesting
     void notifyNativeFreAccepted() {
         mShowNativeFre = false;
-        if (mNativeCoordinator != null) {
-            GlicBottomSheetComponentProviderJni.get().onNativeFreAccepted(mNativeCoordinator);
+        if (mNativeCoBrowseViews != null) {
+            GlicBottomSheetComponentProviderJni.get().onNativeFreAccepted(mNativeCoBrowseViews);
         }
     }
 
     @NativeMethods
     interface Natives {
-        void onNativeFreAccepted(JniPtr<NativeGlicSidePanelCoordinatorAndroid> self);
+        void onNativeFreAccepted(JniPtr<NativeGlicCoBrowseViews> self);
     }
 }

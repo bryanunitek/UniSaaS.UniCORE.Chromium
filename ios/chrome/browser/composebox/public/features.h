@@ -34,26 +34,8 @@ BASE_DECLARE_FEATURE(kComposeboxCloseButtonTopAlign);
 // Whether to align the close button to the top edge for top composebox.
 bool AlignComposeboxCloseButtonToInputPlateTop();
 
-// Whether to show the extra controls in the composebox.
-bool ShowComposeboxAdditionalAdvancedTools();
-
-// Whether to show the deep search advanced tool.
-bool ShowDeepSearchTool();
-
-// Whether to enable the server side state.
-bool EnableComposeboxServerSideState();
-
 // Weather verbatim suggestion is enabled in AIM in composebox.
 bool IsComposeboxVerbatimSuggestionInAIMEnabled();
-
-// Used to enable the extra advanced controls in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxAdditionalAdvancedTools);
-
-// Used to enable deep search in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxDeepSearch);
-
-// Used to enable server side state in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxServerSideState);
 
 // Used to enable verbatim suggestions in AIM.
 BASE_DECLARE_FEATURE(kComposeboxVerbatimSuggestionInAIM);
@@ -89,12 +71,6 @@ bool IsComposeboxConditionalPlusButtonEnabled();
 
 // Returns whether to enable Google Drive option in the composebox.
 bool IsComposeboxDriveOptionEnabled();
-
-// Used to enable physical keyboard Return key behaviors in the composebox.
-BASE_DECLARE_FEATURE(kComposeboxPhysicalKeyboardReturnKeys);
-
-// Returns whether the physical keyboard Return key behaviors are enabled.
-bool IsComposeboxPhysicalKeyboardReturnKeysEnabled();
 
 // Used to enable rich APC extraction when attaching tabs in Aim.
 BASE_DECLARE_FEATURE(kComposeboxAimRichAPCExtraction);

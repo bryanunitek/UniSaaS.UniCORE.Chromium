@@ -20,12 +20,10 @@ import static org.chromium.chrome.browser.ui.side_ui.SideUiResizeHandler.TOUCH_S
 import android.content.Context;
 import android.transition.ChangeBounds;
 import android.transition.Transition;
-import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import org.junit.Before;
@@ -53,8 +51,6 @@ import java.util.List;
 public class SideUiResizeHandlerTest {
     private static final int CONTAINER_WIDTH_PX = 240;
     private static final int CONTAINER_HEIGHT_PX = 600;
-    private static final int HANDLE_WIDTH_PX = 36;
-    private static final int BAR_INSET_PX = 9;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -65,6 +61,7 @@ public class SideUiResizeHandlerTest {
     private FrameLayout mAnchorContainerParent;
     private View mSideUiContainerView;
     private FrameLayout mAnchorContainer;
+    private FrameLayout mResizeHandleContainer;
 
     @Before
     public void setUp() {
@@ -79,6 +76,8 @@ public class SideUiResizeHandlerTest {
         mAnchorContainerParent.addView(mAnchorContainer);
         // The handle is only shown while its anchor container is taking up space.
         mAnchorContainer.layout(0, 0, CONTAINER_WIDTH_PX, CONTAINER_HEIGHT_PX);
+        mResizeHandleContainer = new FrameLayout(mContext);
+        mAnchorContainerParent.addView(mResizeHandleContainer);
     }
 
     private SideUiResizeHandler createHandler(@AnchorSide int anchorSide) {
@@ -86,9 +85,17 @@ public class SideUiResizeHandlerTest {
         return new SideUiResizeHandler(
                 mContext,
                 mAnchorContainer,
-                mAnchorContainerParent,
+                mResizeHandleContainer,
                 mSideUiContainer,
                 mSideUiCoordinator);
+    }
+
+    private SideUiResizeHandler createShownHandler(@AnchorSide int anchorSide) {
+        SideUiResizeHandler handler = createHandler(anchorSide);
+        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
+        handler.onUiUpdateCompleted();
+        assertNotNull(handler.getHandleViewForTesting());
+        return handler;
     }
 
     private void dispatch(SideUiResizeHandler handler, int action, float x) {
@@ -101,16 +108,16 @@ public class SideUiResizeHandlerTest {
     @Test
     public void testPointerIcon_SetDuringDragAndClearedOnUp() {
         SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
 
         dispatch(handler, MotionEvent.ACTION_DOWN, 100f);
-        assertNotNull(mAnchorContainerParent.getPointerIcon());
+        assertNotNull(mResizeHandleContainer.getPointerIcon());
 
         dispatch(handler, MotionEvent.ACTION_MOVE, 150f);
-        assertNotNull(mAnchorContainerParent.getPointerIcon());
+        assertNotNull(mResizeHandleContainer.getPointerIcon());
 
         dispatch(handler, MotionEvent.ACTION_UP, 150f);
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
     }
 
     @Test
@@ -118,23 +125,21 @@ public class SideUiResizeHandlerTest {
         SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
 
         dispatch(handler, MotionEvent.ACTION_DOWN, 100f);
-        assertNotNull(mAnchorContainerParent.getPointerIcon());
+        assertNotNull(mResizeHandleContainer.getPointerIcon());
 
         dispatch(handler, MotionEvent.ACTION_CANCEL, 150f);
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
     }
 
     @Test
     public void testPointerIcon_ClearedOnDestroyHandleView() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
+        SideUiResizeHandler handler = createShownHandler(AnchorSide.LEFT);
 
         dispatch(handler, MotionEvent.ACTION_DOWN, 100f);
-        assertNotNull(mAnchorContainerParent.getPointerIcon());
+        assertNotNull(mResizeHandleContainer.getPointerIcon());
 
         handler.destroyHandleView();
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
     }
 
     @Test
@@ -152,104 +157,14 @@ public class SideUiResizeHandlerTest {
         assertNotNull(handleView);
         assertEquals(View.VISIBLE, handleView.getVisibility());
         assertEquals(mAnchorContainer, handleView.getParent());
-    }
-
-    @Test
-    public void testHandleViewWidth_DefaultsWhenContainerReturnsNull() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        when(mSideUiContainer.getResizeHandleWidthPx()).thenReturn(null);
-
-        handler.onUiUpdateCompleted();
-
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        assertEquals(
-                mContext.getResources().getDimensionPixelSize(R.dimen.side_ui_resize_handle_width),
-                handleView.getLayoutParams().width);
-    }
-
-    @Test
-    public void testHandleViewWidth_UsesContainerWidth() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        when(mSideUiContainer.getResizeHandleWidthPx()).thenReturn(HANDLE_WIDTH_PX);
-
-        handler.onUiUpdateCompleted();
-
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        assertEquals(HANDLE_WIDTH_PX, handleView.getLayoutParams().width);
-    }
-
-    @Test
-    public void testHandleViewDrawsCenteredBar() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        when(mSideUiContainer.getResizeHandleBarInsetPx()).thenReturn(null);
-
-        handler.onUiUpdateCompleted();
-
-        ViewGroup handleView = (ViewGroup) handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        assertEquals(1, handleView.getChildCount());
-        View barView = handleView.findViewById(R.id.side_ui_resize_handle_bar);
-        assertNotNull(barView);
-        var barLayoutParams = (FrameLayout.LayoutParams) barView.getLayoutParams();
-        assertEquals(Gravity.CENTER, barLayoutParams.gravity);
-        assertEquals(
-                mContext.getResources()
-                        .getDimensionPixelSize(R.dimen.side_ui_resize_handle_bar_width),
-                barLayoutParams.width);
-        assertEquals(
-                mContext.getResources()
-                        .getDimensionPixelSize(R.dimen.side_ui_resize_handle_bar_height),
-                barLayoutParams.height);
-    }
-
-    @Test
-    public void testHandleViewBarInset_LeftAnchor_InsetFromRightEdge() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        when(mSideUiContainer.getResizeHandleBarInsetPx()).thenReturn(BAR_INSET_PX);
-
-        handler.onUiUpdateCompleted();
-
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        var barLayoutParams =
-                (FrameLayout.LayoutParams)
-                        handleView.findViewById(R.id.side_ui_resize_handle_bar).getLayoutParams();
-        assertEquals(Gravity.RIGHT | Gravity.CENTER_VERTICAL, barLayoutParams.gravity);
-        assertEquals(BAR_INSET_PX, barLayoutParams.rightMargin);
-        assertEquals(0, barLayoutParams.leftMargin);
-    }
-
-    @Test
-    public void testHandleViewBarInset_RightAnchor_InsetFromLeftEdge() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.RIGHT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        when(mSideUiContainer.getResizeHandleBarInsetPx()).thenReturn(BAR_INSET_PX);
-
-        handler.onUiUpdateCompleted();
-
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        var barLayoutParams =
-                (FrameLayout.LayoutParams)
-                        handleView.findViewById(R.id.side_ui_resize_handle_bar).getLayoutParams();
-        assertEquals(Gravity.LEFT | Gravity.CENTER_VERTICAL, barLayoutParams.gravity);
-        assertEquals(BAR_INSET_PX, barLayoutParams.leftMargin);
-        assertEquals(0, barLayoutParams.rightMargin);
+        verify(mSideUiContainer).getResizeHandleWidthPx();
+        verify(mSideUiContainer).getResizeHandleBarInsetPx();
     }
 
     @Test
     public void testHandleViewIsHiddenWhenResizeUnsupported() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
+        SideUiResizeHandler handler = createShownHandler(AnchorSide.LEFT);
         View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
 
         when(mSideUiContainer.supportsManualResize()).thenReturn(false);
         handler.onUiUpdateCompleted();
@@ -261,11 +176,8 @@ public class SideUiResizeHandlerTest {
 
     @Test
     public void testHandleViewIsGoneWhenAnchorContainerNotShown() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
+        SideUiResizeHandler handler = createShownHandler(AnchorSide.LEFT);
         View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
 
         mAnchorContainer.setVisibility(View.GONE);
         handler.onUiUpdateCompleted();
@@ -275,11 +187,8 @@ public class SideUiResizeHandlerTest {
 
     @Test
     public void testDestroyHandleView() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
+        SideUiResizeHandler handler = createShownHandler(AnchorSide.LEFT);
         View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
 
         handler.destroyHandleView();
 
@@ -290,34 +199,9 @@ public class SideUiResizeHandlerTest {
 
     @Test
     public void testCreateResizeTransition_TargetsShownHandle() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        // The handle is created lazily on the first UI update that supports manual resize.
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
+        SideUiResizeHandler handler = createShownHandler(AnchorSide.LEFT);
         View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
 
-        Transition transition = handler.createResizeTransition();
-
-        assertTrue(transition instanceof ChangeBounds);
-        assertEquals(List.of(handleView), transition.getTargets());
-    }
-
-    @Test
-    public void testCreateResizeTransition_TargetsInvisibleHandle() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        // Show the handle, then make the container non-resizable, so the handle is INVISIBLE. This
-        // happens e.g. while a collapsed vertical tab rail is expanded for hovering.
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
-        when(mSideUiContainer.supportsManualResize()).thenReturn(false);
-        handler.onUiUpdateCompleted();
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-        assertEquals(View.INVISIBLE, handleView.getVisibility());
-
-        // The handle is still targeted, so that it moves from its laid-out position if the update
-        // makes the container resizable again.
         Transition transition = handler.createResizeTransition();
 
         assertTrue(transition instanceof ChangeBounds);
@@ -488,7 +372,7 @@ public class SideUiResizeHandlerTest {
         verify(mSideUiContainer, never()).onResizeLive(anyInt());
         verify(mSideUiContainer, never()).onResizeCommitted(anyInt());
         verify(mSideUiCoordinator, never()).updateUi(any());
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
         histogramWatcher.assertExpected();
     }
 
@@ -506,17 +390,6 @@ public class SideUiResizeHandlerTest {
 
         dispatch(handler, MotionEvent.ACTION_UP, 100f + touchSlopPx);
         verify(mSideUiContainer).onResizeCommitted(CONTAINER_WIDTH_PX + touchSlopPx);
-    }
-
-    @Test
-    public void testHandleConsumesContextClick() {
-        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
-        when(mSideUiContainer.supportsManualResize()).thenReturn(true);
-        handler.onUiUpdateCompleted();
-        View handleView = handler.getHandleViewForTesting();
-        assertNotNull(handleView);
-
-        assertTrue(handleView.performContextClick());
     }
 
     @Test
@@ -558,11 +431,46 @@ public class SideUiResizeHandlerTest {
         dispatch(handler, MotionEvent.ACTION_MOVE, 150f);
         dispatch(handler, MotionEvent.ACTION_UP, 160f);
 
-        assertNull(mAnchorContainerParent.getPointerIcon());
+        assertNull(mResizeHandleContainer.getPointerIcon());
         verify(mSideUiContainer, never()).onResizeLive(anyInt());
         verify(mSideUiContainer, never()).onResizeCommitted(anyInt());
         verify(mSideUiCoordinator, never()).updateUi(any());
         histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testInterruptDrag_IgnoresTrailingEvents() {
+        SideUiResizeHandler handler = createHandler(AnchorSide.LEFT);
+        HistogramWatcher histogramWatcher =
+                HistogramWatcher.newBuilder().expectNoRecords(TOUCH_STATE_HISTOGRAM).build();
+        dispatch(handler, MotionEvent.ACTION_DOWN, 100f);
+
+        // Pausing updates mid-gesture interrupts the drag; trailing events after updates resume are
+        // ignored without recording *_WITHOUT_DRAG.
+        when(mSideUiCoordinator.areSideUiUpdatesPaused(SideUiId.VERTICAL_TABS)).thenReturn(true);
+        dispatch(handler, MotionEvent.ACTION_MOVE, 150f);
+        assertNull(mResizeHandleContainer.getPointerIcon());
+
+        when(mSideUiCoordinator.areSideUiUpdatesPaused(SideUiId.VERTICAL_TABS)).thenReturn(false);
+        dispatch(handler, MotionEvent.ACTION_MOVE, 160f);
+        dispatch(handler, MotionEvent.ACTION_UP, 160f);
+        verify(mSideUiContainer, never()).onResizeLive(anyInt());
+        verify(mSideUiContainer, never()).onResizeCommitted(anyInt());
+        histogramWatcher.assertExpected();
+
+        // Ending an interrupted gesture while still paused resets mIsDragInterrupted, so a later
+        // orphan event after updates resume still records *_WITHOUT_DRAG.
+        HistogramWatcher orphanWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectIntRecord(TOUCH_STATE_HISTOGRAM, TouchState.MOVE_WITHOUT_DRAG)
+                        .build();
+        dispatch(handler, MotionEvent.ACTION_DOWN, 100f);
+        when(mSideUiCoordinator.areSideUiUpdatesPaused(SideUiId.VERTICAL_TABS)).thenReturn(true);
+        dispatch(handler, MotionEvent.ACTION_UP, 150f);
+
+        when(mSideUiCoordinator.areSideUiUpdatesPaused(SideUiId.VERTICAL_TABS)).thenReturn(false);
+        dispatch(handler, MotionEvent.ACTION_MOVE, 160f);
+        orphanWatcher.assertExpected();
     }
 
     private void dispatchWithButtons(

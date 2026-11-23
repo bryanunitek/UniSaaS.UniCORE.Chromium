@@ -17,7 +17,6 @@
 #import "ios/chrome/browser/collaboration/model/collaboration_service_factory.h"
 #import "ios/chrome/browser/collaboration/model/data_sharing_browser_agent.h"
 #import "ios/chrome/browser/crash_report/model/breadcrumbs/breadcrumb_manager_browser_agent.h"
-#import "ios/chrome/browser/credential_provider/model/credential_provider_buildflags.h"
 #import "ios/chrome/browser/device_sharing/model/device_sharing_browser_agent.h"
 #import "ios/chrome/browser/device_sharing/model/device_sharing_manager_factory.h"
 #import "ios/chrome/browser/discover_feed/model/discover_feed_visibility_browser_agent.h"
@@ -72,10 +71,6 @@
 #import "ios/public/provider/chrome/browser/app_utils/app_utils_api.h"
 #import "ios/public/provider/chrome/browser/cobalt/cobalt_api.h"
 #import "ios/web/common/features.h"
-
-#if BUILDFLAG(IOS_CREDENTIAL_PROVIDER_ENABLED)
-#import "ios/chrome/browser/credential_provider/model/credential_provider_browser_agent.h"
-#endif
 
 namespace {
 
@@ -213,12 +208,15 @@ void AttachBrowserAgentsForActiveBrowser(Browser* browser) {
     DataProtectionBrowserAgent::CreateForBrowser(browser);
   }
 
-#if BUILDFLAG(IOS_CREDENTIAL_PROVIDER_ENABLED)
-  CredentialProviderBrowserAgent::CreateForBrowser(browser);
-#endif
-
   if (!browser_is_inactive && !browser_is_temporary && IsActorEnabled()) {
     ActorBrowserAgent::CreateForBrowser(browser);
+  }
+
+  // Must be attached before `GeminiBrowserAgent`, which passes it to
+  // `GeminiSharedTabsManager`.
+  if (!browser_is_inactive && !browser_is_temporary && !browser_is_off_record &&
+      IsCleanupPersistedTabContextsEnabled()) {
+    PersistTabContextBrowserAgent::CreateForBrowser(browser);
   }
 
   if (!browser_is_inactive && !browser_is_temporary && !browser_is_off_record &&
@@ -251,11 +249,6 @@ void AttachBrowserAgentsForActiveBrowser(Browser* browser) {
         browser,
         AuthenticationServiceFactory::GetForProfile(browser->GetProfile()));
     SigninDisabledBrowserAgent::CreateForBrowser(browser);
-  }
-
-  if (IsCleanupPersistedTabContextsEnabled() && !browser_is_off_record &&
-      !browser_is_inactive && !browser_is_temporary) {
-    PersistTabContextBrowserAgent::CreateForBrowser(browser);
   }
 
   // Mirrors the gating used to attach `EnterpriseProxyTabHelper`, whose

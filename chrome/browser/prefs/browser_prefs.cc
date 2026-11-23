@@ -96,7 +96,6 @@
 #include "chrome/browser/ui/prefs/prefs_tab_helper.h"
 #include "chrome/browser/ui/safety_hub/safety_hub_prefs.h"
 #include "chrome/browser/ui/side_panel/side_panel_prefs.h"
-#include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
 #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_prefs.h"
 #include "chrome/browser/ui/toolbar/chrome_location_bar_model_delegate.h"
@@ -125,7 +124,6 @@
 #include "components/contextual_tasks/public/prefs.h"
 #include "components/custom_handlers/protocol_handler_registry.h"
 #include "components/device_signals/core/browser/pref_names.h"  // nogncheck due to crbug.com/40147906
-#include "components/dom_distiller/core/distilled_page_prefs.h"
 #include "components/domain_reliability/domain_reliability_prefs.h"
 #include "components/embedder_support/origin_trials/origin_trial_prefs.h"
 #include "components/enterprise/browser/groups/groups_prefs.h"
@@ -227,6 +225,7 @@
 #include "components/variations/service/variations_service.h"
 #include "components/visited_url_ranking/internal/url_grouping/group_suggestions_service_impl.h"
 #include "components/wallet/core/common/wallet_prefs.h"
+#include "components/web_distiller/core/distilled_page_prefs.h"
 #include "components/webui/chrome_urls/pref_names.h"
 #include "components/webui/flags/pref_service_flags_storage.h"
 #include "content/public/browser/render_process_host.h"
@@ -241,10 +240,10 @@
 
 #if BUILDFLAG(ENABLE_WEBUI_NTP)
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler.h"
+#include "chrome/browser/new_tab_page/prefs/ntp_prefs.h"
 #include "chrome/browser/ui/webui/cr_components/most_visited/most_visited_pref_observer.h"
 #include "chrome/browser/ui/webui/cr_components/theme_color_picker/theme_color_picker_handler.h"
 #include "chrome/browser/ui/webui/new_tab_page/new_tab_page_handler.h"
-#include "chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h"
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/webui/new_tab_footer/new_tab_footer_ui.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -312,7 +311,6 @@
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/actor/ui/actor_ui_state_manager_prefs.h"
-#include "chrome/browser/child_module/child_module_manager.h"
 #include "chrome/browser/desktop_to_mobile_promos/promos_utils.h"  // nogncheck crbug.com/40147906
 #include "chrome/browser/gcm/gcm_product_util.h"
 #include "chrome/browser/indigo/indigo_prefs.h"
@@ -325,12 +323,13 @@
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 #include "chrome/browser/signin/signin_promo.h"
 #include "chrome/browser/speech/speech_recognition_small_expert_model_installer.h"
-#include "chrome/browser/task_manager/task_manager_interface.h"
+#include "chrome/browser/task_manager/task_manager_prefs.h"
 #include "chrome/browser/ui/commerce/commerce_ui_tab_helper.h"
 #include "chrome/browser/ui/hats/hats_service_desktop.h"
 #include "chrome/browser/ui/omnibox/omnibox_everywhere/omnibox_everywhere_prefs.h"
 #include "chrome/browser/ui/read_anything/read_anything_prefs.h"
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
 #include "chrome/browser/ui/tabs/pinned_tab_codec.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_pref_names.h"
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
@@ -340,6 +339,7 @@
 #include "chrome/browser/ui/webui/tab_search/tab_search_prefs.h"
 #include "chrome/browser/upgrade_detector/upgrade_detector.h"
 #include "chrome/browser/user_education/browser_user_education_storage_service.h"
+#include "chrome/browser/web_applications/isolated_web_apps/policy/isolated_web_app_policy_manager.h"
 #include "chrome/browser/webauthn/chrome_authenticator_request_delegate.h"
 #include "components/headless/policy/headless_mode_prefs.h"  // nogncheck crbug.com/40147906
 #include "components/live_caption/live_caption_controller.h"
@@ -456,7 +456,6 @@
 #include "chrome/browser/chromeos/extensions/echo_private/echo_private_api_util.h"
 #include "chrome/browser/chromeos/extensions/login_screen/login/login_api_prefs.h"
 #include "chrome/browser/chromeos/policy/dlp/dlp_rules_manager_impl.h"
-#include "chrome/browser/chromeos/reporting/metric_reporting_prefs.h"
 #include "chrome/browser/component_updater/metadata_table_chromeos.h"
 #include "chrome/browser/device_identity/chromeos/device_oauth2_token_store_chromeos.h"
 #include "chrome/browser/extensions/api/document_scan/profile_prefs_registry_util.h"
@@ -483,6 +482,7 @@
 #include "chromeos/ash/components/carrier_lock/carrier_lock_manager.h"
 #include "chromeos/ash/components/demo_mode/utils/demo_session_utils.h"
 #include "chromeos/ash/components/local_search_service/search_metrics_reporter.h"
+#include "chromeos/ash/components/metrics_reporting/metric_reporting_prefs.h"
 #include "chromeos/ash/components/network/cellular_esim_profile_handler_impl.h"
 #include "chromeos/ash/components/network/cellular_metrics_logger.h"
 #include "chromeos/ash/components/network/fast_transition_observer.h"
@@ -539,6 +539,7 @@
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/browser_switcher/browser_switcher_prefs.h"
+#include "chrome/browser/child_module/child_module_manager.h"
 #include "chrome/browser/enterprise/signin/enterprise_signin_prefs.h"
 #include "chrome/browser/lifetime/scheduled_restart_manager.h"
 #endif
@@ -625,15 +626,6 @@ constexpr char kLegacySyncSessionsGUID[] = "sync.session_sync_guid";
 const char kRefreshHeuristicBreakageException[] =
     "fingerprinting_protection_filter.refresh_heuristic_breakage_exception_"
     "sites";
-
-const char kFpfRulesetContent[] =
-    "fingerprinting_protection_filter.ruleset_version.content";
-
-const char kFpfRulesetFormat[] =
-    "fingerprinting_protection_filter.ruleset_version.format";
-
-const char kFpfRulesetChecksum[] =
-    "fingerprinting_protection_filter.ruleset_version.checksum";
 
 // Deprecated 12/2025.
 const char kPrivacyBudgetGeneration[] = "privacy_budget.generation";
@@ -1219,20 +1211,33 @@ inline constexpr char kBundledSettingsCheckedMigrateUserToEnhancedBundle[] =
 inline constexpr char kGlicPromotionSourceCohort[] =
     "glic.promotion_source_cohort";
 
+// Deprecated 11/2026.
+inline constexpr char kPrefsThemesSearchEnginesAccountStorageEnabled[] =
+    "signin.prefs_themes_search_engines_account_storage_enabled";
+
 #if BUILDFLAG(IS_CHROMEOS)
 // Deprecated 11/2026.
 inline constexpr char kSuggestedContentEnabled[] =
     "settings.suggested_content_enabled";
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+// Deprecated 11/2026.
+inline constexpr char kPumaRcClientId[] = "private_metrics.puma.client_id.rc";
+inline constexpr char
+    kPrivacySandboxRelatedWebsiteSetsDataAccessAllowedInitialized[] =
+        "privacy_sandbox.first_party_sets_data_access_allowed_initialized";
+inline constexpr char kPrivacySandboxRelatedWebsiteSetsEnabled[] =
+    "privacy_sandbox.first_party_sets_enabled";
+
+#if !BUILDFLAG(IS_ANDROID)
+// Deprecated 11/2026.
+constexpr char kObsoleteAccessibilityAXTreeFixingEnabled[] =
+    "settings.a11y.enable_ax_tree_fixing";
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 // Register local state used only for migration (clearing or moving to a new
 // key).
 void RegisterLocalStatePrefsForMigration(PrefRegistrySimple* registry) {
-  // Deprecated 11/2025.
-  registry->RegisterStringPref(kFpfRulesetContent, std::string());
-  registry->RegisterIntegerPref(kFpfRulesetFormat, 0);
-  registry->RegisterUint64Pref(kFpfRulesetChecksum, 0);
-
   // Deprecated 12/2025.
   registry->RegisterIntegerPref(kPrivacyBudgetGeneration, 0);
   registry->RegisterStringPref(kPrivacyBudgetSeenSurfaces, std::string());
@@ -1322,6 +1327,9 @@ void RegisterLocalStatePrefsForMigration(PrefRegistrySimple* registry) {
   // Deprecated 10/2026.
   registry->RegisterStringPref(kMinimumAllowedChromeVersion, std::string());
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+  // Deprecated 11/2026.
+  registry->RegisterUint64Pref(kPumaRcClientId, 0u);
 }
 
 // Register prefs used only for migration (clearing or moving to a new key).
@@ -1766,6 +1774,20 @@ void RegisterProfilePrefsForMigration(
 
   // Deprecated 11/2026.
   registry->RegisterStringPref(kGlicPromotionSourceCohort, std::string());
+
+  // Deprecated 11/2026.
+  registry->RegisterBooleanPref(kPrefsThemesSearchEnginesAccountStorageEnabled,
+                                false);
+  // Deprecated 11/2026.
+  registry->RegisterBooleanPref(
+      kPrivacySandboxRelatedWebsiteSetsDataAccessAllowedInitialized, false);
+  registry->RegisterBooleanPref(kPrivacySandboxRelatedWebsiteSetsEnabled, true);
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Deprecated 11/2026.
+  registry->RegisterBooleanPref(kObsoleteAccessibilityAXTreeFixingEnabled,
+                                false);
+#endif  // !BUILDFLAG(IS_ANDROID)
 }
 
 }  // namespace
@@ -1890,7 +1912,6 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   registry->RegisterIntegerPref(first_run::kTosDialogBehavior, 0);
   registry->RegisterBooleanPref(lens::kLensCameraAssistedSearchEnabled, true);
 #else   // BUILDFLAG(IS_ANDROID)
-  child_module::ChildModuleManager::RegisterLocalStatePrefs(registry);
   gcm::RegisterPrefs(registry);
   headless::RegisterPrefs(registry);
   media_router::RegisterLocalStatePrefs(registry);
@@ -1901,7 +1922,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   speech::SpeechRecognitionSmallExpertModelInstaller::RegisterLocalStatePrefs(
       registry);
   StartupBrowserCreator::RegisterLocalStatePrefs(registry);
-  task_manager::TaskManagerInterface::RegisterPrefs(registry);
+  task_manager::RegisterPrefs(registry);
   UpgradeDetector::RegisterPrefs(registry);
   registry->RegisterIntegerPref(prefs::kLastWhatsNewVersion, 0);
 #endif  // BUILDFLAG(IS_ANDROID)
@@ -1916,6 +1937,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 #endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  child_module::ChildModuleManager::RegisterLocalStatePrefs(registry);
   scheduled_restart::ScheduledRestartManager::RegisterLocalStatePrefs(registry);
   WhatsNewUI::RegisterLocalStatePrefs(registry);
 #endif
@@ -2149,7 +2171,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #endif
   enterprise_promotion::RegisterProfilePrefs(registry);
   enterprise_reporting::RegisterProfilePrefs(registry);
-  dom_distiller::DistilledPagePrefs::RegisterProfilePrefs(registry);
+  web_distiller::DistilledPagePrefs::RegisterProfilePrefs(registry);
   DownloadPrefs::RegisterProfilePrefs(registry);
   geic::prefs::RegisterProfilePrefs(registry);
   glic::prefs::RegisterProfilePrefs(registry);
@@ -2215,6 +2237,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #else
   registry->RegisterStringPref(prefs::kVoiceTypingHotkey, "Alt+Space");
 #endif
+  // TODO(b/586957826): Replace these placeholder default shortcuts once the
+  // official Dictation shortcuts are finalized.
+  registry->RegisterStringPref(prefs::kVoiceTypingPressAndHoldHotkey,
+                               "Ctrl+Shift+Alt+D");
 
 #if !BUILDFLAG(IS_ANDROID)
   indigo::prefs::RegisterProfilePrefs(registry);
@@ -2331,7 +2357,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #endif  // !BUILDFLAG(IS_ANDROID)
   NewTabPageHandler::RegisterProfilePrefs(registry);
   ThemeColorPickerHandler::RegisterProfilePrefs(registry);
-  NewTabPageUI::RegisterProfilePrefs(registry);
+  ntp_prefs::RegisterProfilePrefs(registry);
   MostVisitedPrefObserver::RegisterProfilePrefs(registry);
   MostRelevantTabResumptionPageHandler::RegisterProfilePrefs(registry);
 #else
@@ -2384,6 +2410,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   tab_groups::saved_tab_groups::prefs::RegisterProfilePrefs(registry);
   tab_search_prefs::RegisterProfilePrefs(registry);
   toolbar::RegisterProfilePrefs(registry);
+  web_app::IsolatedWebAppPolicyManager::RegisterProfilePrefs(registry);
 #endif  // BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(ENABLE_LENS_OVERLAY_BACKEND)
@@ -2407,10 +2434,11 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   policy::NetworkAnnotationBlocklistHandler::RegisterPrefs(registry);
   quickoffice::RegisterProfilePrefs(registry);
   registry->RegisterBooleanPref(chromeos::prefs::kAutoSignOutEnabled, false);
-  registry->RegisterBooleanPref(prefs::kDeskAPIThirdPartyAccessEnabled, false);
+  registry->RegisterBooleanPref(ash::prefs::kDeskAPIThirdPartyAccessEnabled,
+                                false);
   registry->RegisterBooleanPref(prefs::kDeskAPIDeskSaveAndShareEnabled, false);
-  registry->RegisterListPref(prefs::kDeskAPIThirdPartyAllowlist);
-  registry->RegisterBooleanPref(prefs::kInsightsExtensionEnabled, false);
+  registry->RegisterListPref(ash::prefs::kDeskAPIThirdPartyAllowlist);
+  registry->RegisterBooleanPref(ash::prefs::kInsightsExtensionEnabled, false);
   registry->RegisterBooleanPref(
       ash::prefs::kAdminInstalledChromeAppsForceAllowed, false);
   registry->RegisterBooleanPref(ash::prefs::kEssentialSearchEnabled, false);
@@ -2558,7 +2586,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   registry->RegisterBooleanPref(prefs::kLensDesktopNTPSearchEnabled, true);
 #endif
 
-  registry->RegisterBooleanPref(prefs::kDisableScreenshots, false);
+  registry->RegisterBooleanPref(policy::policy_prefs::kDisableScreenshots,
+                                false);
   registry->RegisterDictionaryPref(prefs::kContextMenuAnimationState);
   registry->RegisterListPref(
       webauthn::pref_names::kRemoteDesktopAllowedOrigins);
@@ -2669,7 +2698,8 @@ void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 }
 
 void RegisterScreenshotPrefs(PrefRegistrySimple* registry) {
-  registry->RegisterBooleanPref(prefs::kDisableScreenshots, false);
+  registry->RegisterBooleanPref(policy::policy_prefs::kDisableScreenshots,
+                                false);
 }
 
 void RegisterGeminiSettingsPrefs(user_prefs::PrefRegistrySyncable* registry) {
@@ -2697,16 +2727,6 @@ void MigrateObsoleteLocalStatePrefs(PrefService* local_state) {
 
   // BEGIN_MIGRATE_OBSOLETE_LOCAL_STATE_PREFS
   // Please don't delete the preceding line. It is used by PRESUBMIT.py.
-
-  // Added 10/2025
-#if !BUILDFLAG(IS_ANDROID)
-  local_state->ClearPref(prefs::kDefaultBrowserFirstShownTime);
-#endif
-
-  // Added 11/2025
-  local_state->ClearPref(kFpfRulesetContent);
-  local_state->ClearPref(kFpfRulesetFormat);
-  local_state->ClearPref(kFpfRulesetChecksum);
 
   // Added 12/2025
   local_state->ClearPref(kPrivacyBudgetGeneration);
@@ -2813,6 +2833,9 @@ void MigrateObsoleteLocalStatePrefs(PrefService* local_state) {
   // Added 10/2026.
   local_state->ClearPref(kMinimumAllowedChromeVersion);
 #endif  // BUILDFLAG(IS_CHROMEOS)
+
+  // Added 11/2026.
+  local_state->ClearPref(kPumaRcClientId);
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_LOCAL_STATE_PREFS
@@ -3260,6 +3283,19 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
 
   // Added 11/2026.
   profile_prefs->ClearPref(kGlicPromotionSourceCohort);
+
+  // Added 11/2026.
+  profile_prefs->ClearPref(kPrefsThemesSearchEnginesAccountStorageEnabled);
+
+  // Added 11/2026.
+  profile_prefs->ClearPref(
+      kPrivacySandboxRelatedWebsiteSetsDataAccessAllowedInitialized);
+  profile_prefs->ClearPref(kPrivacySandboxRelatedWebsiteSetsEnabled);
+
+#if !BUILDFLAG(IS_ANDROID)
+  // Added 11/2026.
+  profile_prefs->ClearPref(kObsoleteAccessibilityAXTreeFixingEnabled);
+#endif  // !BUILDFLAG(IS_ANDROID)
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_PROFILE_PREFS

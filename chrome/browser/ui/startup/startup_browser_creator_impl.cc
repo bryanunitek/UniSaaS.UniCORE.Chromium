@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -57,7 +58,7 @@
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/ui_features.h"
-#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+#include "chrome/browser/ui/waap/window_creation.h"
 #include "chrome/browser/ui/webui/whats_new/whats_new_util.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/chrome_version.h"
@@ -364,15 +365,8 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
           command_line_->GetSwitchValueUTF8(switches::kWindowName);
     }
 
-    base::TimeTicks now = base::TimeTicks::Now();
-    BrowserWindowInterface* browser_window =
-        CreateBrowserWindow(std::move(params));
-    if (auto* manager =
-            InitialWebUIWindowMetricsManager::From(browser_window)) {
-      manager->SetWindowCreationInfo(waap::NewWindowCreationSource::kLaunch,
-                                     now);
-    }
-    browser = browser_window;
+    browser = waap::CreateBrowserWindowAndRecordCreationSource(
+        std::move(params), waap::NewWindowCreationSource::kLaunch);
   }
   CHECK(profile_);
 
@@ -781,6 +775,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::RestoreOrCreateBrowser(
     BrowserWindowInterface* browser_window = SessionRestore::RestoreSession(
         profile_, nullptr, restore_options, tabs);
     if (browser_window) {
+#if BUILDFLAG(IS_LINUX)
+      if (process_startup == chrome::startup::IsProcessStartup::kYes) {
+        // Session-restored windows leave the launch token for any new window
+        // opened for the launch; discard any leftover token so a later
+        // activation does not reuse a stale startup token. With a
+        // `browser_creator_`, defer this until all startup profiles are
+        // launched.
+        if (browser_creator_) {
+          browser_creator_->discard_activation_token_after_launch_ = true;
+        } else {
+          std::ignore = base::nix::TakeXdgActivationToken();
+        }
+      }
+#endif
       return browser_window;
     }
   } else if (behavior == BrowserOpenBehavior::USE_EXISTING ||

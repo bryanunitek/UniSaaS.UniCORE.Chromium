@@ -12,11 +12,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import android.os.Build;
 import android.widget.TextView;
 
 import androidx.test.filters.SmallTest;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
 import org.junit.Before;
@@ -26,14 +24,13 @@ import org.junit.runner.RunWith;
 
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.Batch;
-import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
-import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tabmodel.TabClosingSource;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.browser.tabmodel.TabGroupMergeNotificationType;
 import org.chromium.chrome.browser.tabmodel.TabModel;
@@ -45,8 +42,11 @@ import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.ChromeTriggers;
 import org.chromium.chrome.test.transit.hub.UndoSnackbarFacility;
+import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
+import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.accessibility.AccessibilityStateTestHelper;
 import org.chromium.ui.base.DeviceFormFactor;
 
@@ -57,13 +57,12 @@ import java.util.concurrent.ExecutionException;
 /** Tests for the UndoBarController. */
 @RunWith(ChromeJUnit4ClassRunner.class)
 @Batch(Batch.PER_CLASS)
-@CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 public class UndoBarControllerTest {
     @Rule
     public AutoResetCtaTransitTestRule mActivityTestRule =
             ChromeTransitTestRules.autoResetCtaActivityRule();
 
-    private WebPageStation mPage;
+    private CtaPageStation mPage;
     private SnackbarManager mSnackbarManager;
     private TabModel mTabModel;
 
@@ -90,9 +89,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testCloseSingleTab_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -123,9 +121,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testCloseSingleTab_Dismiss() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -206,8 +203,7 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testCloseAll_MultipleTabs_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
 
         assertNull(getCurrentSnackbar());
         assertEquals(2, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
@@ -235,8 +231,7 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testCloseAll_MultipleTabs_Dismiss() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
 
         assertNull(getCurrentSnackbar());
         assertEquals(2, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
@@ -263,18 +258,18 @@ public class UndoBarControllerTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/477995172, crbug.com/571360557): Re-enable.
+    @DisableIf.Device(DeviceFormFactor.DESKTOP) // crbug.com/477995172
     public void testCloseTabGroup_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)),
                             mTabModel.getTabAt(0),
                             /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
-                    mTabModel.setTabGroupTitle(mTabModel.getTabAt(0).getTabGroupId(), "My group");
+                    mTabModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(mTabModel.getTabAt(0).getTabGroupId()),
+                            "My group");
                 });
 
         assertNull(getCurrentSnackbar());
@@ -291,6 +286,7 @@ public class UndoBarControllerTest {
                             TabClosureParams.closeTabs(
                                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -307,7 +303,8 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    mTabModel.setTabGroupTitle(mTabModel.getTabAt(0).getTabGroupId(), null);
+                    mTabModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(mTabModel.getTabAt(0).getTabGroupId()), null);
                 });
 
         histogramWatcher.assertExpected();
@@ -316,18 +313,16 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testCloseTabGroup_EmptyTitle_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)),
                             mTabModel.getTabAt(0),
                             /* notify= */ TabGroupMergeNotificationType.DONT_NOTIFY);
-                    mTabModel.setTabGroupTitle(mTabModel.getTabAt(0).getTabGroupId(), "");
+                    mTabModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(mTabModel.getTabAt(0).getTabGroupId()), "");
                 });
 
         assertNull(getCurrentSnackbar());
@@ -344,6 +339,7 @@ public class UndoBarControllerTest {
                             TabClosureParams.closeTabs(
                                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -360,7 +356,8 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    mTabModel.setTabGroupTitle(mTabModel.getTabAt(0).getTabGroupId(), null);
+                    mTabModel.setTabGroupTitle(
+                            TabGroupId.fromRawToken(mTabModel.getTabAt(0).getTabGroupId()), null);
                 });
 
         histogramWatcher.assertExpected();
@@ -369,11 +366,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testDeleteTabGroup_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -395,6 +389,7 @@ public class UndoBarControllerTest {
                     closeTabs(
                             TabClosureParams.closeTabs(
                                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)))
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -415,13 +410,9 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testDeleteTabGroup_WithOtherTab_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -443,6 +434,7 @@ public class UndoBarControllerTest {
                                                     mTabModel.getTabAt(0),
                                                     mTabModel.getTabAt(1),
                                                     mTabModel.getTabAt(2)))
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -463,13 +455,9 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testCloseTabGroup_WithOtherTabs_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -493,6 +481,7 @@ public class UndoBarControllerTest {
                                                     mTabModel.getTabAt(1),
                                                     mTabModel.getTabAt(2)))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -513,10 +502,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testPartialDeleteTabGroup_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -560,11 +547,8 @@ public class UndoBarControllerTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testDeleteTabGroups_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -584,6 +568,7 @@ public class UndoBarControllerTest {
                     closeTabs(
                             TabClosureParams.closeTabs(
                                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)))
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -605,8 +590,7 @@ public class UndoBarControllerTest {
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
     public void testDeleteSingleTabGroup_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -644,8 +628,7 @@ public class UndoBarControllerTest {
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
     public void testDeleteSingleTabGroup_Dismiss() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -682,11 +665,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testCloseTabGroups_Undo() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = mPage.openNewTabFast();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.createSingleTabGroup(mTabModel.getTabAt(0));
@@ -703,6 +683,7 @@ public class UndoBarControllerTest {
                             TabClosureParams.closeTabs(
                                             List.of(mTabModel.getTabAt(0), mTabModel.getTabAt(1)))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -724,15 +705,15 @@ public class UndoBarControllerTest {
     public void testThrottleUndo_UndoOneTabOfHidingGroup_ShowsTabText() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
         // Tab 0 stays ungrouped (and open) so the window never reaches 0 tabs. Closing every tab
         // can finish the activity, which commits all pending closures and empties the throttled
         // undo queue before stopThrottling() can show the snackbar.
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
-        Tab tab3 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(3));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab3 = mPage.getTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -781,16 +762,14 @@ public class UndoBarControllerTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testThrottleUndo() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab0 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(0));
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        Tab tab0 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -806,10 +785,14 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    closeTabs(TabClosureParams.closeTab(tab0).build());
+                    closeTabs(
+                            TabClosureParams.closeTab(tab0)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
+                                    .build());
                     closeTabs(
                             TabClosureParams.closeTabs(List.of(tab1, tab2))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -828,16 +811,14 @@ public class UndoBarControllerTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testThrottleUndo_CommitSubset() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab0 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(0));
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        Tab tab0 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -853,10 +834,14 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    closeTabs(TabClosureParams.closeTab(tab0).build());
+                    closeTabs(
+                            TabClosureParams.closeTab(tab0)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
+                                    .build());
                     closeTabs(
                             TabClosureParams.closeTabs(List.of(tab1, tab2))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -879,16 +864,14 @@ public class UndoBarControllerTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testThrottleUndo_CommitAll() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab0 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(0));
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        Tab tab0 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -904,10 +887,14 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    closeTabs(TabClosureParams.closeTab(tab0).build());
+                    closeTabs(
+                            TabClosureParams.closeTab(tab0)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
+                                    .build());
                     closeTabs(
                             TabClosureParams.closeTabs(List.of(tab1, tab2))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -923,16 +910,14 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     @Restriction(DeviceFormFactor.PHONE_OR_TABLET)
-    @DisableIf.Build(sdk_is_greater_than = Build.VERSION_CODES.R)
-    // TODO(crbug.com/571360557): Re-enable.
     public void testThrottleUndo_UndoNotViaSnackbar() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab0 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(0));
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        Tab tab0 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     mTabModel.mergeListOfTabsToGroup(
@@ -948,10 +933,14 @@ public class UndoBarControllerTest {
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    closeTabs(TabClosureParams.closeTab(tab0).build());
+                    closeTabs(
+                            TabClosureParams.closeTab(tab0)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
+                                    .build());
                     closeTabs(
                             TabClosureParams.closeTabs(List.of(tab1, tab2))
                                     .hideTabGroups(true)
+                                    .tabClosingSource(TabClosingSource.GRID_TAB_SWITCHER)
                                     .build());
                 });
 
@@ -975,9 +964,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalUndo_AllTabs_DismissesBar() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1016,9 +1004,8 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalCommit_AllTabs_DismissesBar() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1058,9 +1045,8 @@ public class UndoBarControllerTest {
     @SmallTest
     public void testCommitAll_DismissesBar_RecordsDismissed() throws Exception {
         // Guard: also passes on main; ensures Dismissed is recorded exactly once.
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1095,12 +1081,10 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalUndo_PartialThenRest() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
 
         assertNull(getCurrentSnackbar());
         assertEquals(3, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
@@ -1149,12 +1133,10 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalUndo_PartialThenCommitAll_NoDismissed() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
 
         assertNull(getCurrentSnackbar());
         assertEquals(3, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
@@ -1200,12 +1182,10 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalUndo_OneOfTwoBars() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1258,12 +1238,10 @@ public class UndoBarControllerTest {
     @Test
     @SmallTest
     public void testExternalCommitAndUndo_Mixed_DismissesBar() throws Exception {
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
 
         assertNull(getCurrentSnackbar());
         assertEquals(3, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
@@ -1316,10 +1294,10 @@ public class UndoBarControllerTest {
     public void testStaleBar_ReclosedTab_UndoLeavesNewClosure() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1395,10 +1373,10 @@ public class UndoBarControllerTest {
     public void testStaleBar_ReclosedTab_DismissLeavesNewClosure() throws Exception {
         ChromeTabbedActivity cta = mActivityTestRule.getActivity();
         UndoBarController undoBarController = cta.getUndoBarControllerForTesting();
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        ChromeTabUtils.newTabFromMenu(InstrumentationRegistry.getInstrumentation(), cta);
-        Tab tab1 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(1));
-        Tab tab2 = ThreadUtils.runOnUiThreadBlocking(() -> mTabModel.getTabAt(2));
+        mPage = mPage.openNewTabFast();
+        Tab tab1 = mPage.getTab();
+        mPage = mPage.openNewTabFast();
+        Tab tab2 = mPage.getTab();
         String closedText = getClosedTabText(tab1);
 
         assertNull(getCurrentSnackbar());
@@ -1476,14 +1454,12 @@ public class UndoBarControllerTest {
     public void testUndoSnackbarDisabled_AccessibilityEnabled() throws Exception {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> AccessibilityStateTestHelper.setAccessibilityEnabledForTesting(true));
-        ChromeTabUtils.newTabFromMenu(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        RegularNewTabPageStation ntp = mPage.openNewTabFast();
 
         assertNull("Snack bar should be null initially", getCurrentSnackbar());
         assertEquals(2, ChromeTabUtils.getTabCountOnUiThread(mTabModel));
 
-        ChromeTabUtils.closeCurrentTab(
-                InstrumentationRegistry.getInstrumentation(), mActivityTestRule.getActivity());
+        mPage = ntp.closeCurrentTabFast(WebPageStation.newBuilder());
 
         assertNull(
                 "Undo snack bar should not be showing in accessibility mode", getCurrentSnackbar());

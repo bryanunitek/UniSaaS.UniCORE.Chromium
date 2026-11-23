@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/memory_coordinator/memory_limit.h"
 #include "base/memory_coordinator/traits.h"
 #include "base/metrics/field_trial.h"
@@ -429,6 +430,16 @@ std::optional<int> GetQuicSocketSendBufferSize() {
   return quic::kMaxOutgoingPacketSize * 20;
 }
 
+bool ShouldPromoteActiveQuicJobPriorityOnAttach() {
+  return base::FeatureList::IsEnabled(features::kPreconnectPriorityBoost) &&
+         features::kPromoteActiveQuicJobPriorityOnAttach.Get();
+}
+
+bool IsEmulatedConnectForQuicEnabled() {
+  return base::FeatureList::IsEnabled(features::kPosixUdpEmulatedConnect) &&
+         features::kPosixUdpEmulatedConnectForQuic.Get();
+}
+
 }  // namespace
 
 QuicSessionRequest::QuicSessionRequest(QuicSessionPool* pool) : pool_(pool) {}
@@ -773,6 +784,11 @@ QuicSessionPool::QuicSessionPool(
       yield_after_duration_(quic::QuicTime::Delta::FromMilliseconds(
           kQuicYieldAfterDurationMilliseconds)),
       default_network_(handles::kInvalidNetworkHandle),
+      assume_quic_broken_until_verified_(base::FeatureList::IsEnabled(
+          features::kAssumeQuicBrokenUntilVerifiedOnCurrentNetwork)),
+      need_to_check_persisted_supports_quic_(
+          !assume_quic_broken_until_verified_),
+      emulated_connect_for_quic_(IsEmulatedConnectForQuicEnabled()),
       connectivity_monitor_(default_network_),
       task_runner_(base::SequencedTaskRunner::GetCurrentDefault()),
       tick_clock_(base::DefaultTickClock::GetInstance()),
@@ -825,10 +841,8 @@ QuicSessionPool::~QuicSessionPool() {
   CertDatabase::GetInstance()->RemoveObserver(this);
   cert_verifier_->RemoveObserver(this);
   ssl_config_service_->RemoveObserver(this);
-  if (params_.close_sessions_on_ip_change ||
-      params_.goaway_sessions_on_ip_change) {
-    NetworkChangeNotifier::RemoveIPAddressObserver(this);
-  }
+  // No-op if `this` was never added as an observer.
+  NetworkChangeNotifier::RemoveIPAddressObserver(this);
   if (NetworkChangeNotifier::AreNetworkHandlesSupported()) {
     NetworkChangeNotifier::RemoveNetworkObserver(this);
   }
@@ -1001,6 +1015,12 @@ int QuicSessionPool::RequestSession(
   if (active_job != active_jobs_.end()) {
     active_job->second->AssociateWithNetLogSource(net_log);
     active_job->second->AddRequest(request);
+    if (ShouldPromoteActiveQuicJobPriorityOnAttach() &&
+        priority > active_job->second->priority()) {
+      // TODO(crbug.com/582702053): Also override `ProxyJob::UpdatePriority()`
+      // so priority promotion forwards to `proxy_session_request_`.
+      active_job->second->SetPriority(priority);
+    }
     return ERR_IO_PENDING;
   }
 
@@ -1169,6 +1189,13 @@ void QuicSessionPool::SetRequestPriority(QuicSessionRequest* request,
   if (job_iter == active_jobs_.end()) {
     return;
   }
+  // Avoid downgrading a shared job when another attached request may require
+  // its current priority.
+  if (job_iter->second->requests().size() > 1 &&
+      priority < job_iter->second->priority() &&
+      ShouldPromoteActiveQuicJobPriorityOnAttach()) {
+    return;
+  }
   job_iter->second->SetPriority(priority);
 }
 
@@ -1251,15 +1278,16 @@ void QuicSessionPool::ConnectAndConfigureSocket(
     DatagramClientSocket* socket,
     IPEndPoint addr,
     handles::NetworkHandle network,
-    const SocketTag& socket_tag) {
+    const SocketTag& socket_tag,
+    bool is_startup_check_socket) {
   socket->UseNonBlockingIO();
 
   int rv;
   auto split_callback = base::SplitOnceCallback(std::move(callback));
-  CompletionOnceCallback connect_callback =
-      base::BindOnce(&QuicSessionPool::FinishConnectAndConfigureSocket,
-                     weak_factory_.GetWeakPtr(),
-                     std::move(split_callback.first), socket, socket_tag);
+  CompletionOnceCallback connect_callback = base::BindOnce(
+      &QuicSessionPool::FinishConnectAndConfigureSocket,
+      weak_factory_.GetWeakPtr(), std::move(split_callback.first), socket,
+      socket_tag, is_startup_check_socket);
   if (!params_.migrate_sessions_on_network_change_v2) {
     rv = socket->ConnectAsync(addr, std::move(connect_callback));
   } else if (network == handles::kInvalidNetworkHandle) {
@@ -1275,7 +1303,7 @@ void QuicSessionPool::ConnectAndConfigureSocket(
   // ERR_IO_PENDING.
   if (rv != ERR_IO_PENDING) {
     FinishConnectAndConfigureSocket(std::move(split_callback.second), socket,
-                                    socket_tag, rv);
+                                    socket_tag, is_startup_check_socket, rv);
   }
 }
 
@@ -1283,6 +1311,7 @@ void QuicSessionPool::FinishConnectAndConfigureSocket(
     ConnectAndConfigureCallback callback,
     DatagramClientSocket* socket,
     const SocketTag& socket_tag,
+    bool is_startup_check_socket,
     int rv) {
   if (rv != OK) {
     OnFinishConnectAndConfigureSocketError(std::move(callback),
@@ -1328,18 +1357,7 @@ void QuicSessionPool::FinishConnectAndConfigureSocket(
     socket->SetIOSNetworkServiceType(params_.ios_network_service_type);
   }
 
-  socket->GetLocalAddress(&local_address_);
-  if (need_to_check_persisted_supports_quic_) {
-    need_to_check_persisted_supports_quic_ = false;
-    if (http_server_properties_->WasLastLocalAddressWhenQuicWorked(
-            local_address_.address())) {
-      has_quic_ever_worked_on_current_network_ = true;
-      // Clear the persisted IP address, in case the network no longer supports
-      // QUIC so the next restart will require confirmation. It will be
-      // re-persisted when the first job completes successfully.
-      http_server_properties_->ClearLastLocalAddressWhenQuicWorked();
-    }
-  }
+  CheckPersistedSupportsQuic(socket, is_startup_check_socket);
 
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
@@ -1410,7 +1428,8 @@ void QuicSessionPool::DoConnectAndConfigureCallback(
 int QuicSessionPool::ConfigureSocket(DatagramClientSocket* socket,
                                      IPEndPoint addr,
                                      handles::NetworkHandle network,
-                                     const SocketTag& socket_tag) {
+                                     const SocketTag& socket_tag,
+                                     bool is_startup_check_socket) {
   socket->UseNonBlockingIO();
 
   int rv;
@@ -1461,20 +1480,64 @@ int QuicSessionPool::ConfigureSocket(DatagramClientSocket* socket,
     socket->SetIOSNetworkServiceType(params_.ios_network_service_type);
   }
 
-  socket->GetLocalAddress(&local_address_);
-  if (need_to_check_persisted_supports_quic_) {
-    need_to_check_persisted_supports_quic_ = false;
-    if (http_server_properties_->WasLastLocalAddressWhenQuicWorked(
-            local_address_.address())) {
-      has_quic_ever_worked_on_current_network_ = true;
-      // Clear the persisted IP address, in case the network no longer supports
-      // QUIC so the next restart will require confirmation. It will be
-      // re-persisted when the first job completes successfully.
-      http_server_properties_->ClearLastLocalAddressWhenQuicWorked();
-    }
-  }
+  CheckPersistedSupportsQuic(socket, is_startup_check_socket);
 
   return OK;
+}
+
+bool QuicSessionPool::IsForDefaultNetwork(
+    handles::NetworkHandle target_network,
+    handles::NetworkHandle network) const {
+  return target_network == handles::kInvalidNetworkHandle &&
+         (network == handles::kInvalidNetworkHandle ||
+          default_network_ == handles::kInvalidNetworkHandle ||
+          network == default_network_);
+}
+
+void QuicSessionPool::CheckPersistedSupportsQuic(DatagramClientSocket* socket,
+                                                 bool is_startup_check_socket) {
+  // Without emulated connect, the startup check runs on the first configured
+  // socket, as it always has. With emulated connect, it runs only on the
+  // startup check socket, which uses a real connect() so that its local address
+  // is known.
+  const bool run_startup_check =
+      need_to_check_persisted_supports_quic_ &&
+      (is_startup_check_socket || !emulated_connect_for_quic_);
+  if (emulated_connect_for_quic_ && !run_startup_check) {
+    // The socket may be emulated, so its local address may not be known yet.
+    // local_address_ is updated from the session's first datagram instead.
+    return;
+  }
+  // Note: When `emulated_connect_for_quic_` is false, `local_address_` is
+  // updated on every socket configuration (even for non-default-network,
+  // migration, or pre-IP-change sockets) to preserve existing behavior.
+  int rv = socket->GetLocalAddress(&local_address_);
+  // GetLocalAddress() can fail in broken environments, but should never fail on
+  // try bots or on developers' machines.
+  if (rv != OK) {
+    LOG(DFATAL) << "GetLocalAddress failed with " << ErrorToString(rv);
+    // Fallthrough to preserve legacy behavior.
+  }
+  if (run_startup_check) {
+    need_to_check_persisted_supports_quic_ = false;
+    StartupLocalAddressCheck check_result =
+        StartupLocalAddressCheck::kNoPersistedAddress;
+    if (http_server_properties_->HasLastLocalAddressWhenQuicWorked()) {
+      if (http_server_properties_->WasLastLocalAddressWhenQuicWorked(
+              local_address_.address())) {
+        check_result = StartupLocalAddressCheck::kMatch;
+        has_quic_ever_worked_on_current_network_ = true;
+        // Clear the persisted IP address, in case the network no longer
+        // supports QUIC so the next restart will require confirmation. It will
+        // be re-persisted when the first job completes successfully.
+        http_server_properties_->ClearLastLocalAddressWhenQuicWorked();
+      } else {
+        check_result = StartupLocalAddressCheck::kMismatch;
+      }
+    }
+    base::UmaHistogramEnumeration("Net.QuicSession.StartupLocalAddressCheck",
+                                  check_result);
+  }
 }
 
 handles::NetworkHandle QuicSessionPool::FindAlternateNetwork(
@@ -1502,6 +1565,23 @@ std::unique_ptr<DatagramClientSocket> QuicSessionPool::CreateSocket(
   return socket;
 }
 
+bool QuicSessionPool::ConfigureEmulatedConnectIfEnabled(
+    DatagramClientSocket* socket,
+    handles::NetworkHandle target_network,
+    handles::NetworkHandle network) {
+  if (IsForDefaultNetwork(target_network, network) &&
+      need_to_check_persisted_supports_quic_) {
+    // While the startup check is pending, use a real connect() on
+    // default-network sockets so that the kernel-selected source address is
+    // available synchronously when Connect/ConnectAsync finishes.
+    return true;
+  }
+  if (emulated_connect_for_quic_) {
+    socket->AllowEmulatedConnect(true);
+  }
+  return false;
+}
+
 void QuicSessionPool::OnIPAddressChanged(
     NetworkChangeNotifier::IPAddressChangeType change_type) {
   net_log_.AddEvent(NetLogEventType::QUIC_SESSION_POOL_ON_IP_ADDRESS_CHANGED);
@@ -1519,15 +1599,24 @@ void QuicSessionPool::OnIPAddressChanged(
     return;
   }
 
-  connectivity_monitor_.OnIPAddressChanged();
-
+  ++ip_address_change_count_;
   set_has_quic_ever_worked_on_current_network(false);
   if (params_.close_sessions_on_ip_change) {
+    connectivity_monitor_.OnIPAddressChanged();
     CloseAllSessions(ERR_NETWORK_CHANGED, quic::QUIC_IP_ADDRESS_CHANGED);
-  } else {
-    DCHECK(params_.goaway_sessions_on_ip_change);
+  } else if (params_.goaway_sessions_on_ip_change) {
+    connectivity_monitor_.OnIPAddressChanged();
     MarkAllActiveSessionsGoingAway(kIPAddressChanged);
   }
+}
+
+QuicSessionPool::WeakSessionList QuicSessionPool::GetCurrentSessions() const {
+  WeakSessionList current_sessions;
+  current_sessions.reserve(all_sessions_.size());
+  for (const auto& session : all_sessions_) {
+    current_sessions.push_back(session->GetWeakPtr());
+  }
+  return current_sessions;
 }
 
 void QuicSessionPool::OnNetworkConnected(handles::NetworkHandle network) {
@@ -1543,12 +1632,12 @@ void QuicSessionPool::OnNetworkConnected(handles::NetworkHandle network) {
   }
   // Broadcast network connected to all sessions.
   // If migration is not turned on, session will not migrate but collect data.
-  auto it = all_sessions_.begin();
-  // Sessions may be deleted while iterating through the set.
-  while (it != all_sessions_.end()) {
-    QuicChromiumClientSession* session = it->get();
-    ++it;
-    session->OnNetworkConnected(network);
+  WeakSessionList current_sessions = GetCurrentSessions();
+  for (const base::WeakPtr<QuicChromiumClientSession>& session :
+       current_sessions) {
+    if (session && session->connection()->connected()) {
+      session->OnNetworkConnected(network);
+    }
   }
   NotifyOnNetworkEvent(net::NetworkChangeEvent::kConnected);
 }
@@ -1566,12 +1655,12 @@ void QuicSessionPool::OnNetworkDisconnected(handles::NetworkHandle network) {
   }
   // Broadcast network disconnected to all sessions.
   // If migration is not turned on, session will not migrate but collect data.
-  auto it = all_sessions_.begin();
-  // Sessions may be deleted while iterating through the set.
-  while (it != all_sessions_.end()) {
-    QuicChromiumClientSession* session = it->get();
-    ++it;
-    session->OnNetworkDisconnectedV2(/*disconnected_network*/ network);
+  WeakSessionList current_sessions = GetCurrentSessions();
+  for (const base::WeakPtr<QuicChromiumClientSession>& session :
+       current_sessions) {
+    if (session && session->connection()->connected()) {
+      session->OnNetworkDisconnectedV2(/*disconnected_network*/ network);
+    }
   }
   NotifyOnNetworkEvent(net::NetworkChangeEvent::kDisconnected);
 }
@@ -1588,11 +1677,16 @@ void QuicSessionPool::OnNetworkMadeDefault(handles::NetworkHandle network) {
   CollectDataOnPlatformNotification(NETWORK_MADE_DEFAULT, network);
   connectivity_monitor_.OnDefaultNetworkUpdated(network);
 
-  // Clear alternative services that were marked as broken until default network
-  // changes.
-  if (params_.retry_on_alternate_network_before_handshake &&
+  const bool default_network_changed = network != default_network_;
+
+  // Clear alternative services that were marked as broken until default
+  // network changes, or all broken alternative services if
+  // `kClearBrokenAlternativeServicesOnDefaultNetworkChange` is enabled.
+  if ((params_.retry_on_alternate_network_before_handshake ||
+       base::FeatureList::IsEnabled(
+           features::kClearBrokenAlternativeServicesOnDefaultNetworkChange)) &&
       default_network_ != handles::kInvalidNetworkHandle &&
-      network != default_network_) {
+      default_network_changed) {
     http_server_properties_->OnDefaultNetworkChanged();
   }
 
@@ -1609,14 +1703,16 @@ void QuicSessionPool::OnNetworkMadeDefault(handles::NetworkHandle network) {
                       });
   }
 
-  auto it = all_sessions_.begin();
-  // Sessions may be deleted while iterating through the set.
-  while (it != all_sessions_.end()) {
-    QuicChromiumClientSession* session = it->get();
-    ++it;
-    session->OnNetworkMadeDefault(network);
+  WeakSessionList current_sessions = GetCurrentSessions();
+  for (const base::WeakPtr<QuicChromiumClientSession>& session :
+       current_sessions) {
+    if (session && session->connection()->connected()) {
+      session->OnNetworkMadeDefault(network);
+    }
   }
-  if (params_.migrate_sessions_on_network_change_v2) {
+  if (assume_quic_broken_until_verified_
+          ? default_network_changed
+          : params_.migrate_sessions_on_network_change_v2) {
     set_has_quic_ever_worked_on_current_network(false);
   }
   NotifyOnNetworkEvent(net::NetworkChangeEvent::kDefaultNetworkChanged);
@@ -1654,13 +1750,33 @@ void QuicSessionPool::set_has_quic_ever_worked_on_current_network(
     bool has_quic_ever_worked_on_current_network) {
   has_quic_ever_worked_on_current_network_ =
       has_quic_ever_worked_on_current_network;
-  if (!(local_address_ == IPEndPoint())) {
-    if (has_quic_ever_worked_on_current_network_) {
-      http_server_properties_->SetLastLocalAddressWhenQuicWorked(
-          local_address_.address());
-    } else {
-      http_server_properties_->ClearLastLocalAddressWhenQuicWorked();
+  if (has_local_address()) {
+    if (!assume_quic_broken_until_verified_) {
+      if (has_quic_ever_worked_on_current_network_) {
+        http_server_properties_->SetLastLocalAddressWhenQuicWorked(
+            local_address_.address());
+      } else {
+        http_server_properties_->ClearLastLocalAddressWhenQuicWorked();
+      }
     }
+    if (!has_quic_ever_worked_on_current_network_ &&
+        emulated_connect_for_quic_) {
+      local_address_ = IPEndPoint();
+    }
+  }
+}
+
+void QuicSessionPool::OnDatagramReceived(
+    const quic::QuicSocketAddress& local_address) {
+  CHECK(emulated_connect_for_quic_);
+  if (!local_address.IsInitialized()) {
+    return;
+  }
+  local_address_ = ToIPEndPoint(local_address);
+  if (!assume_quic_broken_until_verified_ &&
+      has_quic_ever_worked_on_current_network_) {
+    http_server_properties_->SetLastLocalAddressWhenQuicWorked(
+        local_address_.address());
   }
 }
 
@@ -1677,7 +1793,7 @@ base::TimeDelta QuicSessionPool::GetTimeDelayForWaitingJob(
   // if the current network is the last one where QUIC worked.
   // 2) Startup has been completed, and QUIC has not been used
   // successfully since startup, or on this network before.
-  if (!has_quic_ever_worked_on_current_network_) {
+  if (!has_quic_ever_worked_on_current_network()) {
     // If |need_to_check_persisted_supports_quic_| is false, this is case 1)
     // above. If HasLastLocalAddressWhenQuicWorked() is also true, then there's
     // a chance the current network is the last one on which QUIC worked. So
@@ -1889,7 +2005,7 @@ void QuicSessionPool::OnJobComplete(
     QuicChromiumClientSession* session = session_it->second;
     job->RecordCompleteTime(session);
 
-    if (!has_quic_ever_worked_on_current_network_) {
+    if (!has_quic_ever_worked_on_current_network()) {
       set_has_quic_ever_worked_on_current_network(true);
     }
 
@@ -2223,6 +2339,8 @@ int QuicSessionPool::CreateSessionSync(
   // endpoint.
   std::unique_ptr<DatagramClientSocket> socket(CreateSocket(
       key.session_key().target_network(), net_log.net_log(), net_log.source()));
+  const bool is_startup_check_socket = ConfigureEmulatedConnectIfEnabled(
+      socket.get(), key.session_key().target_network(), *network);
 
   // If migrate_sessions_on_network_change_v2 is on, passing in
   // handles::kInvalidNetworkHandle will bind the socket to the default network.
@@ -2231,7 +2349,7 @@ int QuicSessionPool::CreateSessionSync(
       // TODO(crbug.com/518753285): Stop setting the network that should be used
       // due to connection migration via ConfigureSocket. Instead, rely on the
       // new parameter in `CreateSocket`.
-      *network, key.session_key().socket_tag());
+      *network, key.session_key().socket_tag(), is_startup_check_socket);
   if (rv != OK) {
     return rv;
   }
@@ -2250,6 +2368,7 @@ int QuicSessionPool::CreateSessionSync(
   if (!result.has_value()) {
     return result.error();
   }
+  result->session->set_ip_address_change_generation(ip_address_change_count_);
 
   *session = result->session;
   *network = result->network;
@@ -2276,6 +2395,8 @@ int QuicSessionPool::CreateSessionAsync(
   // endpoint.
   std::unique_ptr<DatagramClientSocket> socket(CreateSocket(
       key.session_key().target_network(), net_log.net_log(), net_log.source()));
+  const bool is_startup_check_socket = ConfigureEmulatedConnectIfEnabled(
+      socket.get(), key.session_key().target_network(), network);
   DatagramClientSocket* socket_ptr = socket.get();
   ConnectAndConfigureCallback connect_and_configure_callback = base::BindOnce(
       [](CompletionOnceCallback cb, int rv,
@@ -2293,7 +2414,8 @@ int QuicSessionPool::CreateSessionAsync(
           // used due to connection migration via ConnectAndConfigureSocket.
           // Instead, rely on the new parameter in `CreateSocket`.
           network, std::move(socket), session_creation_initiator,
-          quic_connection_reuse_details, connection_management_config));
+          quic_connection_reuse_details, connection_management_config,
+          ip_address_change_count_));
 
   // If migrate_sessions_on_network_change_v2 is on, passing in
   // handles::kInvalidNetworkHandle will bind the socket to the default network.
@@ -2303,7 +2425,8 @@ int QuicSessionPool::CreateSessionAsync(
                             // network that should be used due to connection
                             // migration via ConnectAndConfigureSocket. Instead,
                             // rely on the new parameter in `CreateSocket`.
-                            network, key.session_key().socket_tag());
+                            network, key.session_key().socket_tag(),
+                            is_startup_check_socket);
   return ERR_IO_PENDING;
 }
 
@@ -2377,7 +2500,8 @@ int QuicSessionPool::CreateSessionOnProxyStream(
           // rely on the new parameter in `CreateSocket`.
           network, std::move(socket), session_creation_initiator,
           quic_connection_reuse_details,
-          /*connection_management_config=*/std::nullopt));
+          /*connection_management_config=*/std::nullopt,
+          ip_address_change_count_));
 
   int rv = socket_ptr->ConnectViaStream(
       std::move(local_address), std::move(proxy_peer_address),
@@ -2410,6 +2534,7 @@ void QuicSessionPool::FinishCreateSession(
     MultiplexedSessionCreationInitiator session_creation_initiator,
     QuicConnectionReuseDetails quic_connection_reuse_details,
     std::optional<ConnectionManagementConfig> connection_management_config,
+    uint64_t ip_address_change_count,
     int rv) {
   if (rv != OK) {
     CHECK_NE(rv, ERR_IO_PENDING);
@@ -2426,6 +2551,11 @@ void QuicSessionPool::FinishCreateSession(
           // instead rely on socket being already bound to the correct network.
           network, std::move(socket), session_creation_initiator,
           quic_connection_reuse_details, connection_management_config);
+  if (result.has_value()) {
+    // `ip_address_change_count` was recorded when socket creation started, so
+    // the session can tell whether its socket predates a network change.
+    result->session->set_ip_address_change_generation(ip_address_change_count);
+  }
   std::move(callback).Run(std::move(result));
 }
 
@@ -2576,7 +2706,7 @@ QuicSessionPool::CreateSessionHelper(
 
   // Wait for handshake confirmation before allowing streams to be created if
   // either this session or the pool require confirmation.
-  if (!has_quic_ever_worked_on_current_network_) {
+  if (!has_quic_ever_worked_on_current_network()) {
     require_confirmation = true;
   }
 
@@ -2637,6 +2767,42 @@ void QuicSessionPool::ActivateSession(const QuicSessionAliasKey& key,
   ip_aliases_[peer_address].insert(session);
   DCHECK(!session_peer_ip_.contains(session));
   session_peer_ip_[session] = peer_address;
+
+  if (!active_jobs_.empty() &&
+      base::FeatureList::IsEnabled(
+          features::kProactiveIpPoolingForInFlightJobs)) {
+    // Post asynchronously so the activating job (if in `active_jobs_` with
+    // `DoConfirmConnection()` / `OnTlsHandshakeComplete()` on the stack)
+    // finishes `OnJobComplete()` first, and synchronous request callbacks on
+    // pooled jobs cannot reentrantly close `session` or destroy `this`
+    // mid-activation.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&QuicSessionPool::NotifyActiveJobsOfSessionActivation,
+                       weak_factory_.GetWeakPtr(), peer_address));
+  }
+}
+
+void QuicSessionPool::NotifyActiveJobsOfSessionActivation(
+    const IPEndPoint& peer_address) {
+  if (active_jobs_.empty()) {
+    return;
+  }
+  std::vector<QuicSessionKey> job_keys;
+  job_keys.reserve(active_jobs_.size());
+  for (const auto& [job_key, job] : active_jobs_) {
+    job_keys.push_back(job_key);
+  }
+  base::WeakPtr<QuicSessionPool> weak_this = weak_factory_.GetWeakPtr();
+  for (const QuicSessionKey& job_key : job_keys) {
+    if (!weak_this) {
+      return;
+    }
+    auto it = active_jobs_.find(job_key);
+    if (it != active_jobs_.end()) {
+      it->second->OnSessionActivatedForIp(peer_address);
+    }
+  }
 }
 
 void QuicSessionPool::MarkAllActiveSessionsGoingAway(
@@ -2783,7 +2949,9 @@ void QuicSessionPool::InitializeMigrationOptions() {
   // not be set.
   DCHECK(!(handle_ip_change && migrate_sessions_on_network_change));
 
-  if (handle_ip_change) {
+  if (handle_ip_change ||
+      (assume_quic_broken_until_verified_ &&
+       !NetworkChangeNotifier::AreNetworkHandlesSupported())) {
     NetworkChangeNotifier::AddIPAddressObserver(this);
   }
 
@@ -2799,6 +2967,17 @@ void QuicSessionPool::InitializeMigrationOptions() {
   }
 
   NetworkChangeNotifier::AddNetworkObserver(this);
+
+  if ((base::FeatureList::IsEnabled(
+           features::kClearBrokenAlternativeServicesOnDefaultNetworkChange) ||
+       assume_quic_broken_until_verified_) &&
+      default_network_ == handles::kInvalidNetworkHandle) {
+    default_network_ = NetworkChangeNotifier::GetDefaultNetwork();
+    if (default_network_ != handles::kInvalidNetworkHandle) {
+      connectivity_monitor_.SetInitialDefaultNetwork(default_network_);
+    }
+  }
+
   // Perform checks on the connection migration options.
   if (!migrate_sessions_on_network_change) {
     DCHECK(!migrate_sessions_early);
@@ -2898,15 +3077,17 @@ void QuicSessionPool::ProcessGoingAwaySession(
   }
 
   // A session closed by a local cancellation, such as the loser of a
-  // connection race, says nothing about the path. Keep the stats recorded by
-  // earlier sessions.
+  // connection race or an attempt cancelled for proactive IP pooling, says
+  // nothing about the path. Keep the stats recorded by earlier sessions.
   if (record_network_stats && !session->WasClosedByLocalCancellation()) {
     http_server_properties_->ClearServerNetworkStats(
         server, session->quic_session_key().network_anonymization_key());
   }
 
-  UMA_HISTOGRAM_COUNTS_1M("Net.QuicHandshakeNotConfirmedNumPacketsReceived",
-                          stats.packets_received);
+  if (!session->ShouldSkipUnconfirmedHandshakeMetrics()) {
+    UMA_HISTOGRAM_COUNTS_1M("Net.QuicHandshakeNotConfirmedNumPacketsReceived",
+                            stats.packets_received);
+  }
 
   if (!session_was_active) {
     return;
@@ -2916,9 +3097,6 @@ void QuicSessionPool::ProcessGoingAwaySession(
   // from the peer, we should consider blocking this differently so that we
   // still race TCP but we don't consider the session connected until the
   // handshake has been confirmed.
-  HistogramBrokenAlternateProtocolLocation(
-      BROKEN_ALTERNATE_PROTOCOL_LOCATION_QUIC_SESSION_POOL);
-
   // Since the session was active, there's no longer an HttpStreamFactory::Job
   // running which can mark it broken, unless the TCP job also fails. So to
   // avoid not using QUIC when we otherwise could, we mark it as recently

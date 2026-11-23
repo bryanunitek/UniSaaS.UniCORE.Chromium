@@ -9,9 +9,11 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "cc/input/browser_controls_animation_params.h"
 #include "cc/input/browser_controls_offset_manager_client.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "cc/input/browser_controls_offset_tags.h"
+#include "cc/input/browser_controls_snap_hint.h"
 #include "cc/input/browser_controls_state.h"
 #include "cc/metrics/begin_main_frame_metrics.h"
 #include "components/viz/common/quads/offset_tag.h"
@@ -44,6 +46,8 @@ class MockBrowserControlsOffsetManagerClient
   bool HaveRootScrollNode() const override { return true; }
   MOCK_METHOD(void, SetNeedsCommit, (BeginMainFrameReason), (override));
   float DeviceScaleFactor() const override { return 1.0f; }
+  void ReportBrowserControlsSnapHint(
+      const BrowserControlsSnapHint& hint) override {}
 };
 
 class TestBrowserControlsOffsetManager
@@ -65,6 +69,7 @@ class TestBrowserControlsOffsetManager
   }
   bool HasAnimation() override { return false; }
   void OnBrowserControlsParamsChanged(bool animate_changes) override {}
+  void SetAnimation(const BrowserControlsAnimationParams& params) override {}
   void ScrollBegin() override {}
   gfx::Vector2dF ScrollBy(const gfx::Vector2dF& pending_delta,
                           bool is_inertial) override {

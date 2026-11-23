@@ -206,6 +206,7 @@
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/enterprise/connectors/reporting/event_initiator_utils.h"
 #include "chrome/browser/enterprise/connectors/reporting/reporting_event_router_factory.h"
 #include "components/enterprise/connectors/core/reporting_event_router.h"
 #endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS) || BUILDFLAG(IS_ANDROID)
@@ -1280,7 +1281,9 @@ void ChromePasswordManagerClient::MaybeReportEnterpriseLoginEvent(
 
   // The router is responsible for checking if the reporting of this event type
   // is enabled by the admin.
-  router->OnLoginEvent(url, is_federated, federated_origin, login_user_name);
+  router->OnLoginEvent(
+      url, is_federated, federated_origin, login_user_name,
+      enterprise_connectors::GetActiveEventInitiatorInfo(web_contents()));
 }
 
 void ChromePasswordManagerClient::MaybeReportEnterprisePasswordBreachEvent(
@@ -1424,10 +1427,10 @@ bool ChromePasswordManagerClient::IsNewTabPage() const {
   return search::IsNewTabPageOrigin(url) || search::IsNewTabOrigin(url);
 }
 
-bool ChromePasswordManagerClient::IsChromeSigninPage() const {
+bool ChromePasswordManagerClient::IsPageEligibleForInlineQrCodeSignin() const {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   DiceTabHelper* tab_helper = DiceTabHelper::FromWebContents(web_contents());
-  return tab_helper && tab_helper->IsChromeSigninPage();
+  return tab_helper && tab_helper->IsPrimaryChromeSigninPage();
 #else
   return false;
 #endif
@@ -1499,17 +1502,15 @@ void ChromePasswordManagerClient::OpenPasswordDetailsBubble(
 
 void ChromePasswordManagerClient::StartTrustedVaultKeyRetrieval(
     trusted_vault::TrustedVaultUserActionTriggerForUMA trigger) {
-  if (IsOffTheRecord()) {
-    return;
+  if (BrowserWindowInterface* browser = GetRegularBrowserWindow()) {
+    OpenTabForSyncKeyRetrieval(browser, trigger);
   }
-  tabs::TabInterface* tab =
-      tabs::TabInterface::MaybeGetFromContents(web_contents());
-  BrowserWindowInterface* browser =
-      tab ? tab->GetBrowserWindowInterface() : nullptr;
-  if (!browser) {
-    return;
+}
+
+void ChromePasswordManagerClient::StartSyncPassphraseDecryption() {
+  if (BrowserWindowInterface* browser = GetRegularBrowserWindow()) {
+    ShowSyncPassphraseDialogAndDecryptData(*browser);
   }
-  OpenTabForSyncKeyRetrieval(browser, trigger);
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -2289,6 +2290,9 @@ void ChromePasswordManagerClient::GenerationResultAvailable(
               CPMD_BAD_ORIGIN_SHOW_MANUAL_PASSWORD_GENERATION_POPUP)) {
     return;
   }
+  if (web_contents()->GetFocusedFrame() != driver->render_frame_host()) {
+    return;
+  }
 #if BUILDFLAG(IS_ANDROID)
   PasswordGenerationController* password_generation_controller =
       PasswordGenerationController::GetIfExisting(web_contents());
@@ -2379,6 +2383,16 @@ void ChromePasswordManagerClient::MaybeShowSavePasswordPrimingPromo(
       user_ed->MaybeShowFeaturePromo(std::move(params));
     }
   }
+}
+
+BrowserWindowInterface* ChromePasswordManagerClient::GetRegularBrowserWindow()
+    const {
+  if (IsOffTheRecord()) {
+    return nullptr;
+  }
+  tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(web_contents());
+  return tab ? tab->GetBrowserWindowInterface() : nullptr;
 }
 
 #endif  // !BUILDFLAG(IS_ANDROID)

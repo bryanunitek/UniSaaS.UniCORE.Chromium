@@ -29,6 +29,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
+import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -45,6 +46,7 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
 import org.chromium.device.gamepad.GamepadList;
 import org.chromium.ui.base.DeviceInput;
+import org.chromium.ui.base.UiAndroidFeatures;
 
 /** Unit tests for {@link KeyboardShortcuts} redirection. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -255,16 +257,101 @@ public class KeyboardShortcutsUnitTest {
     }
 
     @Test
+    public void testFocusWebContentsPane_CtrlF6_DeferredInDispatchAndHandledInOnKeyDown() {
+        KeyEvent event = createKeyEvent(KeyEvent.KEYCODE_F6, KeyEvent.META_CTRL_ON);
+        doReturn(true)
+                .when(mController)
+                .onMenuOrKeyboardAction(eq(R.id.focus_web_contents_pane), eq(false));
+
+        assertNull(
+                KeyboardShortcuts.dispatchKeyEvent(
+                        event,
+                        /* uiInitialized= */ true,
+                        /* fullscreenManager= */ null,
+                        mController,
+                        ApplicationProvider.getApplicationContext()));
+        verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+
+        assertFalse(
+                KeyboardShortcuts.onKeyDown(
+                        event,
+                        /* isCurrentTabVisible= */ false,
+                        /* tabSwitchingEnabled= */ true,
+                        mTabModelSelector,
+                        mController));
+        verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+
+        assertTrue(onKeyDown(event));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.focus_web_contents_pane), eq(false));
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
     @EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_HINTS)
     public void testGetShortcutText_RequiresAlphabeticKeyboard() {
         when(mKeyboardShortcutsJniMock.getShortcutTextForCommandId(ChromeCommandIds.NEW_TAB))
                 .thenReturn("Ctrl+T");
 
         DeviceInput.setSupportsAlphabeticKeyboardForTesting(false);
-        assertNull(KeyboardShortcuts.getShortcutText(R.id.new_tab_menu_id));
+        assertNull(
+                KeyboardShortcuts.getShortcutText(
+                        ApplicationProvider.getApplicationContext(), R.id.new_tab_menu_id));
 
         DeviceInput.setSupportsAlphabeticKeyboardForTesting(true);
-        assertEquals("Ctrl+T", KeyboardShortcuts.getShortcutText(R.id.new_tab_menu_id));
+        assertEquals(
+                "Ctrl+T",
+                KeyboardShortcuts.getShortcutText(
+                        ApplicationProvider.getApplicationContext(), R.id.new_tab_menu_id));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_KEYBOARD_SHORTCUT_HINTS)
+    public void testGetShortcutText_ReturnsNullOnPhone() {
+        when(mKeyboardShortcutsJniMock.getShortcutTextForCommandId(ChromeCommandIds.NEW_TAB))
+                .thenReturn("Ctrl+T");
+        DeviceInput.setSupportsAlphabeticKeyboardForTesting(true);
+
+        assertNull(
+                KeyboardShortcuts.getShortcutText(
+                        ApplicationProvider.getApplicationContext(), R.id.new_tab_menu_id));
+    }
+
+    @Test
+    @EnableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testUnifiedShortcutsEnabled_DefersKeyboardShortcuts() {
+        assertNull(dispatchKeyEvent(KeyEvent.KEYCODE_ESCAPE));
+        assertNull(
+                KeyboardShortcuts.dispatchKeyEvent(
+                        createKeyEvent(KeyEvent.KEYCODE_TAB, KeyEvent.META_CTRL_ON),
+                        /* uiInitialized= */ true,
+                        /* fullscreenManager= */ null,
+                        mController,
+                        ApplicationProvider.getApplicationContext()));
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_T, KeyEvent.META_CTRL_ON));
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_F5));
+        assertFalse(onKeyDown(KeyEvent.KEYCODE_F6));
+        verify(mController, never()).onMenuOrKeyboardAction(anyInt(), anyBoolean());
+    }
+
+    @Test
+    @EnableFeatures({
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
+        BlinkFeatures.ANDROID_KEYBOARD_CONTEXT_MENU
+    })
+    public void testUnifiedShortcutsEnabled_PreservesGamepadAndSystemKeys() {
+        GamepadList.setGamepadApiActiveForTesting(false);
+
+        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_SEARCH));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.focus_url_bar), eq(false));
+
+        assertTrue(dispatchKeyEvent(KeyEvent.KEYCODE_BUTTON_R1));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.select_next_tab), eq(false));
+
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_BUTTON_B));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.close_tab), eq(false));
+
+        assertTrue(onKeyDown(KeyEvent.KEYCODE_MENU));
+        verify(mController).onMenuOrKeyboardAction(eq(R.id.show_menu), eq(false));
     }
 
     private static KeyEvent createKeyEvent(int keyCode, int metaState) {

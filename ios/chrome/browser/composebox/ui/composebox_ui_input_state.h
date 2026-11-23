@@ -55,11 +55,12 @@
 /// The absolute maximum number of tabs allowed to be attached.
 @property(nonatomic, assign) NSUInteger maxTabAttachmentCount;
 
-/// Whether the model picker is allowed to be shown.
-@property(nonatomic, assign) BOOL allowModelPicker;
-
 /// The currently active tool.
 @property(nonatomic, assign) ComposeboxMode activeTool;
+
+/// Whether the entrypoint's default tool is active, meaning no tool is
+/// explicitly selected (regular search, or plain AI Mode for Cobrowse).
+@property(nonatomic, assign) BOOL defaultToolActive;
 
 /// Whether the given attachment option should be hidden.
 - (BOOL)isAttachmentHidden:(ComposeboxAttachmentOption)option;
@@ -79,13 +80,6 @@
 
 /// Whether the given tool is available (allowed and not disabled).
 - (BOOL)isToolAvailable:(ComposeboxMode)option;
-
-/// Returns whether global testing mode for making all tools accessible is
-/// active.
-+ (BOOL)allToolsEnabled;
-
-/// Switches the global accessibility override status.
-+ (void)setAllToolsEnabled:(BOOL)enabled;
 
 @end
 

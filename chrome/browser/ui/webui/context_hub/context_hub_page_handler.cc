@@ -49,6 +49,10 @@
 #include "chrome/browser/context_hub/topics/topics_feedback_exporter.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "chrome/browser/launchpad/features.h"
+#include "chrome/browser/launchpad/launchpad_service.h"
+#include "chrome/browser/launchpad/launchpad_service_factory.h"
+#include "chrome/browser/launchpad/launchpad_task.h"
 #include "chrome/browser/page_image_service/image_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
@@ -65,6 +69,7 @@
 #include "components/page_image_service/mojom/page_image_service.mojom.h"
 #include "components/sessions/core/session_id.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/message.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/clipboard/file_info.h"
@@ -72,6 +77,7 @@
 #include "url/gurl.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "base/base64.h"
 #include "base/base_paths.h"
 #include "base/i18n/case_conversion.h"
 #include "base/i18n/file_util_icu.h"
@@ -79,7 +85,7 @@
 #include "base/task/lazy_thread_pool_task_runner.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/context_hub/memory_banks_shortcut.h"
-#include "chrome/browser/context_hub/record_replay/skill_recording_service.h"
+#include "chrome/browser/context_hub/record_replay/recording_artifacts.h"
 #include "chrome/browser/context_hub/record_replay/skill_recording_service_factory.h"
 #include "chrome/browser/glic/host/context/glic_sharing_utils.h"  // nogncheck
 #include "chrome/browser/glic/host/glic.mojom.h"                  // nogncheck
@@ -87,7 +93,6 @@
 #include "chrome/browser/glic/public/glic_instance.h"             // nogncheck
 #include "chrome/browser/glic/public/glic_invoke_options.h"       // nogncheck
 #include "chrome/browser/glic/public/glic_keyed_service.h"        // nogncheck
-#include "chrome/browser/glic/public/glic_passkeys.h"             // nogncheck
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -100,6 +105,7 @@
 #include "net/base/url_util.h"  // nogncheck
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/accelerators/command.h"
+#include "url/url_constants.h"
 #endif
 #include "components/sessions/content/session_tab_helper.h"  // nogncheck
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
@@ -349,6 +355,33 @@ std::string ToDisplayText(const ui::Accelerator& accelerator) {
              : base::UTF16ToUTF8(accelerator.GetShortcutText());
 }
 
+browser::context_hub::mojom::SkillRecordingSessionDataPtr ToMojoSessionData(
+    const context_hub::RecordingArtifacts& artifacts) {
+  auto session_data =
+      browser::context_hub::mojom::SkillRecordingSessionData::New();
+  session_data->actions.reserve(artifacts.actions.size());
+  for (const context_hub::RecordedAction& action : artifacts.actions) {
+    auto mojo_action = browser::context_hub::mojom::SkillRecordingAction::New();
+    mojo_action->type = action.type;
+    mojo_action->description = action.description;
+    mojo_action->timestamp = action.timestamp;
+    if (action.current_url.is_valid() &&
+        action.current_url.spec().size() <= url::kMaxURLChars) {
+      mojo_action->current_url = action.current_url;
+    }
+    if (!action.screenshot_jpeg_bytes.empty()) {
+      GURL data_url(
+          base::StrCat({"data:image/jpeg;base64,",
+                        base::Base64Encode(action.screenshot_jpeg_bytes)}));
+      if (data_url.is_valid() && data_url.spec().size() <= url::kMaxURLChars) {
+        mojo_action->screenshot_data_url = std::move(data_url);
+      }
+    }
+    session_data->actions.push_back(std::move(mojo_action));
+  }
+  return session_data;
+}
+
 }  // namespace
 #endif
 
@@ -383,12 +416,19 @@ ContextHubPageHandler::ContextHubPageHandler(
       page_->OnFirstPartyAutoTodosGenerationStateChanged(true);
     }
   }
+  // TODO(b/586300169): Observe `LaunchpadService` and forward task and
+  // generation state updates to `page_`.
 #if !BUILDFLAG(IS_ANDROID)
   // Proactively prune stale clipboard staging directories (>1 hour old)
   // created during prior sessions so temporary user notes do not linger in
   // the system temp directory until OS-level cleanup.
   GetClipboardFileTaskRunner()->PostTask(
       FROM_HERE, base::BindOnce(&PruneStaleClipboardBatchDirectories));
+
+  if (context_hub::SkillRecordingService* skill_service =
+          SkillRecordingServiceFactory::GetForProfile(profile_)) {
+    skill_recording_service_observation_.Observe(skill_service);
+  }
 #endif
 }
 
@@ -471,6 +511,14 @@ void ContextHubPageHandler::OnMemoryBankEntriesDeleted(
     const std::vector<int64_t>& ids) {
   page_->OnMemoryBankEntriesDeleted(ids);
 }
+
+#if !BUILDFLAG(IS_ANDROID)
+void ContextHubPageHandler::OnTranscriptUpdate(const std::string& text,
+                                               base::TimeDelta timestamp,
+                                               bool is_final) {
+  page_->OnTranscriptUpdate(text, timestamp, is_final);
+}
+#endif
 
 void ContextHubPageHandler::GenerateFirstPartyAutoTodos(
     GenerateFirstPartyAutoTodosCallback callback) {
@@ -640,6 +688,24 @@ void ContextHubPageHandler::GetAllMemoryBankEntries(
         std::move(callback).Run(entries);
       },
       std::move(callback)));
+}
+
+void ContextHubPageHandler::SearchMemoryBankEntries(
+    const std::string& query,
+    SearchMemoryBankEntriesCallback callback) {
+  auto* service = ContextHubServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    std::move(callback).Run({});
+    return;
+  }
+
+  service->SearchMemoryBankEntries(
+      query, base::BindOnce(
+                 [](SearchMemoryBankEntriesCallback callback,
+                    std::vector<context_hub::MemoryBankEntry> entries) {
+                   std::move(callback).Run(entries);
+                 },
+                 std::move(callback)));
 }
 
 void ContextHubPageHandler::DeleteMemoryBankEntries(
@@ -1091,7 +1157,10 @@ void ContextHubPageHandler::ConfirmAllTabGroups(
           return;
         }
         bool success = handler->tab_provider_->ConfirmTabGroups(groups);
-        service->DeleteAllTabGroups(
+        // End the session and trigger preference refinement if groups were
+        // created.
+        service->FinishTabGroupSession(
+            /*groups_created=*/success,
             base::BindOnce(std::move(callback), success));
       },
       weak_factory_.GetWeakPtr(), service->GetWeakPtr(), std::move(callback)));
@@ -1201,12 +1270,13 @@ void ContextHubPageHandler::OpenUrlsInTabGroup(
     const std::vector<GURL>& urls,
     OpenUrlsInTabGroupCallback callback) {
   if (!base::FeatureList::IsEnabled(browser::context_hub::mojom::kAutoTodos) &&
+      !base::FeatureList::IsEnabled(launchpad::features::kLaunchpad) &&
       !base::FeatureList::IsEnabled(browser::context_hub::mojom::kTopics) &&
       !base::FeatureList::IsEnabled(
           browser::context_hub::mojom::kSmartSearch)) {
     receiver_.ReportBadMessage(
-        "OpenUrlsInTabGroup cannot be called without AutoTodos, Topics, or "
-        "SmartSearch enabled.");
+        "OpenUrlsInTabGroup cannot be called without AutoTodos, Launchpad, "
+        "Topics, or SmartSearch enabled.");
     return;
   }
 
@@ -1723,13 +1793,7 @@ void ContextHubPageHandler::FetchTopicsFeedbackExportData(
 void ContextHubPageHandler::RunTodoTask(const std::string& prompt,
                                         RunTodoTaskCallback callback) {
 #if !BUILDFLAG(IS_ANDROID)
-  if (prompt.empty()) {
-    std::move(callback).Run(false);
-    return;
-  }
-
-  glic::GlicKeyedService* glic_service = GetGlicServiceIfEnabled(profile_);
-  if (!glic_service || !web_contents_) {
+  if (!web_contents_) {
     std::move(callback).Run(false);
     return;
   }
@@ -1741,22 +1805,15 @@ void ContextHubPageHandler::RunTodoTask(const std::string& prompt,
     return;
   }
 
-  glic::GlicInvokeOptions options(
-      glic::mojom::InvocationSource::kContextHubAutoTodos);
-  options.prompts.push_back(prompt);
-  options.target.conversation = glic::NewConversation();
-  options.feature_mode = glic::mojom::FeatureMode::kActuation;
-  options.target.actuation_target = glic::mojom::ActuationTarget::kAgentDecides;
-  options.target.surface =
-      glic::DefaultSurface{tab->GetBrowserWindowInterface()};
+  if (launchpad::LaunchpadService* service =
+          LaunchpadServiceFactory::GetForProfile(profile_)) {
+    std::move(callback).Run(
+        service->RunTask(prompt, tab->GetBrowserWindowInterface()));
+    return;
+  }
 
-  glic::GlicInvokeWithAutoSubmitOptions auto_submit_options;
-  auto_submit_options.show_panel = true;
-
-  glic_service->InvokeWithAutoSubmit(
-      glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
-      std::move(options), std::move(auto_submit_options));
-  std::move(callback).Run(true);
+  std::move(callback).Run(launchpad::LaunchpadService::RunTaskForProfile(
+      profile_, prompt, tab->GetBrowserWindowInterface()));
 #else
   std::move(callback).Run(false);
 #endif
@@ -1912,10 +1969,40 @@ void ContextHubPageHandler::StopSkillRecording(
 #else
   if (context_hub::SkillRecordingService* service =
           SkillRecordingServiceFactory::GetForProfile(profile_)) {
-    std::move(callback).Run(service->StopRecording());
+    service->StopRecording();
+    std::move(callback).Run(ToMojoSessionData(service->artifacts()));
     return;
   }
   std::move(callback).Run(
       browser::context_hub::mojom::SkillRecordingSessionData::New());
 #endif  // !BUILDFLAG(IS_ANDROID)
+}
+
+void ContextHubPageHandler::GenerateTasks(GenerateTasksCallback callback) {
+  launchpad::LaunchpadService* service =
+      LaunchpadServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    std::move(callback).Run(std::nullopt);
+    return;
+  }
+
+  service->GenerateTasks(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      std::move(callback), std::nullopt));
+}
+
+void ContextHubPageHandler::GetTasks(GetTasksCallback callback) {
+  launchpad::LaunchpadService* service =
+      LaunchpadServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    std::move(callback).Run({});
+    return;
+  }
+
+  service->GetAllTasks(base::BindOnce(
+      [](GetTasksCallback callback,
+         std::vector<launchpad::LaunchpadTask> tasks) {
+        std::move(callback).Run(tasks);
+      },
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          std::move(callback), std::vector<launchpad::LaunchpadTask>())));
 }

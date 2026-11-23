@@ -150,6 +150,7 @@ source_set("impl") {
   deps = [
     ":autofill",
     ":autofill_ai_ui_utils_impl",
+    "//base/i18n:language_tag",
     "//chrome/browser:browser_process",
     "//chrome/browser/account_settings",
     "//chrome/browser/actor",
@@ -255,6 +256,7 @@ source_set("impl") {
       "//chrome/browser/feedback",
       "//chrome/browser/profiles:profile_manager",
       "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui:browser_commands",
       "//chrome/browser/ui:chrome_pages",
       "//chrome/browser/ui:singleton_tabs",
@@ -278,6 +280,7 @@ source_set("impl") {
       "//components/desktop_to_mobile_promos",
       "//components/tabs:public",
       "//extensions/browser",
+      "//ui/actions",
     ]
   }
 
@@ -312,6 +315,7 @@ source_set("unit_tests") {
     ":test_support",
     ":test_support_unit",
     "//base",
+    "//base/i18n:language_tag",
     "//base/test:test_support",
     "//build:branding_buildflags",
     "//chrome/browser:browser_process",
@@ -338,6 +342,7 @@ source_set("unit_tests") {
     "//chrome/test/base:testing_browser_process",
     "//components/autofill/content/browser:test_support",
     "//components/autofill/core/browser:test_support",
+    "//components/autofill/core/browser/actor",
     "//components/autofill/core/common:test_support",
     "//components/critical_actions/core/browser",
     "//components/device_reauth:test_support",
@@ -383,6 +388,7 @@ source_set("unit_tests") {
   } else {
     sources += [
       "address_editor_controller_unittest.cc",
+      "autofill_bubble_controller_base_unittest.cc",
       "autofill_field_promo_controller_impl_unittest.cc",
       "autofill_popup_controller_impl_unittest.cc",
       "bubble_manager_impl_unittest.cc",
@@ -393,6 +399,7 @@ source_set("unit_tests") {
     ]
     deps += [
       "//chrome/browser/glic/test_support",
+      "//chrome/browser/ui:browser_actions",
       "//chrome/browser/ui/actions:actions_headers",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/hats:test_support",
@@ -400,6 +407,7 @@ source_set("unit_tests") {
       "//chrome/browser/ui/user_education",
       "//chrome/test/user_education:impl",
       "//components/tabs:test_support",
+      "//ui/actions",
       "//ui/base/unowned_user_data",
     ]
   }
@@ -412,6 +420,8 @@ source_set("unit_tests") {
 source_set("test_support") {
   testonly = true
   sources = [
+    "chrome_autofill_client_test_api.cc",
+    "chrome_autofill_client_test_api.h",
     "test/test_autofill_bubble_handler.cc",
     "test/test_autofill_bubble_handler.h",
   ]
@@ -423,7 +433,9 @@ source_set("test_support") {
     "//testing/gmock",
   ]
 
-  if (!is_android) {
+  if (is_android) {
+    deps = [ "//chrome/browser/ui/android/autofill" ]
+  } else {
     sources += [
       "autofill_ai/mock_autofill_ai_import_data_controller.cc",
       "autofill_ai/mock_autofill_ai_import_data_controller.h",
@@ -451,6 +463,7 @@ if (!is_android && !is_chromeos_device) {
 
     deps = [
       ":autofill",
+      ":test_support",
       "//base",
       "//base:i18n",
       "//base/test:test_support",
@@ -614,16 +627,18 @@ if (!is_android) {
       "//components/password_manager/core/browser/password_store:password_store_interface",
       "//components/password_manager/core/browser/password_store:test_support",
       "//components/password_manager/core/common",
-      "//components/personal_context/core:test_support",
       "//components/signin/public/base",
       "//components/signin/public/identity_manager:test_support",
       "//components/strings:components_strings",
       "//components/sync:test_support",
       "//components/sync/base:features",
+      "//components/tabs:public",
       "//components/user_manager",
       "//components/variations/service",
       "//content/public/browser",
       "//content/test:test_support",
+      "//net:test_support",
+      "//testing/gmock",
       "//testing/gtest",
       "//ui/base",
       "//url",

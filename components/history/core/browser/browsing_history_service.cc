@@ -28,6 +28,9 @@
 #include "base/types/optional_ref.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "components/critical_actions/core/browser/critical_action_history_utils.h"
+#include "components/critical_actions/core/browser/critical_action_provider.h"
+#include "components/critical_actions/core/browser/features.h"
 #include "components/history/core/browser/browsing_history_driver.h"
 #include "components/history/core/browser/features.h"
 #include "components/history/core/browser/history_backend.h"
@@ -76,6 +79,21 @@ bool CanRetry(QuerySourceStatus status) {
   // TODO(skym): Should we be retrying on FAILURE?
   return status == UNINITIALIZED || status == MORE_RESULTS ||
          status == FAILURE || status == TIMED_OUT;
+}
+
+// Returns whether remote (Web History) results can ever be part of a query
+// with `options`. If not, the remote source must not keep the query from
+// reaching the beginning.
+bool CanIncludeRemoteResults(const QueryOptions& options) {
+  // TODO(crbug.com/583357777): Support app_id filtering for remote history.
+  if (options.app_id != kNoAppIdFilter) {
+    return false;
+  }
+  // Actor visits are local-only, so actor-only queries never use remote.
+  if (!options.include_user_visits) {
+    return false;
+  }
+  return true;
 }
 
 base::Time OldestTime(
@@ -198,13 +216,15 @@ BrowsingHistoryService::BrowsingHistoryService(
     HistoryService* local_history,
     WebHistoryService* web_history,
     syncer::SyncService* sync_service,
-    syncer::DeviceInfoTracker* device_info_tracker)
+    syncer::DeviceInfoTracker* device_info_tracker,
+    critical_actions::CriticalActionProvider* critical_action_provider)
     : BrowsingHistoryService(driver,
                              local_history,
                              web_history,
                              sync_service,
                              std::make_unique<base::OneShotTimer>(),
-                             device_info_tracker) {}
+                             device_info_tracker,
+                             critical_action_provider) {}
 
 BrowsingHistoryService::BrowsingHistoryService(
     BrowsingHistoryDriver* driver,
@@ -212,13 +232,17 @@ BrowsingHistoryService::BrowsingHistoryService(
     WebHistoryService* web_history,
     syncer::SyncService* sync_service,
     std::unique_ptr<base::OneShotTimer> web_history_timer,
-    syncer::DeviceInfoTracker* device_info_tracker)
+    syncer::DeviceInfoTracker* device_info_tracker,
+    critical_actions::CriticalActionProvider* critical_action_provider)
     : web_history_timer_(std::move(web_history_timer)),
       driver_(driver),
       local_history_(local_history),
       web_history_(web_history),
       sync_service_(sync_service),
       device_info_tracker_(device_info_tracker),
+      critical_action_provider_(critical_action_provider
+                                    ? critical_action_provider->GetWeakPtr()
+                                    : nullptr),
       clock_(new base::DefaultClock()) {
   DCHECK(driver_);
 
@@ -251,7 +275,7 @@ void BrowsingHistoryService::WebHistoryTimeout(
   // Don't reset `web_history_request_` so we can still record histogram.
   // TODO(dubroy): Communicate the failure to the front end.
   if (!query_task_tracker_.HasTrackedTasks()) {
-    ReturnResultsToDriver(std::move(state));
+    AssembleAndReturnResults(std::move(state));
   }
 }
 
@@ -273,6 +297,7 @@ void BrowsingHistoryService::QueryHistoryInternal(
   // Anything in-flight is invalid.
   query_task_tracker_.TryCancelAll();
   web_history_request_.reset();
+  critical_actions_weak_factory_.InvalidateWeakPtrs();
 
   bool should_return_results_immediately = true;
   const size_t desired_count =
@@ -348,14 +373,8 @@ void BrowsingHistoryService::QueryHistoryInternal(
       // If no remote results were needed, ShouldQueryRemote() should have
       // returned false and control flow wouldn't reach here.
       CHECK(options.max_count > 0);
-      // TODO(b:549736398): Update this to support remote history matching using
-      // both hostname_suffix and text_query at the same time.
-      const std::u16string remote_query =
-          !state->search_text.empty()
-              ? state->search_text
-              : base::UTF8ToUTF16(state->original_options.hostname_suffix);
       web_history_request_ = web_history_->QueryHistory(
-          remote_query, options,
+          state->search_text, options,
           base::BindOnce(&BrowsingHistoryService::WebHistoryQueryComplete,
                          weak_factory_.GetWeakPtr(), state, clock_->Now()),
           partial_traffic_annotation);
@@ -371,7 +390,7 @@ void BrowsingHistoryService::QueryHistoryInternal(
   // cannot check tracker/timer, and instead have to rely on local logic for
   // this choice. Note that in unit tests Web History returns synchronously.
   if (should_return_results_immediately) {
-    ReturnResultsToDriver(std::move(state));
+    AssembleAndReturnResults(std::move(state));
   }
 }
 
@@ -546,6 +565,7 @@ void BrowsingHistoryService::Shutdown() {
   delete_task_tracker_.TryCancelAll();
   web_history_request_.reset();
   web_history_timer_.reset();
+  critical_actions_weak_factory_.InvalidateWeakPtrs();
 
   history_service_observation_.Reset();
   sync_service_observation_.Reset();
@@ -554,6 +574,7 @@ void BrowsingHistoryService::Shutdown() {
   local_history_ = nullptr;
   sync_service_ = nullptr;
   device_info_tracker_ = nullptr;
+  critical_action_provider_.reset();
 }
 
 // static
@@ -563,12 +584,9 @@ bool BrowsingHistoryService::ShouldQueryRemote(const QueryHistoryState& state) {
     return false;
   }
 
-#if !BUILDFLAG(IS_IOS)
-  // Actor visits are local-only and user visits should not be queried.
-  if (!state.original_options.include_user_visits) {
+  if (!CanIncludeRemoteResults(state.original_options)) {
     return false;
   }
-#endif
 
   const size_t desired_count =
       static_cast<size_t>(state.original_options.EffectiveMaxCount());
@@ -579,15 +597,6 @@ bool BrowsingHistoryService::ShouldQueryRemote(const QueryHistoryState& state) {
   if (state.local_results.size() + state.remote_results.size() >=
       desired_count) {
     // Already have sufficient results, no need to query more.
-    return false;
-  }
-
-  // App-specific history uses the results from the local database only, since
-  // the legacy json API service WebHistory relies on can't be updated to
-  // process app_id.
-  // TODO(crbug.com/460361854): Once migrated to a non-legacy API, also query
-  // remote app-specific history.
-  if (state.original_options.app_id != kNoAppIdFilter) {
     return false;
   }
 
@@ -698,13 +707,9 @@ void BrowsingHistoryService::MergeDuplicateResults(
       current_day_midnight = entry.time.LocalMidnight();
     }
 
-#if !BUILDFLAG(IS_IOS)
     auto& current_day_entries = entry.is_actor_visit
                                     ? actor_current_day_entries
                                     : non_actor_current_day_entries;
-#else
-    auto& current_day_entries = non_actor_current_day_entries;
-#endif
     GroupingKey key{.url = entry.url, .app_id = entry.app_id};
 
     // Keep this visit if it's the first visit to this URL on the current day.
@@ -805,13 +810,9 @@ BrowsingHistoryService::GroupSimilarVisits(QueryHistoryState* state) {
       current_day_midnight = entry.time.LocalMidnight();
     }
 
-#if !BUILDFLAG(IS_IOS)
     auto& current_day_entries = entry.is_actor_visit
                                     ? actor_current_day_entries
                                     : non_actor_current_day_entries;
-#else
-    auto& current_day_entries = non_actor_current_day_entries;
-#endif
 
     // TODO(b/481272035): Use the domain name that matches the displayed domain
     // name in the UI.
@@ -911,7 +912,7 @@ void BrowsingHistoryService::QueryComplete(
   }
 
   if (!web_history_timer_->IsRunning()) {
-    ReturnResultsToDriver(std::move(state));
+    AssembleAndReturnResults(std::move(state));
   }
 }
 
@@ -921,7 +922,7 @@ void BrowsingHistoryService::OnGetAllAppIds(GetAllAppIdsResult result) {
   }
 }
 
-void BrowsingHistoryService::ReturnResultsToDriver(
+void BrowsingHistoryService::AssembleAndReturnResults(
     scoped_refptr<QueryHistoryState> state) {
   if (!driver_) {
     return;
@@ -942,17 +943,89 @@ void BrowsingHistoryService::ReturnResultsToDriver(
 
   RecordResultsMetrics(results, clock_->Now());
 
-  QueryResultsInfo info;
-  info.search_text = state->search_text;
-  info.reached_beginning = !CanRetry(state->local_status) &&
-                           (!CanRetry(state->remote_status) ||
-                            state->original_options.app_id != kNoAppIdFilter);
-  info.sync_timed_out = state->remote_status == TIMED_OUT;
+  // Recorded here so that it only covers the main history query, not the
+  // (conditional) critical actions lookup that may follow, which is recorded
+  // separately in HistoryPage.CriticalActionsQueryTime.
   if (!state->query_start_time.is_null()) {
     base::UmaHistogramTimes("History.BrowsingHistory.QueryDuration",
                             base::TimeTicks::Now() - state->query_start_time);
     state->query_start_time = base::TimeTicks();
   }
+
+  if (critical_action_provider_ &&
+      base::FeatureList::IsEnabled(
+          critical_actions::features::kCriticalActionHistory)) {
+    std::vector<int64_t> visit_ids;
+    for (const HistoryEntry& entry : results) {
+      visit_ids.insert(visit_ids.end(), entry.all_visit_ids.begin(),
+                       entry.all_visit_ids.end());
+    }
+    if (!visit_ids.empty()) {
+      critical_actions::CriticalActionQueryOptions options;
+      options.visit_ids = std::move(visit_ids);
+      critical_action_provider_->GetCriticalActions(
+          options,
+          base::BindOnce(&BrowsingHistoryService::OnCriticalActionsComplete,
+                         critical_actions_weak_factory_.GetWeakPtr(),
+                         std::move(state), std::move(results),
+                         base::ElapsedTimer()));
+      return;
+    }
+  }
+
+  ReturnResultsToDriver(std::move(state), results,
+                        /*queried_critical_actions=*/false);
+}
+
+void BrowsingHistoryService::OnCriticalActionsComplete(
+    scoped_refptr<QueryHistoryState> state,
+    std::vector<HistoryEntry> results,
+    base::ElapsedTimer timer,
+    std::vector<critical_actions::CriticalActionEntry> raw_actions) {
+  if (!driver_) {
+    return;
+  }
+
+  base::UmaHistogramTimes("HistoryPage.CriticalActionsQueryTime",
+                          timer.Elapsed());
+
+  critical_actions::CriticalActionsByVisitId actions_by_visit_id =
+      critical_actions::GroupCriticalActionsByVisitId(raw_actions);
+  if (!actions_by_visit_id.empty()) {
+    for (HistoryEntry& entry : results) {
+      for (VisitID visit_id : entry.all_visit_ids) {
+        auto it = actions_by_visit_id.find(visit_id);
+        if (it != actions_by_visit_id.end()) {
+          entry.critical_actions.insert(entry.critical_actions.end(),
+                                        it->second.begin(), it->second.end());
+        }
+      }
+      if (!entry.critical_actions.empty()) {
+        base::UmaHistogramCounts100("HistoryPage.CriticalActionsPerVisitCount",
+                                    entry.critical_actions.size());
+      }
+    }
+  }
+
+  ReturnResultsToDriver(std::move(state), results,
+                        /*queried_critical_actions=*/true);
+}
+
+void BrowsingHistoryService::ReturnResultsToDriver(
+    scoped_refptr<QueryHistoryState> state,
+    const std::vector<HistoryEntry>& results,
+    bool queried_critical_actions) {
+  if (!driver_) {
+    return;
+  }
+
+  QueryResultsInfo info;
+  info.search_text = state->search_text;
+  info.reached_beginning = !CanRetry(state->local_status) &&
+                           (!CanRetry(state->remote_status) ||
+                            !CanIncludeRemoteResults(state->original_options));
+  info.sync_timed_out = state->remote_status == TIMED_OUT;
+  info.queried_critical_actions = queried_critical_actions;
   base::OnceClosure continuation =
       base::BindOnce(&BrowsingHistoryService::QueryHistoryInternal,
                      weak_factory_.GetWeakPtr(), std::move(state));
@@ -1055,21 +1128,14 @@ void BrowsingHistoryService::WebHistoryQueryComplete(
 
     state->remote_results.reserve(state->remote_results.size() +
                                   query_history_result->visits.size());
-    const bool improved_suffix_matching = base::FeatureList::IsEnabled(
-        kBrowsingHistoryImprovedHostnameSuffixMatching);
-    std::string hostname_suffix = state->original_options.hostname_suffix;
-    if (improved_suffix_matching) {
-      hostname_suffix = base::ToLowerASCII(hostname_suffix);
-    }
+    const std::string hostname_suffix =
+        base::ToLowerASCII(state->original_options.hostname_suffix);
     for (const WebHistoryService::QueryHistoryResult::Visit& visit :
          query_history_result->visits) {
       if (!hostname_suffix.empty()) {
         // Do post filtering to skip entries that do not have the correct
         // hostname.
-        const bool matches_host =
-            improved_suffix_matching ? visit.url.DomainIs(hostname_suffix)
-                                     : (visit.url.GetHost() == hostname_suffix);
-        if (!matches_host) {
+        if (!visit.url.DomainIs(hostname_suffix)) {
           continue;
         }
       }
@@ -1097,7 +1163,7 @@ void BrowsingHistoryService::WebHistoryQueryComplete(
   }
 
   if (!query_task_tracker_.HasTrackedTasks()) {
-    ReturnResultsToDriver(std::move(state));
+    AssembleAndReturnResults(std::move(state));
   }
 }
 

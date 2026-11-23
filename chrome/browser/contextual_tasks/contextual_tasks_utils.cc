@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "base/check.h"
 #include "base/containers/fixed_flat_map.h"
 #include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
@@ -31,12 +32,17 @@
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/page_context_eligibility_helper.h"
 #include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
+#include "components/optimization_guide/content/browser/page_context_eligibility_observer.h"
+#include "components/search_engines/util.h"  // For IsAimURL(), IsAimZeroStateURL().
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "net/http/http_response_headers.h"
 #if !BUILDFLAG(IS_ANDROID)
+#include "build/branding_buildflags.h"
 #include "chrome/browser/contextual_tasks/active_task_context_provider.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -45,17 +51,22 @@
 #include "chrome/browser/ui/browser_actions.h"
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/contextual_tasks/contextual_tasks_ephemeral_button_controller.h"
 #include "chrome/grit/branded_strings.h"
+#include "chrome/grit/theme_resources.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/lens/contextual_input.h"
 #include "components/lens/lens_overlay_mime_type.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/omnibox/common/omnibox_features.h"
-#include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
 #include "components/strings/grit/components_strings.h"
 #include "ui/actions/actions.h"
+#include "ui/base/models/image_model.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/gfx/image/image.h"
+#include "ui/gfx/image/image_skia.h"
 #endif
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
@@ -81,7 +92,6 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/contextual_tasks/android/contextual_tasks_panel_host_android.h"
 #include "chrome/browser/contextual_tasks/android/contextual_tasks_panel_host_desktop_android.h"
 #else
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_host_desktop.h"
@@ -330,7 +340,7 @@ void RecordTabAddedMetric(
     contextual_search::ContextualSearchMetricsRecorder* metrics_recorder,
     bool is_tab_suggestion_chip,
     BrowserWindowInterface* browser_window_interface) {
-  if (!metrics_recorder || !tab) {
+  if (!metrics_recorder || !tab || !tab->GetContents()) {
     return;
   }
   if (!browser_window_interface) {
@@ -356,6 +366,9 @@ void RecordTabAddedMetric(
   auto all_tabs = tab_list->GetAllTabs();
   for (size_t i = 0; i < all_tabs.size(); i++) {
     tabs::TabInterface* tab_interface = all_tabs[i];
+    if (!tab_interface || !tab_interface->GetContents()) {
+      continue;
+    }
 
     const std::u16string& tab_title = tab_interface->GetContents()->GetTitle();
     if (tab_title == current_title) {
@@ -657,16 +670,6 @@ void SendInjectedInputRemovedUpdate(AimMessagePoster* message_poster,
   message_poster->PostAimMessage(client_to_aim_message);
 }
 
-bool ShouldShowSidePanel() {
-#if BUILDFLAG(IS_ANDROID)
-  return IsAndroidDesktopFormFactor() &&
-         !base::FeatureList::IsEnabled(
-             kContextualTasksOverrideShowBottomSheetOnLargeScreen);
-#else
-  return true;
-#endif
-}
-
 bool IsAndroidMobileFormFactor() {
 #if BUILDFLAG(IS_ANDROID)
   return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_PHONE;
@@ -692,16 +695,50 @@ bool IsUrlValidForContextSharing(const GURL& url) {
          !url.SchemeIs("chrome-extension");
 }
 
+bool IsRecentTabSelectable(
+    tabs::TabInterface& tab,
+    const GURL& url,
+    const base::flat_set<SessionID>& always_include_tab_ids,
+    bool exclude_page_context_ineligible_tabs) {
+  // Never list blank or invalid URLs, or AI Mode pages.
+  if (!url.is_valid() || url.IsAboutBlank() || IsAimURL(url) ||
+      IsAimZeroStateURL(url)) {
+    return false;
+  }
+
+  // Keep tabs already attached to the session so users can deselect them.
+  if (!always_include_tab_ids.empty() && tab.GetContents() &&
+      always_include_tab_ids.contains(
+          sessions::SessionTabHelper::IdForTab(tab.GetContents()))) {
+    return true;
+  }
+
+  // Exclude unattached internal pages and, when requested, tabs whose last
+  // known eligibility is not `kEligible`. Using the last known result keeps the
+  // picker steady while a reloaded page is `kUnknown`, and tabs that have
+  // never resolved stay hidden until they do.
+  if (!IsUrlValidForContextSharing(url)) {
+    return false;
+  }
+  if (exclude_page_context_ineligible_tabs) {
+    auto* eligibility_helper = tabs::PageContextEligibilityHelper::From(&tab);
+    if (!eligibility_helper ||
+        eligibility_helper->GetLastKnownPageContextEligibility() !=
+            optimization_guide::PageContextEligibilityStatus::kEligible) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // static
 std::unique_ptr<ContextualTasksPanelHost> ContextualTasksPanelHost::Create(
     BrowserWindowInterface* browser_window) {
 #if BUILDFLAG(IS_ANDROID)
-  if (ShouldShowSidePanel()) {
-    return std::make_unique<ContextualTasksPanelHostDesktopAndroid>(
-        browser_window);
-  } else {
-    return std::make_unique<ContextualTasksPanelHostAndroid>(browser_window);
-  }
+  // We shouldn't reach this method for phones and tablets.
+  CHECK(IsContextualTasksFormFactorSupported());
+  return std::make_unique<ContextualTasksPanelHostDesktopAndroid>(
+      browser_window);
 #else
   return std::make_unique<ContextualTasksPanelHostDesktop>(browser_window);
 #endif
@@ -738,6 +775,26 @@ void UpdatePinButtonVisibilityState(BrowserWindowInterface* browser_window) {
   if (!action_item) {
     return;
   }
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  if (features::IsWebUIPinnedToolbarActionsEnabled() &&
+      ShouldUseSuperGIconForPinButtons()) {
+    // WebUI pinned toolbar actions resolves known resource images by comparing
+    // the ImageSkia backing object against ResourceBundle, and applies the icon
+    // size delta in CSS. Replace the resized ImageSkia with the raw resource
+    // image if it is not already set so WebUI's known-resource check succeeds.
+    const gfx::ImageSkia* const raw_super_g =
+        ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
+            IDR_GOOGLE_G_GRADIENT_20);
+    if (raw_super_g && (!action_item->GetImage().IsImage() ||
+                        !action_item->GetImage()
+                             .GetImage()
+                             .AsImageSkia()
+                             .BackedBySameObjectAs(*raw_super_g))) {
+      action_item->SetImage(ui::ImageModel::FromImageSkia(*raw_super_g));
+    }
+  }
+#endif
 
   const bool is_pinning_eligible =
       contextual_tasks::EntryPointEligibilityManager::IsPinningEligible(
@@ -977,7 +1034,7 @@ bool ShouldUseDarkModeForProfile(Profile* profile) {
   }
 
   // Always use dark mode in incognito.
-  if (profile->IsOffTheRecord()) {
+  if (profile->IsIncognitoProfile()) {
     return true;
   }
 
@@ -988,6 +1045,28 @@ bool ShouldUseDarkModeForProfile(Profile* profile) {
 #else
   return false;
 #endif
+}
+
+GURL GetFeedbackPageUrl(BrowserWindowInterface* browser,
+                        content::WebContents* fallback_web_contents) {
+  GURL page_url = fallback_web_contents
+                      ? fallback_web_contents->GetLastCommittedURL()
+                      : GURL();
+  if (!browser) {
+    return page_url;
+  }
+  if (auto* tab_list = TabListInterface::From(browser)) {
+    if (auto* active_tab = tab_list->GetActiveTab()) {
+      if (active_tab->GetContents()) {
+        const GURL& committed_url =
+            active_tab->GetContents()->GetLastCommittedURL();
+        if (!committed_url.is_empty()) {
+          page_url = committed_url;
+        }
+      }
+    }
+  }
+  return page_url;
 }
 
 }  // namespace contextual_tasks

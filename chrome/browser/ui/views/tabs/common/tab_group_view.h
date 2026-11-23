@@ -8,6 +8,7 @@
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
+#include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
 #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
@@ -44,6 +45,11 @@ class TabGroupView : public TabCollectionZOrderManager,
   static constexpr int kFocusSwitchSlideOffset = 12;
   static constexpr float kFocusSwitchHandoffProgress = 0.75f;
 
+  // Progress of one group's half of a direct switch between focused groups.
+  // The outgoing group plays over [0, kFocusSwitchHandoffProgress] of the
+  // motion and the incoming group over [kFocusSwitchHandoffProgress, 1].
+  static float GetFocusSwitchPhaseProgress(float progress, bool is_incoming);
+
   explicit TabGroupView(TabCollectionNode* collection_node);
   TabGroupView(const TabGroupView&) = delete;
   TabGroupView& operator=(const TabGroupView&) = delete;
@@ -66,6 +72,7 @@ class TabGroupView : public TabCollectionZOrderManager,
   void AddedToWidget() override;
   void RemovedFromWidget() override;
   void OnThemeChanged() override;
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
   void OnGestureEvent(ui::GestureEvent* event) override;
 
   // TabGroupHeaderView::Delegate:
@@ -78,8 +85,8 @@ class TabGroupView : public TabCollectionZOrderManager,
   void CancelHeaderDrag() override;
   const TabGroup& GetTabGroup() const override;
   const tabs::TabGroupData& GetTabGroupData() const override;
-  void UpdateHoverCard(int update_type) const override;
-  void HideHoverCard(int update_type) const override;
+  void UpdateHoverCard(HoverCardUpdateType update_type) const override;
+  void HideHoverCard(HoverCardUpdateType update_type) const override;
   bool IsFocusInTabStrip() override;
   std::unique_ptr<ExpandOnHoverLock> AcquireExpandOnHoverLock() override;
   std::unique_ptr<TabHoverCardController::ScopedHideHoverCardLock>
@@ -93,13 +100,10 @@ class TabGroupView : public TabCollectionZOrderManager,
   HorizontalTabClosingHelper* GetTabClosingHelper() const override;
 
   // TabCollectionAnimatingLayoutManager::Delegate:
-  bool IsDragging() const override;
-  bool IsViewDragging(const views::View& child_view) const override;
   bool ShouldAnimateOpacityForAddAndRemove(
       const views::View& child_view) const override;
   bool ShouldSnapToTarget(const views::View& child_view) const override;
   void OnAnimationEnded() override;
-  bool ShouldAnimateLayout() override;
 
   bool IsCollapsed() const;
 
@@ -140,6 +144,19 @@ class TabGroupView : public TabCollectionZOrderManager,
   // child tabs have the same size. Below this width, an active tab has a larger
   // size than inactive tabs before the container scrolls.
   int GetCrossoverWidth() const;
+
+  // Returns the opacities, in physical order, of the separators painted around
+  // the group header in horizontal orientation. The separators are painted by
+  // the parent container.
+  TabStyle::SeparatorOpacities GetSeparatorOpacities() const;
+
+  // Returns the bounds, in this view's coordinates, of the tab slot that the
+  // header's separators are placed in: the header plus the tab overlap on each
+  // side. They can extend past this view's bounds.
+  gfx::Rect GetSeparatorReferenceBounds() const;
+
+  // Schedules a repaint of the header's separators in the parent container.
+  void SchedulePaintSeparators();
 
  private:
   friend class TabGroupViewVerticalLayout;
@@ -187,6 +204,7 @@ class TabGroupView : public TabCollectionZOrderManager,
   // updates occur only when collapse/expand animations complete, rather than
   // reacting immediately to visual data updates during animation.
   bool is_collapsed_ = false;
+  bool was_focused_ = false;
   bool is_focus_animating_ = false;
 
   const raw_ptr<TabGroupUnfocusButton> unfocus_header_ = nullptr;

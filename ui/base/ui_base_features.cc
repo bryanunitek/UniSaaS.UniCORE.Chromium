@@ -90,7 +90,7 @@ BASE_FEATURE(kHideCursorWhileTyping, base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_MAC)
 BASE_FEATURE(kOnlyUseWindowResizeHelperOnResize,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Re-create the CAContext on window resize to try to better synchronize the
 // resize.
@@ -240,6 +240,14 @@ BASE_FEATURE(kLimitScrollDeltaToScrollerSize, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kFocusFollowsCursor, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kDragDropOnlySynthesizeHttpOrHttpsUrlsFromText,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill-switch. Disabled text fields, menulists, checkboxes, and radios
+// paint a translucent fill in dark mode (matching light mode) so a
+// colored page background shows through. Disabled buttons and
+// progress/slider tracks are unaffected. Disabling preserves the opaque
+// dark-mode fills.
+BASE_FEATURE(kDarkModeTranslucentDisabledControls,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables applying scroll railing in the renderer.
@@ -537,6 +545,8 @@ BASE_FEATURE(kRemoveEnsureRFHVisibilityConsistent,
 BASE_FEATURE(kColorIdCssStyleSheetOptimization,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+BASE_FEATURE(kColorIdCssStyleSheetCache, base::FEATURE_DISABLED_BY_DEFAULT);
+
 BASE_FEATURE(kOmitNativeFrameOnShadowlessMenus,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -560,6 +570,10 @@ bool IsWebUIRoundedIconsEnabled() {
 
 bool IsColorIdCssStyleSheetOptimizationEnabled() {
   return base::FeatureList::IsEnabled(kColorIdCssStyleSheetOptimization);
+}
+
+bool IsColorIdCssStyleSheetCacheEnabled() {
+  return base::FeatureList::IsEnabled(kColorIdCssStyleSheetCache);
 }
 
 bool IsThemeChangeOptimizationV2Enabled() {

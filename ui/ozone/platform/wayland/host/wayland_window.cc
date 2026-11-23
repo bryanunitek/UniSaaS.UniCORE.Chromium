@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "base/auto_reset.h"
+#include "base/containers/adapters.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
@@ -59,6 +60,7 @@
 #include "ui/ozone/platform/wayland/host/wayland_seat.h"
 #include "ui/ozone/platform/wayland/host/wayland_subsurface.h"
 #include "ui/ozone/platform/wayland/host/wayland_surface.h"
+#include "ui/ozone/platform/wayland/host/wayland_tablet_seat.h"
 #include "ui/ozone/platform/wayland/mojom/wayland_overlay_config.mojom.h"
 #include "ui/platform_window/common/platform_window_defaults.h"
 #include "ui/platform_window/wm/wm_drag_handler.h"
@@ -100,6 +102,25 @@ WaylandWindow::WaylandWindow(PlatformWindowDelegate* delegate,
   SetWmDragHandler(this, this);
 }
 
+WaylandWindow::PendingSubsurfaceDestroy::PendingSubsurfaceDestroy(
+    int64_t after_seq,
+    gfx::AcceleratedWidget child_widget,
+    std::unique_ptr<WaylandSurface> surface,
+    wl::Object<wl_subsurface> subsurface)
+    : after_seq(after_seq),
+      child_widget(child_widget),
+      surface(std::move(surface)),
+      subsurface(std::move(subsurface)) {}
+
+WaylandWindow::PendingSubsurfaceDestroy::PendingSubsurfaceDestroy(
+    PendingSubsurfaceDestroy&&) noexcept = default;
+
+WaylandWindow::PendingSubsurfaceDestroy&
+WaylandWindow::PendingSubsurfaceDestroy::operator=(
+    PendingSubsurfaceDestroy&&) noexcept = default;
+
+WaylandWindow::PendingSubsurfaceDestroy::~PendingSubsurfaceDestroy() = default;
+
 WaylandWindow::~WaylandWindow() {
   CHECK(ui_task_runner_->BelongsToCurrentThread());
   shutting_down_ = true;
@@ -108,7 +129,7 @@ WaylandWindow::~WaylandWindow() {
 
   ReleaseCapture();
 
-  if (wayland_overlay_delegation_enabled_) {
+  if (wayland_overlay_delegation_enabled_ && primary_subsurface_) {
     connection_->window_manager()->RemoveSubsurface(GetWidget(),
                                                     primary_subsurface_.get());
     connection_->window_manager()->RecycleSubsurface(
@@ -118,7 +139,7 @@ WaylandWindow::~WaylandWindow() {
     connection_->window_manager()->RemoveSubsurface(GetWidget(),
                                                     widget_subsurface.get());
   }
-  if (root_surface_) {
+  if (connection_->window_manager()->IsWindowValid(this)) {
     connection_->window_manager()->RemoveWindow(GetWidget());
   }
 
@@ -151,6 +172,7 @@ WaylandWindow::~WaylandWindow() {
   for (auto bubble : child_bubbles_) {
     bubble->set_parent_window(nullptr);
   }
+  pending_subsurface_destroys_.clear();
 
   if (focus_client_) {
     focus_client_->OnKeyboardFocusChanged(false);
@@ -278,6 +300,54 @@ void WaylandWindow::ActivateBubble(WaylandBubble* window) {
   }
 }
 
+wl::Object<wl_subsurface> WaylandWindow::RemoveChildSubsurface(
+    gfx::AcceleratedWidget child,
+    std::unique_ptr<WaylandSurface> surface,
+    wl::Object<wl_subsurface> subsurface) {
+  if (!surface && !subsurface) {
+    std::erase_if(pending_subsurface_destroys_, [child](const auto& e) {
+      return !e.surface && e.child_widget == child;
+    });
+    return {};
+  }
+
+  if (surface && !subsurface) {
+    for (auto& e : pending_subsurface_destroys_) {
+      if (!e.surface && e.child_widget == child) {
+        e.surface = std::move(surface);
+        return {};
+      }
+    }
+    return {};
+  }
+
+  const std::optional<int64_t> after_seq = GetInFlightAppliedVizSeq();
+  if (!after_seq.has_value()) {
+    if (surface) {
+      subsurface.reset();
+      return {};
+    }
+    return subsurface;
+  }
+
+  // Per the wl_subsurface protocol specification, destroying a subsurface takes
+  // effect immediately. When this window has an unlatched state transition in
+  // flight (e.g. a compositor-initiated fullscreen exit during which Mutter
+  // freezes the window's surface actors until the resized parent buffer is
+  // committed), synchronize removal with the parent commit by switching to sync
+  // mode, attaching a null buffer, and deferring wl_subsurface destruction
+  // until OnFrameCommitted() commits that frame.
+  wl_subsurface_set_sync(subsurface.get());
+  if (surface) {
+    wl_surface_attach(surface->surface(), nullptr, 0, 0);
+    surface->Commit(false);
+    connection_->Flush();
+  }
+  pending_subsurface_destroys_.emplace_back(
+      *after_seq, child, std::move(surface), std::move(subsurface));
+  return {};
+}
+
 void WaylandWindow::SetWindowScale(float new_scale) {
   CHECK_GE(new_scale, 0.f, base::NotFatalUntil::M163);
   auto state = GetLatestRequestedState();
@@ -391,6 +461,10 @@ void WaylandWindow::OnTextInputFocusChanged(bool focused) {
   if (focus_client_) {
     focus_client_->OnTextInputFocusChanged(focused);
   }
+  // Bubbles share the text input focus of their xdg parent window.
+  for (auto bubble : child_bubbles_) {
+    bubble->OnTextInputFocusChanged(focused);
+  }
 }
 
 bool WaylandWindow::HasPointerFocus() const {
@@ -401,6 +475,13 @@ bool WaylandWindow::HasPointerFocus() const {
 bool WaylandWindow::HasKeyboardFocus() const {
   return this ==
          connection_->window_manager()->GetCurrentKeyboardFocusedWindow();
+}
+
+scoped_refptr<BitmapCursor> WaylandWindow::GetLoadedCursor() const {
+  if (!async_cursor_ || !async_cursor_->loaded()) {
+    return nullptr;
+  }
+  return async_cursor_->bitmap_cursor();
 }
 
 void WaylandWindow::RemoveEnteredOutput(uint32_t output_id) {
@@ -501,12 +582,35 @@ void WaylandWindow::Hide() {
     wl_surface_attach(root_surface_->surface(), nullptr, 0, 0);
     root_surface_->Commit(false);
   }
+
+  pending_subsurface_destroys_.clear();
 }
 
 void WaylandWindow::ClearInFlightRequestsSerial() {
   for (auto& request : in_flight_requests_) {
     request.serial = -1;
   }
+}
+
+void WaylandWindow::OnFrameCommitted(int64_t seq) {
+  if (std::erase_if(pending_subsurface_destroys_, [seq](const auto& e) {
+        return seq == -1 || e.after_seq <= seq;
+      })) {
+    connection_->Flush();
+  }
+}
+
+std::optional<int64_t> WaylandWindow::GetInFlightAppliedVizSeq() {
+  if (!IsSurfaceConfigured() ||
+      applied_state_.window_state == PlatformWindowState::kMinimized) {
+    return std::nullopt;
+  }
+  for (const auto& req : base::Reversed(in_flight_requests_)) {
+    if (req.applied) {
+      return req.viz_seq;
+    }
+  }
+  return std::nullopt;
 }
 
 void WaylandWindow::OnChannelDestroyed() {
@@ -747,28 +851,32 @@ gfx::Size WaylandWindow::GeometrySizeToBoundsSizeDIP(
     const gfx::Size& geometry_size_dip,
     PlatformWindowState window_state,
     float ui_scale) const {
-  // Decoration insets are added in Wayland DIP before applying `ui_scale`.
-  gfx::Size size = geometry_size_dip;
+  // Decoration insets are in UI DIP, so they are added after applying
+  // `ui_scale`.
+  gfx::Size size = gfx::ScaleToEnclosingRectIgnoringError(
+                       gfx::Rect(geometry_size_dip), 1.f / ui_scale)
+                       .size();
   const gfx::Insets insets = delegate()->CalculateInsetsInDIP(window_state);
   size.Enlarge(insets.width(), insets.height());
-  return gfx::ScaleToEnclosingRectIgnoringError(gfx::Rect(size), 1.f / ui_scale)
-      .size();
+  return size;
 }
 
 gfx::Size WaylandWindow::BoundsSizeToGeometrySizeDIP(
     const gfx::Size& bounds_size_dip,
     PlatformWindowState window_state,
     float ui_scale) const {
+  // Decoration insets are in UI DIP, so they are removed before applying
+  // `ui_scale`.
+  gfx::Size size = bounds_size_dip;
+  const gfx::Insets insets = delegate()->CalculateInsetsInDIP(window_state);
+  size.Enlarge(-insets.width(), -insets.height());
   // Round down, since GeometrySizeToBoundsSizeDIP() rounds up. Otherwise a
   // geometry size derived from client-requested bounds could map back to
   // bounds 1 DIP larger.
-  gfx::Size size =
-      gfx::ToEnclosedRectIgnoringError(
-          gfx::ScaleRect(gfx::RectF(gfx::Rect(bounds_size_dip)), ui_scale),
-          /*error=*/0.001f)
-          .size();
-  const gfx::Insets insets = delegate()->CalculateInsetsInDIP(window_state);
-  size.Enlarge(-insets.width(), -insets.height());
+  size = gfx::ToEnclosedRectIgnoringError(
+             gfx::ScaleRect(gfx::RectF(gfx::Rect(size)), ui_scale),
+             /*error=*/0.001f)
+             .size();
   // As per spec, width and height must be greater than zero.
   size.SetToMax(gfx::Size(1, 1));
   return size;
@@ -776,11 +884,21 @@ gfx::Size WaylandWindow::BoundsSizeToGeometrySizeDIP(
 
 gfx::Size WaylandWindow::GetSurfaceSizeInWaylandDIP(
     const PlatformWindowDelegate::State& state) const {
-  gfx::Size size = state.geometry_size_dip;
-  const gfx::Insets insets =
-      delegate()->CalculateInsetsInDIP(state.window_state);
-  size.Enlarge(insets.width(), insets.height());
-  return size;
+  if (delegate()->CalculateInsetsInDIP(state.window_state).IsEmpty()) {
+    return state.geometry_size_dip;
+  }
+  // The insets are in UI DIP, so the surface size can't be derived exactly
+  // from the geometry size.
+  return gfx::ScaleToEnclosingRectIgnoringError(
+             gfx::Rect(state.bounds_dip.size()), state.ui_scale)
+      .size();
+}
+
+gfx::Point WaylandWindow::GetWindowGeometryOriginInWaylandDIP(
+    const PlatformWindowDelegate::State& state) const {
+  const gfx::Insets insets = gfx::ScaleToRoundedInsets(
+      delegate()->CalculateInsetsInDIP(state.window_state), state.ui_scale);
+  return {insets.left(), insets.top()};
 }
 
 gfx::Rect WaylandWindow::GetRestoredBoundsInDIP() const {
@@ -918,6 +1036,9 @@ std::string WaylandWindow::WindowStates::ToString() const {
   }
   if (is_minimized) {
     states += "minimized ";
+  }
+  if (is_resizing) {
+    states += "resizing ";
   }
   if (states.empty()) {
     states = "<default>";
@@ -1190,6 +1311,12 @@ void WaylandWindow::HideChildPopups() {
   }
 }
 
+bool WaylandWindow::HasVisibleSecuritySurfaceBubble() const {
+  return std::ranges::any_of(child_bubbles_, [](const WaylandBubble* bubble) {
+    return bubble->is_security_surface() && bubble->IsVisible();
+  });
+}
+
 bool WaylandWindow::IsOpaqueWindow() const {
   return opacity_ == ui::PlatformWindowOpacity::kOpaqueWindow;
 }
@@ -1231,6 +1358,10 @@ uint32_t WaylandWindow::DispatchEventToDelegate(
 std::unique_ptr<WaylandSurface> WaylandWindow::TakeWaylandSurface() {
   CHECK(shutting_down_, base::NotFatalUntil::M163);
   CHECK(root_surface_, base::NotFatalUntil::M163);
+  // Clear pending and submitted frames referencing `root_surface_` before
+  // transferring ownership, as the caller may destroy the returned surface
+  // before `~WaylandWindow()` destroys `frame_manager_`.
+  frame_manager_->ClearStates();
   root_surface_->UnsetRootWindow();
   return std::move(root_surface_);
 }
@@ -1428,8 +1559,16 @@ void WaylandWindow::UpdateCursorShape(scoped_refptr<BitmapCursor> cursor) {
 
 void WaylandWindow::OnCursorLoaded(scoped_refptr<WaylandAsyncCursor> cursor,
                                    scoped_refptr<BitmapCursor> bitmap_cursor) {
-  if (HasPointerFocus() && async_cursor_ == cursor && bitmap_cursor) {
+  if (async_cursor_ != cursor || !bitmap_cursor) {
+    return;
+  }
+  if (HasPointerFocus()) {
     UpdateCursorShape(bitmap_cursor);
+  }
+  // Tablet tools have cursors of their own, separate from wl_pointer's, and
+  // may be in proximity of this window while wl_pointer is elsewhere.
+  if (auto* seat = connection_->seat(); seat && seat->tablet_seat()) {
+    seat->tablet_seat()->UpdateCursor(this, bitmap_cursor.get());
   }
 }
 
@@ -1586,7 +1725,8 @@ void WaylandWindow::RequestState(PlatformWindowDelegate::State state,
                       gfx::Rect(state.bounds_dip.size()), scale)
                       .size();
 
-  StateRequest req{.state = state, .serial = serial};
+  StateRequest req{
+      .state = state, .serial = serial, .from_client = serial == -1};
   if (in_flight_requests_.empty()) {
     in_flight_requests_.push_back(req);
   } else {
@@ -1651,7 +1791,11 @@ void WaylandWindow::ProcessSequencePoint(int64_t viz_seq) {
   }
 
   // Latch the latest state which was actually applied.
+  auto weak_this = AsWeakPtr();
   LatchStateRequest(*iter);
+  if (!weak_this) {
+    return;
+  }
 
   in_flight_requests_.erase(in_flight_requests_.begin(), ++iter);
 
@@ -1785,6 +1929,19 @@ void WaylandWindow::MaybeApplyLatestStateRequest(bool force) {
     return;
   }
   latest.viz_seq = viz_seq;
+  if (viz_seq == -1) {
+    if (std::erase_if(pending_subsurface_destroys_,
+                      [](const auto& e) { return e.after_seq == -1; })) {
+      connection_->Flush();
+    }
+  } else {
+    for (auto& e : pending_subsurface_destroys_) {
+      if (e.after_seq == -1) {
+        e.after_seq = viz_seq;
+      }
+    }
+  }
+  OnStateRequestApplied(old, latest.state, viz_seq, latest.from_client);
 
   if (UseTestConfigForPlatformWindows()) {
     latest_applied_viz_seq_for_testing_ = std::max(
@@ -1828,6 +1985,9 @@ void WaylandWindow::MaybeApplyLatestStateRequest(bool force) {
   // Otherwise, such tests as interactive_ui_tests fail.
   if (UseTestConfigForPlatformWindows() && latch_immediately_for_testing_) {
     ProcessSequencePoint(INT64_MAX);
+    if (weak_this) {
+      pending_subsurface_destroys_.clear();
+    }
   }
 }
 

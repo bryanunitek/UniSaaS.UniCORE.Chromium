@@ -189,6 +189,17 @@ void TranslateManager::InitiateTranslation(std::string_view page_lang) {
 }
 
 bool TranslateManager::CanManuallyTranslate(bool menu_logging) {
+  return CanManuallyTranslateInternal(menu_logging,
+                                      /*is_partial_translate=*/false);
+}
+
+bool TranslateManager::CanPartiallyTranslate() {
+  return CanManuallyTranslateInternal(/*menu_logging=*/false,
+                                      /*is_partial_translate=*/true);
+}
+
+bool TranslateManager::CanManuallyTranslateInternal(bool menu_logging,
+                                                    bool is_partial_translate) {
   bool can_translate = true;
 
   if (net::NetworkChangeNotifier::IsOffline()) {
@@ -212,9 +223,13 @@ bool TranslateManager::CanManuallyTranslate(bool menu_logging) {
     can_translate = false;
   }
 
-  // not supported MIME type pages currently cannot be translated.
+  // Not supported MIME type pages currently cannot be translated.
+  // Partial translation is supported on PDF pages regardless of whether
+  // full-page PDF translation (kEnableTranslatePdf) is enabled.
   // See bug: 217945, 1208340.
-  if (!IsMimeTypeSupported(translate_driver_->GetContentsMimeType())) {
+  const std::string& mime_type = translate_driver_->GetContentsMimeType();
+  if (!(is_partial_translate && mime_type == kPdfMimeType) &&
+      !IsMimeTypeSupported(mime_type)) {
     if (!menu_logging) {
       return false;
     }
@@ -275,6 +290,12 @@ bool TranslateManager::CanManuallyTranslate(bool menu_logging) {
         TranslateBrowserMetrics::MenuTranslationUnavailableReason::
             kTargetLangUnknown);
     can_translate = false;
+  }
+
+  if (is_partial_translate &&
+      !TranslateLanguageList::IsSupportedPartialTranslateLanguage(
+          target_lang)) {
+    return false;
   }
 
   if (menu_logging) {
@@ -502,13 +523,36 @@ void TranslateManager::RevertTranslation() {
   translate_client_->RevertPdfTranslation();
 }
 
+void TranslateManager::CancelPendingTranslation() {
+  if (!language_state_.translation_pending()) {
+    return;
+  }
+  // Reverting stops a translation that's in progress: the renderer cancels it
+  // and reports it as cancelled, so the page isn't marked as translated, and
+  // restores the original content. It does nothing for a translation that
+  // hasn't started yet. Clearing the pending state also clears the pending
+  // translation languages, so that such a translation won't start.
+  translate_driver_->RevertTranslation(page_seq_no_);
+  language_state_.set_translation_pending(false);
+}
+
 void TranslateManager::DoTranslatePage(std::string_view translate_script,
                                        std::string_view source_lang,
                                        std::string_view target_lang) {
   language_state_.set_translation_pending(true);
-  if (translate_driver_->GetContentsMimeType() == kPdfMimeType &&
-      base::FeatureList::IsEnabled(translate::kEnableTranslatePdf) &&
-      !translate_client_->IsReadingModeOpen()) {
+  if (translate_driver_->GetContentsMimeType() != kPdfMimeType ||
+      !base::FeatureList::IsEnabled(translate::kEnableTranslatePdf)) {
+    translate_driver_->TranslatePage(page_seq_no_, translate_script,
+                                     source_lang, target_lang);
+    return;
+  }
+
+  if (translate_client_->IsReadingModeOpen()) {
+    // Reading Mode already shows the PDF's content, so translate it directly.
+    translate_driver_->TranslatePage(page_seq_no_, translate_script,
+                                     source_lang, target_lang);
+  } else {
+    // The PDF is translated once Reading Mode is open and shows its content.
     std::optional<LanguageTag> parsed_source =
         base::i18n::GetLanguageTagFromString(source_lang)
             .value_or(base::i18n::GetKnownLanguageTag("und"));
@@ -523,12 +567,10 @@ void TranslateManager::DoTranslatePage(std::string_view translate_script,
 
     language_state_.SetPendingTranslationLanguages(*parsed_source,
                                                    *parsed_target);
-    translate_client_->TriggerPdfTranslation();
-
-  } else {
-    translate_driver_->TranslatePage(page_seq_no_, translate_script,
-                                     source_lang, target_lang);
   }
+  // Notify the client in both cases. See
+  // TranslateClient::OnPdfTranslationRequested().
+  translate_client_->OnPdfTranslationRequested();
 }
 
 // Notifies |g_error_callback_list_| of translate errors.

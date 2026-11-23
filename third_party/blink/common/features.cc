@@ -73,7 +73,7 @@ BASE_FEATURE(kAndroidDesktopUACPUArch, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidDesktopUAModel, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Gated prewarming of system fonts on Android to background threads.
-BASE_FEATURE(kAndroidSystemFontPrewarming, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAndroidSystemFontPrewarming, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Opens PDFs in iframe in standalone tabs on Android.
 BASE_FEATURE(kAndroidHandlePdfInIframe, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -163,12 +163,6 @@ BASE_FEATURE(kAudioWorkletThreadRealtimePeriodMac,
 // A thread pool system for effective usage of RealtimeAudioWorkletThread
 // instances.
 BASE_FEATURE(kAudioWorkletThreadPool, base::FEATURE_ENABLED_BY_DEFAULT);
-
-// If enabled, Blink informs WebAutofillClient not only about keydown events on
-// text-type <input> but also on <textarea> and contenteditables, and
-// WebAutofillClient may default-handle any of these events.
-BASE_FEATURE(kAutofillKeydownEditableElement,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // https://crbug.com/1472970
 BASE_FEATURE(kAutoSpeculationRules, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -402,6 +396,8 @@ BASE_FEATURE(kContentSchemeIsLocal,
 // and renders the image as encoded.
 BASE_FEATURE(kCreateImageBitmapOrientationNone,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kCSPSandboxedWorkerOpaqueOrigin, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, Declarative CSS Modules will generate a DataURI instead of a
 // Blob URL in the generated Import Map.
@@ -677,23 +673,23 @@ BASE_FEATURE_PARAM(bool,
 // this feature does not automatically expose this element to the web, it only
 // allows the element to be enabled by the runtime enabled feature, for origin
 // trials.
-BASE_FEATURE(kFencedFrames, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kFencedFrames, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enable sending event-level reports through reportEvent() in cross-origin
 // subframes. This requires opt-in both from the cross-origin subframe that is
 // sending the beacon as well as the document that contains information about
 // the reportEvent() endpoints.
 BASE_FEATURE(kFencedFramesCrossOriginEventReporting,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Temporarily un-disable credentials on fenced frame automatic beacons until
 // third party cookie deprecation.
 // TODO(crbug.com/1496395): Remove this after 3PCD.
 BASE_FEATURE(kFencedFramesAutomaticBeaconCredentials,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kFencedFramesCrossOriginAutomaticBeaconData,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Controls functionality related to network revocation/local unpartitioned
 // data access in fenced frames.
@@ -701,13 +697,13 @@ BASE_FEATURE(kFencedFramesLocalUnpartitionedDataAccess,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kFencedFramesReportEventHeaderChanges,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables a bug fix that allows a 'src' allowlist in the |allow| parameter of a
 // <fencedframe> or <iframe> loaded with a FencedFrameConfig to behave as
 // expected. See: https://crbug.com/349080952
 BASE_FEATURE(kFencedFramesSrcPermissionsPolicy,
-             base::FEATURE_ENABLED_BY_DEFAULT);
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Use "style" and "json" destinations for CSS and JSON modules.
 // https://crbug.com/1491336
@@ -841,13 +837,7 @@ BASE_FEATURE_PARAM(size_t,
 
 BASE_FEATURE(kHeapVectorPromptlyFree, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kImageLoadingPrioritizationFix, base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kImageReplacement, base::FEATURE_DISABLED_BY_DEFAULT);
-
-#if !BUILDFLAG(IS_ANDROID)
-BASE_FEATURE(kInitialWebUIWithoutExtensions, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif  // !BUILDFLAG(IS_ANDROID)
 
 BASE_FEATURE(kInitialWebUISurfaceSync, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(size_t,
@@ -1424,113 +1414,6 @@ BASE_FEATURE(kLowLatencyUsageSupportedForCanvas,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 
-BASE_FEATURE(kLowPriorityAsyncScriptExecution,
-// TODO(crbug/429069717): Fix the high power consumption on ChromeOS.
-#if BUILDFLAG(IS_CHROMEOS)
-             base::FEATURE_DISABLED_BY_DEFAULT
-#else
-             base::FEATURE_ENABLED_BY_DEFAULT
-#endif
-);
-
-BASE_FEATURE_PARAM(double,
-                   kMinimumPhysicalMemoryForLowPriorityAsyncScriptExecution,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_minimum_physical_memory_gb",
-                   3.0);
-
-BASE_FEATURE_PARAM(base::TimeDelta,
-                   kTimeoutForLowPriorityAsyncScriptExecution,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_timeout",
-                   base::Seconds(1));
-
-// kLowPriorityAsyncScriptExecution will be disabled after document elapsed more
-// than |low_pri_async_exec_feature_limit|. Zero value means no limit.
-BASE_FEATURE_PARAM(base::TimeDelta,
-                   kLowPriorityAsyncScriptExecutionFeatureLimitParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_feature_limit",
-                   base::Seconds(3));
-
-// kLowPriorityAsyncScriptExecution will be applied only for cross site scripts.
-BASE_FEATURE_PARAM(bool,
-                   kLowPriorityAsyncScriptExecutionCrossSiteOnlyParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_cross_site_only",
-                   true);
-
-BASE_FEATURE_PARAM(bool,
-                   kLowPriorityAsyncScriptExecutionMainFrameOnlyParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_main_frame_only",
-                   true);
-
-// kLowPriorityAsyncScriptExecution will exclude scripts that influence LCP
-// element.
-BASE_FEATURE_PARAM(bool,
-                   kLowPriorityAsyncScriptExecutionExcludeLcpInfluencersParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_exclude_lcp_influencers",
-                   false);
-
-// kLowPriorityAsyncScriptExecution will exclude scripts on pages where LCP
-// element isn't directly embedded in HTML.
-BASE_FEATURE_PARAM(bool,
-                   kLowPriorityAsyncScriptExecutionDisableWhenLcpNotInHtmlParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_disable_when_lcp_not_in_html",
-                   false);
-
-// kLowPriorityAsyncScriptExecution will change evaluation schedule for the
-// specified target.
-BASE_FEATURE_ENUM_PARAM(AsyncScriptExperimentalSchedulingTarget,
-                        kLowPriorityAsyncScriptExecutionTargetParam,
-                        &kLowPriorityAsyncScriptExecution,
-                        "low_pri_async_exec_target",
-                        AsyncScriptExperimentalSchedulingTarget::kNonAds,
-                        &async_script_experimental_scheduling_targets);
-// If true, kLowPriorityAsyncScriptExecution will not change the script
-// evaluation timing for the non parser inserted script.
-BASE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionExcludeNonParserInsertedParam,
-    &kLowPriorityAsyncScriptExecution,
-    "low_pri_async_exec_exclude_non_parser_inserted",
-    false);
-// If true, kLowPriorityAsyncScriptExecution will not change the script
-// evaluation timing for the scripts that were added via document.write().
-BASE_FEATURE_PARAM(bool,
-                   kLowPriorityAsyncScriptExecutionExcludeDocumentWriteParam,
-                   &kLowPriorityAsyncScriptExecution,
-                   "low_pri_async_exec_exclude_document_write",
-                   true);
-
-// kLowPriorityAsyncScriptExecution will be opted-out when FetchPriorityHint is
-// low.
-BASE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutLowFetchPriorityHintParam,
-    &kLowPriorityAsyncScriptExecution,
-    "low_pri_async_exec_opt_out_low_fetch_priority_hint",
-    false);
-// kLowPriorityAsyncScriptExecution will be opted-out when FetchPriorityHint is
-// auto.
-BASE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutAutoFetchPriorityHintParam,
-    &kLowPriorityAsyncScriptExecution,
-    "low_pri_async_exec_opt_out_auto_fetch_priority_hint",
-    false);
-// kLowPriorityAsyncScriptExecution will be opted-out when FetchPriorityHint is
-// high.
-BASE_FEATURE_PARAM(
-    bool,
-    kLowPriorityAsyncScriptExecutionOptOutHighFetchPriorityHintParam,
-    &kLowPriorityAsyncScriptExecution,
-    "low_pri_async_exec_opt_out_high_fetch_priority_hint",
-    true);
-
 BASE_FEATURE(kMixedContentAutoupgrade,
              "AutoupgradeMixedContent",
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1747,9 +1630,6 @@ BASE_FEATURE(kNavigationPredictorNewViewportFeatures,
 #endif
 );
 
-BASE_FEATURE(kNoForcedFrameUpdatesForWebTests,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kNoReferrerForPreloadFromSubresource,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1773,9 +1653,6 @@ BASE_FEATURE(kOriginAgentClusterDefaultEnabled,
 
 // Enable defer commits to avoid flash of unstyled content, for all navigations.
 BASE_FEATURE(kPaintHolding, base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kPaintTimingIngnoreOutOfLifecyclePaints,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_CHROMEOS)
 // A parameter to exclude or not exclude CanvasFontCache from
@@ -1802,11 +1679,6 @@ BASE_FEATURE_PARAM(int,
                    0);
 
 BASE_FEATURE(kUseAncestorRenderFrameForWorker,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Enable deriving sandboxed frame origins from browser-generated tokens
-// instead of renderer-calculated opaque origins.
-BASE_FEATURE(kUseSandboxTokenForOriginDerivation,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPrecompileInlineScripts, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -2058,6 +1930,17 @@ BASE_FEATURE(kSetIntervalWithoutClamp, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kSetSelectionForAccessibilityHandlingInputEvent,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enables single-allocation SIMD UTF-8 decoding in TextCodecUtf8::Decode via
+// simdutf.
+BASE_FEATURE(kSimdutfTextCodecUtf8Decode, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Skips redundant RemoteFrameHost::CheckCompleted() IPCs from
+// RemoteFrame::DidStopLoading() when the parent frame in the current renderer
+// process is a RemoteFrame, notifying any in-process LocalFrame ancestor
+// directly instead.
+BASE_FEATURE(kSkipRedundantRemoteFrameCheckCompleted,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 const char kSkipTouchEventFilterTypeParamName[] = "type";
 const char kSkipTouchEventFilterTypeParamValueDiscrete[] = "discrete";
 const char kSkipTouchEventFilterTypeParamValueAll[] = "all";
@@ -2095,6 +1978,15 @@ const base::FeatureParam<bool> kSpeculativeServiceWorkerWarmUpOnPointerover{
 const base::FeatureParam<bool> kSpeculativeServiceWorkerWarmUpOnPointerdown{
     &kSpeculativeServiceWorkerWarmUp, "sw_warm_up_on_pointerdown", true};
 
+// Rejects `fetch(event.request)` in a ServiceWorker fetch handler with a
+// dedicated cancellation TypeError message instead of generic "Failed to fetch"
+// when a `race-network-and-fetch-handler` request fails with `net::ERR_ABORTED`
+// before receiving response headers.
+// TODO(crbug.com/584629540): Remove this temporary custom error message once
+// standardized cancellation reporting is defined and implemented.
+BASE_FEATURE(kServiceWorkerRaceNetworkRequestAbortedErrorMessage,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Enables fallback to network request when the RaceNetworkRequest Mojo pipe is
 // disconnected.
 BASE_FEATURE(kServiceWorkerRaceNetworkRequestFallbackOnDisconnect,
@@ -2110,7 +2002,7 @@ BASE_FEATURE(kServiceWorkerSyntheticResponse,
 // next available ID metadata as database corruption if registrations exist on
 // disk, triggering database doom and clean recovery.
 BASE_FEATURE(kServiceWorkerDatabaseDoomOnMissingNextId,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Define the allowed websites to enable SyntheticResponse. Allowed urls are
 // expected to be passed as a comma separated string.
@@ -2176,6 +2068,27 @@ BASE_FEATURE_PARAM(bool,
                    kServiceWorkerSyntheticResponseUseCacheStorageParam,
                    &kServiceWorkerSyntheticResponse,
                    "use_cache_storage",
+                   false);
+
+// If true, a mismatched network response header that still opts in to the
+// synthetic response is stored again right away instead of only being dropped.
+// Only browser-side processing modes can do this; in the `network_service`
+// mode the network service replaces mismatched headers before the browser sees
+// them, so the cached header is dropped as before.
+BASE_FEATURE_PARAM(bool,
+                   kServiceWorkerSyntheticResponseRefreshHeaderOnMismatch,
+                   &kServiceWorkerSyntheticResponse,
+                   "refresh_header_on_mismatch",
+                   false);
+
+// If true, response headers of navigations intercepted by an embedder preload
+// handler (`ServiceWorkerClient::TakeInterceptingPreloadHandler()`) are
+// observed to populate the synthetic response header cache for subsequent
+// navigations. The response body is forwarded without buffering.
+BASE_FEATURE_PARAM(bool,
+                   kServiceWorkerSyntheticResponseCaptureInterceptedHeaders,
+                   &kServiceWorkerSyntheticResponse,
+                   "capture_intercepted_headers",
                    false);
 
 // If enabled, force renderer process foregrounded from CommitNavigation to

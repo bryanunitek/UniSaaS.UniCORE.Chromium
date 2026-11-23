@@ -303,9 +303,6 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
       const GURL& url,
       network::mojom::URLResponseHead* response_head,
       const std::optional<content::FrameTreeNodeId>& frame_tree_node) override;
-  bool ShouldTryToUseExistingProcessHost(
-      content::BrowserContext* browser_context,
-      const GURL& url) override;
   bool ShouldEmbeddedFramesTryToReuseExistingProcess(
       content::RenderFrameHost* outermost_main_frame) override;
   void SiteInstanceGotProcessAndSite(
@@ -334,9 +331,7 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
   bool ShouldUrlUseApplicationIsolationLevel(
       content::BrowserContext* browser_context,
       const GURL& url) override;
-#if !BUILDFLAG(IS_ANDROID)
   bool IsInitialWebUIURL(const GURL& url) override;
-#endif  // !BUILDFLAG(IS_ANDROID)
   bool IsTopChromeWebUIURL(const GURL& url) override;
   bool IsMultiCaptureAllowed(
       content::RenderFrameHost* render_frame_host) override;
@@ -480,8 +475,7 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
       content::BrowserContext* context) override;
   std::string GetWebUIHostnameForCodeCacheMetrics(
       const GURL& webui_url) const override;
-  bool IsWebUIBundledCodeCachingEnabled(
-      const GURL& webui_lock_url) const override;
+  bool IsWebUIBundledCodeCachingEnabled(const GURL& site_url) const override;
   base::flat_map<GURL, int> GetWebUIResourceUrlToCodeCacheMap() const override;
   void AllowCertificateError(
       content::WebContents* web_contents,
@@ -682,7 +676,6 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
       content::NavigationHandle* navigation_handle) override;
   std::unique_ptr<media::ScreenEnumerator> CreateScreenEnumerator()
       const override;
-  bool EnforceSystemAudioEchoCancellation() override;
 #if BUILDFLAG(ENABLE_MEDIA_REMOTING)
   void CreateMediaRemoter(
       content::RenderFrameHost* render_frame_host,
@@ -752,7 +745,9 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
       int64_t navigation_id,
       scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner)
       override;
-  bool WillInterceptWebSocket(content::RenderFrameHost* frame) override;
+  bool WillInterceptWebSocket(
+      content::RenderFrameHost* frame,
+      content::BrowserContext* browser_context) override;
   content::ContentBrowserClient::WebSocketOptions GetWebSocketOptions(
       content::RenderFrameHost* frame) override;
   void CreateWebSocket(
@@ -1254,8 +1249,6 @@ class ChromeContentBrowserClient : public content::ContentBrowserClient {
 
   std::optional<std::vector<std::u16string>> GetClipboardTypesIfPolicyApplied(
       const ui::ClipboardSequenceNumberToken& seqno) override;
-
-  bool UsePrefetchPrerenderIntegration() override;
 
 #if !BUILDFLAG(IS_ANDROID)
   bool ShouldDisallowCredentialRequest(

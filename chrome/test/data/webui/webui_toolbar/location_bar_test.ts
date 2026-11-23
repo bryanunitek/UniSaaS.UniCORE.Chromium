@@ -5,20 +5,18 @@
 import 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {TestSearchboxBrowserProxy} from 'chrome://webui-test/cr_components/searchbox/test_searchbox_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {SearchboxBrowserProxy} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 import type {LocationBarElement} from 'chrome://webui-toolbar.top-chrome/lazy_load.js';
 import {OmniboxTextColor, SecurityChipRole} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {LocationBarState} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+
+import {simulatePointerPress} from './test_util.js';
 
 suite('LocationBar', function() {
   let locationBar: LocationBarElement;
   let initialState: LocationBarState;
 
   setup(() => {
-    SearchboxBrowserProxy.setInstance(new TestSearchboxBrowserProxy());
-
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
     // Make first element something else focusable so we don't end up with
     // focus.
@@ -226,23 +224,7 @@ suite('LocationBar', function() {
     const input = searchbox.inputElement;
 
     // Test 1: Pointer events (pointerdown + pointerup) should clear the input.
-    const rect = clearButton.getBoundingClientRect();
-    clearButton.dispatchEvent(new PointerEvent('pointerdown', {
-      button: 0,
-      pointerId: 1,
-      clientX: rect.left,
-      clientY: rect.top,
-      bubbles: true,
-      composed: true,
-    }));
-    clearButton.dispatchEvent(new PointerEvent('pointerup', {
-      button: 0,
-      pointerId: 1,
-      clientX: rect.left,
-      clientY: rect.top,
-      bubbles: true,
-      composed: true,
-    }));
+    simulatePointerPress(clearButton);
     await microtasksFinished();
 
     assertEquals('', input.value);

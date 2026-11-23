@@ -8,8 +8,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 
-import android.os.Build;
-
 import androidx.test.filters.LargeTest;
 
 import org.junit.Rule;
@@ -24,7 +22,6 @@ import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.multiwindow.MultiWindowTestHelper;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
 import org.chromium.chrome.browser.tabmodel.TabGroupMergeNotificationType;
@@ -42,10 +39,12 @@ import org.chromium.chrome.test.transit.ntp.IncognitoNewTabPageStation;
 import org.chromium.chrome.test.transit.ntp.RegularNewTabPageStation;
 import org.chromium.chrome.test.transit.page.RegularWebPageAppMenuFacility;
 import org.chromium.chrome.test.transit.page.WebPageStation;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.DeviceRestriction;
 
 import java.util.List;
+import java.util.Set;
 
 /** Public Transit tests for operations through the app menu in multi-window. */
 @RunWith(ChromeJUnit4ClassRunner.class)
@@ -76,7 +75,6 @@ public class MultiWindowAppMenuTest {
 
     @Test
     @LargeTest
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // https://crbug.com/500749408
     public void testOpenNewWindow_fromIncognitoNtp() {
         doTestOpenNewWindow_fromIncognitoNtp();
     }
@@ -151,7 +149,6 @@ public class MultiWindowAppMenuTest {
         ChromeFeatureList.CROSS_WINDOW_TAB_GROUP_OPERATIONS
     })
     @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM)
-    @DisableIf.Build(sdk_equals = Build.VERSION_CODES.S_V2, message = "crbug.com/576757597")
     public void testAddToGroup_showsGroupsFromOtherWindow() {
         WebPageStation page1InFirstWindow = mCtaTestRule.startOnBlankPage();
         RegularNewTabPageStation pageInSecondWindow =
@@ -172,7 +169,7 @@ public class MultiWindowAppMenuTest {
                             tabs2, tabs2.get(0), TabGroupMergeNotificationType.DONT_NOTIFY);
                 });
 
-        MultiWindowTestHelper.moveActivityToFront(page1InFirstWindow.getActivity());
+        page1InFirstWindow.bringWindowToFront();
 
         WebPageStation page2InFirstWindow =
                 page1InFirstWindow.openRegularTabAppMenu().openNewTab().loadAboutBlank();
@@ -237,8 +234,8 @@ public class MultiWindowAppMenuTest {
                                     /* allowDialog= */ false);
                 });
 
-        // 4. Bring Window 1 back to the foreground and wait for ActivityState.RESUMED.
-        MultiWindowTestHelper.moveActivityToFront(page1.getActivity());
+        // 4. Bring Window 1 back to the foreground.
+        page1.bringWindowToFront();
 
         // 5. Open Window 1 app menu and verify tab groups submenu.
         RegularWebPageAppMenuFacility appMenu = page1.openRegularTabAppMenu();
@@ -294,8 +291,62 @@ public class MultiWindowAppMenuTest {
                     assertNotEquals(initialGroupId, mergedGroupId);
                     assertEquals(
                             3,
-                            activeGroupedPage.getTabModel().getTabsInGroup(mergedGroupId).size());
+                            activeGroupedPage
+                                    .getTabModel()
+                                    .getTabsInGroup(TabGroupId.fromOptionalToken(mergedGroupId))
+                                    .size());
                 });
         TransitAsserts.assertFinalDestinations(activeGroupedPage);
+    }
+
+    @Test
+    @LargeTest
+    @Restriction(DeviceFormFactor.ONLY_TABLET)
+    @EnableFeatures({
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU,
+        ChromeFeatureList.TAB_GROUP_ACTIONS_SUBMENUS
+    })
+    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM)
+    public void testAddToGroupSubmenu_multiSelectedTabs() {
+        WebPageStation page1 = mCtaTestRule.startOnBlankPage();
+        WebPageStation pageTabs =
+                Journeys.prepareTabs(page1, 3, 0, "about:blank", WebPageStation::newBuilder);
+        TabModel tabModel = pageTabs.getTabModel();
+        List<Tab> tabs =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> TabModelUtils.convertTabListToListOfTabs(tabModel));
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    Tab groupTab = tabs.get(0);
+                    tabModel.createSingleTabGroup(groupTab);
+                    Token groupId = groupTab.getTabGroupId();
+                    assertNotNull(groupId);
+                    tabModel.setTabGroupTitle(TabGroupId.fromRawToken(groupId), "Grp1");
+                    tabModel.setTabsMultiSelected(
+                            Set.of(tabs.get(1).getId(), tabs.get(2).getId()),
+                            /* isSelected= */ true);
+                });
+
+        RegularWebPageAppMenuFacility appMenu = pageTabs.openRegularTabAppMenu();
+        TabGroupsSubmenuFacility<WebPageStation> tabGroupsSubmenu =
+                appMenu.openTabGroupsSubmenu(
+                        /* expectedGroups= */ List.of("Grp1"), /* excludedGroups= */ List.of());
+        AddToGroupSubmenuFacility<WebPageStation> addToGroupSubmenu =
+                tabGroupsSubmenu.openAddToGroupSubmenu(
+                        /* expectedGroups= */ List.of("Grp1"), /* excludedGroups= */ List.of());
+        addToGroupSubmenu.selectGroup("Grp1");
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    Token groupId = tabs.get(0).getTabGroupId();
+                    assertNotNull(groupId);
+                    assertEquals(groupId, tabs.get(1).getTabGroupId());
+                    assertEquals(groupId, tabs.get(2).getTabGroupId());
+                    assertEquals(
+                            3,
+                            tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(groupId)).size());
+                });
+        TransitAsserts.assertFinalDestinations(pageTabs);
     }
 }

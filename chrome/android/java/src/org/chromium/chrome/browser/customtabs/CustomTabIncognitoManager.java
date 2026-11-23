@@ -4,20 +4,15 @@
 
 package org.chromium.chrome.browser.customtabs;
 
-import static org.chromium.chrome.browser.flags.CustomTabProfileType.INCOGNITO;
-
 import android.app.Activity;
 
 import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider;
-import org.chromium.chrome.browser.browserservices.intents.BrowserServicesIntentDataProvider.CustomTabsUiType;
 import org.chromium.chrome.browser.customtabs.content.CustomTabActivityNavigationController;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.DestroyObserver;
-import org.chromium.chrome.browser.lifecycle.NativeInitObserver;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
@@ -30,7 +25,7 @@ import org.chromium.chrome.browser.tabmodel.IncognitoTabHostUtils;
  * for every custom tab, but its only active if |isEnabledIncognitoCCT| returns true.
  */
 @NullMarked
-public class CustomTabIncognitoManager implements NativeInitObserver, DestroyObserver {
+public class CustomTabIncognitoManager implements DestroyObserver {
     private final Activity mActivity;
     private final CustomTabActivityNavigationController mNavigationController;
     private final BrowserServicesIntentDataProvider mIntentDataProvider;
@@ -52,22 +47,11 @@ public class CustomTabIncognitoManager implements NativeInitObserver, DestroyObs
 
         lifecycleDispatcher.register(this);
 
-        // Only incognito popups opened by Chrome share the primary OTR profile; hold it from
-        // creation rather than from native init.
-        if (mIntentDataProvider.getCustomTabMode() == INCOGNITO
-                && mIntentDataProvider.getUiType() == CustomTabsUiType.POPUP
-                && mIntentDataProvider.isOpenedByChrome()) {
+        // Only Activities sharing the primary OTR profile (e.g. incognito popups opened by Chrome)
+        // are hosts of incognito tabs; hold it from creation rather than from native init.
+        if (mIntentDataProvider.usesPrimaryOtrProfile()) {
             mIncognitoTabHost = new IncognitoCustomTabHost();
             IncognitoTabHostRegistry.getInstance().register(mIncognitoTabHost);
-        }
-    }
-
-    @Override
-    public void onFinishNativeInitialization() {
-        if (mIntentDataProvider.getCustomTabMode() == INCOGNITO
-                && !ChromeFeatureList.sEnableAndroidEnterpriseScreenshotProtection.isEnabled()) {
-            new IncognitoCustomTabSnapshotController(
-                    mActivity, () -> mIntentDataProvider.getCustomTabMode() == INCOGNITO);
         }
     }
 
@@ -95,8 +79,9 @@ public class CustomTabIncognitoManager implements NativeInitObserver, DestroyObs
     }
 
     /**
-     * This class registers itself with {@link IncognitoTabHostRegistry} only if the Incognito
-     * custom tab was opened by Chrome as a popup.
+     * This class registers itself with {@link IncognitoTabHostRegistry} only if the Activity shares
+     * the primary OTR profile (see {@link
+     * BrowserServicesIntentDataProvider#usesPrimaryOtrProfile()}).
      */
     private class IncognitoCustomTabHost implements IncognitoTabHost {
         @Override

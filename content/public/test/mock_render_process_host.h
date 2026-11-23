@@ -168,6 +168,7 @@ class MockRenderProcessHost : public RenderProcessHost {
       override;
   const base::TimeTicks& GetLastInitTime() override;
   base::TimeTicks GetProcessLaunchedTime() const override;
+  const StartupTimings& GetStartupTimings() const override;
   base::Process::Priority GetPriority() const override;
   size_t GetWorkerRefCount() const;
   std::string GetKeepAliveDurations() const override;
@@ -182,6 +183,8 @@ class MockRenderProcessHost : public RenderProcessHost {
   void UnregisterRenderFrameHost(
       const GlobalRenderFrameHostId& render_frame_host_id,
       bool is_outermost_main_frame) override;
+  void GrantRendererProcessCapability(
+      blink::RendererProcessCapability capability) override;
   void IncrementWorkerRefCount() override;
   void DecrementWorkerRefCount() override;
   void IncrementPendingReuseRefCount() override;
@@ -305,6 +308,7 @@ class MockRenderProcessHost : public RenderProcessHost {
       const GlobalRenderFrameHostId& render_frame_host_id) override {}
 
   bool IsOnlyHostingPrerenderedFramesOrEmpty() override;
+  bool HasLoadingFrames() const override;
 
   // IPC::Listener via RenderProcessHost.
   void OnChannelConnected(int32_t peer_pid) override;
@@ -322,8 +326,14 @@ class MockRenderProcessHost : public RenderProcessHost {
     process_still_launching_ = still_launching;
   }
 
+  void SetLastInitTime(base::TimeTicks time) { last_init_time_ = time; }
+
   void SetProcessLaunchedTime(base::TimeTicks time) {
     process_launched_time_ = time;
+  }
+
+  void SetStartupTimings(const StartupTimings& timings) {
+    startup_timings_ = timings;
   }
 
   void OverrideBinderForTesting(const std::string& interface_name,
@@ -367,7 +377,9 @@ class MockRenderProcessHost : public RenderProcessHost {
   bool has_immersive_xr_session_ = false;
   bool is_ready_ = false;
   bool process_still_launching_ = false;
+  base::TimeTicks last_init_time_;
   base::TimeTicks process_launched_time_;
+  StartupTimings startup_timings_;
   int pending_view_count_;
   int worker_ref_count_;
   int pending_reuse_ref_count_;

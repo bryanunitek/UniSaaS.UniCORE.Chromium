@@ -283,6 +283,16 @@ class BookmarkManagerMediator
             new DragListener() {
                 @Override
                 public void onSwap(int targetIndex) {
+                    BookmarkId currentFolderId = getCurrentFolderId();
+                    if (mIsDestroyed
+                            || !mDragStateDelegate.getDragEnabled()
+                            || isSearching()
+                            || topLevelFoldersShowing()
+                            || currentFolderId == null
+                            || currentFolderId.getType() == BookmarkType.READING_LIST
+                            || currentFolderId.getType() == BookmarkType.PARTNER) {
+                        return;
+                    }
                     mIsBookmarkModelReorderingInProgress = true;
                     try {
                         setOrder();
@@ -1105,9 +1115,7 @@ class BookmarkManagerMediator
         mBackPressStateSupplier.set(isEnabled);
     }
 
-    /**
-     * @return The position of the given bookmark in adapter. Will return -1 if not found.
-     */
+    /** Returns the position of the given bookmark in adapter. Will return -1 if not found. */
     @VisibleForTesting
     int getPositionForBookmark(BookmarkId bookmark) {
         assert bookmark != null;
@@ -1740,13 +1748,26 @@ class BookmarkManagerMediator
         }
 
         if (!bookmarkItem.isFolder()) {
-            listItems.add(buildSimpleMenuItem(R.string.contextmenu_open_in_new_tab));
+            boolean canOpenInNewTab = BookmarkUtils.canOpenBookmarkInNewTab(bookmarkItem);
+            listItems.add(
+                    new ListItemBuilder()
+                            .withTitleRes(R.string.contextmenu_open_in_new_tab)
+                            .withEnabled(canOpenInNewTab)
+                            .build());
             if (!mProfile.isOffTheRecord()
                     && IncognitoUtils.isIncognitoModeEnabled(mOriginalProfile)) {
-                listItems.add(buildSimpleMenuItem(R.string.contextmenu_open_in_incognito_tab));
+                listItems.add(
+                        new ListItemBuilder()
+                                .withTitleRes(R.string.contextmenu_open_in_incognito_tab)
+                                .withEnabled(canOpenInNewTab)
+                                .build());
             }
             if (mBookmarkOpener.isOpenInNewWindowSupported()) {
-                listItems.add(buildSimpleMenuItem(R.string.contextmenu_open_in_new_window));
+                listItems.add(
+                        new ListItemBuilder()
+                                .withTitleRes(R.string.contextmenu_open_in_new_window)
+                                .withEnabled(canOpenInNewTab)
+                                .build());
             }
         }
 

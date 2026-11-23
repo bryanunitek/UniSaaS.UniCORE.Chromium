@@ -20,6 +20,7 @@
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/content_extraction/script_tools.mojom-blink.h"
 #include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/public/web/web_script_source.h"
@@ -39,6 +40,7 @@
 #include "third_party/blink/renderer/platform/heap/thread_state.h"
 #include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/unit_test_helpers.h"
+#include "third_party/blink/renderer/platform/wtf/base_hash_traits.h"
 #include "third_party/blink/renderer/platform/wtf/text/format.h"
 
 namespace blink {
@@ -679,6 +681,7 @@ class ReentrantListener : public NativeEventListener {
   explicit ReentrantListener(ModelContext* model_context)
       : model_context_(model_context) {}
   void Invoke(ExecutionContext*, Event*) override {
+    ++invoke_count_;
     // Trigger HashMap modification by adding a new execution.
     model_context_->ExecuteTool(ToolInvocationToken(),
                                 ToolIdFor(model_context_, "echo"), "{}",
@@ -688,9 +691,11 @@ class ReentrantListener : public NativeEventListener {
     visitor->Trace(model_context_);
     NativeEventListener::Trace(visitor);
   }
+  int invoke_count() const { return invoke_count_; }
 
  private:
   Member<ModelContext> model_context_;
+  int invoke_count_ = 0;
 };
 
 TEST_F(ModelContextTest, CancelToolReentrancy) {
@@ -724,9 +729,9 @@ TEST_F(ModelContextTest, CancelToolReentrancy) {
 
   auto* model_context = ModelContextSupplement::modelContext(GetDocument());
 
-  model_context->addEventListener(
-      event_type_names::kToolcancel,
-      MakeGarbageCollected<ReentrantListener>(model_context), false);
+  auto* listener = MakeGarbageCollected<ReentrantListener>(model_context);
+  model_context->addEventListener(event_type_names::kToolcancel, listener,
+                                  false);
 
   base::RunLoop run_loop;
 
@@ -747,6 +752,7 @@ TEST_F(ModelContextTest, CancelToolReentrancy) {
   model_context->CancelTool(invocation_id);
 
   run_loop.Run();
+  EXPECT_EQ(listener->invoke_count(), 1);
 }
 
 TEST_F(ModelContextTest, CancelToolNonExistent) {
@@ -1277,6 +1283,13 @@ TEST_F(ModelContextTest, fileURLAllowedForDeclarativeTool) {
   HeapVector<Member<const ToolData>> tools = model_context->ListTools();
   ASSERT_EQ(1u, tools.size());
   EXPECT_EQ("test_tool", tools[0]->Name());
+}
+
+TEST_F(ModelContextTest, DeletedUnguessableTokenSentinelMatchesHashTraits) {
+  EXPECT_TRUE(HashTraits<ScriptToolToken>::IsDeletedValue(
+      ScriptToolToken(DeletedUnguessableTokenSentinel())));
+  EXPECT_TRUE(HashTraits<ToolInvocationToken>::IsDeletedValue(
+      ToolInvocationToken(DeletedUnguessableTokenSentinel())));
 }
 
 }  // namespace blink

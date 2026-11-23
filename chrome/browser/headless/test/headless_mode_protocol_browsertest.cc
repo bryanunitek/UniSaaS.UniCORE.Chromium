@@ -368,9 +368,6 @@ HEADLESS_MODE_PROTOCOL_TEST(CreateTargetPosition,
 HEADLESS_MODE_PROTOCOL_TEST(CreateTargetWindowState,
                             "shared/create-target-window-state.js")
 
-HEADLESS_MODE_PROTOCOL_TEST(ActivateTargetFullscreen,
-                            "shared/activate-target-fullscreen.js")
-
 HEADLESS_MODE_PROTOCOL_TEST(DocumentVisibilityState,
                             "shared/document-visibility-state.js")
 
@@ -538,6 +535,9 @@ HEADLESS_MODE_PROTOCOL_TEST(GetBrowserContexts,
 HEADLESS_MODE_PROTOCOL_TEST(InteractionMediaFeatures,
                             "shared/interaction-media-features.js")
 
+HEADLESS_MODE_PROTOCOL_TEST(StorageCookiesIsolatedByContext,
+                            "storage/storage-cookies-isolated-by-context.js")
+
 class HeadlessModeProtocolBrowserTestWithDownload
     : public HeadlessModeProtocolBrowserTest {
  public:
@@ -592,6 +592,10 @@ HEADLESS_MODE_PROTOCOL_TEST_F(
     HeadlessModeDevToolsPolicyBlocklistProtocolTest,
     OopifSameDocumentNavigationBlocklist,
     "target/oopif-same-document-navigation-blocklist.js")
+
+HEADLESS_MODE_PROTOCOL_TEST_F(HeadlessModeDevToolsPolicyBlocklistProtocolTest,
+                              NotInspectableTargetNotListed,
+                              "target/not-inspectable-target-not-listed.js")
 
 class HeadlessModeDevToolsPolicyAllowlistProtocolTest
     : public HeadlessModeProtocolBrowserTest {

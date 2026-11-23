@@ -27,6 +27,7 @@
 #include "ash/system/usb_peripheral/usb_peripheral_notification_controller.h"
 #include "ash/webui/camera_app_ui/document_scanner_installer.h"
 #include "ash/wm/coral/coral_controller.h"
+#include "base/check.h"
 #include "base/check_deref.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
@@ -121,7 +122,6 @@
 #include "chrome/browser/ash/input_method/input_method_configuration.h"
 #include "chrome/browser/ash/lobster/lobster_client_factory_impl.h"
 #include "chrome/browser/ash/locale/startup_settings_cache.h"
-#include "chrome/browser/ash/logging/logging.h"
 #include "chrome/browser/ash/login/demo_mode/demo_session.h"
 #include "chrome/browser/ash/login/helper.h"
 #include "chrome/browser/ash/login/lock/screen_locker.h"
@@ -236,6 +236,7 @@
 #include "chromeos/ash/components/install_attributes/install_attributes.h"
 #include "chromeos/ash/components/language_preferences/language_preferences.h"
 #include "chromeos/ash/components/local_search_service/public/cpp/local_search_service_proxy_factory.h"
+#include "chromeos/ash/components/logging/log_redirect.h"
 #include "chromeos/ash/components/login/auth/auth_events_recorder.h"
 #include "chromeos/ash/components/login/login_state/login_state.h"
 #include "chromeos/ash/components/login/session/session_termination_manager.h"
@@ -1012,6 +1013,8 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
   // Enable per-user metrics support as soon as user_manager is created.
   g_browser_process->metrics_service()->InitPerUserMetrics();
 
+  user_adding_screen_ = std::make_unique<UserAddingScreen>();
+
   screen_locker_controller_ = std::make_unique<ScreenLockerController>(
       g_browser_process->local_state(),
       g_browser_process->GetFeatures()->application_locale_storage(),
@@ -1019,7 +1022,7 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
       g_browser_process->platform_part()->browser_policy_connector_ash(),
       SessionManagerClient::Get(), session_termination_manager_.get(),
       session_manager::SessionManager::Get(), user_manager::UserManager::Get(),
-      UserAddingScreen::Get(),
+      user_adding_screen_.get(),
       g_browser_process->platform_part()
           ->multi_user_sign_in_policy_controller(),
       g_browser_process->platform_part()->GetSystemClock());
@@ -1253,6 +1256,15 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
   ash_web_ui_config_manager_ = std::make_unique<AshWebUIConfigManager>(
       g_browser_process->local_state(),
       g_browser_process->GetFeatures()->application_locale_storage(),
+      // TODO(crbug.com/558489113): Revisit callback usage once lifetime is
+      // resolved.
+      base::BindRepeating([]() {
+        metrics::MetricsService* metrics_service =
+            g_browser_process->metrics_service();
+        CHECK(metrics_service);
+        return metrics_service;
+      }),
+      g_browser_process->variations_service(),
       g_browser_process->platform_part()->browser_policy_connector_ash(),
       g_browser_process->shared_url_loader_factory());
 }
@@ -1452,27 +1464,20 @@ void ChromeBrowserMainPartsAsh::PostProfileInit(Profile* profile,
         base::BindOnce(ShillSetPropertyErrorCallback,
                        shill::kEnableRFC8925Property));
 
-    ash::ShillManagerClient::Get()->SetProperty(
-        shill::kUseLegacyDHCPCDProperty,
-        // The shill property UseLegacyDHCPCD is currently enabled by default.
-        // However, for the Finch study that aims to migrate to dhcpcd10, we
-        // need a Chrome flag that is disabled by default. That is why we use an
-        // opposite flag UseDHCPCD10 in Chrome and flip it here.
-        base::Value(!base::FeatureList::IsEnabled(features::kUseDHCPCD10)),
-        base::DoNothing(),
-        base::BindOnce(ShillSetPropertyErrorCallback,
-                       shill::kUseLegacyDHCPCDProperty));
-
+    // TODO(b/585059642): Remove setting
+    // kEnableSingleCACertVerificationPhase1Property once shill no longer uses
+    // it.
     ash::ShillManagerClient::Get()->SetProperty(
         shill::kEnableSingleCACertVerificationPhase1Property, base::Value(true),
         base::DoNothing(),
         base::BindOnce(ShillSetPropertyErrorCallback,
                        shill::kEnableSingleCACertVerificationPhase1Property));
 
+    // TODO(b/585059642): Remove setting
+    // kEnableSingleCACertVerificationPhase2Property once shill no longer uses
+    // it.
     ash::ShillManagerClient::Get()->SetProperty(
-        shill::kEnableSingleCACertVerificationPhase2Property,
-        base::Value(base::FeatureList::IsEnabled(
-            features::kSingleCaCertVerificationPhase2)),
+        shill::kEnableSingleCACertVerificationPhase2Property, base::Value(true),
         base::DoNothing(),
         base::BindOnce(ShillSetPropertyErrorCallback,
                        shill::kEnableSingleCACertVerificationPhase2Property));
@@ -1712,6 +1717,7 @@ void ChromeBrowserMainPartsAsh::PostMainMessageLoopRun() {
   fast_transition_observer_.reset();
   network_throttling_observer_.reset();
   screen_locker_controller_.reset();
+  user_adding_screen_.reset();
   low_disk_notification_.reset();
   smart_charging_manager_.reset();
   adaptive_screen_brightness_manager_.reset();
@@ -1881,6 +1887,7 @@ void ChromeBrowserMainPartsAsh::PostMainMessageLoopRun() {
 
   content::MediaCaptureDevices::GetInstance()->RemoveAllVideoCaptureObservers();
 
+  camera_general_survey_handler_.reset();
   audio_survey_handler_.reset();
   // The `CrasAudioHandler` needs to outlive the `audio_survey_handler_.`
   // Shutdown after PostMainMessageLoopRun() which should destroy all observers.

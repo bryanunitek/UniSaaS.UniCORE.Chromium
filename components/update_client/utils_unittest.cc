@@ -102,11 +102,8 @@ TEST(UpdateClientUtils, GetCrxComponentId) {
       0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
       0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
   };
-  CrxComponent component;
-  component.pk_hash = base::ToVector(kHash);
-
   EXPECT_EQ(std::string("abcdefghijklmnopabcdefghijklmnop"),
-            GetCrxComponentID(component));
+            GetCrxComponentID({.pk_hash = base::ToVector(kHash)}));
 }
 
 TEST(UpdateClientUtils, GetCrxIdFromPublicKeyHash) {
@@ -200,7 +197,7 @@ TEST(UpdateClientUtils, RemoveUnsecureUrls) {
 }
 
 TEST(UpdateClientUtils, GetArchitecture) {
-  const std::string arch = GetArchitecture();
+  [[maybe_unused]] const std::string arch = GetArchitecture();
 
 #if BUILDFLAG(IS_WIN)
   EXPECT_TRUE(arch == kArchIntel || arch == kArchAmd64 || arch == kArchArm64)

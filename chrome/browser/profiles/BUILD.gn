@@ -110,7 +110,6 @@ source_set("misc") {
     "//chrome/browser/push_messaging:service_impl_public",
     "//chrome/browser/reader_mode",
     "//chrome/browser/reading_list",
-    "//chrome/browser/reduce_accept_language",
     "//chrome/browser/safe_browsing",
     "//chrome/browser/sessions",
     "//chrome/browser/ssl",
@@ -162,6 +161,7 @@ source_set("misc") {
 
   if (is_android) {
     sources += [
+      "android/profile_attributes_storage_android.cc",
       "android/profile_manager_utils.cc",
       "android/profile_resolver.cc",
       "android/profile_resolver.h",
@@ -173,6 +173,7 @@ source_set("misc") {
       "//chrome/browser/android:profile_key_startup_accessor",
       "//chrome/browser/android:profile_token",
       "//chrome/browser/flags:flags_android",
+      "//chrome/browser/preferences:android",
       "//chrome/browser/profiles/android:jni_headers",
       "//chrome/common:constants",
       "//content/public/browser",
@@ -184,7 +185,6 @@ source_set("misc") {
     ]
     deps += [
       "//chrome/browser:chrome_content_browser_client",
-      "//chrome/browser/accessibility/tree_fixing:prefs",
       "//chrome/browser/ui/dialogs:browser_dialogs",
       "//chrome/browser/ui/signin",
     ]
@@ -591,7 +591,7 @@ source_set("profile_io_data") {
     "//base",
     "//chrome/common",
     "//chrome/common:buildflags",
-    "//components/dom_distiller/core",
+    "//components/web_distiller/core",
     "//extensions/buildflags",
     "//net:buildflags",
     "//url",
@@ -621,6 +621,10 @@ source_set("profile_util") {
     "profile_statistics_factory.h",
     "reporting_util.h",
   ]
+
+  if (is_android) {
+    sources += [ "android/profile_attributes_storage_android.h" ]
+  }
 
   public_deps = [
     ":profile",
@@ -766,7 +770,6 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/bookmarks",
     "//chrome/browser/breadcrumbs",
     "//chrome/browser/browser_actuator",
-    "//chrome/browser/browser_actuator/transport",
     "//chrome/browser/browsing_data",
     "//chrome/browser/btm",
     "//chrome/browser/client_hints",
@@ -804,6 +807,7 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/history_clusters",
     "//chrome/browser/language",
     "//chrome/browser/language_detection",
+    "//chrome/browser/launchpad",
     "//chrome/browser/loader",
     "//chrome/browser/login_detection",
     "//chrome/browser/lookalikes",
@@ -850,9 +854,9 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/private_insights",
     "//chrome/browser/private_verification_tokens",
     "//chrome/browser/push_messaging",
+    "//chrome/browser/readaloud",
     "//chrome/browser/reader_mode",
     "//chrome/browser/reading_list",
-    "//chrome/browser/reduce_accept_language",
     "//chrome/browser/regional_capabilities",
     "//chrome/browser/safe_browsing",
     "//chrome/browser/safe_browsing:advanced_protection",
@@ -873,6 +877,7 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/ssl",
     "//chrome/browser/storage",
     "//chrome/browser/storage_access_api",
+    "//chrome/browser/stream_transport",
     "//chrome/browser/subresource_filter",
     "//chrome/browser/subscription_eligibility",
     "//chrome/browser/supervised_user",
@@ -891,6 +896,7 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/ui/startup",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/toolbar/pinned_toolbar",
+    "//chrome/browser/ui/webui:theme_colors_source_manager",
     "//chrome/browser/undo",
     "//chrome/browser/unified_consent",
     "//chrome/browser/universal_optout",
@@ -944,7 +950,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/feed",
       "//chrome/browser/finds",
       "//chrome/browser/ntp_customization",
-      "//chrome/browser/readaloud",
       "//chrome/browser/tab",
       "//chrome/browser/ui/android",
       "//components/commerce/core:merchant_signal_db_proto",
@@ -955,7 +960,6 @@ source_set("profiles_extra_parts_impl") {
   } else {
     deps += [
       "//chrome/browser/accessibility/phrase_segmentation",
-      "//chrome/browser/accessibility/tree_fixing:service",
       "//chrome/browser/apps/app_service",
       "//chrome/browser/autofill",
       "//chrome/browser/badging",
@@ -988,7 +992,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ui/views/side_panel",
       "//chrome/browser/ui/waap",
       "//chrome/browser/ui/waap:manager",
-      "//chrome/browser/ui/webui:theme_colors_source_manager",
       "//chrome/browser/ui/webui:theme_source",
       "//chrome/browser/ui/webui/ntp:ntp_resource_cache",
       "//chrome/browser/ui/webui/signin",
@@ -1115,6 +1118,10 @@ source_set("profiles_extra_parts_impl") {
     ]
   }
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/browser_actuator/profile_registry" ]
+  }
+
   if (!is_android) {
     deps += [
       "//chrome/browser/password_manager/factories:startup_import_factory",
@@ -1217,6 +1224,10 @@ source_set("unit_tests") {
       "profile_load_tracker_win_unittest.cc",
       "profile_shortcut_manager_unittest_win.cc",
     ]
+    deps += [
+      "//chrome/common:constants",
+      "//components/prefs",
+    ]
   }
 
   if (is_linux) {
@@ -1229,6 +1240,7 @@ source_set("unit_tests") {
     deps += [
       "//chrome/browser/android:profile_token",
       "//chrome/browser/flags:flags_android",
+      "//chrome/browser/preferences:android",
     ]
   }
 
@@ -1315,6 +1327,7 @@ if (!is_android) {
       "//chrome/browser/ui/zoom",
       "//chrome/test:test_support",
       "//chrome/test/base:browser_test_waiters",
+      "//chrome/test/base:chrome_test_scoped_utils",
       "//chrome/test/base:profile_lifecycle_test_utils",
       "//chrome/test/base:testing_browser_process",
       "//components/commerce/core:feature_list",

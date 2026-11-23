@@ -21,12 +21,14 @@ import archive_util
 import data_quality
 import describe
 import dex
+import dex_disassembly
 import dir_metadata
 import file_format
 import function_signature
 import json_config_parser
 import models
 import native
+import native_disassembly
 import pakfile
 import parallel
 import path_util
@@ -418,15 +420,20 @@ def _CreateContainerSymbols(
     raw_symbols.extend(new_raw_symbols)
 
   elf_info = None
+  relocation_addresses = []
   if native_spec:
-    section_ranges, native_symbols, elf_info, native_metrics_by_file = (
-      native.CreateSymbols(
-        apk_spec=apk_spec,
-        native_spec=native_spec,
-        output_directory=output_directory,
-        ninja_source_mapper=ninja_source_mapper,
-        pak_id_map=pak_id_map,
-      )
+    (
+      section_ranges,
+      native_symbols,
+      elf_info,
+      native_metrics_by_file,
+      relocation_addresses,
+    ) = native.CreateSymbols(
+      apk_spec=apk_spec,
+      native_spec=native_spec,
+      output_directory=output_directory,
+      ninja_source_mapper=ninja_source_mapper,
+      pak_id_map=pak_id_map,
     )
     add_syms(
       section_ranges,
@@ -487,6 +494,7 @@ def _CreateContainerSymbols(
     metadata=metadata,
     section_sizes=section_sizes,
     metrics_by_file=metrics_by_file,
+    relocation_addresses=relocation_addresses,
   )
   for symbol in raw_symbols:
     symbol.container = container
@@ -668,6 +676,11 @@ def AddArguments(parser):
     '--title', help='Value for the "title" build_config entry.'
   )
   parser.add_argument('--url', help='Value for the "url" build_config entry.')
+  parser.add_argument(
+    '--save-disassembly',
+    action='store_true',
+    help='Save normalized disassembly for top 10 largest symbols.',
+  )
   _AddContainerArguments(parser, is_top_args=True)
 
 
@@ -1369,6 +1382,7 @@ def CreateSizeInfo(
     all_raw_symbols += raw_symbols
 
   file_format.CalculatePadding(all_raw_symbols)
+  models.AttributeRelocations(container_list, all_raw_symbols)
 
   return models.SizeInfo(build_config, container_list, all_raw_symbols)
 
@@ -1408,6 +1422,18 @@ def Run(top_args, on_config_error):
     )
     size_info = CreateSizeInfo(
       container_specs, build_config, json_config, apk_file_manager
+    )
+
+  if top_args.save_disassembly:
+    input_dir = (
+      top_args.output_directory
+      or os.path.dirname(_IdentifyInputFile(top_args, on_config_error))
+      or '.'
+    )
+    resolver = path_util.PathResolver(input_dir)
+    dex_disassembly.AddSizeInfoDisassembly(size_info, resolver)
+    native_disassembly.AddSizeInfoDisassembly(
+      size_info, resolver, output_directory=top_args.output_directory
     )
 
   if logging.getLogger().isEnabledFor(logging.DEBUG):

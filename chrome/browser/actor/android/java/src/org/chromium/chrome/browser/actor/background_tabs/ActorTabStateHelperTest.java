@@ -82,6 +82,7 @@ import org.chromium.components.tab_group_sync.LocalTabGroupId;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.url.GURL;
 
@@ -145,7 +146,8 @@ public class ActorTabStateHelperTest {
         when(mTab.getIsPinned()).thenReturn(isPinned);
         when(mTabModel.indexOf(mTab)).thenReturn(0);
         when(mTabModel.getTabCreator()).thenReturn(mTabCreator);
-        when(mTabCreator.createFrozenTab(any(), anyInt(), eq(1))).thenReturn(mPlaceholderTab);
+        when(mTabCreator.createFrozenTab(any(), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(mPlaceholderTab);
     }
 
     private void setupDetachmentMocks() {
@@ -190,7 +192,8 @@ public class ActorTabStateHelperTest {
         inOrder.verify(mOnTabDetaching).onResult(mTab);
         inOrder.verify(mTabRemover).removeTab(mTab, false);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel, never()).pinTab(anyInt(), anyBoolean());
     }
 
@@ -241,7 +244,8 @@ public class ActorTabStateHelperTest {
         inOrder.verify(mOnTabDetaching).onResult(mTab);
         inOrder.verify(mTabRemover).removeTab(mTab, false);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel, never()).pinTab(anyInt(), anyBoolean());
     }
 
@@ -278,7 +282,8 @@ public class ActorTabStateHelperTest {
         inOrder.verify(mOnTabDetaching).onResult(mTab);
         inOrder.verify(mTabRemover).removeTab(mTab, false);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel, never()).pinTab(anyInt(), anyBoolean());
     }
 
@@ -313,7 +318,8 @@ public class ActorTabStateHelperTest {
         when(mTabModel.iterator()).thenReturn(Arrays.asList(mTab, tab2).iterator());
         when(mTabModel.getTabById(102)).thenReturn(tab2);
         when(mTabModel.indexOf(tab2)).thenReturn(1);
-        when(mTabCreator.createFrozenTab(any(), anyInt(), eq(2))).thenReturn(mPlaceholderTab);
+        when(mTabCreator.createFrozenTab(any(), anyInt(), eq(2), eq(TabLaunchType.FROM_RESTORE)))
+                .thenReturn(mPlaceholderTab);
 
         ActorTask mockTask = mock(ActorTask.class);
         when(mockTask.getId()).thenReturn(500);
@@ -353,7 +359,8 @@ public class ActorTabStateHelperTest {
 
         ActorTabStateHelper.createAndInsertPlaceholder(mTab, mTabModel);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel, never()).pinTab(anyInt(), anyBoolean());
     }
 
@@ -367,7 +374,8 @@ public class ActorTabStateHelperTest {
 
         ActorTabStateHelper.createAndInsertPlaceholder(mTab, mTabModel);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel).pinTab(eq(101), eq(false));
         verify(mTabModel).moveTab(eq(101), eq(1));
     }
@@ -384,11 +392,12 @@ public class ActorTabStateHelperTest {
 
         ActorTabStateHelper.createAndInsertPlaceholder(mTab, mTabModel);
 
-        verify(mTabCreator).createFrozenTab(eq(testTabState), anyInt(), eq(1));
+        verify(mTabCreator)
+                .createFrozenTab(eq(testTabState), anyInt(), eq(1), eq(TabLaunchType.FROM_RESTORE));
         verify(mTabModel)
                 .mergeListOfTabsToExistingGroup(
                         eq(Collections.singletonList(mPlaceholderTab)),
-                        eq(groupId),
+                        eq(TabGroupId.fromRawToken(groupId)),
                         eq(1),
                         eq(TabGroupMergeNotificationType.DONT_NOTIFY));
     }
@@ -436,7 +445,8 @@ public class ActorTabStateHelperTest {
         Tab placeholder = mock(Tab.class);
         when(placeholder.getId()).thenReturn(300);
 
-        when(mTabCreator.createFrozenTab(eq(tab1State), anyInt(), eq(2)))
+        when(mTabCreator.createFrozenTab(
+                        eq(tab1State), anyInt(), eq(2), eq(TabLaunchType.FROM_RESTORE)))
                 .thenAnswer(
                         invocation -> {
                             int targetIndex = invocation.getArgument(2);
@@ -474,6 +484,21 @@ public class ActorTabStateHelperTest {
         assertEquals(Integer.valueOf(102), session.getTabDataList().get(1).getPlaceholderTabId());
         assertEquals(3, session.getTabDataList().get(1).getOriginalTabIndex());
         assertEquals(42, session.getTabDataList().get(1).getTabWindowId());
+    }
+
+    @Test
+    public void testBackgroundSession_addTab_inheritsWindowId() {
+        Tab tab2 = mock(Tab.class);
+        BackgroundSession.BackgroundTabData tabData1 =
+                new BackgroundSession.BackgroundTabData(mTab, 101, 0, 42);
+        BackgroundSession session = new BackgroundSession(tabData1, 500);
+
+        session.addTab(tab2);
+
+        assertEquals(2, session.getTabDataList().size());
+        assertEquals(42, session.getTabDataList().get(0).getTabWindowId());
+        assertEquals(42, session.getTabDataList().get(1).getTabWindowId());
+        assertNull(session.getTabDataList().get(1).getPlaceholderTabId());
     }
 
     @Test
@@ -1017,7 +1042,7 @@ public class ActorTabStateHelperTest {
         Token tabGroupId = Token.createRandom();
         when(mTab.getTabGroupId()).thenReturn(tabGroupId);
         when(mTab.getId()).thenReturn(TAB_ID);
-        when(mTabModel.containsTabGroup(tabGroupId)).thenReturn(true);
+        when(mTabModel.containsTabGroup(TabGroupId.fromOptionalToken(tabGroupId))).thenReturn(true);
 
         LocalTabGroupId localTabGroupId = new LocalTabGroupId(tabGroupId);
         SavedTabGroup savedGroup = new SavedTabGroup();

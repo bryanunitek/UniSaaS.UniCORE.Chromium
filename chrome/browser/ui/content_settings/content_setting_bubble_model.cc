@@ -30,7 +30,6 @@
 #include "chrome/browser/content_settings/page_specific_content_settings_delegate.h"
 #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
 #include "chrome/browser/download/download_request_limiter.h"
-#include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/permission_bubble_media_access_handler.h"
 #include "chrome/browser/permissions/permission_actions_history_factory.h"
@@ -38,7 +37,6 @@
 #include "chrome/browser/permissions/quiet_notification_permission_ui_config.h"
 #include "chrome/browser/permissions/system/system_permission_settings.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/collected_cookies_infobar_delegate.h"
 #include "chrome/browser/ui/content_settings/content_setting_bubble_model_delegate.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/url_identity.h"
@@ -56,7 +54,6 @@
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/content_settings/core/common/content_settings_utils.h"
 #include "components/custom_handlers/protocol_handler_registry.h"
-#include "components/infobars/content/content_infobar_manager.h"
 #include "components/permissions/constants.h"
 #include "components/permissions/features.h"
 #include "components/permissions/permission_decision_auto_blocker.h"
@@ -918,14 +915,7 @@ void ContentSettingCookiesBubbleModel::CommitChanges() {
   // On some plattforms e.g. MacOS X it is possible to close a tab while the
   // cookies settings bubble is open. This resets the web contents to NULL.
   if (settings_changed()) {
-    if (infobars::IsInfoBarMigrated(
-            infobars::InfoBarDelegate::COLLECTED_COOKIES_INFOBAR_DELEGATE)) {
-      PageSpecificSiteDataDialogController::ShowCollectedCookiesInfoBar(
-          web_contents());
-    } else {
-      CollectedCookiesInfoBarDelegate::Create(
-          infobars::ContentInfoBarManager::FromWebContents(web_contents()));
-    }
+    PageSpecificSiteDataDialogController::ShowInfoBar(web_contents());
   }
   ContentSettingSingleRadioGroup::CommitChanges();
 }
@@ -952,8 +942,10 @@ class ContentSettingPopupBubbleModel
   // ContentSettingBubbleModel:
   void CommitChanges() override;
 
-  // PopupBlockerTabHelper::Observer:
+  // UrlListManager::Observer:
   void BlockedUrlAdded(int32_t id, const GURL& url) override;
+  void OnUrlListManagerDestroying(
+      blocked_content::UrlListManager* manager) override;
 
  private:
   void OnListItemClicked(int index, const ui::Event& event) override;
@@ -993,10 +985,18 @@ void ContentSettingPopupBubbleModel::BlockedUrlAdded(int32_t id,
   AddListItem(CreateUrlListItem(id, url));
 }
 
+void ContentSettingPopupBubbleModel::OnUrlListManagerDestroying(
+    blocked_content::UrlListManager* manager) {
+  url_list_observation_.Reset();
+}
+
 void ContentSettingPopupBubbleModel::OnListItemClicked(int index,
                                                        const ui::Event& event) {
   auto* helper =
       blocked_content::PopupBlockerTabHelper::FromWebContents(web_contents());
+  if (!helper) {
+    return;
+  }
   helper->ShowBlockedPopup(item_id_from_item_index(index),
                            ui::DispositionFromEventFlags(event.flags()));
   RemoveListItem(index);
@@ -1532,7 +1532,16 @@ ContentSettingNotificationsBubbleModel::ContentSettingNotificationsBubbleModel(
   set_done_button_text(l10n_util::GetStringUTF16(
       should_request_system_permission_ ? IDS_PERMISSION_ALLOW
                                         : IDS_OPEN_SETTINGS_LINK));
-  set_cancel_button_text(l10n_util::GetStringUTF16(IDS_PERMISSION_DONT_ALLOW));
+  // Omit the "Don't allow" button when the Chrome NOTIFICATIONS setting cannot
+  // be modified by the user (e.g. force-allowed by policy). Keep
+  // `is_user_modifiable` true so `ContentSettingBubbleContents` does not
+  // relabel the primary "Allow" / "System settings" button to "Got it".
+  if (GetSettingManagedByUser(GetPage().GetMainDocument().GetLastCommittedURL(),
+                              ContentSettingsType::NOTIFICATIONS, GetProfile(),
+                              nullptr)) {
+    set_cancel_button_text(
+        l10n_util::GetStringUTF16(IDS_PERMISSION_DONT_ALLOW));
+  }
 }
 
 ContentSettingNotificationsBubbleModel::
@@ -1792,9 +1801,17 @@ ContentSettingFramebustBlockBubbleModel::
 void ContentSettingFramebustBlockBubbleModel::OnListItemClicked(
     int index,
     const ui::Event& event) {
-  FramebustBlockTabHelper::From(
-      tabs::TabInterface::GetFromContents(web_contents()))
-      ->OnBlockedUrlClicked(index);
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+  auto* helper = tab ? FramebustBlockTabHelper::From(tab) : nullptr;
+  if (!helper) {
+    return;
+  }
+  helper->OnBlockedUrlClicked(index);
+}
+
+void ContentSettingFramebustBlockBubbleModel::OnUrlListManagerDestroying(
+    blocked_content::UrlListManager* manager) {
+  url_list_observation_.Reset();
 }
 
 ContentSettingFramebustBlockBubbleModel*

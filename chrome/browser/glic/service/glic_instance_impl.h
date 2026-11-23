@@ -12,6 +12,7 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/observer_list.h"
 #include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -47,6 +48,7 @@
 #include "chrome/browser/glic/host/context/glic_sharing_manager_impl.h"
 #endif
 
+class BrowserWindowInterface;
 class GlobalBrowserCollection;
 class Profile;
 
@@ -59,7 +61,8 @@ class ContextualCueingService;
 class EmptyEmbedderDelegate;
 class GlicExperimentalTriggeringManager;
 class GlicGeminiEnterpriseManager;
-class GlicMetrics;
+class GlicInstanceObserver;
+class GlicProviderSpec;
 class GlicSkillsManagerImpl;
 class GlicUiEmbedder;
 class GlicWebContentsManager;
@@ -136,6 +139,9 @@ class GlicInstanceImpl : public GlicInstance,
                            ukm::SourceId source_id) = 0;
     virtual void OnUserInputSubmitted(ukm::SourceId source_id) = 0;
     virtual void OnFreOptInShown(ukm::SourceId source_id) = 0;
+    // Called when the user left one of this instance's panels. See
+    // `GlicUiEmbedder::Delegate::OnUserLeftPanel()`.
+    virtual void OnUserLeftPanel(BrowserWindowInterface& window) = 0;
 
     // Called to create a new web contents for the glic instance.
     virtual std::unique_ptr<GlicWebContentsManager>
@@ -146,12 +152,14 @@ class GlicInstanceImpl : public GlicInstance,
       Profile* profile,
       InstanceId instance_id,
       base::WeakPtr<InstanceCoordinatorDelegate> coordinator_delegate,
-      GlicMetrics* metrics,
       ContextualCueingService* contextual_cueing_service);
   ~GlicInstanceImpl() override;
 
   GlicInstanceImpl(const GlicInstanceImpl&) = delete;
   GlicInstanceImpl& operator=(const GlicInstanceImpl&) = delete;
+
+  void AddObserver(GlicInstanceObserver* observer);
+  void RemoveObserver(GlicInstanceObserver* observer);
 
   Profile* profile() { return profile_; }
   GlicKeyedService* service() { return service_; }
@@ -194,9 +202,11 @@ class GlicInstanceImpl : public GlicInstance,
   bool IsHibernated() const override;
 
   bool HasActiveEmbedder() const override;
+  bool IsShowingInSidePanel(const tabs::TabInterface& tab) const;
   bool IsDetached();
   bool IsActuating() const override;
   bool HasLiveSurface() const override;
+  bool HasActiveExperimentalTriggeringSession() const override;
   bool IsInvoking() const override;
   bool IsLiveMode() const override;
 
@@ -228,11 +238,13 @@ class GlicInstanceImpl : public GlicInstance,
   void UnbindTab(tabs::TabInterface* tab);
   GlicUiEmbedder* GetEmbedderForTab(tabs::TabInterface* tab);
   bool ContextAccessIndicatorEnabled();
-  void CloseAllEmbedders();
+  void CloseAllEmbedders(const CloseOptions& options);
   Host& host() override;
 
   // GlicInstance:
   void SendAdditionalContext(mojom::AdditionalContextPtr context) override;
+  void NotifyDataTransferActionsBlocked(
+      mojom::DataTransferActionsBlockedNoticePtr notice) override;
   void FocusIfActive() override;
   void NotifyActorTaskListRowClicked(int32_t task_id) override;
   const InstanceId& id() const override;
@@ -265,7 +277,8 @@ class GlicInstanceImpl : public GlicInstance,
   // client. When running hidden, drives offscreen rendering on Android.
   void SetHiddenInitializing(bool initializing);
 
-  // Called exactly once, right before the instance is destroyed.
+  // Called exactly once, right before the instance is destroyed or shut down
+  // (whichever comes first), and before its host WebContents are torn down.
   using DestructionCallback = base::OnceCallback<void(GlicInstance*)>;
   base::CallbackListSubscription RegisterWillBeDestroyed(
       DestructionCallback callback) override;
@@ -289,6 +302,8 @@ class GlicInstanceImpl : public GlicInstance,
   void PrepareForOpen() override;
   void OnUserInputSubmitted(mojom::WebClientMode mode,
                             mojom::PromptType prompt_type) override;
+  void OnResponseStarted() override;
+  void OnResponseStopped(mojom::ResponseStopCause cause) override;
   void OnInteractionModeChange(mojom::WebClientMode new_mode) override;
   glic::GlicInstanceMetrics& instance_metrics() override;
   glic::GlicInstanceMetricsBackwardsCompatibility&
@@ -311,6 +326,7 @@ class GlicInstanceImpl : public GlicInstance,
   // Notifies that the embedder has closed. Guaranteed to be called for all
   // close sources.
   void DidCloseFor(EmbedderKey key, EmbedderCloseReason reason) override;
+  void OnUserLeftPanel(BrowserWindowInterface& window) override;
   void UpdatePanelState() override;
   // Opens the floating UI for this instance
   void Detach(tabs::TabInterface& tab) override;
@@ -329,6 +345,11 @@ class GlicInstanceImpl : public GlicInstance,
   void WebUiStateChanged(mojom::WebUiState state) override;
   void ClientLoadErrorOccurred(ClientLoadErrorReason reason) override;
   void ContextAccessIndicatorChanged(bool enabled) override;
+
+  // Returns true if `url` is a tutorial or marketing URL eligible to bypass
+  // onboarding suppression and auto-peek during daisy chaining.
+  static bool IsTutorialMarketingUrl(const GURL& url,
+                                     const GlicProviderSpec& provider_spec);
 
   // Test support.
 #if !BUILDFLAG(IS_ANDROID)
@@ -412,13 +433,12 @@ class GlicInstanceImpl : public GlicInstance,
   void UpdateLastActiveTime(EmbedderKey key);
   bool ShouldShowInactiveSidePanel(const SidePanelShowOptions& options) const;
 
-  bool ShouldPinOnBind() const;
-
   // Idempotency helper: if the instance is hibernated
   // (!host_.webui_contents()), creates the WebUI container. No-op if contents
   // already exist.
   void EnsureHostAwake();
 
+  tabs::TabInterface* FindForegroundTabToActivate() const;
   void MaybeActivateForegroundEmbedder();
   void MaybeRemoveBlankInstanceOnClose();
 
@@ -452,6 +472,7 @@ class GlicInstanceImpl : public GlicInstance,
   mojom::PanelState ComputePanelState();
 
   void OnActuatingChanged(bool actuating);
+  void OnExperimentalTriggeringSessionChanged(bool active);
   // Returns the WebContents to attach for offscreen rendering: the WebUI
   // contents in webview mode, or the guest contents in NoWebview mode.
   // TODO(b/534807813): Remove once webview is deleted; callers should use
@@ -463,6 +484,7 @@ class GlicInstanceImpl : public GlicInstance,
   ConversationInfoChangedCallbackList conversation_info_changed_callback_list_;
 
   base::OnceCallbackList<void(GlicInstance*)> will_be_destroyed_callbacks_;
+  base::ObserverList<GlicInstanceObserver> observers_;
 
   raw_ptr<Profile> profile_;
   raw_ptr<GlicKeyedService> service_;
@@ -510,6 +532,7 @@ class GlicInstanceImpl : public GlicInstance,
       experimental_triggering_manager_;
   base::CallbackListSubscription pinned_tabs_change_subscription_;
   base::CallbackListSubscription actuating_changed_subscription_;
+  base::CallbackListSubscription experimental_triggering_session_subscription_;
 
   base::OneShotTimer inactivity_timer_;
   base::Time last_activation_timestamp_;

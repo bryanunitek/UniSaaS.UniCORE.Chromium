@@ -32,6 +32,10 @@ mojom("mojo_bindings") {
           cpp = "::context_hub::ChromeHistoryEntry"
         },
         {
+          mojom = "browser.context_hub.mojom.SearchQuery"
+          cpp = "::context_hub::SearchQuery"
+        },
+        {
           mojom = "browser.context_hub.mojom.SourceReference"
           cpp = "::context_hub::SourceReference"
         },
@@ -56,6 +60,10 @@ mojom("mojo_bindings") {
           cpp = "::context_hub::AutoTodosGenerationMetadata"
         },
         {
+          mojom = "browser.context_hub.mojom.LaunchpadTask"
+          cpp = "::launchpad::LaunchpadTask"
+        },
+        {
           mojom = "browser.context_hub.mojom.EntryType"
           cpp = "::context_hub::MemoryBankType"
         },
@@ -78,6 +86,7 @@ mojom("mojo_bindings") {
       ]
       traits_headers = [ "context_hub_mojom_traits.h" ]
       traits_sources = [ "context_hub_mojom_traits.cc" ]
+      traits_public_deps = [ "//chrome/browser/launchpad" ]
       traits_deps = [
         "//base",
         "//chrome/browser/context_hub/auto_todos",
@@ -110,6 +119,7 @@ source_set("context_hub_page_handler") {
     "//chrome/browser/context_hub",
     "//chrome/browser/favicon",
     "//chrome/browser/history",
+    "//chrome/browser/launchpad",
     "//chrome/browser/page_image_service",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
@@ -130,6 +140,7 @@ source_set("context_hub_page_handler") {
       "context_hub_tab_provider_desktop.cc",
       "context_hub_tab_provider_desktop.h",
     ]
+    public_deps += [ "//chrome/browser/context_hub/record_replay" ]
     deps += [
       "//base:i18n",
       "//chrome/browser/context_hub:memory_banks_shortcut",
@@ -166,6 +177,7 @@ source_set("context_hub") {
 
   deps = [
     "//chrome/browser/context_hub:features",
+    "//chrome/browser/launchpad",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/context_hub:resources",
     "//chrome/common",
@@ -191,6 +203,7 @@ source_set("unit_tests") {
     "//chrome/browser/context_hub",
     "//chrome/browser/favicon",
     "//chrome/browser/history",
+    "//chrome/browser/launchpad",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/personal_context",
     "//chrome/browser/tab_group_sync:factories",
@@ -200,6 +213,8 @@ source_set("unit_tests") {
     "//components/favicon_base",
     "//components/history/core/browser",
     "//components/history/core/test",
+    "//components/optimization_guide/core",
+    "//components/passage_embeddings/core:test_support",
     "//components/personal_context/core:test_support",
     "//components/personal_context/proto:personal_context_proto",
     "//components/saved_tab_groups/test_support",
@@ -219,6 +234,7 @@ source_set("unit_tests") {
       "//chrome/browser/context_hub:memory_banks_shortcut",
       "//chrome/browser/glic",
       "//chrome/browser/glic/test_support",
+      "//chrome/browser/speech",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui:test_support",
       "//chrome/browser/ui/tabs:test_support",

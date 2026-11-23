@@ -33,14 +33,15 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/features.h"
 #include "net/base/reconnect_notifier.h"
+#include "net/base/request_priority.h"
 #include "net/socket/next_proto.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/constants.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 
 #if BUILDFLAG(ENABLE_DEVICE_BOUND_SESSIONS)
 #include "chrome/browser/net/device_bound_session_prewarmer.h"
 #include "content/public/browser/network_service_instance.h"
-#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #endif
 
 namespace {
@@ -332,6 +333,7 @@ void SearchEnginePreconnector::StopPreconnecting() {
   }
 #endif
   timer_.Stop();
+  dictionary_prewarmer_.reset();
 }
 
 void SearchEnginePreconnector::StartPreconnecting(bool with_startup_delay) {
@@ -372,6 +374,9 @@ void SearchEnginePreconnector::PreconnectDSE(bool is_startup) {
     }
   };
 #endif
+  absl::Cleanup reset_dictionary_prewarmer = [this] {
+    dictionary_prewarmer_.reset();
+  };
   if (!base::FeatureList::IsEnabled(features::kPreconnectToSearch)) {
     return;
   }
@@ -420,10 +425,19 @@ void SearchEnginePreconnector::PreconnectDSE(bool is_startup) {
           &SearchEnginePreconnector::OnReconnectObserverPipeDisconnected,
           base::Unretained(this)));
     }
-  } else if (std::optional<base::TimeDelta> initial_rtt =
-                 net::features::GetQuicPreconnectInitialRtt()) {
-    keepalive_config.emplace();
-    keepalive_config->initial_rtt = *initial_rtt;
+  } else {
+    if (std::optional<base::TimeDelta> initial_rtt =
+            net::features::GetQuicPreconnectInitialRtt()) {
+      keepalive_config.emplace();
+      keepalive_config->initial_rtt = *initial_rtt;
+    }
+    if (std::optional<net::RequestPriority> preconnect_priority =
+            net::features::GetPreconnectInitialPriority()) {
+      if (!keepalive_config.has_value()) {
+        keepalive_config.emplace();
+      }
+      keepalive_config->preconnect_priority = *preconnect_priority;
+    }
   }
 
   if (!base::GetFieldTrialParamByFeatureAsBool(features::kPreconnectToSearch,
@@ -435,6 +449,10 @@ void SearchEnginePreconnector::PreconnectDSE(bool is_startup) {
       std::move(reset_prewarmer).Cancel();
     }
 #endif
+
+    if (MaybePrewarmDictionary(preconnect_url)) {
+      std::move(reset_dictionary_prewarmer).Cancel();
+    }
 
     net::SchemefulSite schemeful_site(preconnect_url);
     auto network_anonymziation_key =
@@ -609,6 +627,9 @@ void SearchEnginePreconnector::OnConnectionEstablished(
 
 void SearchEnginePreconnector::OnSessionClosed(
     bool was_ever_used_to_create_streams) {
+  if (dictionary_prewarmer_) {
+    dictionary_prewarmer_->OnSessionClosed();
+  }
   bool reset_on_used = base::FeatureList::IsEnabled(
       features::kResetConnectionFailureOnSessionUsed);
   if ((reset_on_used && was_ever_used_to_create_streams) || !IsShortSession()) {
@@ -650,6 +671,9 @@ void SearchEnginePreconnector::OnNetworkEvent(net::NetworkChangeEvent event) {
 }
 
 void SearchEnginePreconnector::OnConnectionFailed() {
+  if (dictionary_prewarmer_) {
+    dictionary_prewarmer_->OnConnectionFailed();
+  }
   consecutive_connection_failure_++;
   if (RebindPreconnectReceiversEnabled() &&
       OnlyBindOnConnectionClosedOrFailed()) {
@@ -700,6 +724,13 @@ SearchEnginePreconnector::GetConnectionKeepAliveConfig() {
   CHECK(SearchEnginePreconnect2Enabled());
   net::ConnectionKeepAliveConfig config;
   config.quic_connection_options = net::features::kQuicConnectionOptions.Get();
+  // Keep `preconnect_priority` boosted even in `ShouldSavePower()`: unlike
+  // periodic keepalive PINGs or shortened QUIC PTOs, priority ordering only
+  // affects local DNS/job queue scheduling and transmits no extra packets.
+  if (std::optional<net::RequestPriority> preconnect_priority =
+          net::features::GetPreconnectInitialPriority()) {
+    config.preconnect_priority = *preconnect_priority;
+  }
 
   // If the device is in low power mode, fallback to the old preconnect
   // interval, disable connection keepalive, and leave `initial_rtt` unset so
@@ -729,4 +760,21 @@ SearchEnginePreconnector::GetConnectionKeepAliveConfig() {
   }
   CHECK(config.IsValid());
   return config;
+}
+
+bool SearchEnginePreconnector::MaybePrewarmDictionary(const GURL& url) {
+  if (!url.is_valid() || !url.SchemeIs(url::kHttpsScheme) ||
+      !SearchEnginePreconnect2Enabled() ||
+      !base::FeatureList::IsEnabled(
+          features::kSearchEnginePrewarmDictionaryOnPreconnect)) {
+    return false;
+  }
+  if (dictionary_prewarmer_ && dictionary_prewarmer_->prewarm_url() == url) {
+    dictionary_prewarmer_->Refresh();
+    return true;
+  }
+  dictionary_prewarmer_ =
+      std::make_unique<SearchEngineDictionaryPrewarmer>(url, browser_context_);
+  dictionary_prewarmer_->Prewarm();
+  return true;
 }

@@ -43,11 +43,6 @@ BASE_FEATURE_PARAM(bool,
                    "prompt_user_for_navigation_to_new_origins",
                    false);
 BASE_FEATURE_PARAM(bool,
-                   kGlicConfirmNavigationToNewOriginsDarkLaunch,
-                   &kGlicCrossOriginNavigationGating,
-                   "confirm_navigation_to_new_origins_dark_launch",
-                   false);
-BASE_FEATURE_PARAM(bool,
                    kGlicNavigationGatingUseSiteNotOrigin,
                    &kGlicCrossOriginNavigationGating,
                    "gate_on_site_not_origin",
@@ -159,7 +154,7 @@ const base::FeatureParam<base::TimeDelta>
 BASE_FEATURE(kGlicActorFileUploadTool, base::FEATURE_DISABLED_BY_DEFAULT);
 
 const base::FeatureParam<int> kGlicActorFileUploadToolMaxFileSizeBytes{
-    &kGlicActorFileUploadTool, "max_file_size_bytes", 5 * 1024 * 1024};
+    &kGlicActorFileUploadTool, "max_file_size_bytes", 100 * 1024 * 1024};
 
 const base::FeatureParam<base::TimeDelta> kGlicActorFileUploadToolTimeout{
     &kGlicActorFileUploadTool, "timeout", base::Seconds(30)};
@@ -193,6 +188,10 @@ BASE_FEATURE(kActorScriptToolSkipPageContent,
 BASE_FEATURE(kActorScriptToolTransientUserActivation,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kActorScriptToolIdValidation, base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kActorExecuteJsTool, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kActorInterceptJavaScriptDialogs,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kActorRecordInvocationSourceCompletionMetrics,
              base::FEATURE_ENABLED_BY_DEFAULT);
@@ -249,6 +248,12 @@ const base::FeatureParam<base::TimeDelta>
         base::Seconds(1)};
 // LINT.ThenChange(//ios/chrome/browser/intelligence/features/features.mm:kActorPageStabilityAutofillPredictionsTimeout)
 
+BASE_FEATURE(kActorStabilizeOncePerBundle, base::FEATURE_DISABLED_BY_DEFAULT);
+
+const base::FeatureParam<bool> kActorBundleSameDocumentNavigationIsBoundary{
+    &kActorStabilizeOncePerBundle, "same_document_navigation_is_boundary",
+    true};
+
 // Experiment with different tool execution delays and timeouts for Actor.
 BASE_FEATURE(kActorPageToolTimeout, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -267,5 +272,13 @@ BASE_FEATURE(kActorTypeToolEnterDelay, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<base::TimeDelta> kActorTypeToolEnterDelayParam{
     &kActorTypeToolEnterDelay, "actor-type-tool-enter-delay",
     base::Milliseconds(600)};
+
+BASE_FEATURE(kActorThrottleOffscreenFrameRate,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kActorOffscreenFrameInterval,
+                   &kActorThrottleOffscreenFrameRate,
+                   base::Milliseconds(60));
 
 }  // namespace actor

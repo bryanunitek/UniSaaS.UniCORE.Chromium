@@ -40,7 +40,6 @@ grit_strings("components_strings") {
     "../contextual_tasks_strings.grdp",
     "../crash_strings.grdp",
     "../dialog_strings.grdp",
-    "../dom_distiller_strings.grdp",
     "../enterprise_strings.grdp",
     "../error_page_strings.grdp",
     "../external_intents_strings.grdp",
@@ -90,6 +89,7 @@ grit_strings("components_strings") {
     "../user_education_strings.grdp",
     "../version_ui_strings.grdp",
     "../wallet_strings.grdp",
+    "../web_distiller_strings.grdp",
     "../webapps_strings.grdp",
     "../webxr_strings.grdp",
   ]
@@ -150,6 +150,9 @@ grit_strings("components_locale_settings") {
                      "ms",
                    ]
   if (!is_android && !is_ios) {
+    # grit_strings() does not enable zstd by default, but the terms_*.html
+    # files are compressed by default (with zstd).
+    use_zstd = true
     if (is_chrome_branded) {
       inputs += process_file_template(
               _terms_locales,

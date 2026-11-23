@@ -104,6 +104,8 @@ import org.chromium.chrome.browser.tabmodel.TabModelSelectorTabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorTabObserver;
 import org.chromium.chrome.browser.tabstrip.StripVisibilityState;
 import org.chromium.chrome.browser.tabstrip.TabStripSceneLayerHolder;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
+import org.chromium.chrome.browser.tasks.tab_management.TabGroupHoverCardView;
 import org.chromium.chrome.browser.tasks.tab_management.TabGroupListBottomSheetCoordinator;
 import org.chromium.chrome.browser.tasks.tab_management.TabHoverCardView;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
@@ -255,11 +257,12 @@ public class StripLayoutHelperManager
     // Non-null only when the WebUI new tab button is enabled.
     private @Nullable NtbWebUiCoordinator mNtbWebUiCoordinator;
     private final ViewStub mTabHoverCardViewStub;
+    private final ViewStub mTabGroupHoverCardViewStub;
     private float mLastVisibleViewportOffsetY;
     private @Nullable OmniboxStub mOmniboxStub;
     private final Callback<String> mUrlTextChangeListener =
             (ignored) -> {
-                getActiveStripLayoutHelper().clearTabHoverState();
+                getActiveStripLayoutHelper().clearHoverState();
             };
     private float mSceneLayerYOffset;
     private float mSceneLayerVisibleHeight; // Used during height transition.
@@ -371,9 +374,12 @@ public class StripLayoutHelperManager
                 return;
             }
 
-            // Inflate the hover card ViewStub if not already inflated.
+            // Inflate the hover card ViewStubs if not already inflated.
             if (mTabHoverCardViewStub.getParent() != null) {
                 mTabHoverCardViewStub.inflate();
+            }
+            if (mTabGroupHoverCardViewStub.getParent() != null) {
+                mTabGroupHoverCardViewStub.inflate();
             }
 
             // Run whichever coordinator is losing hover before the one gaining hover so that
@@ -478,6 +484,7 @@ public class StripLayoutHelperManager
      *     tab drag and drop.
      * @param controlContainerView View passed to {@link TabStripDragHandler} for drag and drop.
      * @param tabHoverCardViewStub The ViewStub representing the strip tab hover card.
+     * @param tabGroupHoverCardViewStub The ViewStub representing the strip tab group hover card.
      * @param tabContentManagerSupplier Supplier of the manager providing tab thumbnail snapshots.
      * @param browserControlsStateProvider BrowserControlsStateProvider for drag drop.
      * @param windowAndroid The {@link WindowAndroid} instance to access Activity.
@@ -503,6 +510,7 @@ public class StripLayoutHelperManager
      *     registering menu or keyboard action handlers.
      * @param activityCreationUptimeMs The {@link SystemClock#uptimeMillis()} timestamp when the
      *     hosting activity was created, or 0 if unavailable.
+     * @param tabWindowManagerSupplier Supplier for the {@link TabWindowManager}.
      */
     // TODO(crbug.com/484116872): Suppressing to observe SharedPreferences, which is discouraged;
     // should use another messaging channel instead.
@@ -519,6 +527,7 @@ public class StripLayoutHelperManager
             DragAndDropDelegate dragDropDelegate,
             View controlContainerView,
             ViewStub tabHoverCardViewStub,
+            ViewStub tabGroupHoverCardViewStub,
             MonotonicObservableSupplier<TabContentManager> tabContentManagerSupplier,
             BrowserControlsStateProvider browserControlsStateProvider,
             ActivityWindowAndroid windowAndroid,
@@ -542,7 +551,8 @@ public class StripLayoutHelperManager
             TabObscuringHandler tabObscuringHandler,
             @Nullable BooleanSupplier canActivateTabLayoutToggleMenuSupplier,
             MenuOrKeyboardActionController menuOrKeyboardActionController,
-            long activityCreationUptimeMs) {
+            long activityCreationUptimeMs,
+            Supplier<TabWindowManager> tabWindowManagerSupplier) {
         mContext = context;
         mWindowAndroid = windowAndroid;
         Resources res = context.getResources();
@@ -672,6 +682,7 @@ public class StripLayoutHelperManager
                         this::updateHelperEndMargins);
 
         mTabHoverCardViewStub = tabHoverCardViewStub;
+        mTabGroupHoverCardViewStub = tabGroupHoverCardViewStub;
 
         if (MultiWindowUtils.isMultiInstanceApi31Enabled()) {
             mTabStripDragHandler =
@@ -686,7 +697,8 @@ public class StripLayoutHelperManager
                             dragDropDelegate,
                             browserControlsStateProvider,
                             () -> windowAndroid.getActivity().get(),
-                            toolbarManager.getTabStripHeightSupplier());
+                            toolbarManager.getTabStripHeightSupplier(),
+                            tabWindowManagerSupplier);
 
             backPressManager.addHandler(
                     mTabStripDragHandler, BackPressHandler.Type.CANCEL_TAB_STRIP_DRAG);
@@ -791,6 +803,13 @@ public class StripLayoutHelperManager
                             assumeNonNull(mTabModelSelector), tabContentManagerSupplier);
                     mNormalHelper.setTabHoverCardView(hoverCardView);
                     mIncognitoHelper.setTabHoverCardView(hoverCardView);
+                });
+        tabGroupHoverCardViewStub.setOnInflateListener(
+                (viewStub, view) -> {
+                    var hoverCardView = (TabGroupHoverCardView) view;
+                    hoverCardView.initialize(assumeNonNull(mTabModelSelector));
+                    mNormalHelper.setTabGroupHoverCardView(hoverCardView);
+                    mIncognitoHelper.setTabGroupHoverCardView(hoverCardView);
                 });
 
         if (tabModelStartupInfoSupplier != null) {
@@ -978,13 +997,13 @@ public class StripLayoutHelperManager
     private void pushAndUpdateStrip(float yOffsetDp, float visibleHeightDp) {
         if (mResourceManager == null) return;
 
-        Tab selectedTab =
+        Tab activeTab =
                 mTabModelSelector == null
                         ? null
                         : mTabModelSelector
                                 .getCurrentModel()
                                 .getTabAt(mTabModelSelector.getCurrentModel().index());
-        int selectedTabId = selectedTab == null ? TabModel.INVALID_TAB_INDEX : selectedTab.getId();
+        int activeTabId = activeTab == null ? TabModel.INVALID_TAB_INDEX : activeTab.getId();
 
         // When tab strip is hiding, animation will trigger the toolbar moving up and tab strip
         // fade-out in place. We use the visible height to decide the transition progress then
@@ -1005,7 +1024,7 @@ public class StripLayoutHelperManager
                 getActiveStripLayoutHelper().getStripLayoutTabsToRender(),
                 getActiveStripLayoutHelper().getStripLayoutGroupTitlesToRender(),
                 yOffsetDp,
-                selectedTabId,
+                activeTabId,
                 getStripTransitionScrimColor(),
                 mStripTransitionScrimOpacity,
                 getActiveStripLayoutHelper().getLeftPaddingToDraw(),
@@ -1613,6 +1632,13 @@ public class StripLayoutHelperManager
         // overlap with the rest of the tab strip initialization.
         maybeCreateNtbWebUiCoordinator();
 
+        if (getNtbWebUiNativePtr() == null) {
+            // The current model (and its Profile) is already initialized by
+            // TabModelSelectorImpl#onNativeLibraryReady before #setTabModelSelector is called.
+            mTabStripTreeProvider.setProfile(
+                    assertNonNull(mTabModelSelector.getCurrentModel().getProfile()));
+        }
+
         updateTitleCacheForInit();
 
         if (mTabModelSelector.isTabStateInitialized()) {
@@ -1653,11 +1679,6 @@ public class StripLayoutHelperManager
                     /** Returns the actual current time of the app in ms. */
                     public long time() {
                         return SystemClock.uptimeMillis();
-                    }
-
-                    @Override
-                    public void willCloseTab(Tab tab, boolean didCloseAlone) {
-                        getStripLayoutHelper(tab.isIncognitoBranded()).willCloseTab(tab);
                     }
 
                     @Override
@@ -1702,12 +1723,6 @@ public class StripLayoutHelperManager
                     public void onFinishingTabClosure(
                             Tab tab, @TabClosingSource int closingSource) {
                         getStripLayoutHelper(tab.isIncognitoBranded()).tabClosed(tab);
-                        mTrailingButtonsCoordinator.updateTrailingButtons();
-                    }
-
-                    @Override
-                    public void willCloseAllTabs(boolean incognito) {
-                        getStripLayoutHelper(incognito).willCloseAllTabs();
                         mTrailingButtonsCoordinator.updateTrailingButtons();
                     }
 

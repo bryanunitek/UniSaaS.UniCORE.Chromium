@@ -2787,8 +2787,14 @@ void SkiaRenderer::DrawTextureQuad(const TextureDrawQuad* quad,
   const float targeted_hdr_headroom =
       quad->dynamic_range_limit.ComputeEffectiveHdrHeadroom(
           current_frame()->display_color_spaces.GetHdrHeadroom());
-  const bool needs_tone_map = gfx::ToneMapUtil::UseGlobalToneMapFilter(
-      src_color_space, hdr_metadata, targeted_hdr_headroom);
+  // When passing through HDR metadata, the system compositor tone maps the
+  // content using its metadata, so don't tone map it here.
+  const bool hdr_passthrough =
+      quad == current_frame()->hdr_passthrough_quad.get();
+  const bool needs_tone_map =
+      !hdr_passthrough &&
+      gfx::ToneMapUtil::UseGlobalToneMapFilter(src_color_space, hdr_metadata,
+                                               targeted_hdr_headroom);
 
   sk_sp<SkColorSpace> override_color_space;
   if (overlay_color_space) {
@@ -3686,7 +3692,10 @@ void SkiaRenderer::UpdateRenderPassTextures(
     // be destroyed when the backing is destroyed.
     if (!(root_buffer_queue_ && backing.is_root) && !backing.buffer_queue) {
       const bool should_stash_scanout_backing =
-          backing.is_scanout && !scanout_backing_for_reuse_ &&
+          backing.is_scanout &&
+          (!scanout_backing_for_reuse_ ||
+           backing.size.GetArea() >
+               scanout_backing_for_reuse_->size.GetArea()) &&
           base::FeatureList::IsEnabled(kReuseScanoutRenderPassBacking);
 #if BUILDFLAG(IS_WIN)
       // We only expect scanout backings with partially delegated compositing.
@@ -3701,8 +3710,13 @@ void SkiaRenderer::UpdateRenderPassTextures(
         // a scanout backing.
         //
         // If there are multiple scanout backings being discarded, only keep the
-        // first one we see. This is not a great heuristic, but it is not worse
-        // than not keeping a reuse pool.
+        // largest one we see. This lets us avoid extra allocation when we go
+        // from multiple web contents (e.g. split tab) to a single web contents.
+        // This is not worse than not keeping a reuse pool.
+        if (scanout_backing_for_reuse_) {
+          skia_output_surface_->DestroySharedImage(
+              scanout_backing_for_reuse_->mailbox);
+        }
         scanout_backing_for_reuse_.emplace(std::move(backing));
       } else {
         skia_output_surface_->DestroySharedImage(backing.mailbox);
@@ -4157,6 +4171,14 @@ void SkiaRenderer::PrepareRenderPassOverlay(
   if (filter_bounds.IsEmpty()) {
     return;
   }
+
+  // When a RenderPassDrawQuad with a backdrop filter is promoted to an overlay
+  // (e.g., CABackdropLayer on macOS), the OS compositor applies the backdrop
+  // filter. Clear `backdrop_filter` and `backdrop_filter_bounds` so Skia does
+  // not redundantly execute a backdrop filter pass on the transparent overlay
+  // backing.
+  rpdq_params.backdrop_filter = nullptr;
+  rpdq_params.backdrop_filter_bounds.reset();
 
   SharedImageFormat si_format;
   gfx::ColorSpace color_space;
