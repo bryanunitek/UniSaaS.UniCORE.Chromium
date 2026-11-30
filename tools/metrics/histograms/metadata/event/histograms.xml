@@ -74,7 +74,7 @@ chromium-metrics-reviews@google.com.
 <!-- LINT.ThenChange(//cc/metrics/scroll_jank_v4_result.h:JankReason) -->
 
 <histogram name="Event.Android.GestureScrollEnd.TimeSpentInBinder" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -88,7 +88,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Event.Android.GestureScrollEnd.TotalBinderTransactions"
-    units="counts" expires_after="2027-03-21">
+    units="counts" expires_after="2027-05-23">
   <owner>nafisabedin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -166,19 +166,6 @@ chromium-metrics-reviews@google.com.
     tool as the device for the drag. The tool used for drags is not discernible
     when the drag is initiated outside of the browser's window, so those drags
     will be recorded as using the unknown tool.
-  </summary>
-</histogram>
-
-<histogram name="Event.GestureCreated" enum="UIEventType"
-    expires_after="2025-06-22">
-  <owner>kuscher@google.com</owner>
-  <owner>input-dev@chromium.org</owner>
-  <summary>
-    The gesture-events recognized and dispatched by the browser gesture
-    recognizer. This replaces Ash.GestureCreated, which did not record events on
-    Android and Windows.
-
-    Note: this metric was expired from 2020-03-01 to 2023-04-04.
   </summary>
 </histogram>
 
@@ -615,8 +602,12 @@ chromium-metrics-reviews@google.com.
     scroll only has 12 frames, the next scroll has 40 frames and the scroll
     after has 12 frames, the metric only will be emitted after the 3rd scroll.
     This means the last incomplete window might not get reported as the browser
-    terminates. This metric emits zero in the case when no frames were delayed
-    in a window of 64 frames.
+    terminates.
+
+    This metric emits zero in the case when no frames were delayed in a window
+    of 64 frames. Starting in M160 (when ScrollJankV4MetricRoundPercentageUp is
+    enabled), the percentage is rounded up (instead of down) to the nearest
+    integer.
 
     For more details about this metric, please check
     https://docs.google.com/document/d/1AaBvTIf8i-c-WTKkjaL4vyhQMkSdynxo3XEiwpofdeA
@@ -666,7 +657,11 @@ chromium-metrics-reviews@google.com.
     Browser and IO, unlike graphics' smoothness metrics which focus on the core
     graphics pipeline (Renderer/GPU).
 
-    This metric emits zero in the case when no frames were delayed in a scroll.
+    Starting in M160 (when ScrollJankV4MetricRoundPercentageUp is enabled), the
+    percentage is rounded up (instead of down) to the nearest integer, so this
+    metric emits zero if and only if no frames were delayed in a scroll. In M159
+    and below, scrolls with fewer than 1% delayed frames are rounded down to
+    zero.
 
     For more details about this metric, please check
     https://docs.google.com/document/d/1AaBvTIf8i-c-WTKkjaL4vyhQMkSdynxo3XEiwpofdeA
@@ -688,7 +683,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Event.ScrollJank.FrameStageScrollIdBasedCalculationIssues"
-    enum="FrameStageScrollIdBasedCalculationIssues" expires_after="2027-03-14">
+    enum="FrameStageScrollIdBasedCalculationIssues" expires_after="2027-05-23">
   <owner>petrcermak@chromium.org</owner>
   <owner>kartarsingh@google.com</owner>
   <owner>jonross@chromium.org</owner>
@@ -701,7 +696,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Event.ScrollJank.MissedVsyncs.PerFrame" units="counts"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>kartarsingh@google.com</owner>
   <owner>jonross@chromium.org</owner>
   <owner>woa-performance-team@google.com</owner>
@@ -895,7 +890,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="EventLatency.GestureScrollUpdate.{NonTouchscreenScrollInputType}.TotalLatency2"
-    units="microseconds" expires_after="2027-03-14">
+    units="microseconds" expires_after="2027-05-23">
   <owner>jonross@chromium.org</owner>
   <owner>chrome-gpu-metric-alerts@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -917,7 +912,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="EventLatency.TotalLatency" units="microseconds"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>jonross@chromium.org</owner>
   <owner>chrome-gpu-metric-alerts@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>

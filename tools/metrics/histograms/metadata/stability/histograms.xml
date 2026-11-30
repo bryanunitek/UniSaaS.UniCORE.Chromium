@@ -97,7 +97,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ChildProcess.Launched.UtilityProcessHash"
-    enum="UtilityProcessNameHash" expires_after="2027-03-21">
+    enum="UtilityProcessNameHash" expires_after="2027-05-23">
   <owner>wfh@chromium.org</owner>
   <summary>
     Count of child utility process launches, bucketed by the hash of their
@@ -169,16 +169,6 @@ chromium-metrics-reviews@google.com.
     consecutive crash count to reach the threshold and trip the circuit breaker
     in ChildModuleManager. Note that this only captures the cause of the final
     triggering crash in the consecutive crash sequence.
-  </summary>
-</histogram>
-
-<histogram name="ChildProcess.ProcessLifetime.Utility" units="ms"
-    expires_after="2025-05-11">
-  <owner>olivierli@chromium.org</owner>
-  <owner>fdoray@chromium.org</owner>
-  <summary>
-    The time elapsed between the creation and destruction of a utility process.
-    Recorded when the process is recorded as destroyed in PerformanceManager.
   </summary>
 </histogram>
 
@@ -410,7 +400,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Android.ProcessedRealMinidumps"
-    enum="AndroidProcessedMinidumps" expires_after="2027-03-22">
+    enum="AndroidProcessedMinidumps" expires_after="2027-05-23">
   <owner>wnwen@chromium.org</owner>
   <owner>src/components/minidump_uploader/OWNERS</owner>
   <summary>
@@ -422,7 +412,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Stability.Android.RendererCrash" enum="Boolean"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>wnwen@chromium.org</owner>
   <summary>
     Counts renderer crashes including OOMs. Android only. Mirrors old stability

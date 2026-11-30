@@ -1416,6 +1416,23 @@ TEST_F(PageContentProtoUtilTest, ConvertDialogAttributeTypes) {
             optimization_guide::proto::CONTENT_ATTRIBUTE_DIALOG_MODELESS);
 }
 
+TEST_F(PageContentProtoUtilTest, ConvertLabelAttributeType) {
+  auto root_content = CreatePageContent();
+  root_content->root_node->children_nodes.emplace_back(
+      CreateContentNode(blink::mojom::AIPageContentAttributeType::kLabel));
+
+  AIPageContentResult page_content;
+  EXPECT_TRUE(
+      ConvertAIPageContentToProto(root_content, page_content).has_value());
+
+  ASSERT_EQ(page_content.proto.root_node().children_nodes_size(), 1);
+  EXPECT_EQ(page_content.proto.root_node()
+                .children_nodes(0)
+                .content_attributes()
+                .attribute_type(),
+            optimization_guide::proto::CONTENT_ATTRIBUTE_LABEL);
+}
+
 TEST_F(PageContentProtoUtilTest, ConvertMathData) {
   auto root_content = CreatePageContent();
   auto math_node =
@@ -3618,8 +3635,11 @@ TEST_F(PageContentProtoUtilTest, ScriptToolsFilteredByRenderFrameInfo) {
   auto root_content = CreatePageContent();
   auto tool = blink::mojom::ScriptTool::New();
   tool->name = "forged_tool";
-  tool->description = "forged description";
-  tool->annotations = blink::mojom::ScriptToolAnnotations::New();
+  tool->natural_language_properties =
+      blink::mojom::NaturalLanguageProperties::New();
+  tool->natural_language_properties->description = "forged description";
+  tool->natural_language_properties->annotations =
+      blink::mojom::ScriptToolAnnotations::New();
   root_content->frame_data->script_tools.push_back(std::move(tool));
 
   AIPageContentMap page_content_map;

@@ -76,9 +76,7 @@ using ::one_time_tokens::OneTimeTokenRetrievalError;
 using ::one_time_tokens::OneTimeTokenType;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
-using ::testing::NiceMock;
 using ::testing::Property;
-using ::testing::Return;
 using ::testing::Test;
 
 constexpr char kTestUrl[] = "https://example.test";
@@ -189,16 +187,9 @@ class TestFrameObserver : public OtpCoordinator::Observer {
   base::OnceClosure on_otp_available_;
 };
 
-class MockAutofillDriver : public TestAutofillDriver {
- public:
-  using TestAutofillDriver::TestAutofillDriver;
-  MOCK_METHOD(bool, DocumentUsedWebOtp, (), (const, override));
-};
-
 class OtpCoordinatorTest
     : public Test,
-      public WithTestAutofillClientDriverManager<TestAutofillClient,
-                                                 NiceMock<MockAutofillDriver>> {
+      public WithTestAutofillClientDriverManager<TestAutofillClient> {
  protected:
   void SetUp() override {
     InitAutofillClient();
@@ -219,8 +210,7 @@ class OtpCoordinatorTest
     gmail_service_ = gmail_service.get();
     autofill_client().set_gmail_otp_service(std::move(gmail_service));
 
-    CreateAutofillDriver();
-    ActivateAutofillDriver(autofill_driver());
+    CreateAndActivateAutofillDriver();
     coordinator_ = std::make_unique<OtpCoordinator>(&autofill_client());
     frame_observer_ = std::make_unique<TestFrameObserver>(&autofill_manager(),
                                                           coordinator_.get());
@@ -1047,7 +1037,7 @@ TEST_F(OtpCoordinatorTest,
   histogram_tester_.ExpectTotalCount(kProactiveTriggerOutcomeHistogram, 0);
 
   // WebOTP becomes active before the tab becomes visible again.
-  ON_CALL(autofill_driver(), DocumentUsedWebOtp).WillByDefault(Return(true));
+  autofill_manager().OnDocumentUsedWebOtp();
   coordinator_->OnTabVisibilityChanged(true);
   EXPECT_THAT(frame_observer_->triggered_fields(), IsEmpty());
   histogram_tester_.ExpectUniqueSample(kProactiveTriggerOutcomeHistogram,
@@ -1368,7 +1358,9 @@ TEST_F(OtpCoordinatorTest, OnFrameBecameInactiveDropsDeliveries) {
       coordinator_->RenewSubscriptionsAndRetrieveAvailableTokens(target),
       HasValue("111111"));
 
-  autofill_driver().SetIsActive(false);
+  // Deactivating the sole driver leaves no active primary main frame.
+  autofill_client().GetAutofillDriverFactory().RequirePrimaryMainFrame(false);
+  DeactivateAutofillDriver(autofill_driver());
   coordinator_->OnFrameBecameInactive(autofill_driver().GetFrameToken());
   EXPECT_THAT(test_api_coordinator().deliveries(), IsEmpty());
   EXPECT_THAT(
@@ -1389,7 +1381,9 @@ TEST_F(OtpCoordinatorTest, OnFrameBecameInactiveDropsLoggedProactiveOutcomes) {
   ASSERT_FALSE(
       test_api_coordinator().logged_proactive_outcomes_by_field().empty());
 
-  autofill_driver().SetIsActive(false);
+  // Deactivating the sole driver leaves no active primary main frame.
+  autofill_client().GetAutofillDriverFactory().RequirePrimaryMainFrame(false);
+  DeactivateAutofillDriver(autofill_driver());
   coordinator_->OnFrameBecameInactive(autofill_driver().GetFrameToken());
   EXPECT_THAT(test_api_coordinator().logged_proactive_outcomes_by_field(),
               IsEmpty());

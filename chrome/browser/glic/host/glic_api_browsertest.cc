@@ -27,6 +27,7 @@
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/background/glic/glic_launcher_configuration.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
@@ -89,6 +90,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/browser_created_waiter.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/task_source_info.h"
 #include "components/content_settings/core/common/content_settings_types.h"
 #include "components/enterprise/buildflags/buildflags.h"
 #include "components/favicon/content/content_favicon_driver.h"
@@ -672,6 +674,26 @@ class GlicApiTestWithDefaultTabContextDisabled : public GlicApiTest {
   GlicApiTestWithDefaultTabContextDisabled() {
     feature_list_.InitWithFeatures({},
                                    {features::kGlicDefaultTabContextSetting});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+class GlicApiTestWithActionFirstSuggestionsDisabled : public GlicApiTest {
+ public:
+  GlicApiTestWithActionFirstSuggestionsDisabled() {
+    feature_list_.InitWithFeatures({}, {features::kGlicActionFirstSuggestions});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+class GlicApiTestWithActionFirstSuggestionsEnabled : public GlicApiTest {
+ public:
+  GlicApiTestWithActionFirstSuggestionsEnabled() {
+    feature_list_.InitWithFeatures({features::kGlicActionFirstSuggestions}, {});
   }
 
  private:
@@ -2912,13 +2934,18 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWithNewTabDaisyChain,
   // 8. Open Glic in the new (third) tab.
   ASSERT_OK_AND_ASSIGN(auto* tab2_instance, WaitForGlicOpen(tab2));
 
-  // In GEiC, daisy-chained tabs are not auto-pinned, and attached mode only
-  // attributes focused-tab input metrics to pinned tabs.
-  if (IsGeic()) {
+  // When pin-on-bind is disabled, daisy-chained tabs are not auto-pinned, and
+  // attached mode only attributes focused-tab input metrics to pinned tabs.
+  const bool expect_pin_on_bind =
+      !IsGeic() || base::FeatureList::IsEnabled(features::kGeicPinOnBind);
+  if (!expect_pin_on_bind) {
     EXPECT_FALSE(
         tab2_instance->GetSharingManager()->IsTabPinned(tab2->GetHandle()));
     tab2_instance->GetSharingManager()->PinTabs({tab2->GetHandle()},
                                                 GlicPinTrigger::kContextMenu);
+  } else {
+    EXPECT_TRUE(
+        tab2_instance->GetSharingManager()->IsTabPinned(tab2->GetHandle()));
   }
 
   // 9. Trigger "inputSubmitted" in the third tab's panel.
@@ -4374,6 +4401,11 @@ IN_PROC_BROWSER_TEST_P(
       1);
 }
 
+IN_PROC_BROWSER_TEST_P(GlicApiTest, testReportScriptToolRejections) {
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
 // TODO(harringtond): Flaky on windows.
 // TODO(b/508340871): Re-enable on Android. Failing because something pops up
 // and suppresses the bottom sheet.
@@ -4915,6 +4947,15 @@ IN_PROC_BROWSER_TEST_P(GlicApiTestWebAuthnInWarmedGuest,
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 IN_PROC_BROWSER_TEST_P(GlicApiTest, testGetPageMetadataOnNavigation) {
+  ASSERT_TRUE(content::NavigateToURL(
+      GetTabListInterface()->GetActiveTab()->GetContents(),
+      embedded_test_server()->GetURL("/glic/browser_tests/test.html")));
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
+IN_PROC_BROWSER_TEST_P(GlicApiTest,
+                       testGetPageMetadataResubscribeAfterNavigation) {
   ASSERT_TRUE(content::NavigateToURL(
       GetTabListInterface()->GetActiveTab()->GetContents(),
       embedded_test_server()->GetURL("/glic/browser_tests/test.html")));
@@ -6124,6 +6165,91 @@ IN_PROC_BROWSER_TEST_P(GlicApiTest, testSetGuestUrlQueryParam) {
   ExecuteJsTest({.params = base::Value("verify_cleared")});
 }
 
+IN_PROC_BROWSER_TEST_P(GlicApiTestWithActionFirstSuggestionsDisabled,
+                       testActionFirstSuggestionsUndefinedWhenFeatureDisabled) {
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
+IN_PROC_BROWSER_TEST_P(GlicApiTestWithActionFirstSuggestionsEnabled,
+                       testGetActionFirstSuggestions) {
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+}
+
+// TODO(b/587942594): Enable the non-Floaty steps of this test on Android once
+// `detachPanel()` (desktop-only Floaty) is split out and Android `kPeeked`
+// background-request gating after tab switches is handled.
+#if !BUILDFLAG(IS_ANDROID)
+IN_PROC_BROWSER_TEST_P(GlicApiActorTest, testGetActuationLocalityState) {
+  tabs::TabInterface* tab_a = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab_a);
+  tabs::TabInterface* tab_b = CreateAndActivateTab(GetSimpleTestUrl());
+  ASSERT_TRUE(tab_b);
+  ActivateTab(tab_a);
+
+  ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
+  // Unpin `tab_a` to verify side-panel adjacency holds even when unpinned.
+  instance->GetSharingManager()->UnpinTabs({tab_a->GetHandle()});
+
+  // Start `task1` on `tab_a` before `RegisterConversation()`. Unregistered
+  // instance still reports `NOT_LOCAL`.
+  actor::ActorKeyedService* actor_service =
+      actor::ActorKeyedService::Get(GetProfile());
+  ASSERT_TRUE(actor_service);
+  actor::TaskId task1_id = actor_service->CreateTask(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
+                            "conv-locality"),
+      actor::NoEnterprisePolicyChecker());
+  actor::ActorTask* task1 = actor_service->GetTask(task1_id);
+  ASSERT_TRUE(task1);
+  actor::AddTabToTask(*tab_a, *task1);
+  task1->Pause(/*from_actor=*/true);
+
+  base::DictValue params;
+  params.Set("tabAId", GlicTabId(tab_a->GetHandle()));
+  params.Set("tabBId", GlicTabId(tab_b->GetHandle()));
+
+  // Step 0: Unregistered instance emits `NOT_LOCAL`.
+  ExecuteJsTest({.params = base::Value(std::move(params))});
+
+  // Step 1: Registering `"conv-locality"` matches `task1` on `tab_a` and emits
+  // `ADJACENT_TAB` + `tabAId`.
+  RegisterConversation(instance, "conv-locality");
+  ContinueJsTest();
+
+  // Step 2: Switch active tab to `tab_b` -> `OTHER_LOCAL_TAB`; JS then calls
+  // `activateTab(tabAId)` -> `ADJACENT_TAB`, and `detachPanel()` ->
+  // `OTHER_LOCAL_TAB`.
+  ActivateTab(tab_b);
+  ContinueJsTest();
+
+  // Step 3: Start a newer unpaused `ActorTask` for the same conversation on
+  // background `tab_b` while `task1` is still paused on `tab_a`; locality
+  // updates to `tab_b` via `AddTaskSurfacesChangedCallback()` without needing
+  // `Pause()`.
+  actor::TaskId task2_id = actor_service->CreateTask(
+      actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
+                            "conv-locality"),
+      actor::NoEnterprisePolicyChecker());
+  actor::ActorTask* task2 = actor_service->GetTask(task2_id);
+  ASSERT_TRUE(task2);
+  actor::AddTabToTask(*tab_b, *task2);
+  ContinueJsTest();
+
+  // Step 4: Stop `task1`, pause `task2` so closing `tab_b` does not trigger
+  // the tab-close confirmation dialog, and close `tab_b`; locality emits
+  // `NOT_LOCAL` with no `actuationTabId`.
+  actor_service->StopTask(task1_id,
+                          actor::ActorTask::StoppedReason::kTaskComplete);
+  task2->Pause(/*from_actor=*/true);
+  GetTabListInterface()->CloseTab(tab_b->GetHandle());
+  ContinueJsTest();
+  actor_service->StopTask(task2_id,
+                          actor::ActorTask::StoppedReason::kTaskComplete);
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 // Runs each test against consumer Gemini, with and without NoWebview, and
 // against Gemini Enterprise in Chrome (GEiC).
 auto DefaultTestParamSet() {
@@ -6246,6 +6372,16 @@ INSTANTIATE_TEST_SUITE_P(,
 
 INSTANTIATE_TEST_SUITE_P(,
                          GlicApiTestWithDefaultTabContextDisabled,
+                         DefaultTestParamSet(),
+                         &WithTestParams::PrintTestVariant);
+
+INSTANTIATE_TEST_SUITE_P(,
+                         GlicApiTestWithActionFirstSuggestionsDisabled,
+                         DefaultTestParamSet(),
+                         &WithTestParams::PrintTestVariant);
+
+INSTANTIATE_TEST_SUITE_P(,
+                         GlicApiTestWithActionFirstSuggestionsEnabled,
                          DefaultTestParamSet(),
                          &WithTestParams::PrintTestVariant);
 

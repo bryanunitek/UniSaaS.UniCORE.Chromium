@@ -11,6 +11,7 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/vector_icons/vector_icons.h"
@@ -45,8 +46,6 @@ constexpr int kIconPadding = 12;
 
 }  // namespace
 
-DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuSearchBarView,
-                                      kSearchFieldElementId);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuSearchBarView,
                                       kSearchIconElementId);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuSearchBarView,
@@ -276,7 +275,7 @@ AppMenuSearchBarView::AppMenuSearchBarView() {
   auto* separator = AddChildView(std::make_unique<views::Separator>());
   separator->SetProperty(views::kElementIdentifierKey, kSeparatorElementId);
   separator->SetOrientation(views::Separator::Orientation::kHorizontal);
-  separator->SetColorId(ui::kColorMenuSeparator);
+  separator->SetColorId(kColorAppMenuSeparator);
   separator->SetProperty(
       views::kMarginsKey,
       gfx::Insets::TLBR(

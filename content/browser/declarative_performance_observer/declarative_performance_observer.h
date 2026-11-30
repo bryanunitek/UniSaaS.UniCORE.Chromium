@@ -27,6 +27,7 @@
 
 namespace content {
 
+class DeclarativePerformanceObserverStore;
 class NavigationHandle;
 class StoragePartition;
 
@@ -63,9 +64,12 @@ class CONTENT_EXPORT DeclarativePerformanceObserver
       std::vector<blink::mojom::DeclarativePerformanceEntryPtr> entries)
       override;
 
+  // Records a pre-header navigation failure entry for `handle`'s origin into
+  // `partition`'s persistent store when that origin has opted in to early
+  // failure capture. No-ops when `handle` or `partition` is null or when the
+  // origin has no opt-in policy.
   static void RecordEarlyNavigationFailure(NavigationHandle* handle,
-                                           StoragePartition* partition,
-                                           int net_error);
+                                           StoragePartition* partition);
 
   // Queues and dispatches a single-session report using a transient reporting
   // source when a primary main-frame navigation with cryptographic non-opaque
@@ -109,6 +113,15 @@ class CONTENT_EXPORT DeclarativePerformanceObserver
   void FlushMetrics();
   void AppendSessionEndEntry();
   void EndSessionAndFlush();
+
+  // The persistent store backing this document's partition, or null if the
+  // partition has none.
+  DeclarativePerformanceObserverStore* GetEarlyFailureStore() const;
+
+  // Hands the stored early failure reports for this document's origin over to
+  // `OnEarlyFailureReportsTaken`, deleting them from the store.
+  void TakeEarlyFailureReports();
+
   void OnEarlyFailureReportsTaken(base::ListValue reports);
 
   std::string reporting_endpoint_;

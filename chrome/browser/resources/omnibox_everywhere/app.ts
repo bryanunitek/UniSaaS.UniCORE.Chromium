@@ -27,7 +27,7 @@ import {getDeepActiveElement} from '//resources/js/util.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 import {FreStage, TabAttachmentSource} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
-import type {FreState, PageCallbackRouter} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import type {FreState, PageCallbackRouter, SearchEngineInfo} from '//resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {ModelMode, ToolMode} from '//resources/mojo/components/omnibox/composebox/composebox_query.mojom-webui.js';
 
 import {getCss} from './app.css.js';
@@ -47,6 +47,20 @@ const VOICE_QUERY_LENGTH_LIMIT = 120;
 // this only needs to absorb that delay while staying well below the
 // timescale of a deliberate follow-up interaction.
 const ACTIVATION_CLICK_WINDOW_MS = 300;
+
+function getInitialSearchEngineInfo(): SearchEngineInfo|null|undefined {
+  if (!loadTimeData.valueExists('hasDefaultSearchEngine')) {
+    return undefined;
+  }
+  if (!loadTimeData.getBoolean('hasDefaultSearchEngine')) {
+    return null;
+  }
+  return {
+    placeholderText: loadTimeData.getString('searchEnginePlaceholderText'),
+    iconPath: loadTimeData.getString('searchEngineIconPath'),
+    darkModeIconPath: loadTimeData.getString('searchEngineDarkModeIconPath'),
+  };
+}
 
 export interface OmniboxEverywhereAppElement {
   $: {
@@ -89,6 +103,7 @@ export class OmniboxEverywhereAppElement extends
     return {
       isComposeboxMode_: {type: Boolean},
       searchboxLayoutMode_: {type: String},
+      searchEngineInfo_: {type: Object},
       showVoiceSearchOverlay_: {
         type: Boolean,
         reflect: true,
@@ -147,6 +162,11 @@ export class OmniboxEverywhereAppElement extends
       loadTimeData.getBoolean('contextButtonShapeIsOblong');
   protected readonly contextManagementInComposeboxEnabled_: boolean =
       loadTimeData.getBoolean('contextManagementInComposeboxEnabled');
+  // The latest default search engine branding from the browser, seeded from
+  // `loadTimeData` so the initial render avoids a loupe flash. Kept here
+  // because the omnibox element is re-created on every mode switch.
+  protected accessor searchEngineInfo_: SearchEngineInfo|null|undefined =
+      getInitialSearchEngineInfo();
   protected accessor showVoiceSearchOverlay_: boolean = false;
   protected accessor hasVoiceSearchError_: boolean = false;
   protected accessor voiceSearchTranscript_: string = '';
@@ -193,6 +213,7 @@ export class OmniboxEverywhereAppElement extends
   private wasJustActivated_ = false;
   private activationTimeoutId_: number|null = null;
   private impressionRecordedForSession_ = false;
+  private pendingFreDismissal_: (() => void)|null = null;
 
   constructor() {
     super();
@@ -233,6 +254,9 @@ export class OmniboxEverywhereAppElement extends
       // browser demotes the widget (`onDemoted_`). Transient window blurs
       // (e.g. native menus) intentionally do not shrink it.
       this.smallLoomnibox_ = this.isResting_();
+    }
+    if (!this.shouldShowFre_() && this.pendingFreDismissal_) {
+      this.pendingFreDismissal_();
     }
   }
 
@@ -310,6 +334,7 @@ export class OmniboxEverywhereAppElement extends
         this.callbackRouter_.setFreState.addListener((state: FreState) => {
           if (this.freStage_ !== state.stage) {
             this.impressionRecordedForSession_ = false;
+            this.pendingFreDismissal_ = null;
           }
           this.freStage_ = state.stage;
           this.hotkeyTokens_ = state.currentHotkeyTokens;
@@ -324,6 +349,10 @@ export class OmniboxEverywhereAppElement extends
               if (!aiModePrefEnabled && this.isComposeboxMode_) {
                 this.onCloseComposebox_();
               }
+            }),
+        this.callbackRouter_.setSearchEngineInfo.addListener(
+            (info: SearchEngineInfo|null) => {
+              this.searchEngineInfo_ = info;
             }),
     );
 
@@ -351,6 +380,7 @@ export class OmniboxEverywhereAppElement extends
         omniboxEverywhereCallbackRouter.focusInput.addListener(() => {
           // Expand even if the input can't take focus (e.g. under the FRE
           // intro modal).
+          this.isActive_ = true;
           this.isExpanded_ = true;
           this.focusActiveInput_();
         }),
@@ -465,14 +495,16 @@ export class OmniboxEverywhereAppElement extends
     }
   }
 
-  protected isFreIntroModal_(): boolean {
-    return this.freStage_ === FreStage.kIntroModal && !this.isComposeboxMode_;
+  // FRE surfaces are hidden while the window is inactive or resting in
+  // persistent mode so they do not appear transparent or clipped at the
+  // compact resting width. Hiding them keeps the FRE session latched so
+  // refocusing does not record a new impression.
+  private shouldShowFre_(): boolean {
+    return !this.isComposeboxMode_ && this.isActive_ && !this.isResting_();
   }
 
-  private isFreChin_(): boolean {
-    return (this.freStage_ === FreStage.kShortcutSetupChin ||
-            this.freStage_ === FreStage.kShortcutReminderChin) &&
-        !this.isComposeboxMode_;
+  protected isFreIntroModal_(): boolean {
+    return this.freStage_ === FreStage.kIntroModal && this.shouldShowFre_();
   }
 
   private maybeRecordFreImpression_() {
@@ -497,18 +529,17 @@ export class OmniboxEverywhereAppElement extends
   }
 
   protected isMostVisitedHidden_(): boolean {
-    return !this.hasMostVisitedTiles_ || this.isFreIntroModal_() ||
-        this.isFreChin_();
+    return !this.hasMostVisitedTiles_ || this.freStage_ !== FreStage.kNone;
   }
 
   protected isFreShortcutSetupChin_(): boolean {
     return this.freStage_ === FreStage.kShortcutSetupChin &&
-        !this.isComposeboxMode_;
+        this.shouldShowFre_();
   }
 
   protected isFreShortcutReminderChin_(): boolean {
     return this.freStage_ === FreStage.kShortcutReminderChin &&
-        !this.isComposeboxMode_;
+        this.shouldShowFre_();
   }
 
   protected getMaxMostVisitedTiles_(): number {
@@ -547,6 +578,7 @@ export class OmniboxEverywhereAppElement extends
         return;
       }
       dismissed = true;
+      this.pendingFreDismissal_ = null;
       SearchboxBrowserProxy.getInstance().handler.dismissFre(stageToDismiss);
     };
 
@@ -562,6 +594,11 @@ export class OmniboxEverywhereAppElement extends
       }
     };
 
+    this.pendingFreDismissal_ = () => {
+      freElement.removeEventListener('animationend', onAnimationDone);
+      freElement.removeEventListener('animationcancel', onAnimationDone);
+      finishDismissal();
+    };
     freElement.addEventListener('animationend', onAnimationDone);
     freElement.addEventListener('animationcancel', onAnimationDone);
   }
@@ -666,7 +703,8 @@ export class OmniboxEverywhereAppElement extends
   }
 
   private shouldAutoFocusInput_(): boolean {
-    if (this.isFreIntroModal_() || this.showVoiceSearchOverlay_) {
+    if ((this.freStage_ === FreStage.kIntroModal && !this.isComposeboxMode_) ||
+        this.showVoiceSearchOverlay_) {
       return false;
     }
     const openDialog = this.shadowRoot?.querySelector('dialog[open]');
@@ -690,6 +728,9 @@ export class OmniboxEverywhereAppElement extends
 
   private onDemoted_() {
     this.isExpanded_ = false;
+    if (this.isPersistentMode_) {
+      this.isActive_ = false;
+    }
     if (this.showVoiceSearchOverlay_) {
       this.onVoiceSearchOverlayClose_();
     }

@@ -104,10 +104,12 @@ class SharingWindowController;
 class SidePanelRegistry;
 class SidePanelUI;
 class SigninViewController;
+class SplitViewCujController;
 class SplitViewIphController;
 class TabDragServiceFeature;
 class TabGroupFocusIphController;
 class TabListBridge;
+class TabStripFocusAnnouncer;
 
 namespace send_tab_to_self {
 class SendTabToSelfIphController;
@@ -116,6 +118,7 @@ class TabMenuModelDelegate;
 class TabStripModel;
 class TabStripServiceFeature;
 class TabsFromOtherDevicesSidePanelCoordinator;
+class ToastController;
 class ToastService;
 class TranslateController;
 class UnloadController;
@@ -194,6 +197,7 @@ class ExtensionSidePanelManager;
 namespace glic {
 class GlicIphController;
 class GlicSplitButtonController;
+class SelectionToolbarController;
 }  // namespace glic
 
 namespace lens {
@@ -401,6 +405,8 @@ class BrowserWindowFeatures {
   std::unique_ptr<FindBarOwner> find_bar_owner_;
   std::unique_ptr<BrowserWindowFullscreenController> fullscreen_controller_;
   std::unique_ptr<glic::GlicIphController> glic_iph_controller_;
+  std::unique_ptr<glic::SelectionToolbarController>
+      glic_selection_toolbar_controller_;
   std::unique_ptr<glic::GlicSplitButtonController>
       glic_split_button_controller_;
   std::unique_ptr<HistoryClustersSidePanelCoordinator>
@@ -446,6 +452,7 @@ class BrowserWindowFeatures {
   std::unique_ptr<SharingWindowController> sharing_window_controller_;
   std::unique_ptr<SidePanelRegistry> side_panel_registry_;
   std::unique_ptr<SigninViewController> signin_view_controller_;
+  std::unique_ptr<SplitViewCujController> split_view_cuj_controller_;
   std::unique_ptr<SplitViewIphController> split_view_iph_controller_;
   std::unique_ptr<BrowserSyncedWindowDelegate> synced_window_delegate_;
   std::unique_ptr<TabDragServiceFeature> tab_drag_service_feature_;
@@ -462,6 +469,8 @@ class BrowserWindowFeatures {
   std::unique_ptr<TabsFromOtherDevicesSidePanelCoordinator>
       tabs_from_other_devices_side_panel_coordinator_;
   std::unique_ptr<ToastService> toast_service_;
+  // Must be destroyed before toast_service_, which owns its registry.
+  std::unique_ptr<ToastController> toast_controller_;
   std::unique_ptr<TranslateController> translate_bubble_controller_;
   std::unique_ptr<ttc::EntrypointController> ttc_entrypoint_controller_;
   std::unique_ptr<UpgradeNotificationController>
@@ -470,6 +479,7 @@ class BrowserWindowFeatures {
   std::unique_ptr<send_tab_to_self::SendTabToSelfIphController>
       send_tab_to_self_iph_controller_;
   std::unique_ptr<TabGroupFocusIphController> tab_group_focus_iph_controller_;
+  std::unique_ptr<TabStripFocusAnnouncer> tab_strip_focus_announcer_;
   std::unique_ptr<VerticalTabIphController> vertical_tab_iph_controller_;
   std::unique_ptr<tabs::VerticalTabStripStateController>
       vertical_tab_strip_state_controller_;

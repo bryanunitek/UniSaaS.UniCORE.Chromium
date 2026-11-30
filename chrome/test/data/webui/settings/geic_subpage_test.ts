@@ -5,14 +5,12 @@
 import 'chrome://settings/settings.js';
 
 import type {CrCollapseElement, CrExpandButtonElement} from 'chrome://settings/lazy_load.js';
-import {AiSettingsSection, GlicAssistantSelection, GlicBrowserProxyImpl, LifetimeBrowserProxyImpl, loadTimeData, OpenWindowProxyImpl, PrefsBrowserProxy, PrefService, resetRouterForTesting, SettingsGlicPageFeaturePrefName as PrefName} from 'chrome://settings/settings.js';
-import type {CrButtonElement, SettingsGeicSubpageElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
-import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
+import {AiSettingsSection, GlicAssistantSelection, loadTimeData, OpenWindowProxyImpl, PrefsBrowserProxy, PrefService, resetRouterForTesting, SettingsGlicPageFeaturePrefName as PrefName} from 'chrome://settings/settings.js';
+import type {SettingsGeicAssistantSwitcherElement, SettingsGeicSubpageElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
+import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestOpenWindowProxy} from 'chrome://webui-test/test_open_window_proxy.js';
 import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
-import {TestGlicBrowserProxy} from './test_glic_browser_proxy.js';
-import {TestLifetimeBrowserProxy} from './test_lifetime_browser_proxy.js';
 import {TestPrefsBrowserProxy} from './test_prefs_browser_proxy.js';
 
 suite('GeicSubpage', function() {
@@ -20,8 +18,6 @@ suite('GeicSubpage', function() {
   let prefService: PrefService;
   let prefsBrowserProxy: TestPrefsBrowserProxy;
   let openWindowProxy: TestOpenWindowProxy;
-  let lifetimeBrowserProxy: TestLifetimeBrowserProxy;
-  let glicBrowserProxy: TestGlicBrowserProxy;
 
   suiteSetup(function() {
     loadTimeData.overrideValues({
@@ -61,10 +57,6 @@ suite('GeicSubpage', function() {
 
     openWindowProxy = new TestOpenWindowProxy();
     OpenWindowProxyImpl.setInstance(openWindowProxy);
-    lifetimeBrowserProxy = new TestLifetimeBrowserProxy();
-    LifetimeBrowserProxyImpl.setInstance(lifetimeBrowserProxy);
-    glicBrowserProxy = new TestGlicBrowserProxy();
-    GlicBrowserProxyImpl.setInstance(glicBrowserProxy);
     await createPage();
   });
 
@@ -169,73 +161,38 @@ suite('GeicSubpage', function() {
               .value);
     });
 
+    test('IntroSectionAlwaysVisible', () => {
+      const introSection =
+          page.shadowRoot.querySelector<HTMLElement>('#introSection');
+      assertTrue(!!introSection);
+      assertTrue(isVisible(introSection));
+      const introHeading =
+          page.shadowRoot.querySelector<HTMLElement>('#introHeading');
+      const introDescription =
+          page.shadowRoot.querySelector<HTMLElement>('#introDescription');
+      assertTrue(!!introHeading);
+      assertTrue(!!introDescription);
+      assertEquals(
+          page.i18n('geicIntroHeading'), introHeading.textContent.trim());
+      assertEquals(
+          page.i18n('geicIntroDescription'),
+          introDescription.textContent.trim());
+    });
+
     test('DevicePolicyRowHiddenByDefault', () => {
-      assertFalse(
-          !!page.shadowRoot.querySelector<HTMLElement>('#devicePolicyRow'));
-      assertFalse(!!page.shadowRoot.querySelector<CrButtonElement>(
-          '#devicePolicyButton'));
+      assertFalse(!!page.shadowRoot.querySelector('#assistantSwitcher'));
     });
 
-    test('DevicePolicyButtonDisablesGeicAndRestarts', async () => {
+    test('DevicePolicySwitcherConfigured', async () => {
       await createPage(/*showDevicePolicyToggle=*/ true);
 
-      const row =
-          page.shadowRoot.querySelector<HTMLElement>('#devicePolicyRow');
-      const button = page.shadowRoot.querySelector<CrButtonElement>(
-          '#devicePolicyButton');
-      assertTrue(!!row);
-      assertTrue(!!button);
-      assertTrue(isVisible(row));
-      assertTrue(isVisible(button));
-      assertFalse(button.disabled);
-
-      // The selection is switched before the restart.
-      const calls: string[] = [];
-      const switched =
-          glicBrowserProxy.whenCalled('switchAssistantSelection')
-              .then(selection => {
-                calls.push('switchAssistantSelection');
-                return selection;
-              });
-      const restarted = lifetimeBrowserProxy.whenCalled('restart').then(
-          () => calls.push('restart'));
-
-      button.click();
-      await microtasksFinished();
-      assertTrue(button.disabled);
-      // <if expr="not is_chromeos">
-      await lifetimeBrowserProxy.whenCalled('shouldShowRelaunchDialog');
-      // </if>
-      const [selection] = await Promise.all([switched, restarted]);
-      assertDeepEquals(['switchAssistantSelection', 'restart'], calls);
-      assertEquals(0, lifetimeBrowserProxy.getCallCount('relaunch'));
-      assertEquals(GlicAssistantSelection.CONSUMER, selection);
-
-      page.onRelaunchDialogClose(new Event('close'));
-      await microtasksFinished();
-      assertFalse(button.disabled);
+      const switcher =
+          page.shadowRoot.querySelector<SettingsGeicAssistantSwitcherElement>(
+              '#assistantSwitcher');
+      assertTrue(!!switcher);
+      assertTrue(isVisible(switcher));
+      assertEquals(GlicAssistantSelection.CONSUMER, switcher.targetSelection);
     });
-
-    // <if expr="not is_chromeos">
-    test('DevicePolicyButtonConfirmDialogRestarts', async () => {
-      lifetimeBrowserProxy.setShouldShowRelaunchConfirmationDialog(true);
-      await createPage(/*showDevicePolicyToggle=*/ true);
-
-      const button = page.shadowRoot.querySelector<CrButtonElement>(
-          '#devicePolicyButton');
-      assertTrue(!!button);
-      button.click();
-      await lifetimeBrowserProxy.whenCalled('shouldShowRelaunchDialog');
-      await microtasksFinished();
-
-      const dialog =
-          page.shadowRoot.querySelector('relaunch-confirmation-dialog');
-      assertTrue(!!dialog);
-      dialog.$.confirm.click();
-      await lifetimeBrowserProxy.whenCalled('restart');
-      assertEquals(0, lifetimeBrowserProxy.getCallCount('relaunch'));
-    });
-    // </if>
   });
 
   suite('LearnMoreEnabled', () => {

@@ -372,7 +372,7 @@ chromium-metrics-reviews@google.com.
   <variant name="BackgroundSyncOneShot" summary="BackgroundSyncOneShot"/>
   <variant name="ChromeMinidumpUploading" summary="ChromeMinidumpUploading"/>
   <variant name="ChromeSignalsReporting" summary="ChromeSignalsReporting"/>
-  <variant name="ComponentUpdate" summary="ComponentUpdate"/>
+  <variant name="ComponentUpdate" summary="ComponentUpdate (deprecated)"/>
   <variant name="DeprecatedDownloadResumption"
       summary="DeprecatedDownloadResumption"/>
   <variant name="DeprecatedExploreSitesRefresh"
@@ -439,6 +439,29 @@ chromium-metrics-reviews@google.com.
 </variants>
 
 <!--  LINT.ThenChange(//android_webview/glue/java/src/com/android/webview/chromium/WebViewChromiumAwInit.java:WebViewChromiumStartupMode) -->
+
+<histogram name="Android.AChoreographer.DeadlineDerivedIntervalResult"
+    enum="DeadlineDerivedIntervalResult" expires_after="2027-05-19">
+  <owner>petrcermak@chromium.org</owner>
+  <owner>kartarsingh@google.com</owner>
+  <owner>woa-performance-team@google.com</owner>
+  <summary>
+    Outcome of
+    `viz::ExternalBeginFrameSourceAndroid::AChoreographerImpl::CalculateDeadlineDerivedInterval()`,
+    which populates `viz::BeginFrameArgs::deadline_derived_interval` from the
+    frame timelines provided by the OS to `AChoreographer_postVsyncCallback` by
+    taking the difference between the presentation timestamps of the first two
+    timelines (optionally snapped to the closest display-supported interval from
+    `SetSupportedRefreshRates()` / `Display.getSupportedModes()` or, when
+    enabled, the OS-provided VSync interval from
+    `AChoreographer_registerRefreshRateCallback`).
+
+    Recorded once per VSync in `AChoreographerImpl::OnVSync()` when VSync
+    notifications are enabled, subsampled with probability 1/100. Not recorded
+    when using the Java `Choreographer` fallback in
+    `ExternalBeginFrameSourceAndroid.java` (e.g. on Android WebView).
+  </summary>
+</histogram>
 
 <histogram name="Android.ActivityStop.NumberOfPinnedTabsUsed" units="count"
     expires_after="2027-04-11">
@@ -523,7 +546,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AdaptiveToolbarButton.Settings.Changed"
-    enum="AdaptiveToolbarRadioButtonState" expires_after="2027-03-21">
+    enum="AdaptiveToolbarRadioButtonState" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>chrome-segmentation-platform@google.com</owner>
   <summary>
@@ -545,7 +568,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AdaptiveToolbarButton.SettingsToggle.Changed"
-    enum="BooleanEnabled" expires_after="2027-03-21">
+    enum="BooleanEnabled" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>chrome-segmentation-platform@google.com</owner>
   <summary>
@@ -556,7 +579,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AdaptiveToolbarButton.SettingsToggle.Startup"
-    enum="BooleanEnabled" expires_after="2027-03-21">
+    enum="BooleanEnabled" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>chrome-segmentation-platform@google.com</owner>
   <summary>
@@ -579,7 +602,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.AdaptiveToolbarButton.Variant.OnStartNavigation"
-    enum="AdaptiveToolbarButtonVariant" expires_after="2027-03-21">
+    enum="AdaptiveToolbarButtonVariant" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>chrome-segmentation-platform@google.com</owner>
   <summary>
@@ -1121,7 +1144,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.BackPress.Failure" enum="BackPressConsumer"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>adelm@google.com</owner>
   <owner>mschillaci@google.com</owner>
   <owner>twellington@google.com</owner>
@@ -1652,7 +1675,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.BatchRequestDelay" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1663,7 +1686,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.BatchRequestSize" units="count"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1726,7 +1749,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.TotalBindingCount"
-    units="bindings" expires_after="2027-03-21">
+    units="bindings" expires_after="2027-05-23">
   <owner>kawasin@google.com</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1738,7 +1761,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessBinding.TotalConnections"
-    units="connections" expires_after="2027-03-21">
+    units="connections" expires_after="2027-05-23">
   <owner>ckitagawa@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <summary>
@@ -1793,7 +1816,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.ChildProcessConnection.FallbackService"
-    enum="AndroidChildProcessConnectionServiceNames" expires_after="2027-03-21">
+    enum="AndroidChildProcessConnectionServiceNames" expires_after="2027-05-23">
   <owner>boliu@chromium.org</owner>
   <owner>smaier@google.com</owner>
   <summary>
@@ -1926,7 +1949,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Compositor.UpdateLayerTree.Duration.Subsampled"
-    units="microseconds" expires_after="2027-03-21">
+    units="microseconds" expires_after="2027-05-23">
   <owner>acondor@chromium.org</owner>
   <owner>clank-performance-team@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2019,7 +2042,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.CpuAbiBitnessSupport" enum="CpuAbiBitnessSupport"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>tasak@google.com</owner>
   <owner>lizeb@chromium.org</owner>
   <summary>
@@ -2030,7 +2053,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DarkTheme.EnabledState" enum="BooleanEnabled"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
   <summary>
@@ -2229,7 +2252,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DownloadManager.OpenSource.Audio"
-    enum="AndroidDownloadOpenSource" expires_after="2027-03-21">
+    enum="AndroidDownloadOpenSource" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
@@ -2239,7 +2262,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DownloadManager.OpenSource.Other"
-    enum="AndroidDownloadOpenSource" expires_after="2027-03-21">
+    enum="AndroidDownloadOpenSource" expires_after="2027-05-23">
   <owner>shaktisahu@chromium.org</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
@@ -2279,13 +2302,110 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DownloadPage.OpenSource"
-    enum="AndroidDownloadOpenSource" expires_after="2027-03-21">
+    enum="AndroidDownloadOpenSource" expires_after="2027-05-23">
   <owner>qinmin@chromium.org</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
     Records the entry point for users opening the download page on Android. This
     histogram was previously expired on 2023-04-23, and was re-enabled on
     2024-02-12.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadToolbarButton.Clicked"
+    enum="AndroidDownloadToolbarButtonState" expires_after="2027-11-26">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records the visual state of the download toolbar button on Android desktop
+    when the user clicks it (InProgress including paused, CompleteActive during
+    the 1-minute accent window, or CompleteInactive while lingering). Includes
+    clicks that toggle an open tray closed.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadToolbarButton.Shown" enum="BooleanHit"
+    expires_after="2027-11-26">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records once per show cycle of the download toolbar button per window on
+    Android desktop: from the first time the button appears until it hides (e.g.
+    on auto-hide, cancellation, or removal). Each window records separately, so
+    N open windows record N times, and opening a new window or recreating an
+    activity while a download is active records immediately. Tracked in memory
+    only, so it resets across process restarts. Temporary hides from switching
+    between incognito and regular tabs do not double-count the same show cycle.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadTray.Action" enum="AndroidDownloadTrayAction"
+    expires_after="2027-11-25">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records user actions taken inside the download toolbar button tray on
+    Android desktop (opening a completed item, pausing/resuming/retrying/
+    cancelling a download, opening full download history from the footer, or
+    clicking the header close button).
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadTray.CompletionPopup.CloseReason"
+    enum="AndroidDownloadTrayCompletionPopupCloseReason"
+    expires_after="2027-11-25">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records why an auto-shown download completion popup closed on Android
+    desktop. Normally logged once for every completion popup that is actually
+    shown. &quot;Other&quot; covers programmatic and environmental dismissals
+    such as all rows being removed, screen size changes, or the window being
+    destroyed.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadTray.CompletionPopup.NotShownReason"
+    enum="AndroidDownloadTrayCompletionPopupNotShownReason"
+    expires_after="2027-11-26">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records why a due download completion popup was not shown on Android
+    desktop. Logged when all in-progress downloads have finished and at least
+    one unactioned completion was pending, but an eligibility check or popup
+    show prevented the popup from appearing. &quot;AlreadyShowing&quot; covers
+    both a showing completion popup and an open full tray.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadTray.FullTray.RowCount" units="rows"
+    expires_after="2027-11-26">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records the number of rows (0 to 30) when the user opens the full download
+    tray on Android desktop. Bucket 0 is recorded when there are no eligible
+    rows and the tray falls back to opening the full download history; buckets
+    1-30 are recorded when the full tray is shown.
+  </summary>
+</histogram>
+
+<histogram name="Android.DownloadTray.Shown" enum="AndroidDownloadTraySurface"
+    expires_after="2027-11-25">
+  <owner>bjfong@google.com</owner>
+  <owner>wylieb@google.com</owner>
+  <owner>clank-downloads@google.com</owner>
+  <summary>
+    Records each time a download toolbar button tray surface (auto-shown
+    completion popup or user-opened full tray) is actually shown on Android
+    desktop.
   </summary>
 </histogram>
 
@@ -2441,7 +2561,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.DynamicTopChrome.WindowResize.DesktopWindowModeState"
-    enum="DesktopWindowModeState" expires_after="2027-03-21">
+    enum="DesktopWindowModeState" expires_after="2027-05-23">
   <owner>aishwaryarj@google.com</owner>
   <owner>wenyufu@chromium.org</owner>
   <owner>clank-large-form-factors@google.com</owner>
@@ -2503,7 +2623,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.Eligible2" enum="Boolean"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>clhager@google.com</owner>
   <owner>edge-to-edge@chromium.org</owner>
   <summary>
@@ -2524,7 +2644,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.EdgeToEdge.IneligibilityReason2"
-    enum="IneligibilityReason" expires_after="2027-03-21">
+    enum="IneligibilityReason" expires_after="2027-05-23">
   <owner>clhager@google.com</owner>
   <owner>edge-to-edge@chromium.org</owner>
   <summary>
@@ -2631,7 +2751,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Android.FamilyLinkUser.LocalApprovalParentAuthenticationError.{Flow}"
-    units="Status error codes raised in GMS Core" expires_after="2026-11-01">
+    units="Status error codes raised in GMS Core" expires_after="2027-05-09">
   <owner>anthie@google.com</owner>
   <owner>ljjlee@google.com</owner>
   <owner>chrome-kids-eng@google.com</owner>
@@ -2865,7 +2985,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.HubSearch.SearchBoxEntrypointV2"
-    enum="HubSearchEntrypoint" expires_after="2027-03-07">
+    enum="HubSearchEntrypoint" expires_after="2027-05-23">
   <owner>bjfong@google.com</owner>
   <owner>wylieb@google.com</owner>
   <owner>clank-hub-dev@google.com</owner>
@@ -2884,6 +3004,31 @@ chromium-metrics-reviews@google.com.
     Records the entry method used to enter Browser immersive mode (e.g., via the
     3-dot app menu fullscreen button or keyboard shortcut). Recorded once each
     time Browser immersive mode is entered.
+  </summary>
+</histogram>
+
+<histogram name="Android.ImmersiveMode.ExitReason"
+    enum="ImmersiveModeExitReason" expires_after="2027-05-15">
+  <owner>eleanorlee@google.com</owner>
+  <owner>twellington@chromium.org</owner>
+  <summary>
+    Records how the user exited Browser immersive mode (back-swipe, long-press
+    Esc key, keyboard shortcut toggle, desktop windowing mode transition,
+    activity backgrounded/destroyed, or other). Recorded once when exiting
+    Browser immersive mode.
+  </summary>
+</histogram>
+
+<histogram name="Android.ImmersiveMode.ExitSnackbarShown"
+    enum="ImmersiveModeExitSnackbarShown" expires_after="2027-05-15">
+  <owner>eleanorlee@google.com</owner>
+  <owner>twellington@chromium.org</owner>
+  <summary>
+    Records when the exit snackbar is shown during a Browser immersive mode
+    session, distinguishing between the initial snackbar shown automatically
+    upon entering Browser immersive mode (InitialEntry) and a reminder snackbar
+    re-shown during the session such as when holding the Esc key for more than
+    0.5 seconds (Retriggered).
   </summary>
 </histogram>
 
@@ -2938,18 +3083,32 @@ chromium-metrics-reviews@google.com.
   <owner>anunoy@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
-    Records lifecycle events for background installation of a downloaded in-app
-    update on Chrome for Android: initial schedule on stop, retry scheduled with
-    backoff after an active foreground-service skip (recorded separately from
-    the initial schedule), cancelled on return to foreground, skipped by a guard
-    (screen locked, incognito tabs open, activity visible at run time, active
-    foreground service, update not downloaded), completeUpdate invoked,
-    completeUpdate failed, getAppUpdateInfo failed. Query failures in
-    ActivityManager.getMyMemoryState() fail safe into the active foreground
-    service bucket. There is no success bucket because Play replaces the package
-    and kills the process before a success listener can run; for the same reason
-    CompleteUpdateCalled undercounts when the task runs in a cold Java-only
-    process, and the install outcome should be measured at the next launch.
+    Records the steps of installing a downloaded in-app update in the background
+    on Chrome for Android. Use it to check that background installs are running
+    and how often they are skipped or fail.
+
+    An install is scheduled when the user leaves Chrome with an update
+    downloaded. It is cancelled if the user returns first, and retried later if
+    Chrome was running a foreground service such as media playback. Each
+    'Skipped' bucket names the reason an install was not attempted. 'Skipped:
+    Not downloaded' means Chrome no longer had an update to install.
+
+    'Complete update called' means Chrome asked Google Play to install the
+    update. A request that fails also records 'Complete update failed'. A
+    request made when Google Play no longer held the download, for example
+    because it had already installed the update, also records 'Complete update:
+    Download not present'; that is not a failure. The failure rate is 'Complete
+    update failed' divided by ('Complete update called' minus 'Complete update:
+    Download not present').
+
+    Successful installs are not recorded, because the install ends the Chrome
+    process. Any sample from the install task can also be missing when the task
+    ran in a process that Android started only for it. To estimate how many, add
+    'Complete update called' to the 'Skipped' buckets, leaving out 'Screen
+    locked' and 'Incognito tabs open' because those are normally recorded before
+    a task runs. Compare the total with the 'In-app update restart task' bucket
+    of Android.BackgroundTaskScheduler.TaskStarted, which counts every task run
+    and is not affected.
   </summary>
 </histogram>
 
@@ -3039,7 +3198,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.IncognitoReauth.PromoAcceptedOrDismissed"
-    enum="IncognitoReauthPromoActionType" expires_after="2027-03-21">
+    enum="IncognitoReauthPromoActionType" expires_after="2027-05-23">
   <owner>roagarwal@chromium.org</owner>
   <owner>chrome-incognito@google.com</owner>
   <summary>
@@ -3066,7 +3225,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.IncognitoReauth.ToggleOnOrOff" enum="BooleanToggled"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>roagarwal@chromium.org</owner>
   <owner>chrome-incognito@google.com</owner>
   <summary>
@@ -3190,7 +3349,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.InputOnViz.Browser.SequenceDroppedReason3"
-    enum="InputOnVizSequenceDroppedReason" expires_after="2027-01-24">
+    enum="InputOnVizSequenceDroppedReason" expires_after="2027-05-23">
   <owner>kartarsingh@google.com</owner>
   <owner>woa-performance-team@google.com</owner>
   <summary>
@@ -3407,20 +3566,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Android.Intent.InterceptNavigationDeferDuration" units="ms"
-    expires_after="2026-08-09">
-  <owner>mthiesse@chromium.org</owner>
-  <owner>yfriedman@chromium.org</owner>
-  <summary>
-    Records the duration of a deferred navigation due to the
-    InterceptNavigationThrottle, every time a navigation is deferred.
-
-    At time of writing, this can only be caused by the ExternalNavigationHandler
-    on Android, and should only happen when background/early navigations
-    redirect.
-  </summary>
-</histogram>
-
 <histogram name="Android.Intent.LaunchInInstance.EarlyFailureReason"
     enum="LaunchInInstanceEarlyFailureReason" expires_after="2027-05-09">
   <owner>philyan@chromium.org</owner>
@@ -3532,7 +3677,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.KernelVersion" enum="AndroidKernelVersion"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>rsesek@chromium.org</owner>
   <summary>
     Reports the kernel major and minor version from the utsname.release field.
@@ -3543,7 +3688,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.LauncherShortcut.UpdateFailure"
-    enum="LauncherShortcutUpdateFailure" expires_after="2027-03-21">
+    enum="LauncherShortcutUpdateFailure" expires_after="2027-05-23">
   <owner>shuyng@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -3737,7 +3882,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Messages.FullyVisible" enum="MessageIdentifier"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>aishwaryarj@google.com</owner>
   <owner>src/components/messages/OWNERS</owner>
   <summary>
@@ -3810,7 +3955,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.MaxInstanceCountIncognito"
-    units="instances" expires_after="2027-03-14">
+    units="instances" expires_after="2027-05-23">
   <owner>shuyng@google.com</owner>
   <owner>skavuluru@google.com</owner>
   <owner>mklw@google.com</owner>
@@ -3823,7 +3968,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.MaxWindowLimitExceeded" enum="Boolean"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>ranjithkagathi@google.com</owner>
   <owner>twellington@chromium.org</owner>
   <summary>
@@ -3837,7 +3982,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.NumActivities" units="activities"
-    expires_after="2027-03-14">
+    expires_after="2027-05-23">
   <owner>jinsukkim@chromium.org</owner>
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
@@ -3852,7 +3997,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.NumActivities.Incognito"
-    units="activities" expires_after="2027-03-14">
+    units="activities" expires_after="2027-05-23">
   <owner>shuyng@google.com</owner>
   <owner>skavuluru@google.com</owner>
   <owner>mklw@google.com</owner>
@@ -3868,7 +4013,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.NumInstances" units="instances"
-    expires_after="2027-03-14">
+    expires_after="2027-05-23">
   <owner>jinsukkim@chromium.org</owner>
   <owner>twellington@chromium.org</owner>
   <owner>clank-app-team@google.com</owner>
@@ -3885,7 +4030,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiInstance.NumInstances.Incognito"
-    units="instances" expires_after="2027-03-14">
+    units="instances" expires_after="2027-05-23">
   <owner>shuyng@google.com</owner>
   <owner>skavuluru@google.com</owner>
   <owner>mklw@google.com</owner>
@@ -4180,7 +4325,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindowMode.Configuration" enum="WindowingMode"
-    expires_after="2027-02-14">
+    expires_after="2027-05-23">
   <owner>aishwaryarj@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4204,7 +4349,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.MultiWindowMode.InactiveInstanceRestore.AppSource2"
-    enum="NewWindowAppSource" expires_after="2027-03-21">
+    enum="NewWindowAppSource" expires_after="2027-05-23">
   <owner>aishwaryarj@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -4331,7 +4476,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.NTP.Impression" enum="NTPImpressionType"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>finkm@chromium.org</owner>
   <summary>
     Counts impressions of the NTP on Android. It also counts potential
@@ -5205,7 +5350,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.OmniboxFocusReason" enum="OmniboxFocusReason"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>mdjones@chromium.org</owner>
   <owner>twellington@chromium.org</owner>
   <owner>amaralp@chromium.org</owner>
@@ -5480,7 +5625,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Pdf.Hyperlink.ClickResult"
-    enum="AndroidPdfHyperlinkClickResult" expires_after="2027-03-14">
+    enum="AndroidPdfHyperlinkClickResult" expires_after="2027-05-23">
   <owner>rathomas@google.com</owner>
   <owner>clank-large-form-factors@google.com</owner>
   <summary>
@@ -6091,6 +6236,63 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Android.SpareChildConnection.AliveWhenRequested"
+    enum="Boolean" expires_after="2027-11-23">
+  <owner>colibie@chromium.org</owner>
+  <owner>src/content/public/android/OWNERS</owner>
+  <summary>
+    Records whether the warmed-up renderer connection was still alive when a
+    renderer could have used it. False means the connection had already died,
+    e.g. because the OS reclaimed it, so the launch had to start a new process.
+    Recorded at most once per spare connection, on the first launch that could
+    have used it. Recorded by both Chrome and WebView.
+  </summary>
+</histogram>
+
+<histogram name="Android.SpareChildConnection.LifecycleEvent"
+    enum="SpareChildConnectionLifecycleEvent" expires_after="2027-11-23">
+  <owner>colibie@chromium.org</owner>
+  <owner>src/content/public/android/OWNERS</owner>
+  <summary>
+    Records the lifecycle of the warmed-up renderer connection: when it is
+    created, when a renderer launch consumes it, and when its process dies. A
+    death is recorded as either unused, died (before any launch consumed it) or
+    Consumed, died while launching (the launch that consumed it failed). Only
+    deaths the browser didn't cause (a crash or the OS killing the process) are
+    recorded, not normal shutdowns or intentional kills. Also records when its
+    binding is lowered while it is unused. Recorded by both Chrome and WebView.
+  </summary>
+</histogram>
+
+<histogram name="Android.SpareChildConnection.LoweredStatus"
+    enum="SpareChildConnectionLoweredStatus" expires_after="2027-11-23">
+  <owner>colibie@chromium.org</owner>
+  <owner>src/content/public/android/OWNERS</owner>
+  <summary>
+    Records the status of the request to lower the warmed up connections's
+    binding. The options are whether a renderer launch consumed it, or its
+    process died while unused, before or after the binding was lowered. Deaths
+    only count crashes and the OS killing the process. Recorded at most once per
+    spare connection, when it is consumed or dies. Only recorded when lowering
+    is scheduled.
+  </summary>
+</histogram>
+
+<histogram name="Android.SpareChildConnection.TimeFromConsumedToDeath"
+    units="ms" expires_after="2027-11-23">
+  <owner>colibie@chromium.org</owner>
+  <owner>src/content/public/android/OWNERS</owner>
+  <summary>
+    Time from a renderer launch consuming the warmed-up renderer connection to
+    that renderer process dying, for launches that finished. Deaths shortly
+    after the launch suggest the process was killed before its raised binding
+    took effect. Only deaths the browser didn't cause (a crash or the OS killing
+    the process) are recorded, not normal shutdowns or intentional kills. Deaths
+    after 3 minutes are recorded in one bucket, which is fine since only early
+    deaths matter here. Recorded by both Chrome and WebView.
+  </summary>
+</histogram>
+
 <histogram name="Android.SpareTab.FinalStatus" enum="SpareTabFinalStatus"
     expires_after="2026-01-18">
   <owner>sreejakshetty@chromium.org</owner>
@@ -6104,7 +6306,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.StrictMode.OverrideUrlLoadingTime" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>yfriedman@chromium.org</owner>
   <owner>wnwen@chromium.org</owner>
   <summary>
@@ -6920,7 +7122,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.Toolbar.BitmapCapture" enum="ToolbarCaptureType"
-    expires_after="2027-03-24">
+    expires_after="2027-05-23">
   <owner>skym@chromium.org</owner>
   <owner>fredmello@chromium.org</owner>
   <summary>
@@ -7090,7 +7292,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.UIDialogShown" enum="AndroidDialogType"
-    expires_after="2027-03-15">
+    expires_after="2027-05-23">
   <owner>alexmitra@chromium.org</owner>
   <owner>src/android_webview/OWNERS</owner>
   <summary>
@@ -7100,7 +7302,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Android.VersionCode" enum="VersionCode"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>tasak@google.com</owner>
   <owner>lizeb@chromium.org</owner>
   <summary>

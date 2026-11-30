@@ -14,9 +14,24 @@ tast.secagentd.FileEvents.user_fs
 tast.secagentd.FileEvents.auth_factors
 tast.secagentd.FileEvents.user_credential
 
-# b/555605549
+# b/555605549, b/572833952
+tast.camera.CCAUISmoke.vivid
+tast.camera.CCAUISmoke.fake_hal
 tast.camera.CCAUISmoke.fake_vcd
 
 # b/576091588
 tast.bruschetta.CopyPaste.x11_to_x11
+
+# b/590256719
+tast.oobe.Smoke.fieldtrial_testing_config_on
+tast.oobe.Smoke.fieldtrial_testing_config_off
+
+# https://crbug.com/437961311
+tast.bruschetta.Basic.with_fieldtrial_config@betty
+tast.bruschetta.CommandVim@betty
+tast.bruschetta.CopyFilesToGuest@betty
+tast.bruschetta.CopyPaste.wayland_to_x11@betty
+tast.bruschetta.Toolkit.qt5_x11@betty
+tast.bruschetta.Toolkit.qt6_wayland@betty
+tast.bruschetta.Toolkit.qt6_x11@betty
 

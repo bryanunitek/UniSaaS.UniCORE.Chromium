@@ -3,7 +3,6 @@
 # found in the LICENSE file.
 
 import("//mojo/public/tools/bindings/mojom.gni")
-import("//ui/webui/webui_features.gni")
 
 assert(is_linux || is_chromeos || is_win || is_mac)
 assert(!is_fuchsia, "Fuchsia shouldn't use anything in //chrome")
@@ -34,7 +33,10 @@ source_set("tab_search") {
     "tab_search_sync_handler.h",
     "tab_search_ui.h",
   ]
-  public_deps = [ "//chrome/browser/ui:browser_live_tab_context" ]
+  public_deps = [
+    "//chrome/browser/ui:browser_live_tab_context",
+    "//components/split_tabs",
+  ]
   deps = [
     ":mojo_bindings",
     "//base",
@@ -118,20 +120,17 @@ source_set("browser_tests") {
     "//chrome/browser/ui/tabs/saved_tab_groups:test_support",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/metrics_reporter:test_support",
-    "//chrome/browser/ui/webui/util",
     "//chrome/browser/vr",
     "//chrome/test:test_support",
     "//components/metrics:content",
     "//components/metrics/mapping",
     "//components/metrics/mapping:metrics_name_mapping_proto",
     "//components/os_crypt/browser:test_support",
+    "//components/split_tabs",
     "//components/variations:test_support",
     "//content/test:test_support",
     "//testing/gmock",
     "//testing/gtest",
     "//ui/webui:buildflags",
   ]
-  if (enable_webui_generate_code_cache) {
-    deps += [ "//ui/webui/resources:code_cache_resources" ]
-  }
 }

@@ -146,6 +146,7 @@ public class BrowserCommandDelegate {
             case ChromeCommandIds.CYCLE_TO_NEXT_TAB:
             case ChromeCommandIds.CYCLE_TO_PREV_TAB:
             case ChromeCommandIds.RESTORE_TAB:
+            case ChromeCommandIds.CLEAR_BROWSING_DATA:
                 return mTabbedBrowserCommandsSupported;
 
             case ChromeCommandIds.SHOW_BOOKMARK_BAR:
@@ -167,13 +168,13 @@ public class BrowserCommandDelegate {
             case ChromeCommandIds.BOOKMARK_ALL_TABS:
             case ChromeCommandIds.SHOW_BOOKMARK_MANAGER:
             case ChromeCommandIds.SHOW_DOWNLOADS:
-            case ChromeCommandIds.CLEAR_BROWSING_DATA:
             case ChromeCommandIds.HELP_PAGE_VIA_KEYBOARD:
             case ChromeCommandIds.CARET_BROWSING_TOGGLE:
             case ChromeCommandIds.TAB_SEARCH:
                 return isCurrentTabVisible && mTabbedBrowserCommandsSupported;
 
             case ChromeCommandIds.TOGGLE_MULTISELECT:
+            case ChromeCommandIds.TOGGLE_VERTICAL_TABS_COLLAPSE:
             case ChromeCommandIds.OPEN_TAB_STRIP_CONTEXT_MENU:
             case ChromeCommandIds.REORDER_TAB_STRIP_ITEM_LEFT:
             case ChromeCommandIds.REORDER_TAB_STRIP_ITEM_RIGHT:
@@ -189,6 +190,11 @@ public class BrowserCommandDelegate {
                 return isCurrentTabVisible
                         && mTabbedBrowserCommandsSupported
                         && ChromeFeatureList.sAndroidKeyboardShortcutOpenFile.isEnabled();
+
+            case ChromeCommandIds.FULLSCREEN:
+                return isCurrentTabVisible
+                        && mTabbedBrowserCommandsSupported
+                        && ChromeFeatureList.sAndroidZoomImmersive.isEnabled();
 
             case ChromeCommandIds.PRINT:
             case ChromeCommandIds.FIND:
@@ -290,12 +296,16 @@ public class BrowserCommandDelegate {
                 return R.id.select_last_tab;
             case ChromeCommandIds.RESTORE_TAB:
                 return R.id.open_recently_closed_tab;
+            case ChromeCommandIds.FULLSCREEN:
+                return R.id.fullscreen_button;
             case ChromeCommandIds.EXIT:
                 return R.id.quit_chrome;
             case ChromeCommandIds.CLOSE_FIND_OR_STOP:
                 return R.id.esc_key;
             case ChromeCommandIds.TOGGLE_MULTISELECT:
                 return R.id.toggle_tab_strip_multiselect;
+            case ChromeCommandIds.TOGGLE_VERTICAL_TABS_COLLAPSE:
+                return R.id.toggle_vertical_tabs_collapse;
             case ChromeCommandIds.OPEN_TAB_STRIP_CONTEXT_MENU:
                 return R.id.open_tab_strip_context_menu;
             case ChromeCommandIds.REORDER_TAB_STRIP_ITEM_LEFT:

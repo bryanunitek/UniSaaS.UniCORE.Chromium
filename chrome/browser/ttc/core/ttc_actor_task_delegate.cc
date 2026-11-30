@@ -6,7 +6,11 @@
 
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/notreached.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/common/actor/action_result.h"
 #include "chrome/common/actor_webui.mojom.h"
 
 namespace ttc {
@@ -53,6 +57,10 @@ void TtcActorTaskDelegate::RequestToConfirmNavigation(
     actor::TaskId task_id,
     const url::Origin& navigation_origin,
     NavigationConfirmationCallback callback) {
+  // Note: Cross-origin TTC tool navigations that do not pass an explicit
+  // `ActorTaskMetadata` origin grant (such as `PerformSearchToolRequest`,
+  // which resolves the default search provider URL on the client) rely on this
+  // fail-open response to allow navigation to the destination origin.
   auto response = webui_mojom::NavigationConfirmationResponse::New();
   response->result =
       webui_mojom::ConfirmationRequestResult::NewPermissionGranted(true);
@@ -81,6 +89,15 @@ void TtcActorTaskDelegate::RequestToShowGmailOtpConfirmationDialog(
     GmailOtpConfirmationCallback callback) {
   // Only requested by the attempt_otp_filling tool, which TTC doesn't expose.
   NOTREACHED();
+}
+
+void TtcActorTaskDelegate::DidToolValidation(actor::TaskId task_id,
+                                             const actor::ToolRequest& request,
+                                             ToolValidationCallback callback) {
+  // TODO(b/586617729): Look up the target APC node from `request`, put the task
+  // into `kWaitingOnUser`, and run HOTL click confirmation.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(std::move(callback), actor::MakeOkResult()));
 }
 
 }  // namespace ttc

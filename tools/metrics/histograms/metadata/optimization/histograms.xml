@@ -733,7 +733,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="OptimizationGuide.AIPageContent.ActiveRequestCount"
-    units="requests" expires_after="2027-03-21">
+    units="requests" expires_after="2027-05-23">
   <owner>alexmt@chromium.org</owner>
   <owner>khushalsagar@chromium.org</owner>
   <summary>
@@ -1214,6 +1214,21 @@ chromium-metrics-reviews@google.com.
     successfully received.
   </summary>
   <token key="ModelExecutionFeature" variants="ModelExecutionFeature"/>
+</histogram>
+
+<histogram name="OptimizationGuide.ModelExecution.AndroidManifestLoadResult"
+    enum="OptimizationGuideAndroidManifestLoadResult"
+    expires_after="2027-05-02">
+  <owner>holte@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <owner>feich@microsoft.com</owner>
+  <summary>
+    Records the result of each completed Android component config load when
+    kAndroidModelConfigComponentLoading is enabled and the provider reports an
+    installed directory, including at startup and after updates. Success means
+    the config was read, parsed, and specifies the expected model execution
+    feature.
+  </summary>
 </histogram>
 
 <histogram
@@ -1995,6 +2010,30 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="OptimizationGuide.OnDeviceModel.ManifestBrokerInitLatency.{ManifestType}"
+    units="ms" expires_after="2027-04-14">
+  <owner>holte@chromium.org</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the elapsed time from `ManifestBrokerState` construction to initial
+    `BrokerInit` completion for {ManifestType}. Active manifests define
+    reachable on-device model assets for the device category, whereas uninstall
+    manifests have zero reachable assets (either an uninstall sentinel or a
+    parsed manifest with no assets for the device category). Recorded at most
+    once per `ManifestBrokerState` lifetime when the initial
+    `ManifestSolutionFactory` finishes loading its asset states and solution
+    configs (subsequent manifest reloads do not emit). Not recorded if the
+    browser shuts down before initial `BrokerInit` completes; compare against
+    `OptimizationGuide.OnDeviceModel.ManifestBrokerInstantiated` for total
+    broker instantiations.
+  </summary>
+  <token key="ManifestType">
+    <variant name="ActiveManifest" summary="an active manifest"/>
+    <variant name="UninstallManifest" summary="an uninstall manifest"/>
+  </token>
+</histogram>
+
 <histogram name="OptimizationGuide.OnDeviceModel.ManifestBrokerInstantiated"
     enum="Boolean" expires_after="2027-04-14">
   <owner>zekunjiang@google.com</owner>
@@ -2016,6 +2055,30 @@ chromium-metrics-reviews@google.com.
     Records the on-device model when it is newly installed. Recorded once when
     the model becomes ready from a new base model download, i.e. does not log on
     browser restart if the model was installed prior to the restart.
+  </summary>
+</histogram>
+
+<histogram name="OptimizationGuide.OnDeviceModel.StagingFreeDiskSpace"
+    units="MB" expires_after="2027-05-20">
+  <owner>zekunjiang@google.com</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the amount of free disk space (in MiB) in the component updater
+    staging directory. Recorded once on startup when `ManifestMonitor`
+    initializes.
+  </summary>
+</histogram>
+
+<histogram
+    name="OptimizationGuide.OnDeviceModel.StagingFreeDiskSpaceAtDemandedInstall"
+    units="MB" expires_after="2027-05-20">
+  <owner>zekunjiang@google.com</owner>
+  <owner>wittman@chromium.org</owner>
+  <summary>
+    Records the amount of free disk space (in MiB) in the component updater
+    staging directory when a non-installed general-purpose foundational model
+    component finishes registration and satisfies all install criteria (other
+    than staging directory space).
   </summary>
 </histogram>
 
@@ -2083,7 +2146,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PageContentAnnotations.CategoryClassifier.EducationScore"
-    units="%" expires_after="2027-03-21">
+    units="%" expires_after="2027-05-23">
   <owner>zekunjiang@google.com</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -2094,7 +2157,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PageContentAnnotations.CategoryClassifier.ShoppingScore"
-    units="%" expires_after="2027-03-21">
+    units="%" expires_after="2027-05-23">
   <owner>zekunjiang@google.com</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -2477,7 +2540,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="OptimizationGuide.PageContentExtraction.AutomaticOnLoad.ExtractionLatency"
-    units="ms" expires_after="2027-03-21">
+    units="ms" expires_after="2027-05-23">
   <owner>alexmt@chromium.org</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -2818,6 +2881,18 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records the time taken inside PageContentStore to fetch and decrypt the page
     context for a tab on the background thread.
+  </summary>
+</histogram>
+
+<histogram name="OptimizationGuide.PageContentStore.SqliteMemoryUsage"
+    units="KB" expires_after="2027-06-01">
+  <owner>alexmt@chromium.org</owner>
+  <owner>chrome-intelligence-core@google.com</owner>
+  <summary>
+    Records the approximate SQLite memory usage (page cache, schema, and
+    prepared statements, in KiB via sql::Database::GetMemoryUsage()) for
+    PageContentStore on the background thread immediately after each successful
+    write commit in AddPageContent().
   </summary>
 </histogram>
 

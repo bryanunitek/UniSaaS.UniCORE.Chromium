@@ -23,6 +23,10 @@ static constexpr size_t kSha1Size = 20;
 class Sha1;
 }  // namespace crypto::obsolete
 
+namespace account_manager {
+std::string Sha1AsHexForTokenHash(std::string_view data);
+}
+
 namespace arc {
 std::string GetSha1HashForArcPlayTermsOfService(std::string_view tos_content);
 }
@@ -40,6 +44,10 @@ std::string Sha1AsHexForRefreshToken(std::string_view data);
 namespace ash::quick_start {
 std::string GetHashedAuthToken(std::string_view authentication_token);
 }  // namespace ash::quick_start
+
+namespace autofill {
+uint64_t StrToHash64Bit(std::string_view str);
+}  // namespace autofill
 
 namespace component_updater {
 std::string HashUsername(std::string_view username);
@@ -111,6 +119,8 @@ class CRYPTO_EXPORT Sha1 {
 
   // The friends listed here are the areas required to continue using SHA-1 for
   // compatibility with existing specs, on-disk data, or similar.
+  friend std::string account_manager::Sha1AsHexForTokenHash(
+      std::string_view data);
   friend std::string ash::ambient::GetCachedImageHash(std::string_view image);
   friend std::string ash::ambient::Sha1UrlAsHexEncodeForFilename(
       std::string_view url);
@@ -120,6 +130,7 @@ class CRYPTO_EXPORT Sha1 {
       std::string_view data);
   friend std::string ash::quick_start::GetHashedAuthToken(
       std::string_view authentication_token);
+  friend uint64_t autofill::StrToHash64Bit(std::string_view str);
   friend std::string component_updater::HashUsername(std::string_view username);
   friend std::string net::ComputeSecWebSocketAccept(std::string_view key);
   friend std::array<uint8_t, crypto::obsolete::kSha1Size> net::Sha1ForNSSTrust(

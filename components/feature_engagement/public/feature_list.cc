@@ -85,7 +85,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHGenericAlwaysTriggerHelpUiFeature,
     &kIPHGestureUserEducation,
     &kIPHGlicPromoAndroidFeature,
-    &kIPHIdentityDiscFeature,
     &kIPHIncognitoIndicatorCloseAllWindows,
     &kIPHInstanceSwitcherFeature,
     &kIPHKeyboardAccessoryPaymentOfferFeature,
@@ -276,6 +275,7 @@ const base::Feature* const kAllFeatures[] = {
     &kIPHContextualTasksPinnedIconChangedFeature,
     &kIPHCriticalActionAppMenuFeature,
     &kIPHCriticalActionFilterChipFeature,
+    &kIPHDelightDinoBookmarkFeature,
     &kIPHDesktopCustomizeChromeAutoOpenFeature,
     &kIPHDesktopCustomizeChromeExperimentFeature,
     &kIPHDesktopPwaInstallFeature,
@@ -367,7 +367,6 @@ const base::Feature* const kAllFeatures[] = {
     &kIPH_AutofillAmbientAutofillSpiiDisclaimer,
     &kIPHAutofillAccountNameEmailSuggestionFeature,
     &kIPHAutofillAiValuablesFeature,
-    &kIPHAutofillAtMemoryFeature,
     &kIPHAutofillBnplAffirmOrZipSuggestionFeature,
     &kIPHAutofillBnplAffirmZipOrKlarnaSuggestionFeature,
     &kIPHAutofillCardInfoRetrievalSuggestionFeature,
@@ -404,6 +403,7 @@ const base::Feature* const kAllFeatures[] = {
         // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+    &kIPHExtensionsManageSiteAccessTutorial,
     &kIPHExtensionsPinnedByDefaultFeature,
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 

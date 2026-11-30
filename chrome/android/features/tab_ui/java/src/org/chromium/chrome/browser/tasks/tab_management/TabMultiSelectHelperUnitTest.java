@@ -7,7 +7,10 @@ package org.chromium.chrome.browser.tasks.tab_management;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,6 +20,9 @@ import android.view.KeyEvent;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -27,6 +33,8 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.components.tab_groups.TabGroupId;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 /** Unit tests for {@link TabMultiSelectHelper}. */
@@ -37,6 +45,7 @@ public class TabMultiSelectHelperUnitTest {
     @Mock private Tab mTab2;
     @Mock private Tab mTab3;
     @Mock private Callback<Integer> mSelectTabCallback;
+    @Captor private ArgumentCaptor<Set<Integer>> mTabIdsCaptor;
 
     private static final int TAB1_ID = 11;
     private static final int TAB2_ID = 22;
@@ -66,6 +75,7 @@ public class TabMultiSelectHelperUnitTest {
         when(mTabModel.getTabAt(0)).thenReturn(mTab1);
         when(mTabModel.getTabAt(1)).thenReturn(mTab2);
         when(mTabModel.getTabAt(2)).thenReturn(mTab3);
+        when(mTabModel.isTabMultiSelected(TAB1_ID)).thenReturn(true);
 
         mHelper = new TabMultiSelectHelper(() -> mTabModel, mSelectTabCallback);
     }
@@ -77,8 +87,10 @@ public class TabMultiSelectHelperUnitTest {
 
         mHelper.handleTabClick(TAB2_ID, KeyEvent.META_CTRL_ON);
 
-        verify(mSelectTabCallback).onResult(TAB2_ID);
-        verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID, TAB1_ID), /* isSelected= */ true);
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        inOrder.verify(mSelectTabCallback).onResult(TAB2_ID);
+        assertEquals(List.of(TAB1_ID, TAB2_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
     }
 
     @Test
@@ -88,8 +100,9 @@ public class TabMultiSelectHelperUnitTest {
 
         mHelper.handleTabClick(TAB1_ID, KeyEvent.META_CTRL_ON);
 
-        verify(mSelectTabCallback).onResult(TAB1_ID);
-        verify(mTabModel).setTabsMultiSelected(Set.of(TAB1_ID), /* isSelected= */ true);
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(Set.of(TAB1_ID), /* isSelected= */ true);
+        inOrder.verify(mSelectTabCallback).onResult(TAB1_ID);
     }
 
     @Test
@@ -125,8 +138,9 @@ public class TabMultiSelectHelperUnitTest {
 
         mHelper.handleTabClick(TAB2_ID, KeyEvent.META_CTRL_ON);
 
-        verify(mSelectTabCallback).onResult(TAB1_ID);
-        verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID), /* isSelected= */ false);
+        InOrder inOrder = inOrder(mSelectTabCallback, mTabModel);
+        inOrder.verify(mSelectTabCallback).onResult(TAB1_ID);
+        inOrder.verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID), /* isSelected= */ false);
         verify(mTabModel, never()).clearMultiSelection(anyBoolean());
     }
 
@@ -146,9 +160,10 @@ public class TabMultiSelectHelperUnitTest {
         mHelper.setAnchorTabIdForTesting(TAB1_ID);
         mHelper.handleTabClick(TAB3_ID, KeyEvent.META_SHIFT_ON);
 
-        verify(mSelectTabCallback).onResult(TAB3_ID);
-        verify(mTabModel).clearMultiSelection(/* notifyObservers= */ false);
-        verify(mTabModel)
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).clearMultiSelection(/* notifyObservers= */ false);
+        inOrder.verify(mSelectTabCallback).onResult(TAB3_ID);
+        inOrder.verify(mTabModel)
                 .setTabsMultiSelected(Set.of(TAB1_ID, TAB2_ID, TAB3_ID), /* isSelected= */ true);
     }
 
@@ -157,20 +172,84 @@ public class TabMultiSelectHelperUnitTest {
         mHelper.setAnchorTabIdForTesting(TAB1_ID);
         mHelper.handleTabClick(TAB3_ID, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
 
-        verify(mSelectTabCallback).onResult(TAB3_ID);
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        inOrder.verify(mSelectTabCallback).onResult(TAB3_ID);
         verify(mTabModel, never()).clearMultiSelection(anyBoolean());
-        verify(mTabModel)
-                .setTabsMultiSelected(Set.of(TAB1_ID, TAB2_ID, TAB3_ID), /* isSelected= */ true);
+        assertEquals(List.of(TAB1_ID, TAB2_ID, TAB3_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
+    }
+
+    @Test
+    public void testHandleShiftClick_NonDestructive_ActiveTabOutsideRange_IncludesCurrentTab() {
+        when(mTabModel.index()).thenReturn(0);
+        when(mTabModel.isTabMultiSelected(TAB2_ID)).thenReturn(true);
+        mHelper.setAnchorTabIdForTesting(TAB2_ID);
+        mHelper.handleTabClick(TAB3_ID, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
+
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        inOrder.verify(mSelectTabCallback).onResult(TAB3_ID);
+        verify(mTabModel, never()).clearMultiSelection(anyBoolean());
+        assertEquals(List.of(TAB2_ID, TAB3_ID, TAB1_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
+    }
+
+    @Test
+    public void testHandleShiftClick_Destructive_UnselectedAnchor_ReanchorsToCurrentTab() {
+        when(mTabModel.index()).thenReturn(2);
+        when(mTabModel.isTabMultiSelected(TAB1_ID)).thenReturn(false);
+        mHelper.setAnchorTabIdForTesting(TAB1_ID);
+
+        mHelper.handleTabClick(TAB2_ID, KeyEvent.META_SHIFT_ON);
+
+        assertEquals(TAB3_ID, mHelper.getAnchorTabIdForTesting());
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).clearMultiSelection(/* notifyObservers= */ false);
+        inOrder.verify(mSelectTabCallback).onResult(TAB2_ID);
+        inOrder.verify(mTabModel)
+                .setTabsMultiSelected(Set.of(TAB2_ID, TAB3_ID), /* isSelected= */ true);
+    }
+
+    @Test
+    public void testHandleShiftClick_NonDestructive_UnselectedAnchor_ReanchorsToCurrentTab() {
+        when(mTabModel.index()).thenReturn(2);
+        when(mTabModel.isTabMultiSelected(TAB1_ID)).thenReturn(false);
+        mHelper.setAnchorTabIdForTesting(TAB1_ID);
+
+        mHelper.handleTabClick(TAB2_ID, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
+
+        assertEquals(TAB3_ID, mHelper.getAnchorTabIdForTesting());
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        inOrder.verify(mSelectTabCallback).onResult(TAB2_ID);
+        verify(mTabModel, never()).clearMultiSelection(anyBoolean());
+        assertEquals(List.of(TAB2_ID, TAB3_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
+    }
+
+    @Test
+    public void testHandleShiftClick_ClosedAnchor_ReanchorsToCurrentTab() {
+        final int closedTabId = 99;
+        when(mTabModel.index()).thenReturn(1);
+        mHelper.setAnchorTabIdForTesting(closedTabId);
+        mHelper.handleTabClick(TAB3_ID, KeyEvent.META_SHIFT_ON | KeyEvent.META_CTRL_ON);
+
+        assertEquals(TAB2_ID, mHelper.getAnchorTabIdForTesting());
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        inOrder.verify(mSelectTabCallback).onResult(TAB3_ID);
+        assertEquals(List.of(TAB2_ID, TAB3_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
     }
 
     @Test
     public void testHandleShiftClick_BackwardRange() {
+        when(mTabModel.isTabMultiSelected(TAB3_ID)).thenReturn(true);
         mHelper.setAnchorTabIdForTesting(TAB3_ID);
         mHelper.handleTabClick(TAB1_ID, KeyEvent.META_SHIFT_ON);
 
-        verify(mSelectTabCallback).onResult(TAB1_ID);
-        verify(mTabModel).clearMultiSelection(/* notifyObservers= */ false);
-        verify(mTabModel)
+        InOrder inOrder = inOrder(mTabModel, mSelectTabCallback);
+        inOrder.verify(mTabModel).isTabMultiSelected(TAB3_ID);
+        inOrder.verify(mTabModel).clearMultiSelection(/* notifyObservers= */ false);
+        inOrder.verify(mSelectTabCallback).onResult(TAB1_ID);
+        inOrder.verify(mTabModel)
                 .setTabsMultiSelected(Set.of(TAB1_ID, TAB2_ID, TAB3_ID), /* isSelected= */ true);
     }
 
@@ -295,7 +374,8 @@ public class TabMultiSelectHelperUnitTest {
 
         mHelper.multiselectKeyboardFocusedItem(TAB2_ID);
 
-        verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID, TAB1_ID), /* isSelected= */ true);
+        verify(mTabModel).setTabsMultiSelected(mTabIdsCaptor.capture(), eq(true));
+        assertEquals(List.of(TAB1_ID, TAB2_ID), new ArrayList<>(mTabIdsCaptor.getValue()));
     }
 
     @Test
@@ -305,6 +385,32 @@ public class TabMultiSelectHelperUnitTest {
         mHelper.multiselectKeyboardFocusedItem(TAB2_ID);
 
         verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID), /* isSelected= */ false);
+    }
+
+    @Test
+    public void testMultiselectKeyboardFocusedItem_UnselectActiveTab_SwitchesToAdjacentSelected() {
+        when(mTabModel.getMultiSelectedTabsCount()).thenReturn(2);
+        when(mTabModel.isTabMultiSelected(TAB1_ID)).thenReturn(true);
+        when(mTabModel.isTabMultiSelected(TAB2_ID)).thenReturn(true);
+        when(mTabModel.index()).thenReturn(1);
+
+        mHelper.multiselectKeyboardFocusedItem(TAB2_ID);
+
+        InOrder inOrder = inOrder(mSelectTabCallback, mTabModel);
+        inOrder.verify(mSelectTabCallback).onResult(TAB1_ID);
+        inOrder.verify(mTabModel).setTabsMultiSelected(Set.of(TAB2_ID), /* isSelected= */ false);
+    }
+
+    @Test
+    public void testMultiselectKeyboardFocusedItem_UnselectSoleActiveTab_NoOp() {
+        when(mTabModel.getMultiSelectedTabsCount()).thenReturn(1);
+        when(mTabModel.isTabMultiSelected(TAB1_ID)).thenReturn(true);
+        when(mTabModel.index()).thenReturn(0);
+
+        mHelper.multiselectKeyboardFocusedItem(TAB1_ID);
+
+        verify(mSelectTabCallback, never()).onResult(any());
+        verify(mTabModel, never()).setTabsMultiSelected(any(), anyBoolean());
     }
 
     @Test

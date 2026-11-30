@@ -31,6 +31,7 @@
 #include "chrome/browser/ttc/core/session_inactivity_detector.h"
 #include "chrome/browser/ttc/core/session_journal_impl.h"
 #include "chrome/browser/ttc/core/session_view.h"
+#include "chrome/browser/ttc/core/speaker_volume_warning_detector.h"
 #include "chrome/browser/ttc/core/ttc_keyed_service.h"
 #include "chrome/browser/ttc/core/ttc_page_context_monitor.h"
 #include "chrome/browser/ttc/core/voice_focused_contents_tracker.h"
@@ -39,13 +40,12 @@
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
 #include "components/ttc/app/public/conversation.h"
 #include "components/ttc/app/public/error_codes.h"
-#include "components/ttc/app/public/tab_context_info.h"
+#include "components/ttc/app/public/page_context_types.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/geometry/point.h"
 #include "url/gurl.h"
-#include "url/origin.h"
 
 #if BUILDFLAG(ENABLE_SPEECH_SERVICE)
 #include "chrome/browser/ttc/core/hotl/soda_hotl_installer.h"
@@ -98,6 +98,15 @@ std::string_view SessionEndReasonToString(
     case SessionEndConditionDetector::Reason::kUserSwitch:
       return "user_switch";
 #endif  // BUILDFLAG(IS_CHROMEOS)
+  }
+}
+
+std::string_view SpeakerVolumeWarningToString(SpeakerVolumeWarning warning) {
+  switch (warning) {
+    case SpeakerVolumeWarning::kMuted:
+      return "muted";
+    case SpeakerVolumeWarning::kLow:
+      return "low";
   }
 }
 
@@ -234,6 +243,14 @@ void SessionControllerImpl::SetSessionLifecycle(SessionLifecycle lifecycle) {
   for (SessionController::Observer& observer : observers_) {
     observer.OnSessionLifecycleChanged(lifecycle);
   }
+  if (session_lifecycle_ == SessionLifecycle::kLive &&
+      base::FeatureList::IsEnabled(kTtcSpeakerVolumeWarning)) {
+    speaker_volume_warning_detector_ =
+        SpeakerVolumeWarningDetector::MaybeCreate(
+            journal_, base::BindRepeating(
+                          &SessionControllerImpl::NotifySpeakerVolumeWarning,
+                          weak_ptr_factory_.GetWeakPtr()));
+  }
 }
 
 void SessionControllerImpl::SetSessionId(const std::string& session_id) {
@@ -242,18 +259,6 @@ void SessionControllerImpl::SetSessionId(const std::string& session_id) {
 
 Profile* SessionControllerImpl::GetProfile() {
   return service_->profile();
-}
-
-void SessionControllerImpl::ProcessToolCall(
-    const ToolRequest& tool_request,
-    ToolResponseCallback tool_response_callback) {
-  tool_controller_.ProcessToolCall(
-      tool_request,
-      // Unretained is safe: `tool_controller_` is owned by `this` and only runs
-      // the callback while it's alive.
-      base::BindOnce(&SessionControllerImpl::NotifyToolExecutionCompleted,
-                     base::Unretained(this), tool_request.Clone())
-          .Then(std::move(tool_response_callback)));
 }
 
 void SessionControllerImpl::ProcessToolCallBatch(
@@ -372,6 +377,9 @@ void SessionControllerImpl::OnModelAudioEnvelopeReady(
   for (SessionController::Observer& observer : observers_) {
     observer.OnModelAudioEnvelopeReady(envelope);
   }
+  if (speaker_volume_warning_detector_) {
+    speaker_volume_warning_detector_->OnModelAudioEnvelopeReady();
+  }
 }
 
 ToolResponse SessionControllerImpl::NotifyToolExecutionCompleted(
@@ -419,6 +427,16 @@ void SessionControllerImpl::OnSpeakerChanged(Speaker speaker) {
 
 Speaker SessionControllerImpl::GetSpeaker() const {
   return speaker_;
+}
+
+bool SessionControllerImpl::CanSaveDebugTrace() const {
+  return SessionJournalImpl::IsInMemoryJournalEnabled();
+}
+
+void SessionControllerImpl::SaveDebugTrace() {
+  service_->SaveDebugTrace(base::PassKey<SessionControllerImpl>(),
+                           GetVoiceFocusedWebContents(),
+                           GetBrowserWindowInterface(), journal_);
 }
 
 bool SessionControllerImpl::SetMicMuted(bool muted) {
@@ -512,34 +530,33 @@ void SessionControllerImpl::OnPageContextFetched(
   if (!result.has_value()) {
 #if BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
     if (debug_session_) {
-      debug_session_->OnPageContextFetchFailed(contents->GetLastCommittedURL(),
-                                               result.error());
+      debug_session_->OnPageContextFetchFailed(
+          contents->GetLastCommittedURL(),
+          result.error().ToFetchPageContextError());
     }
 #endif  // BUILDFLAG(ENABLE_TTC_DEBUG_TOOLS)
+    // Share nothing about a page whose context may not be shared, only that it
+    // is restricted.
+    if (result.error().restriction.has_value()) {
+      conversation_->SendContextUpdate(
+          RestrictedPageContext{*result.error().restriction});
+      return;
+    }
     // Replace the model's context with just the tab, so that it doesn't keep
     // using context of a page that's no longer shown, or whose content isn't
-    // available (e.g. a PDF). Only share the origin of a page whose context
-    // may not be shared.
-    // TODO(b/555804152): Tell the model why there's no page content.
+    // available (e.g. a PDF).
     content::RenderFrameHost& main_frame = page.GetMainDocument();
-    const TabContextInfo tab =
-        result.error() == page_content_annotations::FetchPageContextError::
-                              kPageContextNotEligible
-            ? TabContextInfo(main_frame.GetLastCommittedOrigin().GetURL(),
-                             /*title=*/std::string(),
-                             /*mime_type=*/std::string())
-            : TabContextInfo(main_frame.GetLastCommittedURL(),
-                             base::UTF16ToUTF8(contents->GetTitle()),
-                             page.GetContentsMimeType());
-    conversation_->SendContextUpdate(tab, /*apc=*/{});
+    conversation_->SendContextUpdate(SharedPageContext(TabContextInfo(
+        main_frame.GetLastCommittedURL(),
+        base::UTF16ToUTF8(contents->GetTitle()), page.GetContentsMimeType())));
     return;
   }
   const optimization_guide::proto::AnnotatedPageContent& apc =
       result->annotated_page_content->data;
-  conversation_->SendContextUpdate(
+  conversation_->SendContextUpdate(SharedPageContext(
       TabContextInfo(GURL(apc.main_frame_data().url()),
                      apc.main_frame_data().title(), page.GetContentsMimeType()),
-      apc);
+      apc));
 }
 
 void SessionControllerImpl::OnInactivityTimeout() {
@@ -568,6 +585,20 @@ void SessionControllerImpl::OnSessionEndConditionDetected(
                        .Add("reason", SessionEndReasonToString(reason))
                        .Build());
   EndSessionAsync();
+}
+
+void SessionControllerImpl::NotifySpeakerVolumeWarning(
+    SpeakerVolumeWarning warning) {
+  if (session_lifecycle_ == SessionLifecycle::kFinished) {
+    return;
+  }
+  GetJournal().Log("TtcSpeakerVolumeWarning",
+                   actor::JournalDetailsBuilder()
+                       .Add("warning", SpeakerVolumeWarningToString(warning))
+                       .Build());
+  for (SessionController::Observer& observer : observers_) {
+    observer.OnSpeakerVolumeWarning(warning);
+  }
 }
 
 }  // namespace ttc

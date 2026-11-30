@@ -218,6 +218,7 @@ class TabAndroid : public tabs::TabInterface,
       JNIEnv* env,
       const base::android::JavaRef<jobject>& jweb_contents_delegate,
       const base::android::JavaRef<jobject>& jcontext_menu_populator_factory);
+  void UpdateColorProviderSource();
   void SendDidActivateUpdate();
   void SendWillDeactivateUpdate();
   void SendWillDetachUpdate(int32_t detach_reason);
@@ -290,6 +291,8 @@ class TabAndroid : public tabs::TabInterface,
       PinnedStateChangedCallback callback) override;
   base::CallbackListSubscription RegisterGroupChanged(
       GroupChangedCallback callback) override;
+  base::CallbackListSubscription RegisterSplitChanged(
+      SplitChangedCallback callback) override;
   base::CallbackListSubscription RegisterBlockedStateChanged(
       BlockedStateChangedCallback callback) override;
   bool CanShowModalUI() const override;
@@ -391,6 +394,12 @@ template <>
 inline TabAndroid* FromJniType<TabAndroid*>(JNIEnv* env,
                                             const JavaRef<jobject>& j_object) {
   return j_object.is_null() ? nullptr : TabAndroid::GetNativeTab(env, j_object);
+}
+template <>
+inline tabs::TabInterface* FromJniType<tabs::TabInterface*>(
+    JNIEnv* env,
+    const JavaRef<jobject>& j_object) {
+  return FromJniType<TabAndroid*>(env, j_object);
 }
 template <>
 inline ScopedJavaLocalRef<jobject> ToJniType<TabAndroid>(

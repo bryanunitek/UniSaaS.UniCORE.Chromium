@@ -217,8 +217,6 @@ void SetRuntimeFeaturesFromChromiumFeatures() {
           {wf::EnableWebIdentityDigitalCredentialsCreation,
            features::kWebIdentityDigitalCredentialsCreation, kDefault},
           {wf::EnableWebOTP, features::kWebOTP, kSetOnlyIfOverridden},
-          {wf::EnableWebOTPAssertionFeaturePolicy,
-           features::kWebOTPAssertionFeaturePolicy, kSetOnlyIfOverridden},
           {wf::EnableWebUSB, features::kWebUsb},
           {wf::EnableWebXR, features::kWebXr},
 #if BUILDFLAG(ENABLE_VR)
@@ -248,8 +246,6 @@ void SetRuntimeFeaturesFromChromiumFeatures() {
   // EnableFeatureFromString.
   const RuntimeFeatureToChromiumFeatureMap<const char*>
       runtime_feature_name_to_chromium_feature_mapping[] = {
-          {"AllowContentInitiatedDataUrlNavigations",
-           features::kAllowContentInitiatedDataUrlNavigations},
           {"AllowURNsInIframes", blink::features::kAllowURNsInIframes},
           {"AllowURNsInIframes", features::kPrivacySandboxAdsAPIsOverride,
            kSetOnlyIfOverridden},

@@ -946,6 +946,11 @@ Une "entrée utilisateur" est définie par les API du système d'exploitation et
       Si cette règle est définie sur "False", ils ne pourront pas ajouter ni configurer leurs propres imprimantes. Ils ne pourront pas non plus se servir d'imprimantes préalablement configurées pour lancer des impressions.
       </translation>
 <translation id="1613327425322354195">Signaler l'état de sécurité des appareils</translation>
+<translation id="1613552398317518165">Cette règle est obsolète et n'a aucun effet. Les requêtes de recherche par défaut sont toujours envoyées à l'aide de la méthode get. Les paramètres spécifiés par cette règle ne sont donc jamais appliqués. Utilisez plutôt la règle <ph name="DEFAULT_SEARCH_PROVIDER_SEARCH_URL_POLICY_NAME" /> pour configurer l'URL de recherche, y compris l'espace réservé <ph name="SEARCH_TERM_MARKER" />.
+
+Les paramètres POST ne sont acceptés que pour la recherche par image, à l'aide de <ph name="DEFAULT_SEARCH_PROVIDER_IMAGE_URL_POST_PARMS_POLICY_NAME" />.
+
+Auparavant, si la règle <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> était activée, <ph name="DEFAULT_SEARCH_PROVIDER_SEARCH_URL_POST_PARAMS_POLICY_NAME" /> permettait de définir les paramètres lors de la recherche d'une URL à l'aide de la méthode POST, sous forme de paires nom-valeur séparées par une virgule.</translation>
 <translation id="1615221548356595305">Autoriser le multiplexage des connexions HTTP/2 pour les hôtes qui utilisent des certificats client</translation>
 <translation id="1616280227447957376">Autoriser l'accès malgré un avertissement SSL depuis certaines origines</translation>
 <translation id="1617235075406854669">Activer la suppression de l'historique du navigateur et de l'historique des téléchargements</translation>
@@ -2336,6 +2341,13 @@ Cette règle est une mesure temporaire pour contrôler la fonctionnalité et ser
 <translation id="2467181864598429837">Comportement par défaut du navigateur</translation>
 <translation id="2467896267442150508">Intervalle d'une semaine (au maximum). Si l'heure de début est postérieure à l'heure de fin, l'heure de fin sera décalée au jour suivant.</translation>
 <translation id="2476249479201711962">Activer l'accès au menu contextuel du moteur de recherche par défaut</translation>
+<translation id="247659494993692492">Cette règle permet de spécifier les serveurs autorisés pour l'authentification intégrée qui n'est activée que lorsque <ph name="PRODUCT_NAME" /> reçoit une demande d'authentification d'un proxy ou d'un serveur figurant sur la liste des serveurs autorisés.
+
+      Si cette règle n'est pas configurée, <ph name="PRODUCT_NAME" /> essaie de détecter si un serveur se trouve sur l'intranet et répond aux requêtes IWA seulement si c'est le cas. Si un serveur est détecté sur Internet, <ph name="PRODUCT_NAME" /> ignore alors les requêtes IWA.
+
+      Remarque : S'il y a plusieurs serveurs, séparez leur nom par une virgule. Les caractères génériques (<ph name="WILDCARD_VALUE" />) sont autorisés.
+
+      Sur <ph name="LINUX_OS_NAME" />, <ph name="MAC_OS_NAME" /> et <ph name="PRODUCT_OS_NAME" />, la bibliothèque GSSAPI/Kerberos du système peut canoniser un nom d'hôte de serveur en un autre hôte de principal de service (par exemple, via des recherches DNS CNAME ou des recherches DNS inversées PTR). L'authentification "Negotiate" échoue alors, sauf si cet hôte est également autorisé par cette règle.</translation>
 <translation id="2478756867046106663">Autoriser les sites aux expériences abusives à ouvrir de nouvelles fenêtres ou de nouveaux onglets</translation>
 <translation id="2479760962196319822">Cette règle détermine si les utilisateurs de <ph name="PRODUCT_OS_NAME" /> peuvent stocker des données localement ou non.
       Si cette règle est définie sur "False", le stockage local est bloqué sur <ph name="PRODUCT_OS_NAME" /> : les utilisateurs ne peuvent ni stocker des données localement, ni accéder aux répertoires locaux.
@@ -2466,6 +2478,19 @@ Si cette règle est désactivée, la fonctionnalité d'encodage de contenu <ph n
 <translation id="2521581787935130926">Afficher le raccourci des applications dans la barre de favoris</translation>
 <translation id="2522304491589804974">Configurer la liste d'autorisation concernant l'installation des extensions</translation>
 <translation id="2523511232831599126">Activer les raccourcis d'accessibilité sur l'écran de connexion</translation>
+<translation id="2524400223625951315">Spécifie le comportement en mode isolé des extensions installées d'office.
+
+Cette règle s'applique aux extensions configurées via <ph name="EXTENSION_INSTALL_FORCELIST_POLICY_NAME" /> ou avec <ph name="INSTALLATION_MODE_FIELD" /> défini sur <ph name="FORCE_INSTALLED_VALUE" /> dans <ph name="EXTENSION_SETTINGS_POLICY_NAME" />. Les extensions configurées avec <ph name="INSTALLATION_MODE_FIELD" /> défini sur <ph name="NORMAL_INSTALLED_VALUE" /> sont contrôlées par <ph name="ISOLATED_MODE_USER_INSTALLED_EXTENSIONS_SETTINGS_POLICY_NAME" />.
+
+Si cette règle est définie sur 0 (toujours activées) ou si elle n'est pas configurée, les extensions installées d'office sont toujours activées en mode isolé et ne peuvent pas être désactivées par l'utilisateur.
+
+Si cette règle est définie sur 1 (activées par défaut), les extensions installées d'office sont activées par défaut en mode isolé et peuvent être désactivées par l'utilisateur. Le choix de l'utilisateur prévaut tant que la règle est définie sur 1. En dehors du mode isolé, l'utilisateur ne peut toujours pas désactiver les extensions installées d'office.
+
+Les extensions qui définissent <ph name="INCOGNITO_MANIFEST_KEY" /> sur <ph name="INCOGNITO_NOT_ALLOWED_VALUE" /> dans leur fichier manifeste ne peuvent pas s'exécuter en mode isolé, quelle que soit la valeur de cette règle.
+
+Cette règle ne prend effet que lorsque <ph name="ISOLATED_MODE_SETTINGS_POLICY_NAME" /> est activée.
+
+Cette règle nécessite une licence <ph name="CHROME_ENTERPRISE_PREMIUM_NAME" /> pour être appliquée.</translation>
 <translation id="252742292004421898">Autoriser l'API Direct Sockets sur ces sites</translation>
 <translation id="2528762900096510743">Activer le service de déconnexion automatique</translation>
 <translation id="2529880111512635313">Configurer la liste des applications et des extensions dont l'installation est forcée</translation>
@@ -2610,6 +2635,23 @@ REMARQUE : Cette règle avait une valeur par défaut ("True") incorrectement do
        Pour en savoir plus sur les formats d‘<ph name="URL_LABEL" /> valides, veuillez consulter https://chromeenterprise.google/policies/url-patterns. Les caractères génériques (<ph name="WILDCARD_VALUE" />) sont autorisés.
 
        Notez que cette règle était auparavant activée par erreur pour Android. Toutefois, cette fonctionnalité n'a jamais été parfaitement compatible avec Android.</translation>
+<translation id="2585054570696570117">Cette règle permet de contrôler les paramètres de gestion des extensions pour <ph name="PRODUCT_NAME" />, y compris ceux contrôlés par des règles existantes liées aux extensions.
+
+Elle fait correspondre un ID d'extension ou une URL de mise à jour uniquement avec sa configuration spécifique. Une configuration par défaut peut être définie pour l'ID spécial <ph name="DEFAULT_SCOPE" />, lequel s'applique à toutes les extensions pour lesquelles aucune configuration personnalisée n'est définie dans cette règle.
+
+Cette règle peut remplacer la configuration par extension des anciennes règles.
+
+Notez que tout paramètre d'extension par ID provenant de <ph name="EXTENSION_INSTALL_FORCELIST_POLICY_NAME" />, <ph name="EXTENSION_INSTALL_ALLOWLIST_POLICY_NAME" />, <ph name="EXTENSION_INSTALL_BLOCKLIST_POLICY_NAME" /> ou <ph name="EXTENSION_SETTINGS_POLICY_NAME" /> n'héritera que de "installation_mode" et "update_url" à partir des valeurs par défaut de <ph name="DEFAULT_SCOPE" />. Il n'héritera d'aucune autre propriété. Avec une URL de mise à jour, la configuration s'applique aux extensions avec l'URL de mise à jour telle qu'elle est indiquée dans le fichier manifeste de ces extensions ( http://support.google.com/chrome/a?p=Configure_ExtensionSettings_policy ). Si le flag "override_update_url" est défini sur "True", l'extension est installée et mise à jour à l'aide de l'URL spécifiée dans la règle "<ph name="EXTENSION_INSTALL_FORCELIST_POLICY_NAME" />" ou dans le champ "update_url" de cette règle. L'indicateur "override_update_url" est ignoré si le champ "update_url" contient une URL du Chrome Web Store.
+
+Dans les versions 155 à 158 de <ph name="PRODUCT_NAME" />, l'application de "runtime_blocked_hosts" à une extension disposant de l'autorisation "debugger" peut désactiver complètement "chrome.debugger.attach()" sur toutes les cibles, par exemple lorsque la règle <ph name="CHROME_VARIATIONS_POLICY_NAME" /> désactive toutes les variantes.
+
+À partir de la version 160 de <ph name="PRODUCT_NAME" />, les champs "blocked_permissions" et "allowed_permissions" acceptent également ces autorisations internes, que les extensions obtiennent à partir des clés du fichier manifeste : "searchProvider", "homepage" et "startupPages" (à partir de "chrome_settings_overrides", <ph name="MS_WIN_NAME" /> et <ph name="MAC_OS_NAME" /> uniquement), et "newTabPageOverride" (à partir de "chrome_url_overrides").
+
+Pour les instances <ph name="MS_WIN_NAME" />, les applis et extensions non issues du Chrome Web Store ne peuvent être installées d'office que si l'instance est associée à un domaine <ph name="MS_AD_NAME" />, à <ph name="MS_AAD_NAME" /> ou bénéficie de <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+Pour les instances <ph name="MAC_OS_NAME" />, les applis et extensions non issues du Chrome Web Store ne peuvent être installées d'office que si l'instance est gérée via MDM, associée à un domaine via MCX ou bénéficie de la <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+Remarque : Cette règle ne s'applique qu'aux plates-formes compatibles avec les extensions.</translation>
 <translation id="2585535930727399201">Les extensions d'entreprise permettent d'ajouter des journaux à un fichier journal système à l'aide de l'API chrome.systemLog.
 
 Si cette règle est activée, les journaux sont conservés dans le fichier journal système pendant une durée limitée.
@@ -3930,6 +3972,7 @@ Cette règle a été supprimée dans Chrome 145. Nous vous recommandons d'utili
 
       Si cette règle n'est pas définie pour un site, alors la règle <ph name="DEFAULT_LOCAL_FONTS_SETTING_POLICY_NAME" /> s'applique au site (si elle est définie). Sinon, les paramètres par défaut du navigateur s'appliquent, et les utilisateurs peuvent définir l'autorisation pour chaque site.</translation>
 <translation id="3435796032110614169">Autoriser la suppression de l'historique des tâches d'impression</translation>
+<translation id="3435849940943480491">Les extensions installées d'office sont toujours activées en mode isolé et ne peuvent pas être désactivées</translation>
 <translation id="3436217793443508863">Délai d'inactivité de l'utilisateur, en millisecondes, au terme duquel l'écran est verrouillé (lorsque l'appareil fonctionne sur batterie).</translation>
 <translation id="3437391374720747482">Privilégier les méthodes d'échange de clés répondant aux exigences de la suite CNSA 2.0</translation>
 <translation id="3437924696598384725">Autoriser l'utilisateur à gérer les connexions VPN</translation>
@@ -4569,15 +4612,6 @@ Notez que cette règle n'aura aucun effet si la règle <ph name="ENTERPRISE_PROF
        Chaque entrée de la liste contient un dictionnaire qui doit inclure l'identifiant d'extension dans le champ "extension-id", ainsi que son adresse URL dans le champ "update-url".</translation>
 <translation id="3869180930654347954">Désactiver les ensembles propriétaires pour tous les utilisateurs concernés</translation>
 <translation id="3869566220234507038">Toujours charger le navigateur <ph name="LACROS_NAME" /> <ph name="LACROS_ROOTFS_NAME" /></translation>
-<translation id="3869959969423392506">Cette règle détermine si les applications Web isolées (AWI) peuvent ajouter des sous-applis par défaut.
-
-Si cette règle est définie sur 1, les origines d'AWI peuvent ajouter des sous-applis et ignorer les exigences de geste ou de confirmation de l'utilisateur.
-
-Si cette règle est définie sur 2, les origines d'AWI ne peuvent pas ajouter de sous-applis.
-
-Si cette règle est définie sur 3, ou si elle n'est pas configurée, les origines d'applications Web isolées peuvent ajouter des sous-applis après confirmation de l'utilisateur.
-
-Pour les origines d'applications Web isolées spécifiques, cette règle peut être remplacée en utilisant les règles <ph name="SUB_APPS__WITHOUT_PROMPTS_ALLOWED_FOR_ORIGINS_POLICY_NAME" /> et <ph name="SUB_APPS_WITHOUT_PROMPTS_BLOCKED_FOR_POLICY_NAME" />.</translation>
 <translation id="3870035799352372700">Empêcher l'Assistant Google d'accéder au contexte de l'écran durant les interactions</translation>
 <translation id="3870059789954671543">Permet d'activer la fonctionnalité d'accessibilité de mise en surbrillance au clavier sur l'écran de connexion.
 
@@ -4673,6 +4707,11 @@ Cette règle peut être combinée avec <ph name="POLICY_CLOUD_POLICY_OVERRIDES_P
 
       Remarque : Cette règle doit être utilisée avec la règle "<ph name="REMOTE_ACCESS_HOST_TOKEN_VALIDATION_URL_POLICY_NAME" />".</translation>
 <translation id="3918339829588313389">Autoriser les utilisateurs à définir un code peu sécurisé</translation>
+<translation id="3920151704940430728">Si cette règle est activée, la recherche CNAME est ignorée. Le nom du serveur est utilisé tel qu'il a été saisi lors de la génération du SPN Kerberos.
+
+Si cette règle est désactivée ou qu'elle n'est pas configurée, la recherche CNAME détermine le nom canonique du serveur lors de la génération du SPN Kerberos.
+
+Remarque : Sous <ph name="LINUX_OS_NAME" />, <ph name="MAC_OS_NAME" /> et <ph name="PRODUCT_OS_NAME" />, l'activation de cette règle ignore la recherche CNAME de <ph name="PRODUCT_NAME" />, mais la bibliothèque GSSAPI/Kerberos du système peut toujours canoniser l'hôte du principal du service (par exemple, via les paramètres DNS <ph name="KRB5_CONFIG" />). L'authentification "Negotiate" échoue alors, à moins que cet hôte ne soit autorisé par <ph name="AUTH_SERVER_ALLOWLIST_POLICY_NAME" />, et la délégation est refusée, sauf si elle est également autorisée par <ph name="AUTH_NEGOTIATE_DELEGATE_ALLOWLIST_POLICY_NAME" />.</translation>
 <translation id="392227823425989489">Tous les raccourcis système s'activeront toujours comme prévu.</translation>
 <translation id="3924506460382372403">Désactiver les rapports sur l'état de la carte graphique de l'appareil</translation>
 <translation id="3925377537407648234">Régler la résolution d'affichage et le facteur d'adaptation</translation>
@@ -5701,15 +5740,6 @@ Pour les appareils non gérés, cette règle ne s'applique pas, et les utilisate
       Si cette règle n'est pas configurée, <ph name="PRODUCT_NAME" /> utilise la taille de cache par défaut. L'utilisateur peut modifier ce paramètre via le flag "--disk-cache-size".
 
       Remarque : La valeur spécifiée dans cette règle aide à optimiser divers sous-systèmes de cache dans le navigateur. La consommation totale réelle de tous les caches sur le disque sera ainsi plus élevée, mais dans le même ordre de grandeur que la valeur spécifiée.</translation>
-<translation id="4582488040806837065">Cette règle configure le certificat client géré provisionné lorsque <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_USER_POLICY_NAME" /> est activée.
-
-Le champ <ph name="COMMON_NAME_SOURCE_FIELD" /> spécifie la source du nom commun (CN) de l'objet du certificat :
-
-- S'il n'est pas configuré ou s'il est défini sur <ph name="PROFILE_ID_VALUE" />, le nom commun de l'objet du certificat correspond à l'ID du profil du navigateur.
-
-- S'il est défini sur <ph name="COMPUTER_NAME_VALUE" />, le nom commun du sujet du certificat correspond au nom d'hôte de l'appareil. Remarque : Si vous définissez cette propriété sur <ph name="COMPUTER_NAME_VALUE" />, une propriété au niveau de l'appareil est utilisée dans un certificat au niveau du profil, ce qui a des implications sur la confidentialité des appareils non gérés ou partagés, car le nom d'hôte de l'appareil sera inclus dans le certificat.
-
-Cette règle n'a aucun effet si <ph name="PROVISION_MANAGED_CLIENT_CERTIFICATE_FOR_USER_POLICY_NAME" /> est désactivée ou n'est pas définie.</translation>
 <translation id="4591366717022345234">Fournir le build Quick Fix aux utilisateurs</translation>
 <translation id="4593391169954484940">Hachage SHA-256 du fichier.</translation>
 <translation id="4594027034164195984">Autoriser les images tierces à afficher une commande d'authentification</translation>
@@ -5963,6 +5993,11 @@ Cette règle n'a aucune incidence lorsque la règle <ph name="DEVICE_SCREENSAVER
 <translation id="4725801978265372736">Exiger que le nom de l'utilisateur local corresponde à celui du propriétaire de l'hôte d'accès à distance</translation>
 <translation id="4726228171190098009">Ne pas autoriser l'appareil à lancer Powerwash</translation>
 <translation id="4726895359147376813">Mappage avec les configurations de VM à partir des ID persistants</translation>
+<translation id="473189306848333308">Cette règle est obsolète et n'a aucun effet. Les requêtes de suggestion sont toujours envoyées à l'aide de la méthode get. Les paramètres spécifiés par cette règle ne sont donc jamais appliqués. Utilisez plutôt la règle <ph name="DEFAULT_SEARCH_PROVIDER_SUGGEST_URL_POLICY_NAME" /> pour configurer l'URL de suggestion, y compris l'espace réservé <ph name="SEARCH_TERM_MARKER" />.
+
+Les paramètres POST ne sont acceptés que pour la recherche par image, à l'aide de <ph name="DEFAULT_SEARCH_PROVIDER_IMAGE_URL_POST_PARMS_POLICY_NAME" />.
+
+Auparavant, si la règle <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> était activée, <ph name="DEFAULT_SEARCH_PROVIDER_SUGGEST_URL_POST_PARAMS_POLICY_NAME" /> permettait de définir les paramètres d'une recherche de suggestions à l'aide de la méthode POST, sous la forme de paires nom-valeur séparées par une virgule.</translation>
 <translation id="4732069502693984686">Active la capture d'écran automatique de plusieurs écrans</translation>
 <translation id="4733471537137819387">Stratégies liées à l'authentification HTTP intégrée</translation>
 <translation id="4737832614429402441">Utiliser la valeur par défaut pour l'accord de clé post-quantique activé pour TLS</translation>
@@ -6272,6 +6307,7 @@ La désactivation du décodage vidéo avec accélération matérielle n'est pas 
 <translation id="4927797103413916381">Si la règle <ph name="ABUSIVE_EXPERIENCE_INTERVENTION_ENFORCE_POLICY_NAME" /> est activée ou n'est pas configurée et que la règle <ph name="SAFE_BROWSING_ENABLED_POLICY_NAME" /> n'est pas désactivée, les sites aux expériences abusives visant à tromper les utilisateurs ne peuvent pas ouvrir de nouvelles fenêtres ni de nouveaux onglets.
 
        Si les règles <ph name="ABUSIVE_EXPERIENCE_INTERVENTION_ENFORCE_POLICY_NAME" /> ou <ph name="SAFE_BROWSING_ENABLED_POLICY_NAME" /> sont désactivées, ces sites peuvent ouvrir de nouvelles fenêtres ou de nouveaux onglets.</translation>
+<translation id="4928435626872799127">Contrôler le comportement en mode isolé des extensions installées d'office</translation>
 <translation id="4929721861648439998">Permet d'activer la fonctionnalité d'accessibilité d'audio mono sur l'écran de connexion.
 
           Celle-ci permet de changer le mode de l'appareil en remplaçant le mode stéréo (activé par défaut) par l'audio mono.
@@ -6414,6 +6450,13 @@ Si cette règle est définie sur une chaîne vide ou qu'elle n'est pas configur�
 
 Remarque : Cette règle étant obsolète, utilisez <ph name="ISOLATE_ORIGINS_POLICY_NAME" /> (pour les appareils hautes performances) ou <ph name="ISOLATE_ORIGINS_SHORTLIST_POLICY_NAME" /> à la place. Cette règle ne concerne que Chrome sur <ph name="ANDROID_NAME" />, sur les appareils avec plus de 1 Go de RAM pour lesquels il n'est pas recommandé de configurer spécifiquement l'isolation des processus.</translation>
 <translation id="4991786313466977061">Contrôler la visibilité des badges d'entreprise</translation>
+<translation id="4991886408515766724">Permet de dresser la liste des formats d'URL pour lesquels les sites sont autorisés à demander aux utilisateurs à accéder à un appareil USB.
+
+      Si cette règle n'est pas configurée, la règle <ph name="DEFAULT_WEB_USB_GUARD_SETTING_POLICY_NAME" /> s'applique pour tous les sites, à condition qu'elle soit définie. Si ce n'est pas le cas, les paramètres spécifiés par les utilisateurs s'appliquent.
+
+      Les formats d'URL ne doivent pas entrer en conflit avec ceux de la règle <ph name="WEB_USB_BLOCKED_FOR_URLS_POLICY_NAME" />. Aucune règle ne prévaut si un format d'URL est listé dans les deux règles.
+
+      Pour en savoir plus sur les formats d‘<ph name="URL_LABEL" /> valides, veuillez consulter https://chromeenterprise.google/policies/url-patterns. La valeur <ph name="WILDCARD_VALUE" /> n'est pas acceptée pour cette règle.</translation>
 <translation id="4995123966071996433">Ne pas autoriser le transfert de port vers les machines virtuelles Linux</translation>
 <translation id="4996068111491152684">Les identifiants de connexion <ph name="PRODUCT_OS_NAME" /> ne seront pas utilisés pour l'authentification réseau.</translation>
 <translation id="4996086761250834365">Autoriser l'analyse de produit <ph name="PLUGIN_VM_NAME" /></translation>
@@ -6760,6 +6803,13 @@ Cette règle est compatible avec l'actualisation dynamique.
 Cette règle est une mesure temporaire qui sera supprimée dans les futures versions de <ph name="PRODUCT_NAME" />.</translation>
 <translation id="5212810195096589189">Spécifier l'autorisation concernant l'interface de ligne de commande pour les machines virtuelles</translation>
 <translation id="5213038356678567351">Sites Web qui ne doivent jamais déclencher un changement de navigateur.</translation>
+<translation id="5213420013031914763">Si cette règle est activée, les utilisateurs ne peuvent pas faire de captures d'écran avec des raccourcis clavier ni avec des API d'extension. Si elle est désactivée ou qu'elle n'est pas configurée, les captures d'écran sont autorisées.
+
+Dans les versions 155 à 158 de <ph name="PRODUCT_NAME" />, l'activation de cette règle peut également empêcher les extensions d'associer le débogueur via "chrome.debugger.attach()", par exemple lorsque la règle <ph name="CHROME_VARIATIONS_POLICY_NAME" /> désactive toutes les variantes.
+
+Sachez que, sur <ph name="MS_WIN_NAME" />, <ph name="MAC_OS_NAME" /> et <ph name="LINUX_OS_NAME" />, cela n'empêche pas d'effectuer des captures d'écran avec des applis du système d'exploitation ou tierces.
+
+Sur <ph name="IOS_NAME" />, si cette règle est activée, les fenêtres <ph name="PRODUCT_NAME" /> sont masquées dans les captures d'écran et les enregistrements d'écran du système, et les captures d'écran de page entière ne sont pas disponibles.</translation>
 <translation id="5216710229085956333">Activer la suppression du bruit Krisp</translation>
 <translation id="5216815237712190041">Configurez le fond d'écran de l'appareil à afficher sur la page de connexion avant qu'un utilisateur ne se connecte à l'appareil. Pour configurer cette règle, vous devez indiquer l'URL depuis laquelle l'appareil Chrome OS peut télécharger l'image de fond d'écran et un hachage chiffré utilisé pour vérifier l'intégrité du téléchargement. L'image doit être au format JPEG, et sa taille ne doit pas dépasser 16 Mo. L'URL doit être accessible sans authentification. L'image de fond d'écran est téléchargée et mise en cache. Elle sera de nouveau téléchargée à chaque modification de l'URL ou du hachage.
 
@@ -7821,15 +7871,6 @@ Si ces deux règles ne sont pas configurées, toutes les authentifications des s
       Dans le cas présent, <ph name="CHROMEOS_VERSION_PROPERTY_NAME" /> peut désigner une version exacte comme "13305.0.0" ou le préfixe d'une version tel que "13305".
       La <ph name="WARNING_PERIOD_PROPERTY_NAME" /> et la <ph name="AUE_WARNING_PERIOD_PROPERTY_NAME" /> sont des valeurs facultatives exprimées en nombre de jours. Elles sont définies par défaut sur 0 jour, ce qui signifie qu'il n'y a pas de période d'avertissement.
       <ph name="UNMANAGED_USER_RESTRICTED_PROPERTY_NAME" /> est une propriété facultative dont la valeur par défaut est "False".</translation>
-<translation id="5876812185674131521">Empêche la suppression manuelle des cookies <ph name="YOUTUBE_PRODUCT_NAME" />.
-
-Cette règle vise à empêcher les utilisateurs d'accéder à <ph name="YOUTUBE_PRODUCT_NAME" /> alors qu'ils n'y sont pas autorisés, après avoir supprimé manuellement les cookies <ph name="YOUTUBE_PRODUCT_NAME" /> à partir de la page des paramètres du site.
-
-Si cette règle est activée, les cookies <ph name="YOUTUBE_PRODUCT_NAME" /> ne peuvent pas être supprimés manuellement.
-
-Si cette règle est désactivée ou qu'elle n'est pas configurée, les cookies <ph name="YOUTUBE_PRODUCT_NAME" /> peuvent être supprimés normalement.
-
-Remarque : Cette règle empêche uniquement la suppression manuelle depuis l'UI des paramètres du site. Elle n'empêche pas la suppression automatique par les règles <ph name="CLEAR_BROWSING_DATA_ON_EXIT_LIST_POLICY_NAME" /> ou <ph name="BROWSING_DATA_LIFETIME_POLICY_NAME" />. De plus, si la règle <ph name="ALLOW_DELETING_BROWSER_HISTORY_POLICY_NAME" /> est activée, les utilisateurs peuvent toujours effacer tous leurs cookies via la boîte de dialogue "Effacer les données de navigation".</translation>
 <translation id="5879014913445067283">Contrôler la découverte des partages de fichiers sur le réseau via <ph name="NETBIOS_NAME" /></translation>
 <translation id="588135807064822874">Activer la fonctionnalité Appuyer pour rechercher</translation>
 <translation id="5882345429632338713">Délai avant le lancement du navigateur secondaire (en millisecondes)</translation>
@@ -7898,15 +7939,6 @@ Cette règle ne peut être configurée que comme règle relative aux utilisateur
 <translation id="5899751601113377553">Empêcher les utilisateurs de se servir de <ph name="LACROS_NAME" /></translation>
 <translation id="5900919753933009463">Signaler la configuration du réseau</translation>
 <translation id="5901427587865226597">Impression recto verso seulement</translation>
-<translation id="5903484826174648217">Si cette règle est activée, la fonctionnalité de navigation sécurisée juge fiables les domaines que vous avez spécifiés. Autrement dit, elle ne vérifie pas si des ressources présentent un danger (hameçonnage, logiciels malveillants ou indésirables, par exemple). Le service de protection des téléchargements associé à cette fonctionnalité ne vérifie pas non plus les téléchargements hébergés sur ces domaines. De même, le service de protection par mot de passe ne vérifie pas si un mot de passe est réutilisé.
-
-Si cette règle n'est pas configurée, la navigation sécurisée applique son service de protection par défaut à toutes les ressources.
-
-Cette règle n'accepte pas les expressions régulières, mais elle autorise les sous-domaines d'un domaine donné. Les noms de domaine complets ne sont pas obligatoires.
-
-Sous <ph name="MS_WIN_NAME" />, cette règle n'est disponible que sur les instances associées à un domaine <ph name="MS_AD_NAME" />, à <ph name="MS_AAD_NAME" /> ou qui bénéficient de <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
-
-Sous <ph name="MAC_OS_NAME" />, cette règle n'est disponible que sur les instances gérées via MDM, associées à un domaine via MCX ou qui bénéficient de <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="5905114360004248993">Autoriser les pop-up sur ces sites</translation>
 <translation id="5905473632148429217">Activer les contrôles OCSP/CRL en ligne</translation>
 <translation id="590591187943862671">Permet de dresser la liste des formats d'URL pour lesquels les sites sont autorisés à demander aux utilisateurs l'accès en lecture aux fichiers ou répertoires figurant dans le système de fichiers du système d'exploitation hôte via l'API File System.
@@ -8118,6 +8150,15 @@ Si la règle est définie sur "False", les enseignants ne peuvent pas accéder �
 <translation id="6075316301208933536">La règle "<ph name="DEVICE_BATTERY_CHARGE_CUSTOM_STOP_CHARGING_POLICY_NAME" />" permet de personnaliser le pourcentage à partir duquel la recharge de la batterie doit s'arrêter (si la règle "<ph name="DEVICE_BATTERY_CHARGE_MODE_POLICY_NAME" />" est définie sur "<ph name="DEVICE_BATTERY_CHARGE_CUSTOM_MODE_NAME" />"). La valeur de la règle "<ph name="DEVICE_BATTERY_CHARGE_CUSTOM_START_CHARGING_POLICY_NAME" />" doit être inférieure d'au moins cinq points par rapport à celle de la règle "<ph name="DEVICE_BATTERY_CHARGE_CUSTOM_STOP_CHARGING_POLICY_NAME" />".
 
       Si cette règle n'est pas configurée, le mode <ph name="DEVICE_BATTERY_CHARGE_STANDARD_MODE_NAME" /> de recharge de la batterie est alors appliqué.</translation>
+<translation id="6077759101739558312">Si cette règle est activée, la fonctionnalité de navigation sécurisée juge fiables les domaines que vous avez spécifiés. Autrement dit, elle ne vérifie pas si des ressources présentent un danger (hameçonnage, logiciels malveillants ou indésirables, par exemple). La protection des téléchargements de la navigation sécurisée (non compatible avec iOS) ne vérifie pas les téléchargements hébergés sur ces domaines. De même, le service de protection par mot de passe ne vérifie pas si un mot de passe est réutilisé.
+
+Si cette règle n'est pas configurée, la navigation sécurisée applique sa protection par défaut à toutes les ressources.
+
+Cette règle n'accepte pas les expressions régulières, mais elle autorise les sous-domaines d'un domaine donné. Les noms de domaine complets ne sont pas obligatoires.
+
+Sous <ph name="MS_WIN_NAME" />, cette règle n'est disponible que sur les instances associées à un domaine <ph name="MS_AD_NAME" />, à <ph name="MS_AAD_NAME" /> ou qui bénéficient de la <ph name="CHROME_ENTERPRISE_CORE_NAME" />.
+
+Sous <ph name="MAC_OS_NAME" />, cette règle n'est disponible que sur les instances gérées via MDM, associées à un domaine via MCX ou qui bénéficient de la <ph name="CHROME_ENTERPRISE_CORE_NAME" />.</translation>
 <translation id="6082161804984853051">Si cette règle est configurée, <ph name="PRODUCT_NAME" /> utilise le répertoire que vous indiquez pour stocker les fichiers mis en cache sur le disque, que l'utilisateur spécifie ou non le flag "--disk-cache-dir".
 
       Si cette règle n'est pas configurée, <ph name="PRODUCT_NAME" /> utilise le répertoire de cache par défaut. Toutefois, l'utilisateur peut modifier ce paramètre avec le flag de ligne de commande "--disk-cache-dir".
@@ -9272,9 +9313,6 @@ Si cette règle est définie sur "False" ou qu'elle n'est pas configurée, c'est
 Si la règle n'est pas configurée, son comportement est déterminé par la règle <ph name="GEN_AI_DEFAULT_SETTINGS_POLICY_NAME" />.
 
 Pour en savoir plus sur la gestion des données pour les fonctionnalités d'IA générative, veuillez consulter https://support.google.com/chrome/a?p=generative_ai_settings.</translation>
-<translation id="6752711782954612641">Si la règle <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> est activée, la règle <ph name="DEFAULT_SEARCH_PROVIDER_SEARCH_URL_POST_PARAMS_POLICY_NAME" /> vous permet de définir les paramètres d'une recherche d'URL à l'aide de la méthode POST. Il s'agit de paires de noms et de valeurs séparées par une virgule. Si une valeur correspond à un paramètre modèle, comme <ph name="SEARCH_TERM_MARKER" />, elle est remplacée par des termes de recherches réels.
-
-      Si la règle <ph name="DEFAULT_SEARCH_PROVIDER_SEARCH_URL_POST_PARAMS_POLICY_NAME" /> n'est pas configurée, les requêtes de recherche sont envoyées à l'aide de la méthode GET.</translation>
 <translation id="6757413365906304125">Cette règle détermine le comportement du remappage des touches Page précédente/Page suivante dans la sous-page de remappage des touches. Cette sous-page permet aux utilisateurs de personnaliser les touches du clavier. Si cette règle est activée, elle empêche les utilisateurs de personnaliser ces remappages spécifiques. Si cette règle n'est pas configurée, les raccourcis de recherche sont utilisés par défaut et les utilisateurs peuvent configurer les raccourcis.</translation>
 <translation id="6757613329154374267">Service de sauvegarde et de restauration activé</translation>
 <translation id="6758659208493449452">Cette règle détermine si les utilisateurs inscrits au Programme Protection Avancée bénéficient de protections supplémentaires. Ces fonctionnalités peuvent impliquer le partage de données avec Google (par exemple, les utilisateurs du programme Protection Avancée peuvent envoyer leurs téléchargements à Google pour les faire analyser afin de détecter d'éventuels logiciels malveillants). Si cette règle est définie sur "True" ou si elle n'est pas configurée, les utilisateurs inscrits bénéficieront de protections supplémentaires. Si elle est définie sur "False", les utilisateurs du programme Protection Avancée ne bénéficieront que des fonctionnalités grand public standards.</translation>
@@ -9744,6 +9782,7 @@ Sous <ph name="MAC_OS_NAME" />, cette règle n'est disponible que sur les instan
 <translation id="7054840304131108563">Désactiver les fonctionnalités d'accessibilité du moteur de rendu</translation>
 <translation id="7055022222176591388">Interdire le plug-in obsolète <ph name="FLASH_PLUGIN_NAME" /></translation>
 <translation id="7056040036973126753">Les données sur la fiabilité du domaine peuvent être envoyées à Google, en fonction des règles sur les métriques utilisateur de Chrome (UMA, User Metrics Analysis)</translation>
+<translation id="7057522375529097624">Les extensions installées d'office sont activées par défaut en mode isolé et peuvent être désactivées</translation>
 <translation id="7062803946218028349">Autoriser l'activation de Phone Hub</translation>
 <translation id="7063646777978847358">Cette règle détermine si les requêtes de récupération en arrière-plan provenant des service workers sont restreintes. Si une fonctionnalité qui télécharge des fichiers en arrière-plan est affectée, cette règle peut être pertinente.
 
@@ -10225,13 +10264,6 @@ Si cette règle est désactivée ou n'est pas configurée, les paramètres de co
           Si vous la configurez, les utilisateurs ne peuvent pas la modifier ni l'ignorer.
 
           Si cette règle n'est pas configurée, la fonctionnalité de correction des couleurs est initialement désactivée, mais l'utilisateur peut l'activer à tout moment.</translation>
-<translation id="7324627441366994249">Permet de définir une liste de formats d'URL indiquant les sites sur lesquels les intégrations de l'appli Gemini ne peuvent pas agir directement sur les pages Web.
-
-Les URL qui ne correspondent ni à la liste d'autorisation, ni à la liste de blocage utilisent <ph name="GEMINI_ACT_ON_WEB_SETTINGS_POLICY_NAME" />.
-
-Les URL correspondant à la fois à la liste d'autorisation et à la liste de blocage sont autorisées.
-
-Pour en savoir plus sur les formats d‘URL valides, veuillez consulter https://support.google.com/chrome/a?p=url_blocklist_filter_format.</translation>
 <translation id="7325801934761922681">Empêcher Chrome de bloquer les navigations vers des protocoles externes dans un iFrame en bac à sable</translation>
 <translation id="7326394567531622570">Semblable à l'option "Nettoyer" (valeur 2), celle-ci essaie de conserver les jetons de connexion pour éviter à l'utilisateur de devoir se reconnecter.</translation>
 <translation id="7331098674887251788">Autorise les intégrations de l'appli Gemini à agir directement sur les pages Web</translation>
@@ -10329,9 +10361,6 @@ Les valeurs réelles des données sensibles (comme les cookies ou les valeurs d'
 <translation id="7402257017733669351">Empêcher le processus du navigateur de créer du code dynamique</translation>
 <translation id="7406039009275722824">Si vous désactivez <ph name="CHROME_SYNC_NAME" />, la sauvegarde et la restauration Android ne fonctionneront pas correctement.</translation>
 <translation id="7406276857470642718">Contrôle les paramètres des utilisateurs authentifiés via SAML avec un IdP externe</translation>
-<translation id="7407441173422042771">Cette règle permet de contrôler la prédiction réseau dans <ph name="PRODUCT_NAME" />. Elle contrôle la prélecture des DNS, ainsi que la préconnexion et le prérendu TCP et SSL des pages Web.
-
-      Si vous configurez cette règle, les utilisateurs ne peuvent pas la modifier. Si cette règle n'est pas configurée, la prédiction réseau est activée. Toutefois, les utilisateurs peuvent modifier ce paramètre.</translation>
 <translation id="7408815947231046196">Autoriser la sauvegarde des données de <ph name="PRODUCT_NAME" /></translation>
 <translation id="740885188496462583">Activer le mode Économiseur de batterie</translation>
 <translation id="7410074797376205571">Autoriser <ph name="CHROME_REMOTE_DESKTOP_PRODUCT_NAME" /> à exécuter les requêtes API WebAuthn envoyées par un proxy à partir d'un hôte à distance.</translation>
@@ -11246,6 +11275,11 @@ Cette règle remplace le comportement de <ph name="DEFAULT_SUB_APPS_WITHOUT_PROM
           La valeur de la règle doit être indiquée en millisecondes. Elle doit également être inférieure ou égale au délai d'inactivité.</translation>
 <translation id="7992613144342460685">Accorder l'autorisation de positionnement des fenêtres sur ces sites</translation>
 <translation id="7995610550667275367">Numérisation (compatible depuis la version 87)</translation>
+<translation id="7997288303774758253">Cette règle permet d'indiquer, en millisecondes, la fréquence à laquelle le service de gestion des appareils est interrogé en vue d'obtenir des informations sur les règles relatives aux utilisateurs. Les valeurs valides sont comprises entre 1 800 000 (30 minutes) et 86,4 millions (1 jour). Toute valeur en dehors de cette plage sera remplacée par la valeur minimale ou maximale la plus proche autorisée, sauf sur Android et iOS, où les valeurs supérieures à cette plage sont limitées à 604,8 millions (1 semaine).
+
+      Si cette règle n'est pas configurée, la valeur par défaut de trois heures (ou un jour sur Android et iOS) est utilisée.
+
+      Remarque : Pour éviter toute actualisation inutile, chaque fois qu'une règle est modifiée, une actualisation est effectuée de façon forcée pour signaler ce changement. Par conséquent, si la plate-forme prend en charge ces notifications, le délai d'actualisation est de 24 heures (et toutes les valeurs par défaut ainsi que celle de cette règle sont ignorées).</translation>
 <translation id="7999023147219236247">Cette règle permet d'accorder ou non aux applis les autorisations demandées. PERMISSION_POLICY_UNSPECIFIED : la règle n'est pas configurée. Si aucune règle n'est configurée pour une autorisation à quelque niveau que ce soit, l'utilisateur peut, par défaut, accorder ou non l'autorisation demandée. PROMPT : l'utilisateur est invité à accorder ou non l'autorisation demandée. GRANT : l'autorisation demandée est accordée automatiquement. DENY : l'autorisation demandée est refusée.</translation>
 <translation id="7999336306414770162">Désactiver les rapports sur les données VPD de l'appareil</translation>
 <translation id="7999818120028621358">Activer la création de rapports sur les événements de prévention des fuites de données</translation>
@@ -11330,6 +11364,11 @@ Plusieurs règles listent des origines qui ont un impact sur les requêtes adres
 <translation id="8062485064082966327">Utiliser un service Google anonyme pour qu'une description soit ajoutée automatiquement aux images sans libellé</translation>
 <translation id="8064875716442437829">Activer l'accessibilité du moteur de rendu</translation>
 <translation id="8066428282805800713">Envoyer des données matérielles supplémentaires sur ChromeOS Flex</translation>
+<translation id="8070654368411601340">Cette règle permet de spécifier les serveurs auxquels <ph name="PRODUCT_NAME" /> peut déléguer les identifiants utilisateur. Séparez les noms des serveurs par une virgule. Les caractères génériques (<ph name="WILDCARD_VALUE" />) sont autorisés.
+
+      Si cette règle n'est pas configurée, <ph name="PRODUCT_NAME" /> ne délègue pas les identifiants utilisateur, même si un serveur est identifié comme faisant partie de l'intranet.
+
+      Sous <ph name="LINUX_OS_NAME" />, <ph name="MAC_OS_NAME" /> et <ph name="PRODUCT_OS_NAME" />, lorsque cette règle autorise la délégation à un serveur, la bibliothèque GSSAPI/Kerberos du système peut canoniser son nom d'hôte en un autre hôte de principal de service (par exemple, via des recherches DNS CNAME ou des recherches DNS inversées PTR). <ph name="PRODUCT_NAME" /> refuse alors la délégation de ce principal de service, sauf si cet hôte est également autorisé par cette règle.</translation>
 <translation id="8071371098891664137">Si <ph name="PRINTERS_BLOCKLIST" /> est choisi pour <ph name="PRINTERS_BULK_ACCESS_MODE_POLICY_NAME" />, le fait de définir <ph name="PRINTERS_BULK_BLOCKLIST_POLICY_NAME" /> indique les imprimantes indisponibles pour les utilisateurs. Toutes les imprimantes sont proposées aux utilisateurs, sauf celles dont les ID sont répertoriés dans cette règle. Ces ID doivent correspondre à ceux indiqués dans les champs <ph name="ID_FIELD" /> ou <ph name="GUID_FIELD" /> du fichier spécifié dans la règle <ph name="PRINTERS_BULK_CONFIGURATION_POLICY_NAME" />.</translation>
 <translation id="8076539570602616846">Limiter les comptes Google éligibles à l'enregistrement de fichiers PDF dans Google Drive à partir du lecteur PDF <ph name="PRODUCT_NAME" /></translation>
 <translation id="8078224178125125527">Cette règle permet de lister les serveurs proxy devant autoriser tous les schémas d'authentification HTTP pris en charge par <ph name="PRODUCT_NAME" />, indépendamment de la règle <ph name="AUTH_SCHEMES_POLICY_NAME" />.
@@ -11499,13 +11538,6 @@ Si la règle est définie sur "True" ou n'est pas configurée, les appareils doi
 Si la règle est définie sur "False", les utilisateurs peuvent rejoindre une session sans être connectés à un réseau géré.</translation>
 <translation id="8183108371184777472">Empêcher l'ouverture de la fenêtre du navigateur</translation>
 <translation id="8185312100223853315">Libellé du profil</translation>
-<translation id="8186370194423312090">Permet de définir une liste de formats d'URL indiquant les sites sur lesquels les intégrations de l'appli Gemini peuvent agir directement sur les pages Web.
-
-Les URL qui ne correspondent ni à la liste d'autorisation, ni à la liste de blocage utilisent <ph name="GEMINI_ACT_ON_WEB_SETTINGS_POLICY_NAME" />.
-
-Les URL correspondant à la fois à la liste d'autorisation et à la liste de blocage sont autorisées.
-
-Pour en savoir plus sur les formats d‘URL valides, veuillez consulter https://support.google.com/chrome/a?p=url_blocklist_filter_format.</translation>
 <translation id="8186911565834244165">Autoriser les commentaires des utilisateurs</translation>
 <translation id="8190271041226151932">Ce paramètre autorise les intégrations de l'appli Gemini.
 
@@ -11724,15 +11756,15 @@ Pour en savoir plus sur les anciennes technologies, consultez https://chromestat
           Si cette règle n'est pas définie, le paramètre "BlockKeygen" est utilisé, et l'utilisateur est en mesure de le modifier.</translation>
 <translation id="8314214821702356835">Autoriser les utilisateurs à lire des contenus multimédias lorsque l'appareil est verrouillé</translation>
 <translation id="8316940611391250886">Interdire les certificats sans extension subjectAlternativeName</translation>
-<translation id="8317862469025200834">Ce paramètre détermine si la navigation sécurisée peut envoyer des hachages partiels des URL à Google au travers d'un proxy, via un protocole HTTP Oblivious, pour déterminer si elles peuvent être consultées de manière sécurisée.
+<translation id="8317862469025200834">Ce paramètre détermine si la navigation sécurisée peut envoyer des hachages partiels d'URL à Google au travers d'un proxy, via un protocole HTTP Oblivious, pour déterminer si elles peuvent être consultées de manière sécurisée.
 
-Le proxy permet aux navigateurs d'importer des hachages partiels d'URL sans les associer à l'adresse IP de l'utilisateur. La règle permet également aux navigateurs d'importer les hachages partiels d'URL avec une fréquence plus élevée pour améliorer la qualité de la protection de la navigation sécurisée.
+Le proxy permet aux navigateurs d'importer des hachages partiels d'URL sans les associer à l'adresse IP de l'utilisateur. La règle permet également aux navigateurs d'envoyer les hachages partiels d'URL plus fréquemment afin d'améliorer la qualité de la protection offerte par la navigation sécurisée.
 
 Cette règle est ignorée si la navigation sécurisée est désactivée.
 
-Si cette règle est activée ou n'est pas configurée, la recherche d'une protection supérieure via proxy est activée.
+Si cette règle est activée ou n'est pas configurée, les recherches via proxy offrant une protection supérieure sont autorisées.
 
-Si cette règle est désactivée, la recherche d'une protection supérieure via proxy est désactivée. Les hachages partiels d'URL sont importés directement sur Google avec une fréquence beaucoup plus faible, ce qui réduit la protection.</translation>
+Si cette règle est désactivée, les recherches via proxy offrant une protection supérieure ne sont pas autorisées. Les hachages partiels d'URL sont importés directement sur Google beaucoup moins fréquemment, ce qui réduit la protection.</translation>
 <translation id="8319678975002906774">Définit des valeurs de configuration gérée pour des sites Web aux origines spécifiques.</translation>
 <translation id="8320149248919453401">Mode de recharge de la batterie</translation>
 <translation id="8320576119308783142">Le clavier à l'écran s'affiche dans les circonstances appropriées.</translation>
@@ -11761,9 +11793,6 @@ Si cette règle n'est pas configurée, la commande par le visage est désactivé
       Si cette règle est activée, aucun autre processus ne sera planifié sur le même cœur de processeur lorsque le processus de rendu est en cours d'exécution.
       Si cette règle est désactivée, tous les autres processus peuvent être planifiés sur le même cœur de processeur, même si un processus de rendu y est exécuté.
       Si cette règle n'est pas configurée, tous les autres processus peuvent être planifiés sur le même cœur de processeur, même si un processus de rendu y est exécuté. Celle-ci peut varier en fonction de la version de <ph name="PRODUCT_NAME" />, des tests en conditions réelles en cours et de la plate-forme.</translation>
-<translation id="8337114537412769126">Si la règle <ph name="DEFAULT_SEARCH_PROVIDER_ENABLED_POLICY_NAME" /> est activée, la règle <ph name="DEFAULT_SEARCH_PROVIDER_SUGGEST_URL_POST_PARAMS_POLICY_NAME" /> vous permet de définir les paramètres d'une recherche suggérée à l'aide de la méthode POST. Il s'agit de paires de noms et de valeurs séparées par une virgule. Si une valeur correspond à un paramètre modèle, comme <ph name="SEARCH_TERM_MARKER" />, elle est remplacée par des termes de recherches réels.
-
-      Si la règle <ph name="DEFAULT_SEARCH_PROVIDER_SUGGEST_URL_POST_PARAMS_POLICY_NAME" /> n'est pas configurée, les requêtes de recherche suggérée sont envoyées à l'aide de la méthode GET.</translation>
 <translation id="8337200442224446773">Empêcher la randomisation du pool de sockets pour les proxys</translation>
 <translation id="8337961007759352651">Les scripts pour les nœuds de calcul (nœuds de calcul Web, service workers, etc.) nécessitent un type MIME JavaScript, comme <ph name="MIMETYPE_TEXT_JAVASCRIPT" />. Les scripts de nœuds de calcul avec d'anciens types MIME, tels que <ph name="MIMETYPE_TEXT_ASCII" />, seront refusés.</translation>
 <translation id="8339089771335211509">WebRTC utilisera uniquement l'interface pour se connecter à l'Internet public, et ne se connectera pas à l'aide d'adresses IP privées.</translation>
@@ -12462,8 +12491,6 @@ Cette règle ne s'applique qu'aux utilisateurs affiliés.</translation>
 <translation id="8812091410765157924">Autoriser les pop-up ouverts avec une cible <ph name="BLANK_PAGE_NAME" /> à interagir avec la page qui a ouvert le pop-up uniquement si celle-ci accepte explicitement ce type d'interaction</translation>
 <translation id="8812631362927615118">Activer l'authentification interne lors de la création de rapports sur les signaux de sécurité utilisateur</translation>
 <translation id="8816370949847593408">Il se peut que les applis Chrome ne soient pas autorisées à s'exécuter, selon l'état d'avancement du processus d'abandon.</translation>
-<translation id="8818768076343557335">Prédire les actions réseau sur tous les réseaux, sauf les réseaux mobiles
-          (Option abandonnée dans la version 50 et supprimée dans la version 52. Au-delà de la version 52, si la valeur 1 est définie, elle est traitée comme la valeur 0 : Prédire les actions réseau lors d'une connexion au réseau.)</translation>
 <translation id="8820434908768990758">Activer l'isolation pour tous les sites Web, mais autoriser l'utilisateur à la désactiver</translation>
 <translation id="8821678641132607468">Si cette règle est activée, l'historique de navigation du précédent navigateur par défaut est importé lors de la première exécution. Si cette règle est désactivée ou qu'elle n'est pas configurée, l'historique de navigation n'est pas importé lors de la première exécution.
 
@@ -12902,13 +12929,6 @@ Remarque : Le cache est vidé en cas de redémarrage de l'appareil. Les donnée
 <translation id="9087652369391570821">Règle de configuration du connecteur Chrome Enterprise OnFileTransfer</translation>
 <translation id="9088433379343318874">Activer le fournisseur de contenu de l'utilisateur supervisé</translation>
 <translation id="9088444059179765143">Configurer la méthode de détection automatique du fuseau horaire</translation>
-<translation id="9094681501120769194">Détermine si la visionneuse de PDF de <ph name="PRODUCT_NAME" /> utilise un iFrame hors processus (OOPIF). Cette architecture sera utilisée à l'avenir pour la visionneuse de PDF, car elle est plus simple et permet d'ajouter plus facilement de nouvelles fonctionnalités. L'architecture GuestView complexe et obsolète de la visionneuse de PDF est en cours d'abandon.
-
-Si cette règle est activée ou n'est pas configurée, <ph name="PRODUCT_NAME" /> peut utiliser l'architecture OOPIF de la visionneuse de PDF. Si cette règle est activée ou n'est pas configurée, le comportement par défaut est défini par <ph name="PRODUCT_NAME" />.
-
-Si cette règle est désactivée, <ph name="PRODUCT_NAME" /> utilise uniquement la visionneuse de PDF GuestView existante. Elle intègre une page Web avec une arborescence de frames distincte dans une autre page Web.
-
-Cette règle est abandonnée dans M152 et sera supprimée dans M155. La visionneuse de PDF GuestView est en cours de suppression. L'architecture OOPIF de la visionneuse de PDF sera toujours utilisée.</translation>
 <translation id="9095599826504830315">Ne pas autoriser le comparateur d'onglets.</translation>
 <translation id="9096772739225230999">Ne pas signaler la configuration du réseau</translation>
 <translation id="9098409326885953506">Détecter une fenêtre recouverte et interrompre le processus de rendu</translation>

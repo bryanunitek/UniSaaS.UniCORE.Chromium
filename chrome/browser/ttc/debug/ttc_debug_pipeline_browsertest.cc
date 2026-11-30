@@ -68,7 +68,7 @@ class TtcDebugPipelineBrowserTest : public AppBrowserTestBase {
                        const std::string& name,
                        const std::string& arguments_json) {
     optimization_guide::proto::TtcServerFrame frame;
-    auto* tool_call = frame.mutable_tool_call();
+    auto* tool_call = frame.mutable_tool_call_batch()->add_tool_calls();
     tool_call->set_call_id(call_id);
     tool_call->set_name(name);
     tool_call->set_arguments_json(arguments_json);
@@ -239,14 +239,11 @@ IN_PROC_BROWSER_TEST_P(TtcDebugPipelineBrowserLevelToolTest,
       tabs::TabInterface::GetFromContents(web_contents());
   TabListInterface* tab_list =
       TabListInterface::From(matching_tab->GetBrowserWindowInterface());
-  // Opened in the background and then activated, as in
-  // ToolControllerBrowserTest.
   tabs::TabInterface* other_tab = tab_list->OpenTab(
       embedded_test_server()->GetURL("example.com", "/title1.html"),
-      /*index=*/-1, /*foreground=*/false);
+      /*index=*/-1, /*foreground=*/true);
   ASSERT_TRUE(other_tab);
   ASSERT_TRUE(content::WaitForLoadStop(other_tab->GetContents()));
-  tab_list->ActivateTab(other_tab->GetHandle());
   ASSERT_TRUE(
       base::test::RunUntil([other_tab] { return other_tab->IsActivated(); }));
 

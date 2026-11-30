@@ -625,7 +625,6 @@ android_library("chrome_test_java_org.chromium.chrome.browser.autofill") {
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/settings:settings_in_tab_java",
     "//chrome/browser/ui/android/autofill/internal:java",
-    "//chrome/browser/ui/android/autofill/internal:javatests",
     "//components/autofill/core/browser/data_model/payments:mojo_bindings_java",
     "//components/payments/content/android:service_impl_java",
   ]
@@ -866,9 +865,14 @@ android_library("chrome_test_java_org.chromium.chrome.browser.download") {
     "src/org/chromium/chrome/browser/download/DownloadTest.java",
     "src/org/chromium/chrome/browser/download/ServicificationDownloadTest.java",
     "src/org/chromium/chrome/browser/download/dialogs/DownloadDialogIncognitoTest.java",
+    "src/org/chromium/chrome/browser/download/items/OfflineContentAggregatorNotificationBridgeUiLeakTest.java",
   ]
 
-  deps = [ ":chrome_test_java_helper" ]
+  deps = [
+    ":chrome_test_java_helper",
+    "//third_party/android_deps:com_squareup_leakcanary_leakcanary_object_watcher_android_core_java",
+    "//third_party/android_deps:com_squareup_leakcanary_leakcanary_object_watcher_java",
+  ]
 }
 
 android_library("chrome_test_java_org.chromium.chrome.browser.feedback") {
@@ -893,7 +897,10 @@ android_library("chrome_test_java_org.chromium.chrome.browser.firstrun") {
     "src/org/chromium/chrome/browser/firstrun/FirstRunIntegrationTest.java",
   ]
 
-  deps = [ ":chrome_test_java_helper" ]
+  deps = [
+    ":chrome_test_java_helper",
+    "//chrome/browser/safety_promo:java",
+  ]
 }
 
 android_library("chrome_test_java_org.chromium.chrome.browser.gesturenav") {
@@ -1283,6 +1290,7 @@ android_library("chrome_test_java_org.chromium.chrome.browser.profiles") {
   resources_package = "org.chromium.chrome"
 
   sources = [
+    "src/org/chromium/chrome/browser/profiles/MultiProfileWindowTest.java",
     "src/org/chromium/chrome/browser/profiles/OtrProfileIdTest.java",
     "src/org/chromium/chrome/browser/profiles/ProfileAttributesStorageIntegrationTest.java",
     "src/org/chromium/chrome/browser/profiles/ProfileResolverTest.java",
@@ -1352,6 +1360,8 @@ android_library("chrome_test_java_org.chromium.chrome.browser.settings") {
     ":chrome_test_java_helper",
     "//chrome/browser/settings:settings_in_tab_java",
     "//chrome/browser/subscription_eligibility:java",
+    "//chrome/browser/ttc/android:java",
+    "//chrome/browser/ttc/android:settings_java",
     "//chrome/browser/ui/android/toolbar:optional_button_java",
     "//third_party/androidx:androidx_slidingpanelayout_slidingpanelayout_java",
   ]
@@ -1404,6 +1414,7 @@ android_library("chrome_test_java_org.chromium.chrome.browser.share") {
 
   deps = [
     ":chrome_test_java_helper",
+    "//chrome/browser/share/android:long_screenshots_bitmap_generation_java",
     "//chrome/browser/ui/android/toolbar:adaptive_features_java",
     "//chrome/browser/ui/android/toolbar:optional_button_java",
     "//components/paint_preview/common/mojom:mojom_java",
@@ -1463,11 +1474,8 @@ android_library("chrome_test_java_org.chromium.chrome.browser.site_settings") {
   deps = [
     ":chrome_test_java_helper",
     "//base/test:leak_canary_java",
-    "//third_party/android_deps:com_squareup_leakcanary_leakcanary_android_core_java",
     "//third_party/android_deps:com_squareup_leakcanary_leakcanary_object_watcher_android_core_java",
     "//third_party/android_deps:com_squareup_leakcanary_leakcanary_object_watcher_java",
-    "//third_party/android_deps:com_squareup_leakcanary_shark_android_java",
-    "//third_party/android_deps:com_squareup_leakcanary_shark_java",
   ]
 }
 
@@ -1640,8 +1648,10 @@ android_library("chrome_test_java_org.chromium.chrome.browser.tabmodel") {
   deps = [
     ":chrome_test_java_helper",
     "//base:tristate_java",
+    "//chrome/browser/ui/browser_window/public/android:browser_window_interface_java",
     "//chrome/browser/ui/browser_window/public/android:factory_java",
     "//chrome/browser/ui/browser_window/public/android:java",
+    "//components/split_tabs:split_tabs_java",
     "//components/tabs/public/android:java",
     "//third_party/jni_zero:jni_zero_java",
   ]
@@ -1723,6 +1733,7 @@ android_library("chrome_test_java_org.chromium.chrome.browser.toolbar") {
     "src/org/chromium/chrome/browser/toolbar/adaptive/AdaptiveButtonActionMenuRenderTest.java",
     "src/org/chromium/chrome/browser/toolbar/adaptive/OptionalNewTabButtonControllerPhoneTest.java",
     "src/org/chromium/chrome/browser/toolbar/adaptive/OptionalNewTabButtonControllerTabletTest.java",
+    "src/org/chromium/chrome/browser/toolbar/signin_button/AccountMenuRenderTest.java",
     "src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonCoordinatorTest.java",
     "src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonRenderTest.java",
     "src/org/chromium/chrome/browser/toolbar/top/BrandColorTest.java",
@@ -1737,6 +1748,7 @@ android_library("chrome_test_java_org.chromium.chrome.browser.toolbar") {
 
   deps = [
     ":chrome_test_java_helper",
+    "//chrome/browser/prefs/android:java",
     "//chrome/browser/ui/android/actions:java",
     "//chrome/browser/ui/android/bars_common:java",
     "//chrome/browser/ui/android/toolbar:adaptive_features_java",
@@ -1756,7 +1768,6 @@ android_library("chrome_test_java_org.chromium.chrome.browser.touch_to_fill") {
     "//chrome/browser/profiles/android:java",
     "//chrome/browser/settings:settings_in_tab_java",
     "//chrome/browser/ui/android/autofill/internal:java",
-    "//chrome/browser/ui/android/autofill/internal:javatests",
     "//components/autofill/core/browser/data_model/payments:mojo_bindings_java",
     "//components/payments/content/android:service_impl_java",
   ]
@@ -1839,7 +1850,6 @@ android_library("chrome_test_java_various") {
     "src/org/chromium/chrome/browser/homepage/HomepagePolicyIntegrationTest.java",
     "src/org/chromium/chrome/browser/homepage/settings/HomepageSettingsRenderTest.java",
     "src/org/chromium/chrome/browser/host_zoom/HostZoomListenerTest.java",
-    "src/org/chromium/chrome/browser/identity_disc/IdentityDiscControllerTest.java",
     "src/org/chromium/chrome/browser/init/ChromeBrowserInitializerTest.java",
     "src/org/chromium/chrome/browser/init/LaunchFailedActivityTest.java",
     "src/org/chromium/chrome/browser/input/InputOnVizTest.java",
@@ -1905,11 +1915,12 @@ android_library("chrome_test_java_various") {
     "src/org/chromium/chrome/browser/widget/bottomsheet/BottomSheetLargeFormFactorTest.java",
     "src/org/chromium/chrome/browser/widget/bottomsheet/BottomSheetRenderTest.java",
     "src/org/chromium/chrome/browser/widget/bottomsheet/BottomSheetTest.java",
-    "src/org/chromium/chrome/test/batch/BlankCTATabInitialStateRuleTest.java",
     "src/org/chromium/chrome/test/crash/IntentionalCrashTest.java",
     "src/org/chromium/chrome/test/memory_leaks/ChromeInstrumentationLeaks.java",
     "src/org/chromium/chrome/test/memory_leaks/LeakCanaryCheckerLeakDetectionTest.java",
     "src/org/chromium/chrome/test/memory_leaks/PublicTransitLeakTest.java",
+    "src/org/chromium/chrome/test/transit/AutoResetCtaTransitTestRuleNightModeTest.java",
+    "src/org/chromium/chrome/test/transit/AutoResetCtaTransitTestRuleTest.java",
   ]
 
   if (enable_printing) {
@@ -1944,6 +1955,7 @@ android_library("chrome_test_java_various") {
     "//chrome/browser/ui/browser_window/public/android:factory_java",
     "//chrome/browser/ui/browser_window/public/android:java",
     "//chrome/browser/ui/side_panel/android:dev_java",
+    "//chrome/browser/ui/vertical_tabs:java",
     "//components/browser_ui/contacts_picker/android:java",
     "//components/browser_ui/http_auth/android:java",
     "//components/variations:variations_java",
@@ -2108,6 +2120,7 @@ android_library(
 
   deps = [
     ":common_unit_test_deps_java",
+    "//chrome/browser/ui/android/layouts:java",
     "//chrome/browser/ui/android/overlay_panel:java",
   ]
 }

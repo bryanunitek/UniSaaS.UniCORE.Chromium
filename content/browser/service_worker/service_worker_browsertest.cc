@@ -40,6 +40,7 @@
 #include "base/task/task_traits.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_run_loop_timeout.h"
 #include "base/test/test_future.h"
@@ -58,6 +59,7 @@
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/security/cpsp/child_process_security_policy_impl.h"
 #include "content/browser/service_worker/service_worker_client.h"
+#include "content/browser/service_worker/service_worker_container_host.h"
 #include "content/browser/service_worker/service_worker_context_core.h"
 #include "content/browser/service_worker/service_worker_context_core_observer.h"
 #include "content/browser/service_worker/service_worker_context_wrapper.h"
@@ -70,6 +72,8 @@
 #include "content/browser/service_worker/service_worker_version.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/common/features.h"
+#include "content/common/service_worker/forwarded_race_network_request_url_loader_factory.h"
+#include "content/common/service_worker/race_network_request_url_loader_client.h"
 #include "content/common/service_worker/race_network_request_write_buffer_manager.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
@@ -112,6 +116,7 @@
 #include "content/shell/browser/shell_browser_context.h"
 #include "content/shell/common/shell_switches.h"
 #include "content/test/content_browser_test_utils_internal.h"
+#include "content/test/mock_commit_deferring_condition.h"
 #include "media/media_buildflags.h"
 #include "net/base/features.h"
 #include "net/base/test_completion_callback.h"
@@ -2206,6 +2211,79 @@ IN_PROC_BROWSER_TEST_F(ServiceWorkerBrowserTest,
       "});",
       iframe_target_tao.c_str(), iframe_target_tao.c_str());
   EXPECT_EQ(true, EvalJs(shell(), script_tao));
+}
+
+// A navigation that the fetch handler passes through with
+// `respondWith(fetch(event.request))` and that is redirected to an external
+// scheme must still reach the external protocol handler. The browser computes
+// the redirect target from the Location header of the opaque-redirect
+// response, so that header must reach the browser unchanged.
+IN_PROC_BROWSER_TEST_F(ServiceWorkerBrowserTest,
+                       PassThroughNavigationRedirectToExternalScheme) {
+  const GURL kExternalUrl("myapp://callback?code=123");
+
+  class ExternalProtocolRecordingClient
+      : public ContentBrowserTestContentBrowserClient {
+   public:
+    const std::optional<GURL>& external_url() const { return external_url_; }
+
+    bool HandleExternalProtocol(
+        const GURL& url,
+        WebContents::Getter web_contents_getter,
+        FrameTreeNodeId frame_tree_node_id,
+        NavigationUIData* navigation_data,
+        bool is_primary_main_frame,
+        bool is_in_fenced_frame_tree,
+        network::mojom::WebSandboxFlags sandbox_flags,
+        ui::PageTransition page_transition,
+        bool has_user_gesture,
+        const std::optional<url::Origin>& initiating_origin,
+        RenderFrameHost* initiator_document,
+        const net::IsolationInfo& isolation_info,
+        mojo::PendingRemote<network::mojom::URLLoaderFactory>* out_factory)
+        override {
+      external_url_ = url;
+      return true;
+    }
+
+   private:
+    std::optional<GURL> external_url_;
+  };
+
+  embedded_test_server()->RegisterRequestHandler(base::BindLambdaForTesting(
+      [&](const net::test_server::HttpRequest& request)
+          -> std::unique_ptr<net::test_server::HttpResponse> {
+        if (request.relative_url != "/service_worker/redirect_to_external") {
+          return nullptr;
+        }
+        auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+        response->set_code(net::HTTP_FOUND);
+        response->AddCustomHeader("Location", kExternalUrl.spec());
+        return response;
+      }));
+  StartServerAndNavigateToSetup();
+
+  // Register a service worker that controls /service_worker/ and passes
+  // requests through with `respondWith(fetch(event.request))`.
+  EXPECT_TRUE(NavigateToURL(shell(),
+                            embedded_test_server()->GetURL(
+                                "/service_worker/create_service_worker.html")));
+  EXPECT_EQ("DONE",
+            EvalJs(shell(), "register('fetch_event_respond_with_fetch.js');"));
+
+  ExternalProtocolRecordingClient browser_client;
+  base::HistogramTester histogram_tester;
+  TestNavigationObserver observer(shell()->web_contents());
+  shell()->LoadURL(
+      embedded_test_server()->GetURL("/service_worker/redirect_to_external"));
+  observer.Wait();
+
+  // The fetch handler handled the navigation request.
+  histogram_tester.ExpectUniqueSample(
+      "ServiceWorker.FetchEvent.MainResource.Status",
+      blink::ServiceWorkerStatusCode::kOk, 1);
+  // The redirect to the external scheme reached the external protocol handler.
+  EXPECT_EQ(browser_client.external_url(), kExternalUrl);
 }
 
 // A document that commits with a non-opaque origin because its response carries
@@ -5559,6 +5637,113 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(rfh_1, current_frame_host());
 }
 
+// Regression test for https://crbug.com/590071818: verifies that if
+// EvictBackForwardCachedControllee() synchronously cancels an in-flight
+// back/forward cache restore whose teardown re-entrantly calls
+// EvictBackForwardCachedControllees() on the same ServiceWorkerVersion and
+// drops all external references to it, `this` stays alive until
+// EvictBackForwardCachedControllee() returns and the controllee is not removed
+// from `bfcached_controllee_map_` twice.
+IN_PROC_BROWSER_TEST_F(
+    ServiceWorkerBackForwardCacheAndKeepActiveFreezingBrowserTest,
+    EvictBackForwardCachedControlleeReentrancy) {
+  StartServerAndNavigateToSetup();
+
+  GURL url_1(embedded_test_server()->GetURL(
+      "/service_worker/create_service_worker.html"));
+  GURL url_2(std::string(kChromeUIScheme) + "://" +
+             std::string(kChromeUIGpuHost));
+
+  EXPECT_TRUE(NavigateToURL(shell(), url_1));
+  int64_t version_id = blink::mojom::kInvalidServiceWorkerVersionId;
+  {
+    WorkerRunningStatusObserver observer(public_context());
+    EXPECT_EQ("DONE", EvalJs(current_frame_host(), "register('hello.js');"));
+    observer.WaitUntilRunning();
+    version_id = observer.version_id();
+  }
+
+  // Keep `pending_update_hint_count_` positive so the reload's post-load
+  // `HintToUpdateServiceWorker()` does not call `ScheduleUpdate()` (which would
+  // hold an extra reference in
+  // `ServiceWorkerContextCore::protected_versions_`).
+  RenderFrameHostImplWrapper rfh_0(current_frame_host());
+  wrapper()->GetLiveVersion(version_id)->IncrementPendingUpdateHintCount();
+
+  ReloadBlockUntilNavigationsComplete(shell(), 1);
+  if (rfh_0.get() != current_frame_host()) {
+    ASSERT_TRUE(rfh_0.WaitUntilRenderFrameDeleted());
+  }
+  RenderFrameHostImplWrapper rfh_1(current_frame_host());
+
+  scoped_refptr<ServiceWorkerVersion> version =
+      wrapper()->GetLiveVersion(version_id);
+  ASSERT_TRUE(version);
+  scoped_refptr<ServiceWorkerRegistration> registration =
+      wrapper()->GetLiveRegistration(version->registration_id());
+  ASSERT_TRUE(registration);
+  ASSERT_EQ(1u, version->controllee_map().size());
+  base::WeakPtr<ServiceWorkerClient> controllee =
+      version->controllee_map().begin()->second;
+  ASSERT_TRUE(controllee);
+  const std::string client_uuid = controllee->client_uuid();
+
+  // Navigate cross-site so `rfh_1` enters the back/forward cache, and stop the
+  // worker so `worker_host_` does not hold an extra reference to `version`.
+  EXPECT_TRUE(NavigateToURL(shell(), url_2));
+  ASSERT_TRUE(rfh_1->IsInBackForwardCache());
+  ASSERT_TRUE(version->BFCacheContainsControllee(client_uuid));
+  StopServiceWorker(version.get());
+  controllee->HintToUpdateServiceWorker();
+
+  // Start restoring `rfh_1` from the back/forward cache and defer commit.
+  auto installer = std::make_unique<MockCommitDeferringConditionInstaller>(
+      url_1, CommitDeferringCondition::Result::kDefer);
+  web_contents()->GetController().GoBack();
+  installer->WaitUntilInstalled();
+  installer->condition().WaitUntilInvoked();
+
+  // When cancelling the in-flight restore runs `DidFinishNavigation`
+  // synchronously inside `EvictBackForwardCachedControllee()`, re-entrantly
+  // invoke `EvictBackForwardCachedControllees()` (as `ActivateWaitingVersion()`
+  // does) and drop all external references to `version` so only the stack
+  // `protect` in `EvictBackForwardCachedControllee()` keeps it alive.
+  ServiceWorkerVersion* raw_version = version.get();
+  bool did_reenter = false;
+  DidFinishNavigationObserver navigation_observer(
+      web_contents(),
+      base::BindLambdaForTesting([&](NavigationHandle* navigation_handle) {
+        if (did_reenter) {
+          return;
+        }
+        did_reenter = true;
+        EXPECT_FALSE(navigation_handle->HasCommitted());
+        installer.reset();
+        version->EvictBackForwardCachedControllees(
+            BackForwardCacheMetrics::NotRestoredReason::
+                kServiceWorkerVersionActivation);
+        registration->UnsetVersion(version.get());
+        controllee->SetControllerRegistration(
+            nullptr, /*notify_controllerchange=*/false);
+        controllee->container_host()->version_object_manager().RemoveHost(
+            version_id);
+        EXPECT_FALSE(version->HasOneRef());
+        version.reset();
+        EXPECT_TRUE(raw_version->HasOneRef());
+      }));
+  raw_version->EvictBackForwardCachedControllee(
+      controllee.get(),
+      BackForwardCacheMetrics::NotRestoredReason::kServiceWorkerPostMessage);
+
+  EXPECT_TRUE(did_reenter);
+  EXPECT_FALSE(wrapper()->GetLiveVersion(version_id));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return web_contents()->GetLastCommittedURL() == url_1 &&
+           !web_contents()->IsLoading();
+  }));
+  EXPECT_TRUE(rfh_1.WaitUntilRenderFrameDeleted());
+}
+
 // Tests with BackForwardCache enabled.
 class ServiceWorkerBackForwardCacheBrowserTest
     : public ServiceWorkerBrowserTest {
@@ -7580,6 +7765,137 @@ IN_PROC_BROWSER_TEST_P(
   EXPECT_EQ(1, GetRequestCount(relative_url));
 }
 
+class ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest
+    : public ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest {
+ public:
+  ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest() {
+    // Cover both shipping default (FallbackOnDisconnect disabled ->
+    // `pending_url_loader_factory_`) and fieldtrial config (enabled ->
+    // `url_loader_factory_remote_`).
+    feature_list_.InitWithFeatureStates({
+        {kServiceWorkerRaceNetworkRequestCloseUnconsumedClientPipe, true},
+        {blink::features::kServiceWorkerRaceNetworkRequestFallbackOnDisconnect,
+         GetParam()},
+    });
+  }
+  ~ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest() override =
+      default;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest,
+    testing::Bool());
+
+IN_PROC_BROWSER_TEST_P(
+    ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest,
+    Large200Response_UnconsumedByFetchHandler_DoesNotLeakLoader) {
+  base::HistogramTester histogram_tester;
+  SetupAndRegisterServiceWorker();
+
+  // Server sends 3072 bytes (> 1024-byte pipe capacity) with 200 OK while the
+  // Service Worker responds synthetically (`sw_respond`) without calling
+  // `fetch(event.request)`.
+  const GURL test_url = embedded_test_server()->GetURL(
+      "/service_worker/mock_response?server_large_data&sw_slow&sw_respond");
+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
+
+  // Navigate away so the previous navigation's URLLoader connection closes.
+  // `DataTransferResult` is recorded in
+  // `~ServiceWorkerRaceNetworkRequestURLLoaderClient()`, so recording 1 sample
+  // proves `ServiceWorkerMainResourceLoader` did not leak in
+  // `ShouldDelayDeletion()`.
+  ASSERT_TRUE(NavigateToURL(shell(), GURL("about:blank")));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return histogram_tester
+               .GetAllSamples(
+                   "ServiceWorker.FetchEvent.MainResource.RaceNetworkRequest."
+                   "DataTransferResult")
+               .size() > 0;
+  }));
+  histogram_tester.ExpectTotalCount(
+      "ServiceWorker.FetchEvent.MainResource.RaceNetworkRequest."
+      "DataTransferResult",
+      1);
+}
+
+IN_PROC_BROWSER_TEST_P(
+    ServiceWorkerRaceNetworkRequestUnconsumedLeakBrowserTest,
+    Large200Response_ServiceWorkerWins_UnconsumedByFetchHandler_DoesNotLeakLoader) {
+  base::HistogramTester histogram_tester;
+  SetupAndRegisterServiceWorker();
+
+  // Service Worker wins the race (`server_slow` delays the server by 2s) and
+  // responds synthetically without calling `fetch(event.request)`.
+  const GURL test_url = embedded_test_server()->GetURL(
+      "/service_worker/mock_response?server_slow&server_large_data&sw_respond");
+  NavigateToURLBlockUntilNavigationsComplete(shell(), test_url, 1);
+  EXPECT_EQ("[ServiceWorkerRaceNetworkRequest] Response from the fetch handler",
+            EvalJs(GetPrimaryMainFrame(), "document.body.innerText"));
+
+  // Navigate away so the previous navigation's URLLoader connection closes.
+  // Because the raced request is aborted before `OnReceiveResponse()`,
+  // `simple_buffer_manager_` is never created and
+  // `~ServiceWorkerRaceNetworkRequestURLLoaderClient()` records
+  // `CloneResponseForFetchHandlerCancelled` instead of `DataTransferResult`.
+  ASSERT_TRUE(NavigateToURL(shell(), GURL("about:blank")));
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return histogram_tester
+               .GetAllSamples(
+                   "ServiceWorker.FetchEvent.MainResource.RaceNetworkRequest."
+                   "CloneResponseForFetchHandlerCancelled")
+               .size() > 0;
+  }));
+  histogram_tester.ExpectTotalCount(
+      "ServiceWorker.FetchEvent.MainResource.RaceNetworkRequest."
+      "CloneResponseForFetchHandlerCancelled",
+      1);
+}
+
+class ServiceWorkerRaceNetworkRequestCloseUnconsumedPipeTwoPhaseWriteBrowserTest
+    : public ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest {
+ public:
+  ServiceWorkerRaceNetworkRequestCloseUnconsumedPipeTwoPhaseWriteBrowserTest() {
+    feature_list_.InitWithFeatureStates({
+        {kServiceWorkerRaceNetworkRequestCloseUnconsumedClientPipe, true},
+        {kServiceWorkerRaceNetworkRequestDeprecateTwoPhaseWrite, false},
+        {blink::features::kServiceWorkerRaceNetworkRequestFallbackOnDisconnect,
+         GetParam()},
+    });
+  }
+  ~ServiceWorkerRaceNetworkRequestCloseUnconsumedPipeTwoPhaseWriteBrowserTest()
+      override = default;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ServiceWorkerRaceNetworkRequestCloseUnconsumedPipeTwoPhaseWriteBrowserTest,
+    testing::Bool());
+
+IN_PROC_BROWSER_TEST_P(
+    ServiceWorkerRaceNetworkRequestCloseUnconsumedPipeTwoPhaseWriteBrowserTest,
+    FetchHandlerFallback_LargeBody_DoesNotAbort) {
+  SetupAndRegisterServiceWorker();
+
+  // SW falls back without calling `fetch(event.request)` before the slow server
+  // sends headers. With `DeprecateTwoPhaseWrite` disabled, the multi-chunk
+  // response flows through `TwoPhaseWrite` after `forwarding_client_` has
+  // already disconnected; cancelling the fetch-handler pipe must not abort the
+  // committed navigation response.
+  const std::string relative_url =
+      "/service_worker/mock_response?server_slow&server_large_data&sw_fallback";
+  NavigateToURLBlockUntilNavigationsComplete(
+      shell(), embedded_test_server()->GetURL(relative_url), 1);
+  EXPECT_EQ(std::string(1024 * 3, 'A'), GetInnerText());
+  EXPECT_EQ(1, GetRequestCount(relative_url));
+}
+
 class ServiceWorkerRaceNetworkRequestAbortedErrorMessageBrowserTest
     : public ServiceWorkerStaticRouterRaceNetworkAndFetchHandlerSourceBrowserTest {
  public:
@@ -8070,6 +8386,38 @@ IN_PROC_BROWSER_TEST_P(ServiceWorkerAutoPreloadBrowserTest,
 
   ReloadBlockUntilNavigationsComplete(shell(), 1);
   EXPECT_EQ(2, GetRequestCount(relative_url));
+}
+
+class ServiceWorkerAutoPreloadCloseUnconsumedPipeBrowserTest
+    : public ServiceWorkerAutoPreloadBrowserTest {
+ public:
+  ServiceWorkerAutoPreloadCloseUnconsumedPipeBrowserTest() {
+    feature_list_.InitAndEnableFeature(
+        kServiceWorkerRaceNetworkRequestCloseUnconsumedClientPipe);
+  }
+  ~ServiceWorkerAutoPreloadCloseUnconsumedPipeBrowserTest() override = default;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ServiceWorkerAutoPreloadCloseUnconsumedPipeBrowserTest,
+                         testing::Bool());
+
+IN_PROC_BROWSER_TEST_P(ServiceWorkerAutoPreloadCloseUnconsumedPipeBrowserTest,
+                       FetchHandlerFallback_LargeBody_DoesNotAbort) {
+  SetupAndRegisterServiceWorker();
+
+  // AutoPreload uses `TwoPhaseWrite` even when `DeprecateTwoPhaseWrite` is
+  // enabled. Verify multi-chunk fallback responses still complete cleanly when
+  // the unconsumed fetch-handler pipe disconnects on FetchEvent completion.
+  const std::string relative_url =
+      "/service_worker/mock_response?server_slow&server_large_data&sw_fallback";
+  NavigateToURLBlockUntilNavigationsComplete(
+      shell(), embedded_test_server()->GetURL(relative_url), 1);
+  EXPECT_EQ(std::string(1024 * 3, 'A'), GetInnerText());
+  EXPECT_EQ(1, GetRequestCount(relative_url));
 }
 
 // TODO(crbug.com/448009920): Clean up tests for subresources.

@@ -56,7 +56,7 @@
 #include "third_party/webrtc/modules/desktop_capture/mouse_cursor.h"
 #include "ui/events/types/event_type.h"
 
-#if BUILDFLAG(IS_POSIX)
+#if BUILDFLAG(IS_LINUX)
 #include "remoting/host/security_key/security_key_auth_handler_posix.h"
 #endif
 
@@ -383,6 +383,14 @@ void DesktopSessionAgent::Stop() {
       input_tracker_.reset();
     }
 
+    // The desktop environment owns in-session UI such as the privacy overlay,
+    // which must stay up until capture and input injection have stopped. It
+    // is reset before `input_injector_` and `video_capturers_` below, which is
+    // only safe because its `HostWindowProxy` posts the window's destruction
+    // to the UI task runner, and in the desktop process the UI task runner is
+    // also the caller task runner, so that task cannot run until `Stop()`
+    // returns. `network_channel_` is also closed above, so no further remote
+    // input or frames are exchanged.
     desktop_environment_.reset();
     action_executor_.reset();
     clipboard_adapter_.reset();
@@ -469,6 +477,11 @@ void DesktopSessionAgent::InjectSendAttentionSequence() {
   DCHECK(caller_task_runner_->BelongsToCurrentThread());
   CHECK(started_);
 
+  if (!action_executor_) {
+    LOG(WARNING) << "ActionExecutor is not available; ignoring SAS.";
+    return;
+  }
+
   protocol::ActionRequest request;
   request.set_action(protocol::ActionRequest::SEND_ATTENTION_SEQUENCE);
   action_executor_->ExecuteAction(request);
@@ -477,6 +490,12 @@ void DesktopSessionAgent::InjectSendAttentionSequence() {
 void DesktopSessionAgent::LockWorkstation() {
   DCHECK(caller_task_runner_->BelongsToCurrentThread());
   CHECK(started_);
+
+  if (!action_executor_) {
+    LOG(WARNING)
+        << "ActionExecutor is not available; ignoring LockWorkstation.";
+    return;
+  }
 
   protocol::ActionRequest request;
   request.set_action(protocol::ActionRequest::LOCK_WORKSTATION);
@@ -529,6 +548,11 @@ void DesktopSessionAgent::StopAudioCapturer() {
 void DesktopSessionAgent::SetUpUrlForwarder() {
   DCHECK(caller_task_runner_->BelongsToCurrentThread());
   CHECK(started_);
+
+  if (!url_forwarder_configurator_) {
+    OnUrlForwarderSetUpStateChanged(SetUpUrlForwarderResponse::FAILED);
+    return;
+  }
 
   url_forwarder_configurator_->SetUpUrlForwarder(base::BindRepeating(
       &DesktopSessionAgent::OnUrlForwarderSetUpStateChanged, this));
@@ -622,7 +646,7 @@ void DesktopSessionAgent::OnDesktopEnvironmentCreated(
 
   desktop_environment_ = std::move(desktop_environment);
 
-#if BUILDFLAG(IS_POSIX)
+#if BUILDFLAG(IS_LINUX)
   if (enable_security_key) {
     const base::FilePath& socket_name =
         SecurityKeyAuthHandlerPosix::GetSecurityKeySocketName();
@@ -724,12 +748,16 @@ void DesktopSessionAgent::OnDesktopEnvironmentCreated(
   session_file_operations_handler_.emplace(
       desktop_environment_->CreateFileOperations());
 
+  // CreateUrlForwarderConfigurator() returns nullptr on platforms that do not
+  // support remote_open_url (such as macOS).
   url_forwarder_configurator_ =
       desktop_environment_->CreateUrlForwarderConfigurator();
 
   // Check and report the initial URL forwarder setup state.
-  url_forwarder_configurator_->IsUrlForwarderSetUp(base::BindOnce(
-      &DesktopSessionAgent::OnCheckUrlForwarderSetUpResult, this));
+  if (url_forwarder_configurator_) {
+    url_forwarder_configurator_->IsUrlForwarderSetUp(base::BindOnce(
+        &DesktopSessionAgent::OnCheckUrlForwarderSetUpResult, this));
+  }
 
   webauthn_state_change_notifier_ =
       desktop_environment_->CreateRemoteWebAuthnStateChangeNotifier();

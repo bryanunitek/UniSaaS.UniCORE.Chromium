@@ -51,6 +51,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_buffer.h"
+#include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/clipboard/clipboard_metadata.h"
 #include "ui/base/clipboard/clipboard_monitor.h"
 #include "ui/base/clipboard/clipboard_observer.h"
@@ -477,9 +478,11 @@ void CopyIfAllowedByContentAnalysis(
     delegate_data.initiating_frame_id = rfh->GetGlobalId();
   }
 
-  // Write a placeholder to the OS clipboard while the scan is ongoing.
-  // The original data is saved to be pasted if the user pastes in the same tab.
-  {
+  // Only a scan that holds the copy back needs a placeholder on the OS
+  // clipboard and the copied data tracked as being scanned. An audit-only
+  // scan lets the copy through before this function returns.
+  if (delegate_data.settings.block_until_verdict ==
+      enterprise_connectors::BlockUntilVerdict::kBlock) {
     data_controls::LastReplacedClipboardDataObserver::GetInstance()
         ->AddDataToNextSeqno(data,
                              data_controls::CopyRestrictionLevel::kOngoingScan);
@@ -1108,7 +1111,8 @@ void PasteFromGeminiIfAllowedByContentAnalysis(
         enterprise_connectors::ContentAnalysisDelegate::IsEnabled(
             profile, GetUrlFromRenderFrameHost(destination), &dialog_data,
             enterprise_connectors::AnalysisConnector::BULK_DATA_ENTRY)) {
-      dialog_data.text.push_back(std::move(data));
+      dialog_data.text.emplace_back(ui::ClipboardFormatType::PlainTextType(),
+                                    std::move(data));
       dialog_data.reason =
           enterprise_connectors::ContentAnalysisRequest::CLIPBOARD_PASTE;
       dialog_data.initiating_frame_id = destination->GetGlobalId();

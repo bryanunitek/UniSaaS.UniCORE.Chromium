@@ -27,7 +27,10 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_HTML_PARSER_HTML_CONSTRUCTION_SITE_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_HTML_PARSER_HTML_CONSTRUCTION_SITE_H_
 
+#include <optional>
+
 #include "base/check_op.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_mutation_record_active_template_status.h"
 #include "third_party/blink/renderer/core/dom/container_node.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/parser_content_policy.h"
@@ -50,6 +53,7 @@ enum class WhitespaceMode {
   kNewlineThenWhitespace,
 };
 
+class ActiveTemplateInvocation;
 class AtomicHTMLToken;
 class CustomElementDefinition;
 class Document;
@@ -57,6 +61,8 @@ class Element;
 class HTMLFormElement;
 class HTMLParserReentryPermit;
 class ParserRootInsertionPoint;
+class PatchMarkerMap;
+class ProcessingInstruction;
 class StreamingSanitizer;
 
 class HTMLConstructionSite final {
@@ -217,12 +223,26 @@ class HTMLConstructionSite final {
                                        const String& public_id,
                                        const String& system_id);
 
+  void Insert(InsertionLocation location,
+              Node* child,
+              std::optional<V8MutationRecordActiveTemplateStatus::Enum>
+                  active_template_status = std::nullopt,
+              ActiveTemplateInvocation* active_template_invocation = nullptr);
   void Attach(InsertionLocation location,
               Node* child,
-              bool self_closing = false);
+              bool self_closing = false,
+              std::optional<V8MutationRecordActiveTemplateStatus::Enum>
+                  active_template_status = std::nullopt,
+              ActiveTemplateInvocation* active_template_invocation = nullptr);
   void Attach(ContainerNode* parent, Node* child, bool self_closing = false) {
     Attach({parent, nullptr}, child, self_closing);
   }
+  void AttachProcessingInstruction(InsertionLocation location,
+                                   ProcessingInstruction* pi);
+  // Returns std::nullopt when fragment marker tracking does not apply (caller
+  // falls back to TreeScope or DOM traversal), or the (possibly null) map when
+  // this fragment parse tracks all markers.
+  std::optional<const PatchMarkerMap*> FragmentPatchMarkersForLookup() const;
 
   void AttachOrFosterParent(Node* child,
                             HTMLStackItem* item = nullptr,
@@ -241,6 +261,8 @@ class HTMLConstructionSite final {
   void MergeAttributesFromTokenIntoElement(AtomicHTMLToken*, Element*);
 
   bool ShouldInsertChild(const InsertionLocation& location, Node* child);
+  ActiveTemplateInvocation* CurrentActiveTemplateInvocation(
+      Node* node_being_inserted = nullptr) const;
   void SetAttributes(Element* element, AtomicHTMLToken* token);
 
   Member<HTMLParserReentryPermit> reentry_permit_;
@@ -329,6 +351,7 @@ class HTMLConstructionSite final {
   Member<CustomElementRegistry> custom_element_registry_;
 
   Member<StreamingSanitizer> sanitizer_;
+  Member<PatchMarkerMap> fragment_patch_markers_;
 };
 
 }  // namespace blink

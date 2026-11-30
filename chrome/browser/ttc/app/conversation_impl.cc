@@ -61,10 +61,8 @@ void ConversationImpl::SendTextInput(const std::string& text) {
   backend_->SendTextInput(text);
 }
 
-void ConversationImpl::SendContextUpdate(
-    const TabContextInfo& tab,
-    const optimization_guide::proto::AnnotatedPageContent& apc) {
-  backend_->SendContextUpdate(tab, apc);
+void ConversationImpl::SendContextUpdate(PageContextUpdate update) {
+  backend_->SendContextUpdate(std::move(update));
 }
 
 void ConversationImpl::OnPageContextInvalidated() {
@@ -290,12 +288,6 @@ void ConversationImpl::SendPlaybackStatusReport(
     int64_t generation_id) {
   backend_->ReportPlaybackStatus(playback_progress, playback_complete,
                                  generation_id);
-}
-
-void ConversationImpl::OnToolCall(const ToolRequest& tool_request,
-                                  ToolResponseCallback response_callback) {
-  session_controller_->ProcessToolCall(tool_request,
-                                       std::move(response_callback));
 }
 
 void ConversationImpl::OnToolCallBatch(

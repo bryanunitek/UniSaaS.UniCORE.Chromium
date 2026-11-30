@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,6 +17,7 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/run_loop.h"
@@ -29,7 +31,9 @@
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "components/unexportable_keys/background_task_origin.h"
+#include "components/unexportable_keys/background_task_priority.h"
 #include "components/unexportable_keys/mock_unexportable_key_service.h"
+#include "components/unexportable_keys/service_error.h"
 #include "components/unexportable_keys/unexportable_key_id.h"
 #include "components/unexportable_keys/unexportable_key_service.h"
 #include "components/unexportable_keys/unexportable_key_service_impl.h"
@@ -37,6 +41,7 @@
 #include "crypto/scoped_fake_unexportable_key_provider.h"
 #include "crypto/sign.h"
 #include "net/base/features.h"
+#include "net/base/host_port_pair.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/schemeful_site.h"
 #include "net/cookies/cookie_access_result.h"
@@ -46,6 +51,9 @@
 #include "net/device_bound_sessions/mock_session_service.h"
 #include "net/device_bound_sessions/proto/storage.pb.h"
 #include "net/device_bound_sessions/registration_request_param.h"
+#include "net/device_bound_sessions/registration_result.h"
+#include "net/device_bound_sessions/session_error.h"
+#include "net/device_bound_sessions/session_key.h"
 #include "net/device_bound_sessions/session_params.h"
 #include "net/device_bound_sessions/session_service.h"
 #include "net/device_bound_sessions/test_support.h"
@@ -339,12 +347,20 @@ class RegistrationTest : public TestWithTaskEnvironment {
     return std::get<1>(future.Take());
   }
 
-  std::unique_ptr<Session> CreateTestSession(std::string session_identifier) {
+  // Creates a session with `refresh_url` as the refresh endpoint and the origin
+  // of `scope_url` as the scope origin. Both default to `GetBaseURL()`.
+  std::unique_ptr<Session> CreateTestSession(
+      std::string session_identifier,
+      std::optional<GURL> refresh_url = std::nullopt,
+      std::optional<GURL> scope_url = std::nullopt,
+      bool include_site = false) {
+    GURL scope = scope_url.value_or(GetBaseURL());
     return std::move(*Session::CreateIfValid(SessionParams{
         .session_id = std::move(session_identifier),
-        .fetcher_url = GetBaseURL(),
-        .refresh_url = GetBaseURL().spec(),
-        .scope = {.origin = url::Origin::Create(GetBaseURL()).Serialize()},
+        .fetcher_url = scope,
+        .refresh_url = refresh_url.value_or(GetBaseURL()).spec(),
+        .scope = {.include_site = include_site,
+                  .origin = url::Origin::Create(scope).Serialize()},
     }));
   }
 
@@ -467,7 +483,7 @@ std::unique_ptr<test_server::HttpResponse> ReturnForHostAndPath(
   if (it == request.headers.end()) {
     return nullptr;
   }
-  if (it->second.find(host) == std::string::npos) {
+  if (HostPortPair::FromString(it->second).host() != host) {
     return nullptr;
   }
   if (request.relative_url != path) {
@@ -2748,6 +2764,143 @@ TEST_F(RegistrationTest,
   callback.outcome().SessionForTesting();
 }
 
+class PendingKeyRefreshTest : public RegistrationTest {
+ protected:
+  std::unique_ptr<RegistrationFetcher> StartRefreshWithPendingKey(
+      const Session& session,
+      RegistrationFetcher::RegistrationCompleteCallback callback) {
+    auto request_param = RegistrationRequestParam::CreateForRefresh(session);
+    auto isolation_info =
+        IsolationInfo::CreateTransient(/*nonce=*/std::nullopt);
+    std::unique_ptr<RegistrationFetcher> fetcher =
+        RegistrationFetcher::CreateFetcher(
+            request_param, session_service(), unexportable_key_service(),
+            context_.get(), isolation_info, isolation_info.site_for_cookies(),
+            /*net_log_source=*/std::nullopt,
+            /*original_request_initiator=*/std::nullopt,
+            unexportable_keys::BackgroundTaskPriority::kBestEffort);
+    fetcher->StartFetchWithPendingKey(request_param, std::move(callback));
+    return fetcher;
+  }
+
+  // Starts a server that answers a refresh request with a 403, unless the
+  // request is signed with the challenge that the returned session gets once
+  // the fetcher has received the 403. `on_challenge_needed` is run at that
+  // point.
+  std::unique_ptr<Session> StartChallengeRefreshServer(
+      base::OnceClosure on_challenge_needed = base::DoNothing()) {
+    EXPECT_TRUE(server_.InitializeAndListen());
+    std::unique_ptr<Session> session = CreateTestSession(kSessionIdentifier);
+    Session* session_ptr = session.get();
+    EXPECT_CALL(
+        session_service(),
+        GetSession(SessionKey{SchemefulSite(GetBaseURL()), session->id()}))
+        .WillOnce(
+            [session_ptr, on_challenge_needed = std::move(on_challenge_needed)](
+                const SessionKey&) mutable {
+              session_ptr->set_cached_challenge("new_challenge");
+              std::move(on_challenge_needed).Run();
+              return session_ptr;
+            });
+    server_.RegisterRequestHandler(
+        base::BindRepeating([](const test_server::HttpRequest& request)
+                                -> std::unique_ptr<test_server::HttpResponse> {
+          if (GetJwtClaim(request, "jti") == "new_challenge") {
+            return ReturnResponse(HTTP_OK, kSiteScopedValidJson, request);
+          }
+          return ReturnResponse(HTTP_FORBIDDEN, "", request);
+        }));
+    server_.StartAcceptingConnections();
+    return session;
+  }
+
+  RegistrationResult RunRefreshWithPendingKey(HttpStatusCode code,
+                                              std::string_view content) {
+    server_.RegisterRequestHandler(
+        base::BindRepeating(&ReturnResponse, code, std::string(content)));
+    EXPECT_TRUE(server_.Start());
+    std::unique_ptr<Session> session = CreateTestSession(kSessionIdentifier);
+    base::test::TestFuture<RegistrationFetcher*, RegistrationResult> future;
+    std::unique_ptr<RegistrationFetcher> fetcher =
+        StartRefreshWithPendingKey(*session, future.GetCallback());
+    return std::get<1>(future.Take());
+  }
+};
+
+// A refresh started before its key is available sends the unsigned request
+// right away, and signs the challenge from the 403 once the key arrives.
+TEST_F(PendingKeyRefreshTest, SignsChallengeWhenKeyArrives) {
+  base::test::TestFuture<void> challenge_needed;
+  std::unique_ptr<Session> session =
+      StartChallengeRefreshServer(challenge_needed.GetCallback());
+
+  UnexportableSigningKeyId key = CreateSigningKey();
+  TestRegistrationCallback callback;
+  std::unique_ptr<RegistrationFetcher> fetcher =
+      StartRefreshWithPendingKey(*session, callback.callback());
+
+  // The unsigned request gets a 403, and the fetcher waits for the key.
+  ASSERT_TRUE(challenge_needed.Wait());
+  EXPECT_FALSE(callback.has_called());
+
+  fetcher->ProvideSessionKey(key);
+  callback.WaitForCall();
+  EXPECT_EQ(callback.outcome().SessionForTesting().unexportable_key_id(), key);
+}
+
+// If the key arrives before the 403 response, the challenge is signed right
+// away.
+TEST_F(PendingKeyRefreshTest, KeyArrivesBeforeResponse) {
+  std::unique_ptr<Session> session = StartChallengeRefreshServer();
+
+  UnexportableSigningKeyId key = CreateSigningKey();
+  TestRegistrationCallback callback;
+  std::unique_ptr<RegistrationFetcher> fetcher =
+      StartRefreshWithPendingKey(*session, callback.callback());
+  fetcher->ProvideSessionKey(key);
+  EXPECT_FALSE(callback.has_called());
+
+  callback.WaitForCall();
+  EXPECT_EQ(callback.outcome().SessionForTesting().unexportable_key_id(), key);
+}
+
+TEST_F(PendingKeyRefreshTest, UnsignedSuccessDoesNotWaitForKey) {
+  RegistrationResult result =
+      RunRefreshWithPendingKey(HTTP_OK, kSiteScopedValidJson);
+  EXPECT_THAT(
+      result.SessionForTesting().unexportable_key_id(),
+      base::test::ErrorIs(unexportable_keys::ServiceError::kKeyNotReady));
+}
+
+TEST_F(PendingKeyRefreshTest, NoConfigChangeDoesNotWaitForKey) {
+  RegistrationResult result = RunRefreshWithPendingKey(HTTP_OK, "");
+  result.NoSessionConfigChangeForTesting();
+}
+
+TEST_F(PendingKeyRefreshTest, ErrorDoesNotWaitForKey) {
+  RegistrationResult result =
+      RunRefreshWithPendingKey(HTTP_INTERNAL_SERVER_ERROR, "");
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kTransientHttpError);
+}
+
+TEST_F(PendingKeyRefreshTest, ContinueFalseDoesNotWaitForKey) {
+  static constexpr char kTestingJson[] =
+      R"({"session_identifier": "session_id", "continue": false})";
+  RegistrationResult result = RunRefreshWithPendingKey(HTTP_OK, kTestingJson);
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kServerRequestedTermination);
+}
+
+TEST_F(PendingKeyRefreshTest, InvalidJsonDoesNotWaitForKey) {
+  RegistrationResult result = RunRefreshWithPendingKey(HTTP_OK, "not json");
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kInvalidConfigJson);
+}
+
 TEST_F(RegistrationTest, ContinueFalse) {
   constexpr char kTestingJson[] =
       R"({
@@ -4342,8 +4495,6 @@ class RegistrationFederatedRedirectTest : public RegistrationTest {
                                                 R"json({
                               "provider_origin": "https://provider.a.test:$1"
                             })json")));
-    // Registered last, because `ReturnForHostAndPath()` also matches the
-    // subdomains of a.test.
     server_.RegisterRequestHandler(base::BindRepeating(
         &ReturnForHostAndPath, "a.test", "/.well-known/device-bound-sessions",
         base::BindRepeating(&ReturnWellKnown,
@@ -4894,7 +5045,10 @@ TEST_F(RegistrationTest, RegistrationNoRetryTransientError) {
       "Net.DeviceBoundSessions.Refresh.Network.Result.FirstAttempt", 0);
 }
 
-class RegistrationRefreshRedirectTest : public RegistrationTest {
+// Refreshes a session whose refresh endpoint is on a.test or one of its
+// subdomains and checks which session configs the refresh may return, possibly
+// after redirects.
+class RegistrationRefreshTest : public RegistrationTest {
  protected:
   static constexpr char kCrossSiteValidJson[] = R"json({
     "session_identifier": "session_id",
@@ -4905,6 +5059,9 @@ class RegistrationRefreshRedirectTest : public RegistrationTest {
       "attributes": "Domain=b.test; Path=/; Secure; SameSite=None"
     }]
   })json";
+
+  static constexpr char kSubdomainWellKnownHistogram[] =
+      "Net.DeviceBoundSessions.SubdomainWellKnown.Network.Result";
 
   void AddRedirect(std::string_view from_host,
                    std::string_view from_path,
@@ -4923,16 +5080,77 @@ class RegistrationRefreshRedirectTest : public RegistrationTest {
         base::BindRepeating(&ReturnResponse, HTTP_OK, std::move(body))));
   }
 
-  RegistrationResult FetchRefresh(std::string_view host = "a.test") {
-    return FetchWithExistingKey(
-        RegistrationRequestParam::CreateForTesting(
-            server_.GetURL(host, "/refresh"), kSessionIdentifier, kChallenge,
-            /*authorization=*/std::nullopt),
-        CreateSigningKey());
+  // Serves a session config that includes the whole a.test site at `host` +
+  // `path`.
+  void AddSiteScopedResponse(std::string_view host, std::string_view path) {
+    server_.RegisterRequestHandler(base::BindRepeating(
+        &ReturnForHostAndPath, host, path,
+        base::BindRepeating(&ReturnSubdomainResponse, &server_)));
   }
+
+  // Serves `handler` at `host` + "/.well-known/device-bound-sessions".
+  void AddWellKnown(
+      std::string_view host,
+      test_server::EmbeddedTestServer::HandleRequestCallback handler) {
+    server_.RegisterRequestHandler(base::BindRepeating(
+        &ReturnForHostAndPath, host, "/.well-known/device-bound-sessions",
+        std::move(handler)));
+  }
+
+  // Refreshes a session with the refresh endpoint on `refresh_host` and the
+  // scope origin on `scope_host` (defaults to `refresh_host`).
+  RegistrationResult FetchRefresh(std::string_view refresh_host = "a.test",
+                                  bool include_site = false,
+                                  std::string_view scope_host = "") {
+    if (scope_host.empty()) {
+      scope_host = refresh_host;
+    }
+    std::unique_ptr<Session> session = CreateTestSession(
+        kSessionIdentifier, server_.GetURL(refresh_host, "/refresh"),
+        server_.GetURL(scope_host, "/"), include_site);
+    session->set_cached_challenge(kChallenge);
+    const SessionKey session_key{SchemefulSite(session->refresh_url()),
+                                 session->id()};
+    ON_CALL(session_service(), GetSession(session_key))
+        .WillByDefault(Return(session.get()));
+    RegistrationResult result = FetchWithExistingKey(
+        RegistrationRequestParam::CreateForRefresh(*session),
+        CreateSigningKey());
+    // `session` is destroyed on return, so stop handing it out.
+    ON_CALL(session_service(), GetSession(session_key))
+        .WillByDefault(Return(nullptr));
+    return result;
+  }
+
+  void ExpectRefreshNetLogStatus(std::string_view expected_status) {
+    std::vector<NetLogEntry> entries = net_log_observer_.GetEntriesWithType(
+        NetLogEventType::DBSC_REFRESH_RESULT);
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_THAT(entries[0].params,
+                DictionaryHasValue("status", base::Value(expected_status)));
+  }
+
+  // Refreshes an origin-scoped session on subdomain.a.test that tries to widen
+  // its scope to the whole site, and expects the .well-known check to fail.
+  void ExpectWideningRefreshFails(
+      test_server::EmbeddedTestServer::HandleRequestCallback well_known_handler,
+      SessionError::ErrorType expected_error) {
+    AddWellKnown("a.test", std::move(well_known_handler));
+    AddSiteScopedResponse("subdomain.a.test", "/refresh");
+    ASSERT_TRUE(server_.Start());
+
+    RegistrationResult result = FetchRefresh("subdomain.a.test");
+    const SessionError* error = result.SessionErrorForTesting();
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->type, expected_error);
+    ExpectRefreshNetLogStatus("session_ended");
+  }
+
+  RecordingNetLogObserver net_log_observer_;
+  base::HistogramTester histogram_tester_;
 };
 
-TEST_F(RegistrationRefreshRedirectTest, CrossSiteConfigRejected) {
+TEST_F(RegistrationRefreshTest, CrossSiteConfigRejected) {
   AddRedirect("a.test", "/refresh", "b.test", "/planted");
   AddResponse("b.test", "/planted", kCrossSiteValidJson);
   ASSERT_TRUE(server_.Start());
@@ -4943,8 +5161,7 @@ TEST_F(RegistrationRefreshRedirectTest, CrossSiteConfigRejected) {
             SessionError::kCrossSiteRefreshSessionConfig);
 }
 
-TEST_F(RegistrationRefreshRedirectTest,
-       CrossSiteContinueFalseTerminatesSession) {
+TEST_F(RegistrationRefreshTest, CrossSiteContinueFalseTerminatesSession) {
   AddRedirect("a.test", "/refresh", "b.test", "/terminate");
   AddResponse(
       "b.test", "/terminate",
@@ -4957,7 +5174,7 @@ TEST_F(RegistrationRefreshRedirectTest,
             SessionError::kServerRequestedTermination);
 }
 
-TEST_F(RegistrationRefreshRedirectTest, CrossSiteEmptyResponseAllowed) {
+TEST_F(RegistrationRefreshTest, CrossSiteEmptyResponseAllowed) {
   AddRedirect("a.test", "/refresh", "b.test", "/empty");
   AddResponse("b.test", "/empty", "");
   ASSERT_TRUE(server_.Start());
@@ -4967,19 +5184,17 @@ TEST_F(RegistrationRefreshRedirectTest, CrossSiteEmptyResponseAllowed) {
   result.NoSessionConfigChangeForTesting();
 }
 
-TEST_F(RegistrationRefreshRedirectTest, CrossSiteBounceBackAllowed) {
+TEST_F(RegistrationRefreshTest, CrossSiteBounceBackAllowed) {
   AddRedirect("a.test", "/refresh", "b.test", "/bounce");
   AddRedirect("b.test", "/bounce", "a.test", "/final");
-  server_.RegisterRequestHandler(base::BindRepeating(
-      &ReturnForHostAndPath, "a.test", "/final",
-      base::BindRepeating(&ReturnSubdomainResponse, &server_)));
+  AddSiteScopedResponse("a.test", "/final");
   ASSERT_TRUE(server_.Start());
 
   RegistrationResult result = FetchRefresh();
   EXPECT_EQ(result.SessionErrorForTesting(), nullptr);
 }
 
-TEST_F(RegistrationRefreshRedirectTest, SameSiteSubdomainAllowed) {
+TEST_F(RegistrationRefreshTest, SameSiteSubdomainAllowed) {
   AddRedirect("sub1.a.test", "/refresh", "sub2.a.test", "/final");
   AddResponse("sub2.a.test", "/final", R"json({
     "session_identifier": "session_id",
@@ -4996,8 +5211,7 @@ TEST_F(RegistrationRefreshRedirectTest, SameSiteSubdomainAllowed) {
   EXPECT_EQ(result.SessionErrorForTesting(), nullptr);
 }
 
-TEST_F(RegistrationRefreshRedirectTest,
-       CrossSiteAllowedWhenKillSwitchDisabled) {
+TEST_F(RegistrationRefreshTest, CrossSiteAllowedWhenKillSwitchDisabled) {
   AddScopedFeatureList().InitAndDisableFeature(
       kDeviceBoundSessionsRequireSameSiteRefresh);
   AddRedirect("a.test", "/refresh", "b.test", "/planted");
@@ -5008,6 +5222,147 @@ TEST_F(RegistrationRefreshRedirectTest,
   EXPECT_EQ(result.SessionErrorForTesting(), nullptr);
   EXPECT_EQ(result.SessionForTesting().origin(),
             url::Origin::Create(server_.GetURL("b.test", "/")));
+}
+
+TEST_F(RegistrationRefreshTest, WidensIncludeSiteAllowed) {
+  AddWellKnown(
+      "a.test",
+      base::BindRepeating(
+          &ReturnWellKnown,
+          R"json({"registering_origins": ["https://subdomain.a.test:$1"]})json"));
+  AddSiteScopedResponse("subdomain.a.test", "/refresh");
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = FetchRefresh("subdomain.a.test");
+  EXPECT_TRUE(result.SessionForTesting().includes_site());
+  ExpectRefreshNetLogStatus("refreshed");
+  histogram_tester_.ExpectUniqueSample(kSubdomainWellKnownHistogram, HTTP_OK,
+                                       1);
+}
+
+TEST_F(RegistrationRefreshTest, WidensIncludeSiteWellKnownUnavailable) {
+  ExpectWideningRefreshFails(
+      base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""),
+      SessionError::kSubdomainRegistrationWellKnownUnavailable);
+}
+
+TEST_F(RegistrationRefreshTest,
+       WidensIncludeSiteWellKnownServerErrorTerminatesSession) {
+  ExpectWideningRefreshFails(
+      base::BindRepeating(&ReturnResponse, HTTP_INTERNAL_SERVER_ERROR, ""),
+      SessionError::kSubdomainRegistrationWellKnownUnavailable);
+  histogram_tester_.ExpectUniqueSample(kSubdomainWellKnownHistogram,
+                                       HTTP_INTERNAL_SERVER_ERROR, 1);
+}
+
+TEST_F(RegistrationRefreshTest,
+       WidensIncludeSiteWellKnownNetErrorTerminatesSession) {
+  ExpectWideningRefreshFails(
+      base::BindRepeating(&ReturnInvalidResponse),
+      SessionError::kSubdomainRegistrationWellKnownUnavailable);
+  histogram_tester_.ExpectUniqueSample(kSubdomainWellKnownHistogram,
+                                       net::ERR_INVALID_HTTP_RESPONSE, 1);
+}
+
+TEST_F(RegistrationRefreshTest, WidensIncludeSiteWellKnownMalformed) {
+  ExpectWideningRefreshFails(
+      base::BindRepeating(&ReturnResponse, HTTP_OK, "invalid JSON"),
+      SessionError::kSubdomainRegistrationWellKnownMalformed);
+}
+
+TEST_F(RegistrationRefreshTest, WidensIncludeSiteUnauthorized) {
+  ExpectWideningRefreshFails(
+      base::BindRepeating(
+          &ReturnWellKnown,
+          R"json({"registering_origins": ["https://other.a.test:$1"]})json"),
+      SessionError::kSubdomainRegistrationUnauthorized);
+}
+
+TEST_F(RegistrationRefreshTest,
+       WidensIncludeSiteAllowedWhenKillSwitchDisabled) {
+  AddScopedFeatureList().InitAndDisableFeature(
+      kDeviceBoundSessionsCheckSubdomainOnRefresh);
+  AddWellKnown("a.test",
+               base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""));
+  AddSiteScopedResponse("subdomain.a.test", "/refresh");
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = FetchRefresh("subdomain.a.test");
+  EXPECT_TRUE(result.SessionForTesting().includes_site());
+  histogram_tester_.ExpectTotalCount(kSubdomainWellKnownHistogram, 0);
+}
+
+TEST_F(RegistrationRefreshTest, AlreadyIncludesSiteSkipsWellKnown) {
+  AddWellKnown("a.test",
+               base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""));
+  AddSiteScopedResponse("subdomain.a.test", "/refresh");
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result =
+      FetchRefresh("subdomain.a.test", /*include_site=*/true,
+                   /*scope_host=*/"a.test");
+  EXPECT_TRUE(result.SessionForTesting().includes_site());
+  histogram_tester_.ExpectTotalCount(kSubdomainWellKnownHistogram, 0);
+}
+
+TEST_F(RegistrationRefreshTest, ChecksWellKnownWhenSessionNotFound) {
+  AddWellKnown("a.test",
+               base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""));
+  AddSiteScopedResponse("subdomain.a.test", "/refresh");
+  ASSERT_TRUE(server_.Start());
+
+  // Simulates the session being deleted while the refresh request is in flight
+  // (`SessionService::GetSession()` returns nullptr).
+  RegistrationResult result = FetchWithExistingKey(
+      RegistrationRequestParam::CreateForTesting(
+          server_.GetURL("subdomain.a.test", "/refresh"), kSessionIdentifier,
+          kChallenge, /*authorization=*/std::nullopt),
+      CreateSigningKey());
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kSubdomainRegistrationWellKnownUnavailable);
+  ExpectRefreshNetLogStatus("session_ended");
+  histogram_tester_.ExpectUniqueSample(kSubdomainWellKnownHistogram,
+                                       HTTP_NOT_FOUND, 1);
+}
+
+TEST_F(RegistrationRefreshTest, SameSiteRedirectToSubdomainChecksWellKnown) {
+  AddRedirect("a.test", "/refresh", "subdomain.a.test", "/final");
+  AddSiteScopedResponse("subdomain.a.test", "/final");
+  AddWellKnown("a.test",
+               base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""));
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = FetchRefresh();
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kSubdomainRegistrationWellKnownUnavailable);
+  histogram_tester_.ExpectUniqueSample(kSubdomainWellKnownHistogram,
+                                       HTTP_NOT_FOUND, 1);
+}
+
+TEST_F(RegistrationRefreshTest, SameSiteRedirectToApexSkipsWellKnown) {
+  AddRedirect("subdomain.a.test", "/refresh", "a.test", "/final");
+  AddSiteScopedResponse("a.test", "/final");
+  AddWellKnown("a.test",
+               base::BindRepeating(&ReturnResponse, HTTP_NOT_FOUND, ""));
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = FetchRefresh("subdomain.a.test");
+  EXPECT_TRUE(result.SessionForTesting().includes_site());
+  histogram_tester_.ExpectTotalCount(kSubdomainWellKnownHistogram, 0);
+}
+
+TEST_F(RegistrationRefreshTest, CrossOriginScopeWithoutIncludeSiteRejected) {
+  AddResponse("subdomain.a.test", "/refresh",
+              kSubdomainValidJsonIncludeSiteFalse);
+  ASSERT_TRUE(server_.Start());
+
+  RegistrationResult result = FetchRefresh("subdomain.a.test");
+  ASSERT_NE(result.SessionErrorForTesting(), nullptr);
+  EXPECT_EQ(result.SessionErrorForTesting()->type,
+            SessionError::kCrossOriginRegistrationSiteNotIncluded);
+  ExpectRefreshNetLogStatus("session_ended");
 }
 
 class RegistrationTimeoutTest : public TestWithTaskEnvironment {

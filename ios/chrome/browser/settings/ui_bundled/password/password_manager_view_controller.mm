@@ -21,11 +21,11 @@
 #import "components/password_manager/core/browser/ui/credential_ui_entry.h"
 #import "ios/chrome/browser/net/model/crurl.h"
 #import "ios/chrome/browser/passwords/model/password_checkup_metrics.h"
+#import "ios/chrome/browser/passwords/ui/create_password_manager_title_view.h"
 #import "ios/chrome/browser/settings/password/public/passwords_table_view_constants.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/inline_promo_cell.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/inline_promo_item.h"
 #import "ios/chrome/browser/settings/ui_bundled/cells/settings_check_item.h"
-#import "ios/chrome/browser/settings/ui_bundled/password/create_password_manager_title_view.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_manager_view_controller+Testing.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_manager_view_controller_delegate.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_manager_view_controller_items.h"
@@ -811,14 +811,24 @@ void AppendSectionToModel(TableViewModel* model,
     return;
   }
   _savingPasswordsToAccount = savingPasswordsToAccount;
-  // No need to reload before the view is loaded, as loading the view triggers a
-  // data reload.
-  if (self.viewLoaded) {
-    [self populateManageAccountLinkItemContent];
-    // TODO(crbug.com/416468488): Check if it is possible to only update the
-    // items affected by this mutation instead of reloading data.
-    [self reloadData];
+  // No need to update the UI before the view is loaded, as loading the view
+  // triggers a data reload.
+  if (!self.viewLoaded) {
+    return;
   }
+  [self populateManageAccountLinkItemContent];
+
+  // Only the manage account header depends on `_savingPasswordsToAccount`. If
+  // its section isn't shown, the updated item is used once it's added.
+  const PasswordSectionIdentifier sectionIdentifier =
+      SectionIdentifierManageAccountHeader;
+  TableViewModel* model = self.tableViewModel;
+  if (![model hasSectionForSectionIdentifier:sectionIdentifier]) {
+    return;
+  }
+  NSInteger section = [model sectionForSectionIdentifier:sectionIdentifier];
+  [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:section]
+                withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)setAllowsAddPassword:(BOOL)allowsAddPassword {

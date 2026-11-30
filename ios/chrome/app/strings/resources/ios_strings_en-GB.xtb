@@ -168,7 +168,6 @@
 <ph name="BEGIN_LINK" />Learn more<ph name="END_LINK" /></translation>
 <translation id="147259385261660284">since completing 'Create a tab group'</translation>
 <translation id="147982357559798527">Changed</translation>
-<translation id="1481450969185702334">Find and fill</translation>
 <translation id="1483493594462132177">Send</translation>
 <translation id="1486096554574027028">Search passwords</translation>
 <translation id="1491277525950327607">Double tap to toggle setting</translation>
@@ -200,6 +199,7 @@
 <translation id="1547610699249301703">Share passwords</translation>
 <translation id="1554043146674176775">Turn off AI Mode</translation>
 <translation id="1554477036522844996">New window</translation>
+<translation id="1555014818414775661">Add images</translation>
 <translation id="1557806604681757705">your computer</translation>
 <translation id="1558391695376153246">Close Incognito tabs</translation>
 <translation id="1560153516220021659">Collapsed secondary toolbar button</translation>
@@ -422,7 +422,6 @@
 <translation id="2236949375853147973">My Activity</translation>
 <translation id="2237869114829007407">Get an overview and key insights for any page or topic</translation>
 <translation id="2240256190924001613">Configuration profile available</translation>
-<translation id="2244080985779413662">This website wants to download a file and open it in your Wallet.</translation>
 <translation id="2245007488813216650">Translating…</translation>
 <translation id="2246445006133863463">This lets you chat with Gemini using your voice</translation>
 <translation id="2249119578464404734">At the top of the screen, tap the search icon</translation>
@@ -913,7 +912,6 @@
 <translation id="3857113360369572832">Open <ph name="BEGIN_BOLD" />Safari Settings<ph name="END_BOLD" /></translation>
 <translation id="3858860766373142691">Name</translation>
 <translation id="386224966259596343">You'll have the chance to save this info to Wallet the next time that you fill in a relevant form.</translation>
-<translation id="3868495844258915202">Show full URL</translation>
 <translation id="3870931306085184145">No saved passwords for <ph name="DOMAIN" /></translation>
 <translation id="3875783148670536197">Show me how</translation>
 <translation id="3878657761594430423">Sheet grabber</translation>
@@ -1003,7 +1001,6 @@
 <translation id="4133265950310064865">Enhanced protection</translation>
 <translation id="4145507240503767005"><ph name="SEARCH_ENGINE_NAME" />, <ph name="SEARCH_ENGINE_DOMAIN" /></translation>
 <translation id="4147897805161313378">Google Photos</translation>
-<translation id="4148023517926189160">This website wants to download a file and add it to your calendar.</translation>
 <translation id="4152011295694446843">You'll find your bookmarks here</translation>
 <translation id="4154753961803534698">Search with camera</translation>
 <translation id="4158491215857439601">Password Manager</translation>
@@ -1102,7 +1099,6 @@
 <translation id="443295142249850475">Page titles and URLs of your open tabs are used to give you relevant suggestions.</translation>
 <translation id="4439968635693513370">Plan your weekend with</translation>
 <translation id="4442550905108052454">Open <ph name="BEGIN_BOLD" />Settings<ph name="END_BOLD" /></translation>
-<translation id="4444574452810111637">{count,plural, =1{{count} result available.}other{{count} results available.}}</translation>
 <translation id="4445840280797509738">More options for <ph name="CELL_ACCESSIBILITY_LABEL" /></translation>
 <translation id="4455710003856931944">You can swipe the edge to go back or forward.</translation>
 <translation id="4460014764210899310">Ungroup</translation>
@@ -1395,11 +1391,9 @@
 <translation id="5282340693022193851">To get price tracking notifications, turn on notifications in your iOS Settings.</translation>
 <translation id="528857768909044842">Tab groups are saved here</translation>
 <translation id="5294624619177114121">Mobile notifications</translation>
-<translation id="5295239312320826323">Remove account <ph name="USER_EMAIL" />?</translation>
 <translation id="5300589172476337783">Show</translation>
 <translation id="5311061401280561833">Camera and microphone access allowed</translation>
 <translation id="5313967007315987356">Add site</translation>
-<translation id="5315029634103634221">Gemini is AI and can make mistakes. <ph name="BEGIN_LINK" />More about relevant data sent to Google<ph name="END_LINK" /></translation>
 <translation id="5315870524563628285">Nothing to import</translation>
 <translation id="5316356981864168850"><ph name="INDEX" /> of <ph name="NUM_SUGGESTIONS" /></translation>
 <translation id="5316823130598991834">Sign in to <ph name="SITE_DOMAIN" /></translation>
@@ -1788,6 +1782,7 @@ Handoff must also be enabled in the General section of Settings, and your device
 <translation id="6504541289630702018">Easily access your desktop tab groups</translation>
 <translation id="6505334220040167806">Collapse tab group.</translation>
 <translation id="6506996418997555004">Share '<ph name="GROUP_NAME" />' tab group</translation>
+<translation id="650770261448122895">Search what you see with Lens</translation>
 <translation id="6507973708545996744">Sign in to get your reading list on all your devices.</translation>
 <translation id="6518133107902771759">Verify</translation>
 <translation id="6523575793810663688">Show me how</translation>
@@ -2147,7 +2142,6 @@ You can restart at any time.</translation>
 <translation id="7603852183842204213">Pop-ups blocked (<ph name="NUMBER_OF_BLOCKED_POPUPS" />)</translation>
 <translation id="7605594153474022051">Sync isn't working</translation>
 <translation id="760667371114328991">Turn off notifications for Safety Check</translation>
-<translation id="7612619742409846846">Signed in to Google as</translation>
 <translation id="7612849887607288481">Open AI prototyping menu</translation>
 <translation id="7618220760967055820">Choose what button to show in the toolbar</translation>
 <translation id="7620522820075868385">Cancel</translation>
@@ -2430,6 +2424,7 @@ You can restart at any time.</translation>
 <translation id="8439758443371991593">Hide Add to reading list</translation>
 <translation id="8443986842926457191">URL is more than 2048 characters</translation>
 <translation id="8449869326050867919">Password shared</translation>
+<translation id="8473367210869452063">To interact with this site, stop the current task or wait for Gemini to finish working</translation>
 <translation id="8473815223723723001">Edit image with Gemini</translation>
 <translation id="8473863474539038330">Addresses and more</translation>
 <translation id="8474378002946546633">Allow notifications</translation>

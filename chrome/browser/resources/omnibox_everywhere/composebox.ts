@@ -192,9 +192,6 @@ export class OmniboxEverywhereComposeboxElement extends
 
   override connectedCallback() {
     super.connectedCallback();
-    this.toggleAttribute(
-        'draggable-empty-input',
-        getLoadTimeBoolean('draggableEmptyInput', false));
     if (!this.isPendingContextUpload) {
       this.playGlowAnimation();
       this.refreshTabSuggestions(/*forceRefresh=*/ true);
@@ -459,7 +456,10 @@ export class OmniboxEverywhereComposeboxElement extends
     }
   }
 
-  playGlowAnimation(timeoutMs: number = 1000) {
+  // Default to 1200ms to cover --glow-animation-delay (150ms),
+  // --gradient-burst-duration (1000ms), and a 50ms buffer so the burst fades
+  // out before resetting animationState to NONE.
+  playGlowAnimation(timeoutMs: number = 1200) {
     if (this.glowAnimationRafId_ !== null) {
       cancelAnimationFrame(this.glowAnimationRafId_);
       this.glowAnimationRafId_ = null;

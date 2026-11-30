@@ -15,6 +15,7 @@
 #include "base/component_export.h"
 #include "base/memory/raw_ptr.h"
 #include "base/observer_list.h"
+#include "base/observer_list_types.h"
 
 namespace ui {
 
@@ -80,31 +81,30 @@ class COMPONENT_EXPORT(UI_BASE) TreeModelNode {
 };
 
 // Observer for the TreeModel. Notified of significant events to the model.
-class COMPONENT_EXPORT(UI_BASE) TreeModelObserver {
+class COMPONENT_EXPORT(UI_BASE) TreeModelObserver
+    : public base::CheckedObserver {
  public:
-  // Notification that nodes were added to the specified parent.
+  // Notification that a node was added to `parent` at `index`.
   virtual void TreeNodeAdded(TreeModel* model,
                              TreeModelNode* parent,
                              size_t index) {}
 
-  // Notification that nodes were removed from the specified parent.
+  // Notification that a node was removed from `parent` at `index`.
   virtual void TreeNodeRemoved(TreeModel* model,
                                TreeModelNode* parent,
                                size_t index) {}
 
-  // Notification that the contents of a node has changed.
+  // Notification that the contents of `node` have changed.
   virtual void TreeNodeChanged(TreeModel* model, TreeModelNode* node) {}
 
  protected:
-  virtual ~TreeModelObserver() {}
+  ~TreeModelObserver() override;
 };
 
 // TreeModel ------------------------------------------------------------------
 
 class COMPONENT_EXPORT(UI_BASE) TreeModel {
  public:
-  using Nodes = std::vector<TreeModelNode*>;
-
   explicit TreeModel(std::unique_ptr<TreeModelNode> root);
   TreeModel(const TreeModel&) = delete;
   TreeModel& operator=(const TreeModel&) = delete;
@@ -135,20 +135,6 @@ class COMPONENT_EXPORT(UI_BASE) TreeModel {
   std::unique_ptr<TreeModelNode> Remove(TreeModelNode* parent,
                                         TreeModelNode* node);
 
-  void NotifyObserverTreeNodeAdded(TreeModelNode* parent, size_t index);
-  void NotifyObserverTreeNodeRemoved(TreeModelNode* parent, size_t index);
-  void NotifyObserverTreeNodeChanged(TreeModelNode* node);
-
-  // Returns the children of |parent|.
-  Nodes GetChildren(const TreeModelNode* parent) const;
-
-  // Returns the index of |child| in |parent|.
-  std::optional<size_t> GetIndexOf(TreeModelNode* parent,
-                                   TreeModelNode* child) const;
-
-  // Returns the parent of |node|, or NULL if |node| is the root.
-  TreeModelNode* GetParent(TreeModelNode* node) const;
-
   // Adds an observer of the model.
   void AddObserver(TreeModelObserver* observer);
 
@@ -164,7 +150,7 @@ class COMPONENT_EXPORT(UI_BASE) TreeModel {
                std::unique_ptr<TreeModelNode> node,
                size_t index);
 
-  base::ObserverList<TreeModelObserver>::Unchecked observer_list_;
+  base::ObserverList<TreeModelObserver, /*check_empty=*/true> observer_list_;
   std::unique_ptr<TreeModelNode> root_;
 };
 

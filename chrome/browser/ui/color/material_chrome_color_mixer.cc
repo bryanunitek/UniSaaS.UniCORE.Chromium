@@ -231,6 +231,7 @@ void AddMaterialChromeColorMixer(ui::ColorProvider* provider,
       ui::kColorSysBaseContainerElevated};
   mixer[kColorAppMenuZoomButtonHover] = {ui::kColorSysStateHoverOnSubtle};
   mixer[kColorAppMenuZoomSeparator] = {ui::kColorSysNeutralOutline};
+  mixer[kColorAppMenuSeparator] = {ui::kColorSysTonalOutline};
 
   // Signin bubble colors. Main background color uses the same color as the
   // profle menu background.
@@ -396,6 +397,11 @@ void AddMaterialChromeColorMixer(ui::ColorProvider* provider,
       ui::kColorSysGradientTertiary};
   mixer[kColorHistoryEmbeddingsImageBackgroundGradientStart] = {
       ui::kColorSysGradientPrimary};
+
+  // Settings Refresh 2026 colors.
+  // These must stay above `ShouldApplyChromeMaterialOverrides()` so Settings
+  // does not fall back to placeholder colors under custom themes.
+  ApplyChromeSettingsRefresh2026ColorOverrides(mixer);
 
   if (!ShouldApplyChromeMaterialOverrides(key)) {
     return;
@@ -580,5 +586,4 @@ void AddMaterialChromeColorMixer(ui::ColorProvider* provider,
       ui::kColorGlicTabUnderline3};
 
   ApplyChromeRefresh2026ColorOverrides(mixer);
-  ApplyChromeSettingsRefresh2026ColorOverrides(mixer);
 }

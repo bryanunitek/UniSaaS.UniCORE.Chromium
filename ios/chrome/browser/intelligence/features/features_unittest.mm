@@ -12,11 +12,24 @@
 #import "components/application_locale_storage/application_locale_storage.h"
 #import "ios/chrome/app/background_task/features.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/actor_tool_utils.h"
+#import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_variations_service.h"
 #import "ios/chrome/test/testing_application_context.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
+#import "ui/base/device_form_factor.h"
+
+namespace {
+
+// Returns true when running on a form factor where Gemini Actor is unsupported
+// (tablet or iPhone Duo).
+bool IsUnsupportedGeminiActorFormFactor() {
+  return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET ||
+         IsDuoDevice();
+}
+
+}  // namespace
 
 class ActorFeaturesTest : public PlatformTest {
  protected:
@@ -301,8 +314,22 @@ TEST_F(ActorFeaturesTest, IsGeminiExperimentalGuidedOnboardingEnabled) {
   }
 }
 
-// Tests Gemini Actor backgrounding when Gemini Actor and its prerequisites are
-// enabled with default parameter values (which defaults to true).
+// Tests that Gemini Actor is enabled on non-Duo iPhones and disabled on iPad
+// and iPhone Duo when all flags are on.
+TEST_F(ActorFeaturesTest, GeminiActorEnabledOnlyOnNonDuoPhone) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kActorTools, kGeminiActor}, {});
+
+  if (IsUnsupportedGeminiActorFormFactor()) {
+    EXPECT_FALSE(IsGeminiActorEnabled());
+  } else {
+    EXPECT_TRUE(IsGeminiActorEnabled());
+  }
+}
+
+// Tests that Gemini Actor backgrounding follows the continued-processing flag
+// on non-Duo iPhones and is disabled on iPad and iPhone Duo.
 TEST_F(ActorFeaturesTest, TestGeminiActorBackgroundingEnabled) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
@@ -310,8 +337,12 @@ TEST_F(ActorFeaturesTest, TestGeminiActorBackgroundingEnabled) {
        kEnableBackgroundContinuedProcessing},
       {});
 
-  EXPECT_EQ(IsBackgroundContinuedProcessingEnabled(),
-            IsGeminiActorBackgroundingEnabled());
+  if (IsUnsupportedGeminiActorFormFactor()) {
+    EXPECT_FALSE(IsGeminiActorBackgroundingEnabled());
+  } else {
+    EXPECT_EQ(IsBackgroundContinuedProcessingEnabled(),
+              IsGeminiActorBackgroundingEnabled());
+  }
 }
 
 // Tests that Gemini Actor backgrounding returns false when explicitly disabled
@@ -360,6 +391,65 @@ TEST_F(ActorFeaturesTest, IsPageStabilityEnabled_FeatureParamDisabled) {
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kActorTools, {{kActorToolsPageStabilityParam, "false"}});
   EXPECT_FALSE(IsPageStabilityEnabled());
+}
+
+// Tests that `IsGeminiLiveEnabled()` is false by default when bottom sheet
+// migration is enabled and `kEnableGeminiLiveInBottomSheet` is disabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiLiveEnabled_DisabledByDefaultInBottomSheetMigration) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kGeminiLive, kAssistantContainer,
+       kIOSGeminiBottomSheetMigration},
+      {});
+  EXPECT_FALSE(IsGeminiLiveEnabled());
+}
+
+// Tests that `IsGeminiLiveEnabled()` relies on `kGeminiLive` when
+// `kIOSGeminiBottomSheetMigration` is disabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiLiveEnabled_EnabledWithoutBottomSheetMigration) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kGeminiLive},
+      {kIOSGeminiBottomSheetMigration, kEnableGeminiLiveInBottomSheet});
+  EXPECT_TRUE(IsGeminiLiveEnabled());
+}
+
+// Tests that `IsGeminiLiveEnabled()` is false when
+// `kIOSGeminiBottomSheetMigration` and `kGeminiLive` are disabled, even when
+// `kEnableGeminiLiveInBottomSheet` is enabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiLiveEnabled_DisabledWithoutBottomSheetMigrationWhenLiveOff) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kEnableGeminiLiveInBottomSheet},
+      {kIOSGeminiBottomSheetMigration, kGeminiLive});
+  EXPECT_FALSE(IsGeminiLiveEnabled());
+}
+
+// Tests that `kEnableGeminiLiveInBottomSheet` allows Gemini Live when
+// `IsIOSGeminiBottomSheetMigrationEnabled()` and `kGeminiLive` are enabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiLiveEnabled_EnabledInBottomSheetWhenFlagEnabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kGeminiLive, kAssistantContainer,
+       kIOSGeminiBottomSheetMigration, kEnableGeminiLiveInBottomSheet},
+      {});
+  EXPECT_TRUE(IsGeminiLiveEnabled());
+}
+
+// Tests that `kEnableGeminiLiveInBottomSheet` alone does not enable Gemini Live
+// in bottom sheet migration when `kGeminiLive` is disabled.
+TEST_F(ActorFeaturesTest,
+       IsGeminiLiveEnabled_DisabledInBottomSheetWhenGeminiLiveOff) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kPageActionMenu, kAssistantContainer, kIOSGeminiBottomSheetMigration,
+       kEnableGeminiLiveInBottomSheet},
+      {kGeminiLive});
+  EXPECT_FALSE(IsGeminiLiveEnabled());
 }
 
 // Tests that `IsActorBackgroundedSceneRenderingModeEnabled()` is false by

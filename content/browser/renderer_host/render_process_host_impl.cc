@@ -240,11 +240,10 @@
 #include <sys/resource.h>
 
 #include "components/services/font/public/mojom/font_service.mojom.h"  // nogncheck
-#include "content/browser/font_service.h"  // nogncheck
-#include "third_party/blink/public/mojom/memory_usage_monitor_linux.mojom.h"  // nogncheck
-
 #include "content/browser/child_thread_type_switcher_linux.h"
+#include "content/browser/font_service.h"
 #include "content/common/thread_type_switcher.mojom.h"
+#include "third_party/blink/public/mojom/memory_usage_monitor_linux.mojom.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(ENABLE_OOP_VIDEO_DECODER)
@@ -298,7 +297,7 @@
 #endif  // BUILDFLAG(IS_P2P_ENABLED)
 
 #if BUILDFLAG(ENABLE_VRP_FLAGS)
-#include "components/vrp_flags/vrp_flags.h"  // nogncheck
+#include "components/vrp_flags/vrp_flags.h"
 #endif
 
 // VLOG additional statements in Fuchsia release builds.
@@ -391,8 +390,7 @@ std::ostream& operator<<(std::ostream& o,
 // site in process-per-site mode.  Each map is specific to a BrowserContext.
 class SiteProcessMap : public base::SupportsUserData::Data {
  public:
-  typedef std::map<SiteInfo, raw_ptr<RenderProcessHost, CtnExperimental>>
-      SiteToProcessMap;
+  typedef std::map<SiteInfo, raw_ptr<RenderProcessHost>> SiteToProcessMap;
   SiteProcessMap() = default;
 
   void RegisterProcess(const SiteInfo& site_info, RenderProcessHost* process) {
@@ -1660,15 +1658,6 @@ RenderProcessHost* RenderProcessHostImpl::CreateRenderProcessHost(
 
   if (site_instance && site_instance->GetSecurityPrincipal().IsGuest()) {
     flags |= RenderProcessFlags::kForGuestsOnly;
-
-    // If we've made a StoragePartition for guests (e.g., for the <webview>
-    // tag), make the StoragePartition aware of that.  This will be consulted
-    // when we start a service worker inside this StoragePartition, so that we
-    // can create the appropriate SiteInstance (e.g., we will try to start a
-    // worker from "https://example.com/sw.js" but need to use the guest's
-    // StoragePartitionConfig to get a process in the guest's
-    // StoragePartition.)
-    storage_partition_impl->set_is_guest();
   }
 
   if (site_instance) {
@@ -1933,22 +1922,10 @@ bool RenderProcessHostImpl::Init() {
       std::move(*renderer_process_security_state);
 
 #if !BUILDFLAG(IS_ANDROID)
-  bool is_initial_web_ui = false;
-  // If `use_separate_process` is true, the initial WebUI has its own process
-  // lock URL (e.g. chrome://webui-toolbar.top-chrome/), which can be uniquely
-  // identified using `IsInitialWebUIURL`.
-  // If `use_separate_process` is false, it shares the generic process lock
-  // `chrome://top-chrome/` with other Top Chrome WebUIs. In this case, we
-  // cannot distinguish it by lock URL and must fallback to checking if it is a
-  // Top Chrome WebUI process in general.
-  if (features::kInitialWebUIUseSeparateProcess.Get()) {
-    is_initial_web_ui = GetContentClient()->browser()->IsInitialWebUIURL(
-        GetProcessLock().GetProcessLockURL());
-  } else {
-    is_initial_web_ui = IsForTopChromeWebUI();
-  }
-
-  if (is_initial_web_ui) {
+  // The initial WebUI shares the process lock (e.g. `chrome://top-chrome/`)
+  // with other Top Chrome WebUIs, so its process cannot be distinguished by
+  // lock URL. Check if this is a Top Chrome WebUI process in general instead.
+  if (IsForTopChromeWebUI()) {
     bool existing_found = false;
     auto* browser_context = GetBrowserContext();
     for (auto it = RenderProcessHost::AllHostsIterator(); !it.IsAtEnd();
@@ -3740,16 +3717,6 @@ void RenderProcessHostImpl::NotifyRendererOfLockedStateUpdate() {
       base::CommandLine::ForCurrentProcess()->HasSwitch(
           switches::kDisableWebSecurity));
 
-  if (GetContentClient()->browser()->IsWebUIBundledCodeCachingEnabled(
-          process_lock.site_url())) {
-    auto url_to_code_cache_map =
-        GetContentClient()->browser()->GetWebUIResourceUrlToCodeCacheMap();
-    if (!url_to_code_cache_map.empty()) {
-      GetRendererInterface()->SetWebUIResourceUrlToCodeCacheMap(
-          std::move(url_to_code_cache_map));
-    }
-  }
-
   if (process_lock.IsASiteOrOrigin()) {
     CHECK(process_lock.IsLockedToSite());
     GetRendererInterface()->SetIsLockedToSite();
@@ -4069,7 +4036,6 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
       switches::kWebSettingsForTesting,
       // Please keep these in alphabetical order.
       blink::switches::kAllowPreCommitInput,
-      blink::switches::kAsyncTouchMoveThrottleTimeMs,
       blink::switches::kDisableBackForwardCacheForWebSockets,
       blink::switches::kBlinkSettings,
       blink::switches::kDarkModeSettings,

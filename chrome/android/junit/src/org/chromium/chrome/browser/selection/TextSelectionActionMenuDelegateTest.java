@@ -21,6 +21,7 @@ import static org.chromium.chrome.browser.selection.TextSelectionActionMenuDeleg
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ResolveInfo;
+import android.view.View;
 
 import androidx.test.core.app.ApplicationProvider;
 
@@ -39,6 +40,7 @@ import org.chromium.base.SelectionActionMenuClientWrapper.MenuType;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.glic.GlicContextMenuUtils;
@@ -53,6 +55,7 @@ import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.reader_mode.ReaderModeManager;
 import org.chromium.chrome.browser.search_engines.TemplateUrlServiceFactory;
 import org.chromium.chrome.browser.tab.MockTab;
+import org.chromium.components.autofill.AutofillSelectionActionMenuDelegate;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
@@ -104,6 +107,7 @@ public class TextSelectionActionMenuDelegateTest {
         // Disable both by default so existing expectations hold; tests that exercise a specific
         // entry point re-enable the relevant feature explicitly.
         FeatureOverrides.disable(ChromeFeatureList.CLANK_GLIC_CONTEXT_MENU);
+        GlicEnabling.setEnabledForTesting(false);
         FeatureOverrides.disable(ChromeFeatureList.COPY_LINK_TO_HIGHLIGHT);
 
         WebDistillerUrlUtilsJni.setInstanceForTesting(mWebDistillerUrlUtilsJni);
@@ -213,6 +217,33 @@ public class TextSelectionActionMenuDelegateTest {
                         /* selectedText= */ "test");
 
         assertFalse(containsId(items, R.id.contextmenu_open_in_reading_mode));
+    }
+
+    @Test
+    public void testGetAdditionalMenuItems_autofill() {
+        SelectionMenuItem testItem = new SelectionMenuItem.Builder("test item").build();
+        AutofillSelectionActionMenuDelegate autofillDelegate =
+                new AutofillSelectionActionMenuDelegate() {
+                    @Override
+                    public List<SelectionMenuItem> getAdditionalMenuItems(
+                            int menuType,
+                            boolean isSelectionPassword,
+                            boolean isSelectionReadOnly,
+                            String selectedText) {
+                        return List.of(testItem);
+                    }
+                };
+        mDelegate.setAutofillDelegate(autofillDelegate);
+        assertTrue(
+                mDelegate
+                        .getAdditionalMenuItems(MenuType.DROPDOWN, false, false, "test")
+                        .contains(testItem));
+
+        mDelegate.setAutofillDelegate(null);
+        assertFalse(
+                mDelegate
+                        .getAdditionalMenuItems(MenuType.DROPDOWN, false, false, "test")
+                        .contains(testItem));
     }
 
     @Test
@@ -326,6 +357,8 @@ public class TextSelectionActionMenuDelegateTest {
     @Test
     public void testAskGemini_notShownWhenFeatureDisabled() {
         // CLANK_GLIC_CONTEXT_MENU stays disabled (from setUp).
+        FeatureOverrides.enable(ChromeFeatureList.TAB_BOTTOM_SHEET);
+        GlicEnabling.setEnabledForTesting(true);
         List<SelectionMenuItem> items =
                 mDelegate.getAdditionalMenuItems(
                         MenuType.FLOATING,
@@ -525,6 +558,27 @@ public class TextSelectionActionMenuDelegateTest {
 
         assertFalse(handled);
         histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testHandleMenuItemClick_autofill() {
+        String testItemTitle = "test item";
+        SelectionMenuItem testItem = new SelectionMenuItem.Builder(testItemTitle).build();
+        AutofillSelectionActionMenuDelegate autofillDelegate =
+                new AutofillSelectionActionMenuDelegate() {
+                    @Override
+                    public boolean handleMenuItemClick(
+                            SelectionMenuItem item,
+                            WebContents webContents,
+                            @Nullable View containerView) {
+                        return testItemTitle.contentEquals(item.getTitle(mTab.getContext()));
+                    }
+                };
+        mDelegate.setAutofillDelegate(autofillDelegate);
+        assertTrue(mDelegate.handleMenuItemClick(testItem, mWebContents, mTab.getView()));
+
+        mDelegate.setAutofillDelegate(null);
+        assertFalse(mDelegate.handleMenuItemClick(testItem, mWebContents, mTab.getView()));
     }
 
     @Test
@@ -895,6 +949,8 @@ public class TextSelectionActionMenuDelegateTest {
     public void testFilterTextProcessingActivities_keepsGsaAskGeminiWhenAskGeminiDisabled() {
         // setUp() disables CLANK_GLIC_CONTEXT_MENU, so Chrome contributes no "Ask Gemini" item and
         // the Google app's entry must be left alone rather than leaving no Gemini entry point.
+        FeatureOverrides.enable(ChromeFeatureList.TAB_BOTTOM_SHEET);
+        GlicEnabling.setEnabledForTesting(true);
         List<ResolveInfo> activities = List.of(createGsaAskGeminiResolveInfo());
 
         List<ResolveInfo> filtered =

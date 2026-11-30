@@ -1571,6 +1571,9 @@ const ComputedStyle* StyleResolver::ResolveStyle(
     PropagateStyleBuilderFlags(state);
     style->AddCachedPseudoElementStyle(state.TakeStyle(),
                                        kPseudoIdPrecomputedHover, g_null_atom);
+    // The element is known here, but not when the applied text decorations
+    // are built.
+    style->CachePrecomputedHoverTextDecoration(*element);
   }
   return style;
 }
@@ -3233,6 +3236,22 @@ bool StyleResolver::CanReuseBaseComputedStyle(const StyleResolverState& state) {
     return false;
   }
 
+  // High-priority properties (such as color-scheme, accent-color, math-depth,
+  // appearance, etc.) are applied early in the cascade because other properties
+  // can depend on them, so animating them can make the cached base style stale.
+  if (CSSAnimations::IsAnimatingHighPriorityProperties(element_animations)) {
+    return false;
+  }
+
+  // When accent-color depends on currentcolor, AccentColor/AccentColorText
+  // keywords resolve against the element's color at computed-value time.
+  if (RuntimeEnabledFeatures::CSSAccentColorKeywordEnabled() &&
+      !base_style->AccentColor().IsAutoColor() &&
+      base_style->AccentColor().DependsOnCurrentColor() &&
+      CSSAnimations::IsAnimatingColorProperty(element_animations)) {
+    return false;
+  }
+
   // Normally, we apply all active animation effects on top of the style created
   // by regular CSS declarations. However, !important declarations have a
   // higher priority than animation effects [1]. If we're currently animating
@@ -3460,6 +3479,8 @@ const ComputedStyle* StyleResolver::BeforeChangeStyleForTransitionUpdate(
   // TODO(crbug.com/1098937): Include active CSS animations in a separate
   // interpolations map and add each map at the appropriate CascadeOrigin.
   ApplyInterpolations(state, cascade, transition_interpolations);
+  StyleAdjuster::AdjustComputedStyle(
+      state, element.IsPseudoElement() ? nullptr : &element);
   return state.TakeStyle();
 }
 

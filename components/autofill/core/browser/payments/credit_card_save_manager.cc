@@ -19,6 +19,7 @@
 #include "base/check_deref.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/i18n/language_tag.h"
 #include "base/i18n/string_search.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/string_number_conversions.h"
@@ -247,7 +248,7 @@ CreditCardSaveManager::~CreditCardSaveManager() = default;
 
 bool CreditCardSaveManager::AttemptToOfferCardLocalSave(
     const CreditCard& card) {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   if (!payments_autofill_client().LocalCardSaveIsSupported()) {
     return false;
   }
@@ -428,6 +429,11 @@ void CreditCardSaveManager::AttemptToOfferCardUploadSave(
   if (!payments_network_interface) {
     return;
   }
+  // Drop any pending `GetCardUploadDetails()` response from an earlier
+  // attempt. This attempt resets the upload state below and may return before
+  // issuing its own request, so running the older response would offer upload
+  // save with the state of this attempt.
+  upload_details_weak_ptr_factory_.InvalidateWeakPtrs();
   upload_request_ = payments::UploadCardRequestDetails();
   upload_request_.card = card;
   uploading_local_card_ = uploading_local_card;
@@ -671,10 +677,10 @@ void CreditCardSaveManager::AttemptToOfferCardUploadSave(
 
   payments_network_interface->GetCardUploadDetails(
       country_only_profiles, upload_request_.detected_values,
-      upload_request_.client_behavior_signals,
-      std::string(client_->GetAppLocale().tag_string()),
+      upload_request_.client_behavior_signals, client_->GetAppLocale(),
       base::BindOnce(&CreditCardSaveManager::OnDidGetUploadDetails,
-                     weak_ptr_factory_.GetWeakPtr(), ukm_source_id),
+                     upload_details_weak_ptr_factory_.GetWeakPtr(),
+                     ukm_source_id),
       payments::kUploadPaymentMethodBillableServiceNumber,
       payments::GetBillingCustomerId(payments_data_manager()),
       payments::UploadCardSource::kUpstreamCheckoutFlow);
@@ -754,7 +760,7 @@ bool CreditCardSaveManager::AttemptToOfferCardholderNameUpdate(
   }
 
   payments::GetDetailsForUpdateCardRequestDetails request_details;
-  request_details.app_locale = client_->GetAppLocale().tag_string();
+  request_details.app_locale = client_->GetAppLocale();
   request_details.billing_customer_number =
       payments::GetBillingCustomerId(payments_data_manager());
   request_details.instrument_id = card.instrument_id();
@@ -790,7 +796,7 @@ bool CreditCardSaveManager::IsCreditCardUploadEnabled() {
 void CreditCardSaveManager::OnDidUploadCard(
     PaymentsRpcResult result,
     const payments::UploadCardResponseDetails& upload_card_response_details) {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   if (observer_for_testing_) {
     observer_for_testing_->OnReceivedUploadCardResponse();
   }
@@ -878,6 +884,16 @@ void CreditCardSaveManager::InitVirtualCardEnroll(
 
   if (auto* virtual_card_enrollment_manager =
           payments_autofill_client().GetVirtualCardEnrollmentManager()) {
+    // `card_unmasked_from_cache` is left unset as it only applies to
+    // downstream enrollment.
+    if (base::FeatureList::IsEnabled(
+            features::kAutofillFixVcnStrikeDatabaseFallback) &&
+        !virtual_card_enrollment_manager->ShouldOfferVirtualCardEnrollment(
+            credit_card, /*card_instrument_id=*/credit_card.instrument_id(),
+            /*card_unmasked_from_cache=*/std::nullopt,
+            VirtualCardEnrollmentSource::kUpstream)) {
+      return;
+    }
     virtual_card_enrollment_manager->InitVirtualCardEnroll(
         credit_card, VirtualCardEnrollmentSource::kUpstream,
         base::BindOnce(
@@ -1309,7 +1325,7 @@ void CreditCardSaveManager::LogStrikesPresentWhenCardSaved(
 void CreditCardSaveManager::SetProfilesForCreditCardUpload(
     const CreditCard& card,
     payments::UploadCardRequestDetails* upload_request) {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   std::vector<AutofillProfile> candidate_profiles;
   const base::Time now = AutofillClock::Now();
   const base::TimeDelta fifteen_minutes = base::Minutes(15);
@@ -1420,7 +1436,7 @@ void CreditCardSaveManager::SetProfilesForCreditCardUpload(
 }
 
 int CreditCardSaveManager::GetDetectedValues() const {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   int detected_values = 0;
 
   // Report detecting CVC if it was found.
@@ -1691,8 +1707,7 @@ void CreditCardSaveManager::SendUpdateCardRequest() {
     return;
   }
 
-  update_card_request_details_.app_locale =
-      client_->GetAppLocale().tag_string();
+  update_card_request_details_.app_locale = client_->GetAppLocale();
   update_card_request_details_.billing_customer_number =
       payments::GetBillingCustomerId(payments_data_manager());
   multiple_request_payments_network_interface->UpdateCard(
@@ -1746,7 +1761,7 @@ void CreditCardSaveManager::OnUserDidAcceptExpirationDateFixFlow(
 void CreditCardSaveManager::OnUserDidAcceptUploadHelper(
     const payments::PaymentsAutofillClient::UserProvidedCardDetails&
         user_provided_card_details) {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   // If cardholder name was explicitly requested for the user to enter/confirm,
   // replace the name on |upload_request_.card| with the entered name.  (Note
   // that it is possible a name already existed on the card if conflicting names
@@ -1816,7 +1831,7 @@ void CreditCardSaveManager::SendUploadCardRequest() {
   if (observer_for_testing_) {
     observer_for_testing_->OnSentUploadCardRequest();
   }
-  upload_request_.app_locale = client_->GetAppLocale().tag_string();
+  upload_request_.app_locale = client_->GetAppLocale();
   upload_request_.billing_customer_number =
       payments::GetBillingCustomerId(payments_data_manager());
 
@@ -1955,7 +1970,7 @@ void CreditCardSaveManager::LogCardUploadDecisionsToAutofillInternals(
 }
 
 void CreditCardSaveManager::LogSaveCardRequestExpirationDateReasonMetric() {
-  const std::string_view app_locale = client_->GetAppLocale().tag_string();
+  const base::i18n::LanguageTag& app_locale = client_->GetAppLocale();
   bool is_month_empty =
       upload_request_.card.GetInfo(CREDIT_CARD_EXP_MONTH, app_locale).empty();
   bool is_year_empty =

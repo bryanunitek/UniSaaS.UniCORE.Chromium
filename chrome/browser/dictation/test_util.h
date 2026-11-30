@@ -17,6 +17,7 @@
 #include "chrome/browser/dictation/dictation_context.h"
 #include "chrome/browser/dictation/dictation_keyed_service.h"
 #include "chrome/browser/dictation/dictation_multiplexer.h"
+#include "chrome/browser/dictation/dom_target.h"
 #include "chrome/browser/dictation/session_controller_delegate.h"
 #include "chrome/browser/dictation/session_ui.h"
 #include "chrome/browser/dictation/stream_provider.h"
@@ -134,10 +135,8 @@ class MockStreamProvider : public StreamProvider {
   MockStreamProvider();
   ~MockStreamProvider() override;
 
-  MOCK_METHOD(void,
-              BindToTargetAndConnect,
-              (std::unique_ptr<Target> target),
-              (override));
+  MOCK_METHOD(void, BindToTargetAndConnect, (Target & target), (override));
+  MOCK_METHOD(void, DetachTarget, (), (override));
   MOCK_METHOD(void, Stop, (DictationStreamEndTrigger trigger), (override));
   MOCK_METHOD(void,
               OnTranscriptionUpdated,

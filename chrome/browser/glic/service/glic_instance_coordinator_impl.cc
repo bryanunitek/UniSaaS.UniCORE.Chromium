@@ -41,6 +41,7 @@
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
+#include "chrome/browser/glic/service/glic_actuation_locality_tracker.h"
 #include "chrome/browser/glic/service/glic_instance_helper.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
 #include "chrome/browser/glic/service/glic_invoke_preparation.h"
@@ -428,6 +429,11 @@ bool GlicInstanceCoordinatorImpl::IsConversationPresent(
   return !!GetInstanceImplForConversationId(conversation_id);
 }
 
+bool GlicInstanceCoordinatorImpl::HasActiveActuationTab(
+    const std::string& conversation_id) const {
+  return FindActiveGeminiActuationTab(profile_, conversation_id) != nullptr;
+}
+
 bool GlicInstanceCoordinatorImpl::IsConversationPanelShowingForTab(
     const std::string& conversation_id,
     const tabs::TabInterface* tab) const {
@@ -444,6 +450,33 @@ GlicInstanceCoordinatorImpl::ActivateTabWithConversation(
     const std::string& conversation_id) {
   if (IsAnyBrowserLockedFullscreen()) {
     return GlicInstanceCoordinator::ActivateTabResult::kLockedFullscreen;
+  }
+
+  if (conversation_id.empty()) {
+    return GlicInstanceCoordinator::ActivateTabResult::kConversationNotFound;
+  }
+
+  auto activate_tab_in_window = [](tabs::TabInterface* tab) {
+    BrowserWindowInterface* target_browser = tab->GetBrowserWindowInterface();
+    if (!target_browser) {
+      return GlicInstanceCoordinator::ActivateTabResult::kTabNotInWindow;
+    }
+    auto* tab_list = TabListInterface::From(target_browser);
+    if (!tab_list || !target_browser->GetWindow()) {
+      return GlicInstanceCoordinator::ActivateTabResult::kTabNotInWindow;
+    }
+    tab_list->ActivateTab(tab->GetHandle());
+    target_browser->GetWindow()->Activate();
+    return GlicInstanceCoordinator::ActivateTabResult::kSuccess;
+  };
+
+  // Resolve the live target tab of an active Gemini `ActorTask` directly first
+  // so tab activation succeeds even when Glic is closed and no
+  // `GlicInstanceImpl` exists for `conversation_id`.
+  if (tabs::TabInterface* actor_tab =
+          FindActiveGeminiActuationTab(profile_, conversation_id)) {
+    metrics_.RecordActivateTabCandidateTabCount(1);
+    return activate_tab_in_window(actor_tab);
   }
 
   GlicInstanceImpl* instance =
@@ -471,18 +504,7 @@ GlicInstanceCoordinatorImpl::ActivateTabWithConversation(
   }
 
   tabs::TabInterface* target_tab = GetMostRecentlyActiveTab(target_tabs);
-
-  BrowserWindowInterface* target_browser =
-      target_tab->GetBrowserWindowInterface();
-  if (!target_browser) {
-    return GlicInstanceCoordinator::ActivateTabResult::kTabNotInWindow;
-  }
-
-  auto* tab_list = TabListInterface::From(target_browser);
-  tab_list->ActivateTab(target_tab->GetHandle());
-  target_browser->GetWindow()->Activate();
-
-  return GlicInstanceCoordinator::ActivateTabResult::kSuccess;
+  return activate_tab_in_window(target_tab);
 }
 
 GlicInstance* GlicInstanceCoordinatorImpl::GetInstanceForConversationId(
@@ -801,12 +823,9 @@ GlicInvocationHandle GlicInstanceCoordinatorImpl::InvokeInternal(
     // A window entry point is still shown to a user whose profile is not (or
     // is no longer) eligible, so a toggle from it opens the panel and lets the
     // WebUI render the ProfileReadyState error screen. The WebUI reports that
-    // as a client load failure with a ClientLoadError reason saying why. For
-    // an eligibility gate (ineligible account, location mismatch, disabled by
-    // admin) that panel is what the toggle should show, so the invocation
-    // succeeds in WaitForClientReadyTask (GatePanelBehavior::kCompletes);
-    // other reasons end it with kClientLoadError. Other entry points fail fast
-    // without showing UI.
+    // as a client load failure, so the invocation ends in
+    // WaitForClientReadyTask with kClientLoadError and a ClientLoadError reason
+    // saying why. Other entry points fail fast without showing UI.
     const bool show_error_panel = entry_path == GlicInvokeEntryPath::kToggle &&
                                   GlicEnabling::ShouldShowGlicButton(profile_);
     if (!show_error_panel) {
@@ -1066,6 +1085,7 @@ void GlicInstanceCoordinatorImpl::OnInvokeHandlerComplete(
   // This destroys `handler`, which is what the completion callback contract
   // requires.
   RemoveInvokeHandler(instance, handler);
+  invoke_finished_callback_list_.Notify();
 }
 
 void GlicInstanceCoordinatorImpl::CloseAndShutdownInstanceWithFrame(
@@ -1114,6 +1134,12 @@ base::CallbackListSubscription
 GlicInstanceCoordinatorImpl::AddGlobalShowHideCallback(
     base::RepeatingClosure callback) {
   return global_show_hide_callback_list_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription
+GlicInstanceCoordinatorImpl::AddInvokeFinishedCallback(
+    base::RepeatingClosure callback) {
+  return invoke_finished_callback_list_.Add(std::move(callback));
 }
 
 base::CallbackListSubscription

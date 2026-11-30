@@ -14,7 +14,9 @@
 #import "components/sync/base/data_type.h"
 #import "third_party/metrics_proto/user_demographics.pb.h"
 
+@class EDORemoteVariable;
 @class ElementSelector;
+@protocol GREYAction;
 @protocol GREYMatcher;
 enum class TipsNotificationType;
 
@@ -699,8 +701,8 @@ enum class TipsNotificationType;
 // Returns YES if DemographicMetricsReporting feature is enabled.
 + (BOOL)isDemographicMetricsReportingEnabled [[nodiscard]];
 
-// Returns YES if ProactiveSuggestionsFramework is enabled.
-+ (BOOL)isProactiveSuggestionsFrameworkEnabled [[nodiscard]];
+// Returns YES if PageActionMenu is enabled.
++ (BOOL)isPageActionMenuEnabled [[nodiscard]];
 
 // Returns YES if the `launchSwitch` is found in host app launch switches.
 + (BOOL)appHasLaunchSwitch:(NSString*)launchSwitch;
@@ -719,6 +721,10 @@ enum class TipsNotificationType;
 
 // Returns whether the UseLensToSearchForImage feature is enabled.
 + (BOOL)isUseLensToSearchForImageEnabled;
+
+// Returns whether Lens is available for the current device and default search
+// engine, matching the production Lens availability check.
++ (BOOL)isLensAvailable;
 
 // Returns whether the current layout is showing the bottom omnibox.
 + (BOOL)isCurrentLayoutBottomOmnibox;
@@ -926,6 +932,22 @@ enum class TipsNotificationType;
 // Returns YES if a wait was needed, or NO immediately if already satisfied.
 + (BOOL)prepareConditionForViewToStopAnimatingWithAccessibilityID:
     (NSString*)accessibilityID;
+
+#pragma mark - UI Utilities
+
+// Returns a `GREYAction` that writes the matched `UIView`'s frame to `outFrame`
+// and its owning window's safe-area bounds to `outSafeArea` (both boxed as
+// `NSValue`s in interface-oriented screen coordinates, i.e.
+// `UIScreen.coordinateSpace`). Fails the action if the view has no valid
+// window or either rect is empty.
++ (id<GREYAction>)actionToReadScreenFrame:(EDORemoteVariable*)outFrame
+                                 safeArea:(EDORemoteVariable*)outSafeArea;
+
+// Returns a `GREYAction` that dismisses the context menu hosted in the matched
+// `UIView`'s window scene via `-[UIContextMenuInteraction dismissMenu]`. Fails
+// the action if the view has no valid window or no `UIContextMenuInteraction`
+// is found.
++ (id<GREYAction>)actionToDismissContextMenu;
 
 @end
 

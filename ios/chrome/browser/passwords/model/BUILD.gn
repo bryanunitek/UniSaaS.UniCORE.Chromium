@@ -334,7 +334,6 @@ source_set("unit_tests") {
     "//ios/chrome/browser/affiliations/model",
     "//ios/chrome/browser/autofill/form_input_accessory/coordinator",
     "//ios/chrome/browser/autofill/model",
-    "//ios/chrome/browser/autofill/model:features",
     "//ios/chrome/browser/autofill/model/bottom_sheet",
     "//ios/chrome/browser/autofill/ui_bundled:coordinator",
     "//ios/chrome/browser/enterprise/common/test",
@@ -445,4 +444,15 @@ source_set("eg_test_support+eg2") {
     "password_manager_app_interface_stub.mm",
   ]
   deps = [ "//ios/testing/earl_grey:eg_test_support+eg2" ]
+}
+
+source_set("saved_passwords_presenter_observer") {
+  sources = [
+    "saved_passwords_presenter_observer.h",
+    "saved_passwords_presenter_observer.mm",
+  ]
+  public_deps = [
+    "//base",
+    "//components/password_manager/core/browser/ui",
+  ]
 }

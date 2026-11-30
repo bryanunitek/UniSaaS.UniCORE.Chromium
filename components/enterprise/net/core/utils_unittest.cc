@@ -27,6 +27,7 @@
 #include "net/base/proxy_string_util.h"
 #include "net/http/http_response_headers.h"
 #include "net/proxy_resolution/proxy_config.h"
+#include "net/proxy_resolution/proxy_host_matching_rules.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -469,6 +470,7 @@ TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
     matchers1.AddRuleFromString(ExpectedPortMatcher(matcher, kTestPort));
   }
   matchers1.AddRuleFromString(ExpectedPortMatcher(kTestSubnet, kTestPort));
+  matchers1.AddRulesToSubtractImplicit();
   expected.routing_rules.push_back(
       MakeRoutingRule({kTestProxyIdentity1}, std::move(matchers1)));
 
@@ -477,6 +479,7 @@ TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
        ExpectedDomainMatchers("multi.domain.com")) {
     matchers2.AddRuleFromString(matcher);
   }
+  matchers2.AddRulesToSubtractImplicit();
   expected.routing_rules.push_back(MakeRoutingRule(
       {kTestProxyIdentity1, kTestProxyIdentity2, kTestProxyIdentity3},
       std::move(matchers2)));
@@ -486,11 +489,13 @@ TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
        ExpectedDomainMatchers("bypass.domain.com")) {
     matchers3.AddRuleFromString(matcher);
   }
+  matchers3.AddRulesToSubtractImplicit();
   expected.routing_rules.push_back(
       MakeRoutingRule({"DIRECT"}, std::move(matchers3)));
 
   net::ProxyHostMatchingRules matchers4;
   matchers4.AddRuleFromString("*");
+  matchers4.AddRulesToSubtractImplicit();
   expected.routing_rules.push_back(MakeRoutingRule(
       {kTestProxyIdentity2, kTestProxyIdentity3}, std::move(matchers4)));
 
@@ -570,23 +575,112 @@ TEST(ParseProvisioningDomainConfigTest, HandlesVariousProtocols) {
         "identifier": "http-proxy"
       },
       {
+        "protocol": "http-connect",
+        "proxy": "proxy-none.example.com:80",
+        "identifier": "http-none-auth-proxy",
+        "google_chrome": {
+          "auth": { "type": "none" }
+        }
+      },
+      {
+        "protocol": "http-connect",
+        "proxy": "proxy-auth.example.com:80",
+        "identifier": "http-bearer-proxy",
+        "google_chrome": {
+          "auth": {
+            "type": "profile_bearer_token",
+            "scope": "cloud_secure_gateway"
+          }
+        }
+      },
+      {
+        "protocol": "http-connect",
+        "proxy": "proxy-empty-auth.example.com:80",
+        "identifier": "http-empty-auth-proxy",
+        "google_chrome": {
+          "auth": {}
+        }
+      },
+      {
+        "protocol": "http-connect",
+        "proxy": "proxy-unknown-auth.example.com:80",
+        "identifier": "http-unknown-auth-proxy",
+        "google_chrome": {
+          "auth": { "type": "unknown" }
+        }
+      },
+      {
         "protocol": "socks5",
         "proxy": "proxy2.example.com:1080",
         "identifier": "socks-proxy"
+      },
+      {
+        "protocol": "socks5",
+        "proxy": "proxy2-auth.example.com:1080",
+        "identifier": "socks-bearer-proxy",
+        "google_chrome": {
+          "auth": {
+            "type": "profile_bearer_token",
+            "scope": "cloud_secure_gateway"
+          }
+        }
       }
     ],
-    "proxy-match": []
+    "proxy-match": [
+      {
+        "domains": ["blocked-auth.example.com"],
+        "proxies": ["http-bearer-proxy", "socks-bearer-proxy"]
+      },
+      {
+        "domains": ["malformed-non-string-proxies.example.com"],
+        "proxies": [123]
+      },
+      {
+        "domains": ["malformed-scalar-proxies.example.com"],
+        "proxies": "http-proxy"
+      },
+      {
+        "domains": ["unauth-http.example.com"],
+        "proxies": ["http-bearer-proxy", "http-proxy"]
+      },
+      {
+        "domains": ["explicit-direct.example.com"],
+        "proxies": []
+      }
+    ]
   })";
 
   std::optional<ProvisioningDomainProxyConfig> config =
       ParseProvisioningDomainConfig(http_json);
   ASSERT_TRUE(config.has_value());
-  EXPECT_EQ(2u, config->proxy_endpoints.size());
+  EXPECT_EQ(3u, config->proxy_endpoints.size());
+  EXPECT_FALSE(config->proxy_endpoints.contains("http-bearer-proxy"));
+  EXPECT_FALSE(config->proxy_endpoints.contains("http-empty-auth-proxy"));
+  EXPECT_FALSE(config->proxy_endpoints.contains("http-unknown-auth-proxy"));
+  EXPECT_FALSE(config->proxy_endpoints.contains("socks-bearer-proxy"));
 
   EXPECT_EQ(MakeHttpProxyChain("proxy1.example.com:80"),
             config->proxy_endpoints["http-proxy"].proxy_chain);
+  EXPECT_EQ(MakeHttpProxyChain("proxy-none.example.com:80"),
+            config->proxy_endpoints["http-none-auth-proxy"].proxy_chain);
   EXPECT_EQ(MakeSocks5ProxyChain("proxy2.example.com:1080"),
             config->proxy_endpoints["socks-proxy"].proxy_chain);
+
+  // Rules whose proxies were all rejected due to non-HTTPS browser auth or had
+  // malformed `proxies` values (`[123]`, `"http-proxy"`) are dropped at parse
+  // time, fallback to an unauthenticated HTTP proxy is pruned down to the valid
+  // endpoint, and explicit DIRECT (`"proxies": []`) rules are preserved.
+  ASSERT_EQ(2u, config->routing_rules.size());
+  EXPECT_THAT(config->routing_rules[0].proxies, ElementsAre("http-proxy"));
+  EXPECT_THAT(config->routing_rules[1].proxies, ElementsAre("DIRECT"));
+
+  net::ProxyConfig::DynamicRoutingConfig dynamic_config =
+      config->ToDynamicRoutingConfig();
+  ASSERT_EQ(2u, dynamic_config.routing_rules.size());
+  EXPECT_EQ(MakeHttpProxyChain("proxy1.example.com:80"),
+            dynamic_config.routing_rules[0].proxy_list.First());
+  EXPECT_EQ(net::ProxyChain::Direct(),
+            dynamic_config.routing_rules[1].proxy_list.First());
 
   std::string invalid_proto_json = R"({
     "identifier": "example.com",
@@ -678,6 +772,15 @@ TEST(FindMatchingProxyEndpointTest, FindsFirstMatchingEndpoint) {
                                 MakeHttpsProxyChain(kTestProxyHost2));
   ASSERT_NE(nullptr, endpoint2);
   EXPECT_EQ(MakeHttpsProxyChain(kTestProxyHost2), endpoint2->proxy_chain);
+
+  // Loopback and link-local destinations must never match PvD rules (even a
+  // catch-all `*` rule).
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("http://localhost:8080/path"),
+                         MakeHttpsProxyChain(kTestProxyHost2)));
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("http://127.0.0.1:8080/path"),
+                         MakeHttpsProxyChain(kTestProxyHost2)));
 
   // Request for a proxy chain that is not in any matching rule should return
   // nullptr.
@@ -831,6 +934,54 @@ TEST(ProvisioningDomainProxyConfigToDictTest,
   }
 }
 
+TEST(ProvisioningDomainProxyConfigToDictTest,
+     SkipsRulesWithoutPositiveMatchers) {
+  ProvisioningDomainProxyConfig config;
+  config.pvd_id = kTestPvdId;
+  config.proxy_endpoints.insert(
+      {"proxy1", ProvisioningDomainProxyConfig::ProxyEndpoint(
+                     MakeHttpsProxyChain(kTestProxyHost1))});
+
+  // Programmatically constructed rules with empty or `<-loopback>`-only
+  // `destination_matchers` must not serialize as `"domains": []`, which would
+  // re-parse as a global `"*"` wildcard rule on cache reload.
+  config.routing_rules.push_back(
+      MakeRoutingRule({"proxy1"}, net::ProxyHostMatchingRules()));
+
+  net::ProxyHostMatchingRules subtract_only;
+  subtract_only.AddRulesToSubtractImplicit();
+  config.routing_rules.push_back(
+      MakeRoutingRule({"proxy1"}, std::move(subtract_only)));
+
+  net::ProxyHostMatchingRules valid_matchers;
+  for (const std::string& matcher : ExpectedDomainMatchers(kTestDomain)) {
+    valid_matchers.AddRuleFromString(matcher);
+  }
+  valid_matchers.AddRulesToSubtractImplicit();
+  config.routing_rules.push_back(
+      MakeRoutingRule({"proxy1"}, std::move(valid_matchers)));
+
+  base::DictValue dict = ProvisioningDomainProxyConfigToDict(config);
+  const base::ListValue* rules_list = dict.FindList("proxy-match");
+  ASSERT_TRUE(rules_list);
+  ASSERT_EQ(1u, rules_list->size());
+  const base::ListValue* serialized_domains =
+      (*rules_list)[0].GetDict().FindList("domains");
+  ASSERT_TRUE(serialized_domains);
+  EXPECT_THAT(*serialized_domains,
+              testing::Not(testing::Contains(
+                  net::ProxyHostMatchingRules::kSubtractImplicitBypasses)));
+
+  std::optional<ProvisioningDomainProxyConfig> roundtrip =
+      ParseProvisioningDomainConfig(dict);
+  ASSERT_TRUE(roundtrip.has_value());
+  ASSERT_EQ(1u, roundtrip->routing_rules.size());
+  EXPECT_TRUE(roundtrip->routing_rules[0].destination_matchers.Matches(
+      GURL(base::StrCat({"https://", kTestDomain, "/"}))));
+  EXPECT_FALSE(roundtrip->routing_rules[0].destination_matchers.Matches(
+      GURL("https://unmatched.example.com/")));
+}
+
 TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
   base::DictValue match_dict;
   base::ListValue domains;
@@ -854,6 +1005,120 @@ TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
       rule->destination_matchers.Matches(GURL("https://notifconfig.co/")));
   EXPECT_FALSE(
       rule->destination_matchers.Matches(GURL("https://otherdomain.co/")));
+}
+
+// Tests that parsed routing rules never match loopback, link-local, or
+// unspecified IP destinations, even when listed explicitly.
+TEST(ParseRoutingRuleTest, SubtractsImplicitLoopbackAndLinkLocalRules) {
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> domain_rule =
+      ParseRoutingRule(MakeDomainMatchDict({"corp.example.com"}));
+  ASSERT_TRUE(domain_rule.has_value());
+
+  base::DictValue wildcard_dict;
+  base::ListValue proxies;
+  proxies.Append("proxy1");
+  wildcard_dict.Set("proxies", std::move(proxies));
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> wildcard_rule =
+      ParseRoutingRule(wildcard_dict);
+  ASSERT_TRUE(wildcard_rule.has_value());
+
+  // Even if a PvD rule explicitly lists loopback or link-local entries, the
+  // trailing `<-loopback>` subtraction rule still excludes them.
+  base::DictValue explicit_local_dict =
+      MakeDomainMatchDict({"localhost", "corp.example.com"});
+  base::ListValue explicit_local_subnets;
+  explicit_local_subnets.Append("127.0.0.0/8");
+  explicit_local_subnets.Append("169.254.0.0/16");
+  explicit_local_dict.Set("subnets", std::move(explicit_local_subnets));
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule>
+      explicit_local_rule = ParseRoutingRule(explicit_local_dict);
+  ASSERT_TRUE(explicit_local_rule.has_value());
+  EXPECT_TRUE(explicit_local_rule->destination_matchers.Matches(
+      GURL("https://corp.example.com/")));
+
+  for (const char* local_url : {
+           "http://localhost:8080/",
+           "http://sub.localhost/",
+           "http://127.0.0.1:9222/",
+           "http://[::1]:8080/",
+           "http://169.254.169.254/latest/meta-data/",
+           "http://[fe80::1]:8080/",
+           "http://0.0.0.0:8000/",
+           "http://[::]:8000/",
+       }) {
+    SCOPED_TRACE(local_url);
+    EXPECT_FALSE(domain_rule->destination_matchers.Matches(GURL(local_url)));
+    EXPECT_FALSE(wildcard_rule->destination_matchers.Matches(GURL(local_url)));
+    EXPECT_FALSE(
+        explicit_local_rule->destination_matchers.Matches(GURL(local_url)));
+  }
+}
+
+// Tests that malformed `domains` and `subnets` matcher values (non-list fields,
+// special `<...>` WinInet tokens, `,`/`;` list delimiters, and unparsable
+// entries) are rejected without widening to a catch-all `*` rule or surviving
+// `RoutingRule` copies.
+TEST(ParseRoutingRuleTest, RejectsInvalidDestinationMatchers) {
+  // Non-list `domains` or `subnets` values must be rejected rather than
+  // widening the rule into a global `"*"` catch-all.
+  for (const char* non_list_json : {
+           R"({"domains": "corp.example.com", "proxies": ["proxy1"]})",
+           R"({"subnets": "10.0.0.0/8", "proxies": ["proxy1"]})",
+       }) {
+    SCOPED_TRACE(non_list_json);
+    std::optional<base::DictValue> dict =
+        base::JSONReader::ReadDict(non_list_json, base::JSON_PARSE_RFC);
+    ASSERT_TRUE(dict.has_value());
+    EXPECT_FALSE(ParseRoutingRule(*dict).has_value());
+  }
+
+  // Special WinInet `<...>` tokens (including `"*.<local>"`) and `,`/`;`
+  // delimiters are rejected from `domains` and `subnets`, and must not widen a
+  // rule into a global `"*"` catch-all or split into WinInet tokens on copy.
+  for (const char* invalid_domain : {
+           "<-loopback>",
+           " <-loopback> ",
+           "<local>",
+           "*.<local>",
+           "example.com;<local>",
+           ";<-loopback>",
+           "example.com,<local>",
+           "example.com:99999",
+           "example.com/invalid",
+       }) {
+    SCOPED_TRACE(invalid_domain);
+    EXPECT_FALSE(
+        ParseRoutingRule(MakeDomainMatchDict({invalid_domain})).has_value());
+  }
+
+  for (const char* invalid_subnet : {
+           "<-loopback>",
+           "<local>",
+           "10.0.0.0/8;<local>",
+           "10.0.0.0/8,<local>",
+       }) {
+    SCOPED_TRACE(invalid_subnet);
+    base::ListValue subnets;
+    subnets.Append(invalid_subnet);
+    base::ListValue subnet_proxies;
+    subnet_proxies.Append("proxy1");
+    base::DictValue subnet_dict;
+    subnet_dict.Set("subnets", std::move(subnets));
+    subnet_dict.Set("proxies", std::move(subnet_proxies));
+    EXPECT_FALSE(ParseRoutingRule(subnet_dict).has_value());
+  }
+
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> mixed_rule =
+      ParseRoutingRule(MakeDomainMatchDict(
+          {"<local>", "*.<local>", "example.com;<local>", "corp.example.com"}));
+  ASSERT_TRUE(mixed_rule.has_value());
+  // Copying `RoutingRule` round-trips `destination_matchers` through
+  // `ParseFromString(ToString())`; verify no injected WinInet tokens survive.
+  ProvisioningDomainProxyConfig::RoutingRule copied_rule = *mixed_rule;
+  EXPECT_FALSE(
+      copied_rule.destination_matchers.Matches(GURL("http://intranet/")));
+  EXPECT_TRUE(copied_rule.destination_matchers.Matches(
+      GURL("https://corp.example.com/")));
 }
 
 #if BUILDFLAG(IS_IOS)
@@ -949,7 +1214,7 @@ TEST(ParseRoutingRuleTest, WidensPlainDomainToSubdomains) {
   ASSERT_TRUE(rule.has_value());
 
   EXPECT_THAT(MatcherStrings(rule->destination_matchers),
-              ElementsAre("*.example.com", "example.com"));
+              ElementsAre("*.example.com", "example.com", "<-loopback>"));
   EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://example.com/")));
   EXPECT_TRUE(
       rule->destination_matchers.Matches(GURL("https://sub.example.com/")));
@@ -966,13 +1231,13 @@ TEST(ParseRoutingRuleTest, KeepsWildcardDomainsUnchanged) {
       ParseRoutingRule(MakeDomainMatchDict({"*.example.com"}));
   ASSERT_TRUE(wildcard_rule.has_value());
   EXPECT_THAT(MatcherStrings(wildcard_rule->destination_matchers),
-              ElementsAre("*.example.com", "example.com"));
+              ElementsAre("*.example.com", "example.com", "<-loopback>"));
 
   std::optional<ProvisioningDomainProxyConfig::RoutingRule> match_all_rule =
       ParseRoutingRule(MakeDomainMatchDict({"*"}));
   ASSERT_TRUE(match_all_rule.has_value());
   EXPECT_THAT(MatcherStrings(match_all_rule->destination_matchers),
-              ElementsAre("*"));
+              ElementsAre("*", "<-loopback>"));
 }
 
 // Test that subnets and IP literals, which reach `domains` when a cached
@@ -983,9 +1248,9 @@ TEST(ParseRoutingRuleTest, DoesNotWidenSubnetsOrIpLiterals) {
           {"10.0.0.0/8", "2001:db8::/32", "10.1.2.3", "[2001:db8::1]"}));
   ASSERT_TRUE(rule.has_value());
 
-  EXPECT_THAT(
-      MatcherStrings(rule->destination_matchers),
-      ElementsAre("10.0.0.0/8", "2001:db8::/32", "10.1.2.3", "[2001:db8::1]"));
+  EXPECT_THAT(MatcherStrings(rule->destination_matchers),
+              ElementsAre("10.0.0.0/8", "2001:db8::/32", "10.1.2.3",
+                          "[2001:db8::1]", "<-loopback>"));
   EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://10.4.5.6/")));
   EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://10.1.2.3/")));
 }
@@ -998,7 +1263,7 @@ TEST(ParseRoutingRuleTest, CollapsesPlainAndWildcardDomainPair) {
   ASSERT_TRUE(rule.has_value());
 
   EXPECT_THAT(MatcherStrings(rule->destination_matchers),
-              ElementsAre("*.example.com", "example.com"));
+              ElementsAre("*.example.com", "example.com", "<-loopback>"));
 }
 
 // Test that a plain and a wildcard form of a domain that differ only in case
@@ -1009,7 +1274,7 @@ TEST(ParseRoutingRuleTest, CollapsesDomainPairCaseInsensitively) {
   ASSERT_TRUE(rule.has_value());
 
   EXPECT_THAT(MatcherStrings(rule->destination_matchers),
-              ElementsAre("*.example.com", "example.com"));
+              ElementsAre("*.example.com", "example.com", "<-loopback>"));
 }
 
 // Test that empty and leading-dot entries are not widened into malformed
@@ -1020,7 +1285,7 @@ TEST(ParseRoutingRuleTest, DoesNotWidenEmptyOrLeadingDotDomains) {
   ASSERT_TRUE(rule.has_value());
 
   EXPECT_THAT(MatcherStrings(rule->destination_matchers),
-              ElementsAre("*.example.com"));
+              ElementsAre("*.example.com", "<-loopback>"));
 }
 
 // Test that an auth challenge for a subdomain of a plain PvD domain resolves to
@@ -1039,6 +1304,74 @@ TEST(FindMatchingProxyEndpointTest, MatchesSubdomainOfPlainDomain) {
   EXPECT_EQ(MakeHttpsProxyChain(kTestProxyHost1), endpoint->proxy_chain);
   ASSERT_TRUE(endpoint->auth.has_value());
   EXPECT_EQ(AuthType::kProfileBearerToken, endpoint->auth->type);
+}
+
+// Test that an auth challenge for a hostname with a single trailing FQDN dot
+// resolves to the endpoint of the bare domain's rule on iOS, since WebKit
+// routes trailing-dot hostnames through the same proxy.
+TEST(FindMatchingProxyEndpointTest, MatchesTrailingDotHostname) {
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(GetValidPvdJsonResponse());
+  ASSERT_TRUE(config.has_value());
+
+  const net::ProxyChain expected_chain = MakeHttpsProxyChain(kTestProxyHost1);
+
+  // Exact domain with a trailing dot (`test.domain.com.`) matches `proxy1`.
+  const ProvisioningDomainProxyConfig::ProxyEndpoint* exact_endpoint =
+      FindMatchingProxyEndpoint(*config, GURL("https://test.domain.com./path"),
+                                expected_chain);
+  ASSERT_NE(nullptr, exact_endpoint);
+  EXPECT_EQ(expected_chain, exact_endpoint->proxy_chain);
+
+  // Subdomain with a trailing dot (`sub.test.domain.com.`) also matches
+  // `proxy1` after subdomain widening.
+  const ProvisioningDomainProxyConfig::ProxyEndpoint* subdomain_endpoint =
+      FindMatchingProxyEndpoint(
+          *config, GURL("https://sub.test.domain.com.:8443/path?query=1"),
+          expected_chain);
+  ASSERT_NE(nullptr, subdomain_endpoint);
+  EXPECT_EQ(expected_chain, subdomain_endpoint->proxy_chain);
+
+  // Unrelated trailing-dot hostnames, bare-dot hostnames, and malformed
+  // double-trailing-dot hostnames do not match `proxy1`'s domain rule.
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("https://other.domain.com./path"),
+                         expected_chain));
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(*config, GURL("https://./path"),
+                                               expected_chain));
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("https://test.domain.com../path"),
+                         expected_chain));
+
+  // Even if a PvD rule itself lists a trailing-dot domain (`example.com.`),
+  // a double-dot URL (`https://example.com../`) must not strip one dot and
+  // match it.
+  constexpr char kTrailingDotRuleJson[] = R"({
+    "identifier": "api.example.com",
+    "proxies": [{
+      "protocol": "https-connect",
+      "proxy": "proxy1.example.com:443",
+      "identifier": "test-proxy-1"
+    }],
+    "proxy-match": [{
+      "domains": ["example.com."],
+      "proxies": ["test-proxy-1"]
+    }]
+  })";
+  std::optional<ProvisioningDomainProxyConfig> trailing_dot_rule_config =
+      ParseProvisioningDomainConfig(kTrailingDotRuleJson);
+  ASSERT_TRUE(trailing_dot_rule_config.has_value());
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *trailing_dot_rule_config,
+                         GURL("https://example.com../path"), expected_chain));
+
+  // Stripping one dot from a double-dot numeric host (`10.0.0.1..`) must not
+  // turn it into `10.0.0.1.` (which GURL canonicalizes to IPv4 `10.0.0.1`) and
+  // match the `10.0.0.0/8` subnet rule on `proxy1`.
+  ASSERT_NE(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("https://10.0.0.1/"), expected_chain));
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("https://10.0.0.1../"), expected_chain));
 }
 
 #else
@@ -1087,10 +1420,22 @@ TEST(ParseRoutingRuleTest, PlainDomainDoesNotMatchSubdomains) {
   ASSERT_TRUE(rule.has_value());
 
   EXPECT_THAT(MatcherStrings(rule->destination_matchers),
-              ElementsAre("example.com"));
+              ElementsAre("example.com", "<-loopback>"));
   EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://example.com/")));
   EXPECT_FALSE(
       rule->destination_matchers.Matches(GURL("https://sub.example.com/")));
+}
+
+// Test that on non-iOS platforms, a trailing FQDN dot is neither routed nor
+// matched for proxy authentication against a dot-less PvD domain rule.
+TEST(FindMatchingProxyEndpointTest, DoesNotMatchTrailingDotHostname) {
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(GetValidPvdJsonResponse());
+  ASSERT_TRUE(config.has_value());
+
+  EXPECT_EQ(nullptr, FindMatchingProxyEndpoint(
+                         *config, GURL("https://test.domain.com./path"),
+                         MakeHttpsProxyChain(kTestProxyHost1)));
 }
 
 #endif  // BUILDFLAG(IS_IOS)

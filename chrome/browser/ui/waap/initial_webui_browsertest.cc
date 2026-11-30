@@ -213,7 +213,7 @@ class InitialWebUIBrowserTestBase : public InProcessBrowserTest {
       std::vector<base::test::FeatureRefAndParams> additional_features = {},
       std::vector<base::test::FeatureRef> disabled_features = {}) {
     std::vector<base::test::FeatureRefAndParams> base_features = {
-        {features::kInitialWebUI, {{"use_separate_process", "true"}}},
+        {features::kInitialWebUI, {}},
         {features::kWebUIReloadButton, {}},
         {features::kSkipIPCChannelPausingForNonGuests, {}},
         {features::kWebUIInProcessResourceLoadingV2, {}}};
@@ -350,43 +350,8 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                             "'toolbar-app')).display"));
 }
 
-// Verifies that when only `WebUIReloadButton` is enabled (the `InitialWebUI`
-// startup configuration), chrome://webui-toolbar.top-chrome/ only defines
-// `<toolbar-app>` and the main-bundle navigation buttons without loading or
-// defining non-navigation toolbar custom elements from `lazy_load.js`.
-IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
-                       ReloadOnlyToolbarSkipsLazyControls) {
-  GURL url(chrome::kChromeUIWebUIToolbarURL);
-  WebUIToolbarInitializer initializer(browser());
-  std::unique_ptr<content::WebContents> web_contents =
-      CreateAndNavigateWebContents(url, &initializer);
-  ASSERT_TRUE(content::WaitForLoadStop(web_contents.get()));
-
-  EXPECT_EQ(true, content::EvalJs(web_contents.get(), R"(
-      customElements.whenDefined('toolbar-app').then(
-          () => !!customElements.get('reload-button') &&
-                !!customElements.get('back-forward-button') &&
-                !!customElements.get('home-button') &&
-                !!customElements.get('split-tabs-button') &&
-                !!document.querySelector('toolbar-app').shadowRoot))"));
-  // `lazy_load.js` would be requested from an idle callback registered by
-  // `<toolbar-app>`, so wait for a later idle callback before checking that
-  // it was never requested.
-  EXPECT_EQ(false, content::EvalJs(web_contents.get(), R"(
-      new Promise(resolve => requestIdleCallback(resolve, {timeout: 1000}))
-          .then(() =>
-              !!document.querySelector('script[src$="lazy_load.js"]') ||
-              !!customElements.get('location-bar') ||
-              !!customElements.get('readonly-omnibox') ||
-              !!customElements.get('app-menu-button') ||
-              !!customElements.get('avatar-button') ||
-              !!customElements.get('webui-toolbar-extensions') ||
-              !!customElements.get('pinned-toolbar-actions')))"));
-}
-
-// Initial WebUI process should not be shared with non-Initial WebUI per
-// https://crrev.com/c/7508984.
-// However, both should have the TopChrome WebUI flag set.
+// Initial WebUI shares its process with other TopChrome WebUIs, and all of them
+// have the TopChrome WebUI flag set.
 IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
                        InitialWebUIProcessSharing) {
   // 1) Navigate to initial WebUI in a new WebContents.
@@ -412,9 +377,8 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   EXPECT_TRUE(non_initial_webui_web_contents->GetPrimaryMainFrame()
                   ->GetProcess()
                   ->IsForTopChromeWebUI());
-  // Initial WebUI and other TopChrome WebUI should use different processes
-  // because Initial WebUI is explicitly isolated.
-  EXPECT_NE(
+  // Initial WebUI and the other TopChrome WebUI should share a process.
+  EXPECT_EQ(
       initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess(),
       non_initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess());
 
@@ -422,13 +386,10 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   std::unique_ptr<content::WebContents> initial_webui_web_contents2 =
       CreateAndNavigateWebContents(url, &initializer);
 
-  // Initial WebUI should share process with the other Initial WebUI
-  // WebContents, but not the non-Initial TopChrome WebUI one.
+  // Initial WebUI should share a process with the other Initial WebUI
+  // WebContents.
   EXPECT_EQ(initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess(),
             initial_webui_web_contents2->GetPrimaryMainFrame()->GetProcess());
-  EXPECT_NE(
-      initial_webui_web_contents2->GetPrimaryMainFrame()->GetProcess(),
-      non_initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess());
 
   // 4) Navigate to another non-Initial TopChrome WebUI in a new WebContents.
   GURL url3(chrome::kChromeUIReadLaterURL);
@@ -436,14 +397,11 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   std::unique_ptr<content::WebContents> non_initial_webui_web_contents2 =
       CreateAndNavigateWebContents(url3, nullptr);
 
-  // Non-Initial TopChrome WebUIs share a process with EACH OTHER,
-  // but not with the Initial WebUI.
+  // Non-Initial TopChrome WebUIs should share a process with each other and
+  // with the Initial WebUI.
   EXPECT_EQ(
       non_initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess(),
       non_initial_webui_web_contents2->GetPrimaryMainFrame()->GetProcess());
-  EXPECT_NE(
-      non_initial_webui_web_contents2->GetPrimaryMainFrame()->GetProcess(),
-      initial_webui_web_contents->GetPrimaryMainFrame()->GetProcess());
 }
 
 // Verifies that UKM PageLoad metrics are correctly recorded for an Initial
@@ -483,7 +441,7 @@ class InitialWebUINavigationTimelineBrowserTest : public InProcessBrowserTest {
  public:
   InitialWebUINavigationTimelineBrowserTest() {
     std::vector<base::test::FeatureRefAndParams> features = {
-        {features::kInitialWebUI, {{"use_separate_process", "true"}}},
+        {features::kInitialWebUI, {}},
         {features::kWebUIReloadButton, {{"prewarm_webui", "false"}}},
         {features::kSkipIPCChannelPausingForNonGuests, {}},
         {features::kWebUIInProcessResourceLoadingV2, {}}};
@@ -586,7 +544,7 @@ class PrewarmedWebUINavigationTimelineBrowserTest
  public:
   PrewarmedWebUINavigationTimelineBrowserTest() {
     std::vector<base::test::FeatureRefAndParams> features = {
-        {features::kInitialWebUI, {{"use_separate_process", "true"}}},
+        {features::kInitialWebUI, {}},
         {features::kWebUIReloadButton, {{"prewarm_webui", "true"}}},
         {features::kSkipIPCChannelPausingForNonGuests, {}},
         {features::kWebUIInProcessResourceLoadingV2, {}}};
@@ -633,8 +591,8 @@ IN_PROC_BROWSER_TEST_F(PrewarmedWebUINavigationTimelineBrowserTest,
 
   // 2) Create a new browser window. This should trigger pre-warming of the
   // toolbar WebUI.
-  CreateBrowserWindow(BrowserWindowCreateParams(browser()->GetProfile(),
-                                                /*from_user_gesture=*/true));
+  CreateBrowserWindowForTesting(BrowserWindowCreateParams(
+      browser()->GetProfile(), /*from_user_gesture=*/true));
 
   // Wait for the navigation to commit and record UKM.
   if (ukm_recorder().GetEntriesByName(NavigationTimeline::kEntryName).empty()) {
@@ -765,7 +723,8 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
 
   BrowserWindowCreateParams params(browser()->GetProfile(),
                                    /*from_user_gesture=*/true);
-  BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
+  BrowserWindowInterface* new_browser =
+      CreateBrowserWindowForTesting(std::move(params));
   ASSERT_TRUE(InitialWebUIWindowMetricsManager::From(new_browser));
   AddBlankTabAndShow(new_browser);
 
@@ -899,6 +858,15 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIWindowCreationSourceBrowserTest,
   ASSERT_TRUE(restored_browser);
   EXPECT_EQ(GetCreationSource(restored_browser),
             waap::NewWindowCreationSource::kSessionRestore);
+}
+
+IN_PROC_BROWSER_TEST_F(InitialWebUIWindowCreationSourceBrowserTest,
+                       CreateBrowserTestHelper) {
+  BrowserWindowInterface* const new_browser =
+      CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(new_browser);
+  EXPECT_EQ(GetCreationSource(new_browser),
+            waap::NewWindowCreationSource::kTest);
 }
 
 // TODO(crbug.com/490810407): Verify that `NavigationTimeline` UKM is recorded.
@@ -1053,8 +1021,9 @@ class InitialWebUIMetricsDropBrowserTest : public InitialWebUIBrowserTestBase {
  public:
   InitialWebUIMetricsDropBrowserTest() {
     // Enable the feature with an empty configuration.
-    // This implies that NO metrics are mapped or allowed, so all Webium
-    // renderer metrics should be dropped.
+    // Unflagged Webium renderer metrics (e.g., Blink, V8, and cc histograms)
+    // are not mapped or allowed and should be dropped, while histograms exempt
+    // from name mapping (such as those from `chrome.histograms`) are kept.
     metrics::MetricsNameMappingConfiguration config;
     std::string serialized_config;
     config.SerializeToString(&serialized_config);
@@ -1089,6 +1058,33 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMetricsDropBrowserTest,
   std::unique_ptr<content::WebContents> initial_webui_web_contents =
       CreateAndNavigateWebContents(url, &initializer);
 
+  ASSERT_TRUE(content::ExecJs(initial_webui_web_contents.get(), R"(
+    chrome.histograms.recordBoolean('Test.Webium.Boolean', true);
+    chrome.histograms.recordPercentage('Test.Webium.Percentage', 50);
+    chrome.histograms.recordSmallCount('Test.Webium.SmallCount', 10);
+    chrome.histograms.recordMediumCount('Test.Webium.MediumCount', 100);
+    chrome.histograms.recordCount('Test.Webium.Count', 1000);
+    chrome.histograms.recordTime('Test.Webium.Time', 100);
+    chrome.histograms.recordMediumTime('Test.Webium.MediumTime', 1000);
+    chrome.histograms.recordLongTime('Test.Webium.LongTime', 10000);
+    chrome.histograms.recordValue({
+      metricName: 'Test.Webium.Value',
+      type: 'histogram-log',
+      min: 1,
+      max: 100,
+      buckets: 10,
+    }, 10);
+    chrome.histograms.recordValue({
+      metricName: 'Test.Webium.LinearValue',
+      type: 'histogram-linear',
+      min: 1,
+      max: 10,
+      buckets: 11,
+    }, 5);
+    chrome.histograms.recordEnumerationValue('Test.Webium.Enum', 1, 10);
+    chrome.histograms.recordSparseValue('Test.Webium.Sparse', 10);
+  )"));
+
   // Fetch the histograms from the Webium renderer and merge them into the
   // browser's StatisticsRecorder.
   content::FetchHistogramsFromChildProcesses();
@@ -1104,6 +1100,24 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIMetricsDropBrowserTest,
   // 2. Verify original metric does NOT exist (it was dropped, not emitted
   // as-is).
   histogram_tester.ExpectTotalCount(kTestMetricName, 0);
+
+  // 3. Verify `chrome.histograms` metrics are exempt from name mapping and
+  // kept.
+  const struct {
+    const char* name;
+    int sample;
+  } kExemptSamples[] = {
+      {"Test.Webium.Boolean", 1},       {"Test.Webium.Percentage", 50},
+      {"Test.Webium.SmallCount", 10},   {"Test.Webium.MediumCount", 100},
+      {"Test.Webium.Count", 1000},      {"Test.Webium.Time", 100},
+      {"Test.Webium.MediumTime", 1000}, {"Test.Webium.LongTime", 10000},
+      {"Test.Webium.Value", 10},        {"Test.Webium.LinearValue", 5},
+      {"Test.Webium.Enum", 1},          {"Test.Webium.Sparse", 10},
+  };
+  for (const auto& expected : kExemptSamples) {
+    SCOPED_TRACE(expected.name);
+    histogram_tester.ExpectUniqueSample(expected.name, expected.sample, 1);
+  }
 }
 
 // TODO(crbug.com/493786816): Add test case for startup metrics verification
@@ -1336,7 +1350,7 @@ IN_PROC_BROWSER_TEST_F(InitialWebUISameStartupPopupBrowserTest,
   BrowserWindowCreateParams normal_params(BrowserWindowInterface::TYPE_NORMAL,
                                           profile, /*from_user_gesture=*/true);
   BrowserWindowInterface* normal_browser =
-      CreateBrowserWindow(std::move(normal_params));
+      CreateBrowserWindowForTesting(std::move(normal_params));
   ASSERT_TRUE(normal_browser);
 
   auto* popup_manager = InitialWebUIWindowMetricsManager::From(popup_browser);
@@ -1754,11 +1768,11 @@ IN_PROC_BROWSER_TEST_F(InitialWebUIProfilePrewarmRefillBrowserTest,
 
   base::HistogramTester histogram_tester;
   // Create 3 normal windows back to back without waiting for paints.
-  BrowserWindowInterface* w1 = CreateBrowserWindow(
+  BrowserWindowInterface* w1 = CreateBrowserWindowForTesting(
       BrowserWindowCreateParams(profile, /*from_user_gesture=*/true));
-  BrowserWindowInterface* w2 = CreateBrowserWindow(
+  BrowserWindowInterface* w2 = CreateBrowserWindowForTesting(
       BrowserWindowCreateParams(profile, /*from_user_gesture=*/true));
-  BrowserWindowInterface* w3 = CreateBrowserWindow(
+  BrowserWindowInterface* w3 = CreateBrowserWindowForTesting(
       BrowserWindowCreateParams(profile, /*from_user_gesture=*/true));
   ASSERT_TRUE(w1);
   ASSERT_TRUE(w2);

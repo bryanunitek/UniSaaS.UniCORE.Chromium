@@ -332,11 +332,6 @@ BASE_FEATURE(kOmniboxWebUISizeWebViewToPreferredHeight, DISABLED);
 // height resets on hide/tab switch.
 BASE_FEATURE(kOmniboxFullWebUISizeWebViewToPreferredHeight, DISABLED);
 
-// When enabled, the Omnibox WebUI popup presenter will explicitly hide the
-// widget upon creation, preventing pre-warmed child widgets from inheriting
-// parent window visibility and locking compositor frames.
-BASE_FEATURE(kOmniboxWebUIPopupHideOnCreation, DISABLED);
-
 // When enabled, a WebUI omnibox popup presenter creates its native widget on
 // the first `Show()` instead of when the popup is created with the browser
 // window. The WebContents is still created and loaded up front. Kill switch.
@@ -487,9 +482,6 @@ BASE_FEATURE(kTruncateSearchUrlOq, DISABLED);
 // When enabled, truncates the length of the value attached to the "q" URL
 // parameter of search URLs.
 BASE_FEATURE(kTruncateSearchUrlQ, DISABLED);
-
-// Enable asynchronous Fusebox view inflation.
-BASE_FEATURE(kOmniboxFuseboxAsyncInflation, DISABLED);
 
 // When enabled, the Android omnibox suggestions container starts inflating on a
 // background thread as soon as AutocompleteCoordinator is created (rather than
@@ -724,9 +716,9 @@ BASE_FEATURE(kOmniboxSessionlessVoiceSearch, ENABLED);
 // Kill switch for suppressing status icon during HTTP/HTTPS navigation.
 BASE_FEATURE(kSuppressStatusIconDuringHttpNavigation, ENABLED);
 
-// Enables computing and probing alternative navigation matches for intranet
-// redirects on Android.
-BASE_FEATURE(kOmniboxAndroidIntranetRedirect, DISABLED);
+// Kill switch for computing and probing alternative navigation matches for
+// intranet redirects on Android.
+BASE_FEATURE(kOmniboxAndroidIntranetRedirect, ENABLED);
 
 // If enabled, the Omnibox, New Tab Page and toolbar mic buttons delegate voice
 // capture and transcription to the Android Google App Voice Plate (via an
@@ -738,6 +730,11 @@ BASE_FEATURE(kOmniboxVoicePlateIntent, DISABLED);
 // gfx::VectorIcon definitions (shared with desktop) instead of being sourced
 // from Android XML drawables.
 BASE_FEATURE(kOmniboxNativeVectorIcons, DISABLED);
+
+// If enabled, Fusebox icons identified by IconResourceIds (e.g. tool and model
+// icons) are rendered from the native OmniboxIconSource, falling back to the
+// bundled Android drawables when an icon is unavailable.
+BASE_FEATURE(kOmniboxFuseboxNativeIcons, DISABLED);
 
 // If enabled, the AI Mode button in the desktop omnibox is stateful: it stays
 // visible in AI Mode, and turns into a send button once there is something to
@@ -751,7 +748,6 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kForceAndroidRealbox,
       &kOmniboxTouchDownTriggerForPrefetch,
       &kOmniboxPrefetchSelectedSuggestionsOmtAndroid,
-      &kOmniboxFuseboxAsyncInflation,
       &kOmniboxEarlyInflation,
       &kRichAutocompletion,
       &kUrlBarWithoutLigatures,
@@ -787,6 +783,7 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kAndroidTabSearchCloseTabButton,
       &kOmniboxVoicePlateIntent,
       &kOmniboxNativeVectorIcons,
+      &kOmniboxFuseboxNativeIcons,
       &kOmniboxStatefulAiModeButton};
   static base::NoDestructor<base::android::FeatureMap> kFeatureMap(
       kFeaturesExposedToJava);

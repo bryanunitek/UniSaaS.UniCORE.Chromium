@@ -70,6 +70,7 @@
 #include "chrome/browser/glic/public/glic_provider_metrics.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"
+#include "chrome/browser/glic/service/glic_actuation_locality_tracker.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_features.h"
 #include "chrome/browser/glic/widget/browser_conditions.h"
@@ -106,6 +107,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
+#include "mojo/public/cpp/bindings/remote_set.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_open_disposition.mojom.h"
@@ -124,7 +126,6 @@
 #include "chrome/browser/ui/profiles/profile_view_utils.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "extensions/browser/guest_view/web_view/web_view_guest.h"
 #include "google_apis/gaia/gaia_id.h"
 #else
 #include "base/android/device_info.h"
@@ -625,10 +626,22 @@ class GlicWebClientHandler
                   base::Unretained(this)));
     }
 
+    actuation_locality_changed_subscription_ =
+        host()
+            .instance_delegate()
+            .actuation_locality_tracker()
+            .AddLocalityChangedCallback(base::BindRepeating(
+                &GlicWebClientHandler::NotifyActuationLocalityChanged,
+                base::Unretained(this)));
+
     auto state = glic::mojom::WebClientInitialState::New();
     PopulateGlobalClientInitialState(state.get(), profile_);
 
     state->panel_state = host().instance().GetPanelState()->Clone();
+    state->actuation_locality = host()
+                                    .instance_delegate()
+                                    .actuation_locality_tracker()
+                                    .GetCurrentState();
 
     state->focused_tab_data =
         CreateFocusedTabData(GetSharingManagerInternal().GetFocusedTabData());
@@ -1730,6 +1743,23 @@ class GlicWebClientHandler
     glic_service_->provider_spec().GetFreStore().CompleteOnboarding(profile_);
   }
 
+  void SubscribeToActionFirstSuggestions(
+      mojo::PendingRemote<mojom::ActionFirstSuggestionsHandler> handler)
+      override {
+    LogApiRequest(GlicHostApiRequestId::kSubscribeToActionFirstSuggestions);
+    if (!base::FeatureList::IsEnabled(features::kGlicActionFirstSuggestions)) {
+      receiver_.ReportBadMessage(
+          "SubscribeToActionFirstSuggestions cannot be called without "
+          "GlicActionFirstSuggestions enabled.");
+      return;
+    }
+    mojo::RemoteSetElementId id =
+        action_first_suggestions_handlers_.Add(std::move(handler));
+    // Tabs are not evaluated yet, so there are never any suggestions.
+    action_first_suggestions_handlers_.Get(id)->OnActionFirstSuggestionsChanged(
+        nullptr);
+  }
+
   // GlicInstanceCoordinator::StateObserver implementation.
   void PanelStateChanged(const glic::mojom::PanelState& panel_state) override {
     web_client_->NotifyPanelStateChange(panel_state.Clone());
@@ -1926,6 +1956,13 @@ class GlicWebClientHandler
     web_client_->NotifyActOnWebCapabilityChanged(can_act_on_web);
   }
 
+  void NotifyActuationLocalityChanged(
+      const mojom::ActuationLocalityState& state) {
+    if (web_client_) {
+      web_client_->NotifyActuationLocalityChanged(state.Clone());
+    }
+  }
+
   void SubscribeToTabData(
       int32_t tab_id,
       ::mojo::PendingRemote<mojom::TabDataHandler> receiver) override {
@@ -1977,8 +2014,10 @@ class GlicWebClientHandler
     local_state_pref_change_registrar_.Reset();
     panel_state_subscription_ = {};
     focus_changed_subscription_ = {};
+    action_first_suggestions_handlers_.Clear();
     pinned_tabs_changed_subscription_ = {};
     pinned_tab_data_changed_subscription_ = {};
+    actuation_locality_changed_subscription_ = {};
     web_actuation_pref_subscription_ = {};
     consent_subscription_ = {};
     client_storage_observation_.Reset();
@@ -2135,10 +2174,13 @@ class GlicWebClientHandler
   base::CallbackListSubscription pinned_tab_data_changed_subscription_;
   base::CallbackListSubscription tab_data_changed_subscription_;
   base::CallbackListSubscription focus_data_changed_subscription_;
+  mojo::RemoteSet<mojom::ActionFirstSuggestionsHandler>
+      action_first_suggestions_handlers_;
   base::CallbackListSubscription focused_browser_changed_subscription_;
   base::CallbackListSubscription active_browser_changed_subscription_;
   base::CallbackListSubscription actor_task_state_changed_subscription_;
   base::CallbackListSubscription act_on_web_capability_changed_subscription_;
+  base::CallbackListSubscription actuation_locality_changed_subscription_;
   base::CallbackListSubscription web_actuation_pref_subscription_;
   base::CallbackListSubscription consent_subscription_;
   base::ScopedObservation<GlicClientDataStorage,

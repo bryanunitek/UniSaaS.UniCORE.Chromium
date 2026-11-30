@@ -62,6 +62,7 @@
 #import "ios/chrome/browser/composebox/public/composebox_attachment_selection.h"
 #import "ios/chrome/browser/composebox/public/composebox_entrypoint.h"
 #import "ios/chrome/browser/composebox/public/composebox_focus_params.h"
+#import "ios/chrome/browser/composebox/public/features.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_image_result.h"
 #import "ios/chrome/browser/composebox/shared/coordinator/composebox_picker_presenter.h"
 #import "ios/chrome/browser/content_suggestions/coordinator/content_suggestions_coordinator.h"
@@ -163,6 +164,7 @@
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
+#import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_message.h"
 #import "ios/chrome/browser/shared/public/snackbar/snackbar_message_action.h"
@@ -642,19 +644,6 @@
     if (!IsNTPRedesignEnabled()) {
       [self.NTPViewController willUpdateSnapshot];
     }
-  }
-}
-
-- (void)focusFakebox {
-  [self dismissCustomizationMenu];
-  if (MaybeShowComposebox(self.browser, ComposeboxEntrypoint::kNTPFakebox)) {
-    return;
-  }
-  _fakeboxTapped = NO;
-  if (!IsNTPRedesignEnabled()) {
-    [self.NTPViewController focusOmnibox];
-  } else if (self.NTPRedesignViewController) {
-    [self focusOmnibox];
   }
 }
 
@@ -1554,6 +1543,9 @@
   }
   OmniboxFocusBrowserAgent* omniboxFocusAgent =
       OmniboxFocusBrowserAgent::FromBrowser(self.browser);
+  // TODO(crbug.com/493816082): Adapt for the new startup flow, where
+  // `startupParameters` is always nil, so the post-opening action of external
+  // intents isn't considered.
   AppStartupParameters* startupParameters =
       self.browser->GetSceneState().controller.startupParameters;
   return self.willFocusOmniboxAfterNewTabAnimation || _isBrowserViewObscured ||
@@ -1622,6 +1614,7 @@
                                                        SigninContextStyle::
                                                            kDefault
                                                     accessPoint:accessPoint
+                                                 prefilledEmail:nil
                                            confirmChangeProfile:nil
                                            prepareChangeProfile:nil
                                            continuationProvider:
@@ -2338,8 +2331,6 @@
     }
     // Check if feed is visible before reporting NTP visibility as the feed
     // needs to be visible in order to use for metrics.
-    // TODO(crbug.com/40871863) Move isFeedVisible check to the metrics
-    // recorder
     if ([self isFeedVisible]) {
       [self.feedMetricsRecorder recordNTPDidChangeVisibility:visible];
     }
@@ -2567,10 +2558,18 @@
                                                             files:nil
                                                        driveItems:nil];
 
+  // With dynamic AIM fulfillment, the image opens in regular search and routing
+  // decides whether it needs AI Mode.
+  BOOL dynamicAimFulfillment = [_composeboxInputStateManager isEligibleToAIM] &&
+                               IsDynamicAimFulfillmentEnabled(
+                                   ComposeboxEntrypoint::kNTPAttachImageButton);
+  omnibox::ToolMode toolMode = dynamicAimFulfillment
+                                   ? omnibox::ToolMode::TOOL_MODE_UNSPECIFIED
+                                   : omnibox::ToolMode::TOOL_MODE_AIM;
   ComposeboxFocusParams* params = [[ComposeboxFocusParams alloc]
       initWithEntrypoint:ComposeboxEntrypoint::kNTPAttachImageButton
                    query:nil
-                toolMode:omnibox::ToolMode::TOOL_MODE_AIM
+                toolMode:toolMode
                modelMode:omnibox::ModelMode::MODEL_MODE_UNSPECIFIED
           attachmentList:attachments];
 
@@ -2727,9 +2726,9 @@
 }
 
 - (void)preloadVoiceSearch {
-  id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
-      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
-  [browserCoordinatorHandler preloadVoiceSearch];
+  id<VoiceSearchCommands> voiceSearchHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), VoiceSearchCommands);
+  [voiceSearchHandler preloadVoiceSearch];
 }
 
 - (void)loadVoiceSearchFromView:(UIView*)voiceSearchSourceView {
@@ -2742,8 +2741,8 @@
   [layoutGuideCenter referenceView:voiceSearchSourceView
                          underName:kVoiceSearchButtonGuide];
 
-  id<BrowserCoordinatorCommands> handler = HandlerForProtocol(
-      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
+  id<VoiceSearchCommands> handler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), VoiceSearchCommands);
   [handler startVoiceSearch];
 }
 
@@ -2760,7 +2759,9 @@
   command.shouldFocusOmnibox = YES;
   id<SceneCommands> sceneHandler =
       HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-  [sceneHandler openURLInNewTab:command];
+  [UIView performWithoutAnimation:^{
+    [sceneHandler openURLInNewTab:command];
+  }];
 }
 
 - (void)openMultimodalActionsMenu {

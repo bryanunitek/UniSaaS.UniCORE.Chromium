@@ -65,6 +65,8 @@ source_set("impl") {
     "configurator.cc",
     "configurator.h",
     "constants.h",
+    "features.cc",
+    "features.h",
   ]
 
   public_deps = [ ":interface" ]
@@ -73,6 +75,7 @@ source_set("impl") {
     ":buildflags",
     "//base",
     "//base/version_info",
+    "//build:branding_buildflags",
     "//components/policy/core/common",
     "//components/prefs",
     "//components/update_client",

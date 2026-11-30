@@ -141,9 +141,6 @@
 #import "ios/chrome/browser/print/coordinator/print_coordinator.h"
 #import "ios/chrome/browser/print/coordinator/print_coordinator_impl.h"
 #import "ios/chrome/browser/promos_manager/coordinator/promos_manager_ui_handler.h"
-#import "ios/chrome/browser/push_notification/coordinator/notifications_opt_in_coordinator.h"
-#import "ios/chrome/browser/push_notification/coordinator/notifications_opt_in_coordinator_delegate.h"
-#import "ios/chrome/browser/push_notification/model/constants.h"
 #import "ios/chrome/browser/qr_scanner/coordinator/qr_scanner_legacy_coordinator.h"
 #import "ios/chrome/browser/reader_mode/coordinator/reader_mode_blur_overlay_coordinator.h"
 #import "ios/chrome/browser/reader_mode/coordinator/reader_mode_coordinator.h"
@@ -179,7 +176,6 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_group.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_utils.h"
-#import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/contextual_sheet_commands.h"
@@ -210,6 +206,7 @@
 #import "ios/chrome/browser/shared/public/commands/synced_set_up_commands.h"
 #import "ios/chrome/browser/shared/public/commands/text_zoom_commands.h"
 #import "ios/chrome/browser/shared/public/commands/toolbar_commands.h"
+#import "ios/chrome/browser/shared/public/commands/voice_search_commands.h"
 #import "ios/chrome/browser/shared/public/commands/whats_new_commands.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/elements/activity_overlay_coordinator.h"
@@ -252,7 +249,6 @@
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_notifier_browser_agent.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
-#import "ios/chrome/browser/view_source/model/view_source_browser_agent.h"
 #import "ios/chrome/browser/voice/model/voice_search_navigations_tab_helper.h"
 #import "ios/chrome/browser/voice/ui_bundled/text_to_speech_playback_controller.h"
 #import "ios/chrome/browser/voice/ui_bundled/text_to_speech_playback_controller_factory.h"
@@ -306,7 +302,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     FindInPageCommands,
     NetExportTabHelperDelegate,
     NewTabPageCommands,
-    NotificationsOptInCoordinatorDelegate,
     OverscrollActionsControllerDelegate,
     PasswordControllerDelegate,
     PrerenderBrowserAgentDelegate,
@@ -324,6 +319,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     SnapshotGeneratorDelegate,
     TextZoomCommands,
     URLLoadingDelegate,
+    VoiceSearchCommands,
     VoiceSearchCoordinatorDelegate,
     WebNavigationNTPDelegate,
     WebUsageEnablerBrowserAgentObserving>
@@ -506,9 +502,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 
   // The coordinator for the Search What You See promo.
   SearchWhatYouSeePromoCoordinator* _searchWhatYouSeePromoCoordinator;
-
-  // The coordinator for the notifications opt-in screen.
-  NotificationsOptInCoordinator* _notificationsOptInCoordinator;
 }
 
 #pragma mark - SnackbarCoordinatorDelegate
@@ -948,6 +941,7 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     @protocol(NewTabPageCommands),
     @protocol(PrimaryAccountReauthCommands),
     @protocol(TextZoomCommands),
+    @protocol(VoiceSearchCommands),
   ];
 
   for (Protocol* protocol in protocols) {
@@ -976,6 +970,8 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
       HandlerForProtocol(_dispatcher, BrowserCoordinatorCommands);
   _keyCommandsProvider.quickDeleteHandler =
       HandlerForProtocol(_dispatcher, QuickDeleteCommands);
+  _keyCommandsProvider.voiceSearchHandler =
+      HandlerForProtocol(_dispatcher, VoiceSearchCommands);
 
   // TODO(crbug.com/40937114): This can't use HandlerForProtocol because
   // dispatch for BookmarksCommands is set up when the tab grid coordinator
@@ -1420,7 +1416,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   [self dismissPriceTrackingPromo];
   [self dismissSearchWhatYouSeePromo];
   [self dismissTabGroupsPromo];
-  [self dismissNotificationsOptIn];
   [self hideComposeboxImmediately:YES completion:nil];
   [self dismissMultimodalActionsMenu];
   [self stopVoiceSearchCoordinator];
@@ -1683,20 +1678,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   [self.addCreditCardCoordinator start];
 }
 
-#if !defined(NDEBUG)
-- (void)viewSource {
-  ViewSourceBrowserAgent* viewSourceAgent =
-      ViewSourceBrowserAgent::FromBrowser(self.browser);
-  viewSourceAgent->ViewSourceForActiveWebState();
-}
-#endif  // !defined(NDEBUG)
-
-- (void)focusFakebox {
-  if ([self isNTPActiveForCurrentWebState]) {
-    [_NTPCoordinator focusFakebox];
-  }
-}
-
 // TODO(crbug.com/40806293): Refactor this command away, and add a mediator to
 // observe the active web state closing and push updates into the BVC for UI
 // work.
@@ -1758,64 +1739,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
       initWithBaseViewController:self.viewController
                          browser:self.browser];
   [self.spotlightDebuggerCoordinator start];
-}
-
-- (void)preloadVoiceSearch {
-  if (IsVoiceSearchEvolutionPhase1Enabled()) {
-    return;
-  }
-  // Preload VoiceSearchController and views and view controllers needed
-  // for voice search.
-  [_voiceSearchController prepareToAppear];
-}
-
-- (void)startVoiceSearch {
-  id<SceneCommands> sceneHandler =
-      HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
-  [sceneHandler stopAllVoiceSearch];
-
-  if (!IsVoiceSearchEvolutionPhase1Enabled()) {
-    [_viewController startVoiceSearch];
-    return;
-  }
-
-  [IntentDonationHelper donateIntent:IntentType::kOpenVoiceSearch];
-
-  // Voice Search shouldn't be covered by other UI. The composebox is dismissed
-  // asynchronously, so wait for it before presenting Voice Search.
-  [self closeFindInPage];
-  __weak __typeof(self) weakSelf = self;
-  [self hideComposeboxImmediately:NO
-                       completion:^{
-                         [weakSelf startVoiceSearchCoordinator];
-                       }];
-}
-
-- (void)stopVoiceSearch {
-  if (IsVoiceSearchEvolutionPhase1Enabled()) {
-    // TODO(crbug.com/571184218): Stop spoken result playback.
-    [self stopVoiceSearchCoordinator];
-    return;
-  }
-
-  if (!_voiceSearchController.audioPlaying) {
-    return;
-  }
-
-  // Calling showVoiceSearch stops TTS audio if it is playing.
-  [_viewController startVoiceSearch];
-}
-
-- (void)legacyDismissCardUnmaskAuthentication {
-  // TODO(crbug.com/543382844): Remove this.
-  [HandlerForProtocol(self.dispatcher, AutofillCommands)
-      dismissCardUnmaskAuthentication];
-}
-
-- (void)legacyDismissVirtualCardEnrollmentBottomSheet {
-  // TODO(crbug.com/543382844): Remove this.
-  [HandlerForProtocol(self.dispatcher, AutofillCommands)
-      dismissVirtualCardEnrollmentBottomSheet];
 }
 
 - (void)showOmniboxPositionChoice {
@@ -1899,40 +1822,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 - (void)dismissTabGroupsPromo {
   [_tabGroupsPromoCoordinator stop];
   _tabGroupsPromoCoordinator = nil;
-}
-
-- (void)showNotificationsOptInFromAccessPoint:
-            (NotificationOptInAccessPoint)accessPoint
-                           baseViewController:
-                               (UIViewController*)baseViewController {
-  [_notificationsOptInCoordinator stop];
-
-  _notificationsOptInCoordinator = [[NotificationsOptInCoordinator alloc]
-      initWithBaseViewController:baseViewController
-                         browser:self.browser];
-  _notificationsOptInCoordinator.accessPoint = accessPoint;
-  _notificationsOptInCoordinator.delegate = self;
-
-  [_notificationsOptInCoordinator start];
-}
-
-- (void)dismissNotificationsOptIn {
-  [_notificationsOptInCoordinator stop];
-  _notificationsOptInCoordinator = nil;
-}
-
-- (void)forceFullscreenMode:(FullscreenModeTransitionTrigger)trigger {
-  if (IsFullscreenRefactoringEnabled()) {
-    // TODO(crbug.com/500414020): Implement force fullscreen in refactored code.
-    // For now, we will simply enter Fullscreen.
-    [HandlerForProtocol(_dispatcher, FullscreenCommands)
-        enterFullscreenWithTrigger:FullscreenModeTransitionTrigger::
-                                       kForcedByCode
-                          animated:YES];
-    return;
-  }
-  _fullscreenController->EnterForceFullscreenMode(
-      /*insets_update_enabled=*/true, trigger);
 }
 
 - (void)showAddAccountWithAccessPoint:(signin_metrics::AccessPoint)accessPoint
@@ -2030,7 +1919,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
   [self dismissSearchWhatYouSeePromo];
   [self dismissPriceTrackingPromo];
   [self dismissTabGroupsPromo];
-  [self dismissNotificationsOptIn];
 
   [self cancelCollaborationFlows];
   [self.NTPCoordinator clearPresentedState];
@@ -2048,6 +1936,54 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
       clearPresentedStateWithCompletion:completion
                          dismissOmnibox:dismissOmnibox
          dismissPresentedViewController:dismissPresentedViewController];
+}
+
+#pragma mark - VoiceSearchCommands
+
+- (void)preloadVoiceSearch {
+  if (IsVoiceSearchEvolutionPhase1Enabled()) {
+    return;
+  }
+  // Preload VoiceSearchController and views and view controllers needed
+  // for voice search.
+  [_voiceSearchController prepareToAppear];
+}
+
+- (void)startVoiceSearch {
+  id<SceneCommands> sceneHandler =
+      HandlerForProtocol(self.browser->GetCommandDispatcher(), SceneCommands);
+  [sceneHandler stopAllVoiceSearch];
+
+  if (!IsVoiceSearchEvolutionPhase1Enabled()) {
+    [_viewController startVoiceSearch];
+    return;
+  }
+
+  [IntentDonationHelper donateIntent:IntentType::kOpenVoiceSearch];
+
+  // Voice Search shouldn't be covered by other UI. The composebox is dismissed
+  // asynchronously, so wait for it before presenting Voice Search.
+  [self closeFindInPage];
+  __weak __typeof(self) weakSelf = self;
+  [self hideComposeboxImmediately:NO
+                       completion:^{
+                         [weakSelf startVoiceSearchCoordinator];
+                       }];
+}
+
+- (void)stopVoiceSearch {
+  if (IsVoiceSearchEvolutionPhase1Enabled()) {
+    // TODO(crbug.com/571184218): Stop spoken result playback.
+    [self stopVoiceSearchCoordinator];
+    return;
+  }
+
+  if (!_voiceSearchController.audioPlaying) {
+    return;
+  }
+
+  // Calling showVoiceSearch stops TTS audio if it is playing.
+  [_viewController startVoiceSearch];
 }
 
 #pragma mark - Voice Search helpers
@@ -2232,7 +2168,9 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
     // currently focused. The mode is force to avoid the bottom Omnibox
     // appearing above the find in page collapsed toolbar when scrolling.
     if (!IsFullscreenRefactoringEnabled()) {
-      [self forceFullscreenMode:FullscreenModeTransitionTrigger::kForcedByCode];
+      _fullscreenController->EnterForceFullscreenMode(
+          /*insets_update_enabled=*/true,
+          FullscreenModeTransitionTrigger::kForcedByCode);
     }
     helper->SetFindUIActive(true);
   }
@@ -3117,14 +3055,6 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
                     ->IsWebUsageEnabled();
 }
 
-#pragma mark - NotificationsOptInCoordinatorDelegate
-
-- (void)notificationsOptInScreenDidFinish:
-    (NotificationsOptInCoordinator*)coordinator {
-  CHECK_EQ(coordinator, _notificationsOptInCoordinator);
-  [self dismissNotificationsOptIn];
-}
-
 #pragma mark - SigninReauthCoordinatorDelegate
 
 - (void)reauthFinishedWithResult:(ReauthResult)result
@@ -3158,6 +3088,13 @@ constexpr CGFloat kSnackbarFloatingBottomMargin = 10.0;
 - (void)voiceSearchCoordinatorDidFinish:(ChromeCoordinator*)coordinator {
   CHECK_EQ(coordinator, _voiceSearchCoordinator);
   [self stopVoiceSearchCoordinator];
+}
+
+- (void)voiceSearchCoordinatorDidRequestRetry:(ChromeCoordinator*)coordinator {
+  if (!self.started) {
+    return;
+  }
+  [self startVoiceSearch];
 }
 
 @end

@@ -48,6 +48,7 @@ class PointerInputObserver;
 class PointerTracker;
 class SessionInactivityDetector;
 class SessionView;
+class SpeakerVolumeWarningDetector;
 class TtcDebugSession;
 class TtcKeyedService;
 class TtcToolCallTracer;
@@ -77,8 +78,6 @@ class SessionControllerImpl : public SessionController,
   DebugSink* GetDebugSink() override;
   void SetSessionLifecycle(SessionLifecycle lifecycle) override;
   void SetSessionId(const std::string& session_id) override;
-  void ProcessToolCall(const ToolRequest& tool_request,
-                       ToolResponseCallback tool_response_callback) override;
   void ProcessToolCallBatch(std::vector<PendingToolCall> tool_calls) override;
   std::vector<ToolDefinition> GetToolDefinitions() override;
   void UserAudioLevelUpdate(float audio_level) override;
@@ -97,6 +96,8 @@ class SessionControllerImpl : public SessionController,
   bool SetMicMuted(bool muted) override;
   bool IsMicMuted() const override;
   Speaker GetSpeaker() const override;
+  bool CanSaveDebugTrace() const override;
+  void SaveDebugTrace() override;
 
   // VoiceFocusedContentsTracker::Observer implementation:
   void OnVoiceFocusedContentsChanged(
@@ -143,6 +144,7 @@ class SessionControllerImpl : public SessionController,
   void OnInactivityTimeout();
   void OnSessionEndConditionDetected(
       SessionEndConditionDetector::Reason reason);
+  void NotifySpeakerVolumeWarning(SpeakerVolumeWarning warning);
 
   // Notifies observers of the tool call completion and returns the response to
   // forward it to the chained callback.
@@ -206,6 +208,10 @@ class SessionControllerImpl : public SessionController,
   std::unique_ptr<TtcPageContextMonitor> page_context_monitor_;
   std::unique_ptr<SessionInactivityDetector> inactivity_detector_;
   std::unique_ptr<SessionEndConditionDetector> session_end_condition_detector_;
+  // Created when the session goes live if kTtcSpeakerVolumeWarning is enabled
+  // on a platform that can read the output volume.
+  std::unique_ptr<SpeakerVolumeWarningDetector>
+      speaker_volume_warning_detector_;
 
   base::WeakPtrFactory<SessionControllerImpl> weak_ptr_factory_{this};
 };

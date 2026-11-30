@@ -124,6 +124,8 @@ class FakeTabGroupsOrganizerPage
     run_loop.Run();
   }
 
+  void FlushForTesting() { receiver_.FlushForTesting(); }
+
   const std::vector<organizer_panel::mojom::TabGroupPtr>& added_groups() const {
     return added_groups_;
   }
@@ -832,6 +834,80 @@ IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerBrowserTest,
+                       NonSavedTabGroupPersistsWhenMovedToAnotherWindow) {
+  tab_groups::TabGroupSyncService* service = sync_service();
+  ASSERT_TRUE(service);
+  service->SetIsInitializedForTesting(false);
+
+  // Add a second tab so detaching the grouped tab leaves the host window open.
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("about:blank"),
+      ui::mojom::WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  ASSERT_EQ(2, browser()->GetTabStripModel()->count());
+
+  tab_groups::TabGroupId local_id =
+      browser()->GetTabStripModel()->AddToNewGroup({0});
+  tab_groups::TabGroupVisualData initial_visuals(
+      u"Moved Unsaved Group", tab_groups::TabGroupColorId::kCyan);
+  browser()->GetTabStripModel()->ChangeTabGroupVisuals(local_id,
+                                                       initial_visuals);
+  ASSERT_FALSE(service->GetGroup(local_id).has_value());
+
+  // Host the handler in the ungrouped tab so detaching tab 0 does not affect
+  // the WebContents it points to.
+  browser()->GetTabStripModel()->ActivateTabAt(1);
+  FakeTabGroupsOrganizerPage page;
+  mojo::Remote<organizer_panel::mojom::TabGroupsOrganizerPageHandler>
+      handler_remote;
+  TabGroupsOrganizerPageHandler handler(
+      handler_remote.BindNewPipeAndPassReceiver(), page.BindAndPassRemote(),
+      browser()->GetTabStripModel()->GetActiveWebContents());
+
+  const std::string unsaved_id = tab_groups::LocalTabGroupIDToString(local_id);
+
+  BrowserWindowInterface* browser2 = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(browser2);
+  browser2->GetTabStripModel()->InsertDetachedTabGroupAt(
+      browser()->GetTabStripModel()->DetachTabGroupForInsertion(local_id), 0);
+  page.FlushForTesting();
+
+  ASSERT_TRUE(page.removed_group_ids().empty());
+  ASSERT_TRUE(page.added_groups().empty());
+  ASSERT_EQ(1u, page.updated_groups().size());
+  EXPECT_EQ(page.updated_groups()[0]->id, unsaved_id);
+  EXPECT_EQ(page.updated_groups()[0]->title, "Moved Unsaved Group");
+  EXPECT_EQ(page.updated_groups()[0]->color,
+            tab_groups::TabGroupColorId::kCyan);
+  EXPECT_TRUE(page.updated_groups()[0]->is_open);
+
+  base::test::TestFuture<std::vector<organizer_panel::mojom::TabGroupPtr>>
+      future;
+  handler_remote->GetTabGroups(future.GetCallback());
+  const std::vector<organizer_panel::mojom::TabGroupPtr>& returned_groups =
+      future.Get();
+  ASSERT_EQ(1u, returned_groups.size());
+  EXPECT_EQ(returned_groups[0]->id, unsaved_id);
+  EXPECT_EQ(returned_groups[0]->title, "Moved Unsaved Group");
+
+  // Updates and closure in the destination window continue to notify the page.
+  tab_groups::TabGroupVisualData updated_visuals(
+      u"Renamed After Move", tab_groups::TabGroupColorId::kOrange);
+  browser2->GetTabStripModel()->ChangeTabGroupVisuals(local_id,
+                                                      updated_visuals);
+  page.WaitForUpdatedCount(2);
+  EXPECT_EQ(page.updated_groups()[1]->id, unsaved_id);
+  EXPECT_EQ(page.updated_groups()[1]->title, "Renamed After Move");
+  EXPECT_EQ(page.updated_groups()[1]->color,
+            tab_groups::TabGroupColorId::kOrange);
+
+  browser2->GetTabStripModel()->RemoveFromGroup({0});
+  page.WaitForTabGroupRemoved();
+  ASSERT_EQ(1u, page.removed_group_ids().size());
+  EXPECT_EQ(page.removed_group_ids()[0], unsaved_id);
+}
+
+IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerBrowserTest,
                        OpenTabGroupFocusesNonSavedGroupInAnotherWindow) {
   tab_groups::TabGroupSyncService* service = sync_service();
   ASSERT_TRUE(service);
@@ -1114,6 +1190,107 @@ IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerContextMenuBrowserTest,
   histogram_tester.ExpectBucketCount(
       "Tabs.Organizer.CloseAction",
       OrganizerPanelCloseAction::kOpenTabGroupMenu, 1);
+}
+
+IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerContextMenuBrowserTest,
+                       ShowContextMenuInIncognito) {
+  BrowserWindowInterface* const incognito_browser = CreateIncognitoBrowser();
+  ASSERT_TRUE(incognito_browser);
+  ASSERT_TRUE(AddTabAtIndexToBrowser(incognito_browser, 1, GURL("about:blank"),
+                                     ui::PAGE_TRANSITION_LINK, true));
+
+  TabStripModel* const tsm = incognito_browser->GetTabStripModel();
+  ASSERT_EQ(2, tsm->count());
+  const tab_groups::TabGroupId local_id = tsm->AddToNewGroup({0});
+
+  OrganizerPanelController* const organizer_controller =
+      OrganizerPanelController::From(incognito_browser);
+  ASSERT_TRUE(organizer_controller);
+  organizer_controller->SetOrganizerVisible(true, /*immediate=*/true);
+  RunScheduledLayouts();
+  ASSERT_TRUE(organizer_controller->IsOrganizerPanelVisible());
+  content::WebContents* const host_contents =
+      organizer_controller->web_contents();
+  ASSERT_TRUE(host_contents);
+
+  FakeTabGroupsOrganizerPage page;
+  mojo::Remote<organizer_panel::mojom::TabGroupsOrganizerPageHandler>
+      handler_remote;
+  TabGroupsOrganizerPageHandler handler(
+      handler_remote.BindNewPipeAndPassReceiver(), page.BindAndPassRemote(),
+      host_contents);
+
+  base::test::TestFuture<std::vector<organizer_panel::mojom::TabGroupPtr>>
+      groups_future;
+  handler_remote->GetTabGroups(groups_future.GetCallback());
+  const std::vector<organizer_panel::mojom::TabGroupPtr>& returned_groups =
+      groups_future.Get();
+  ASSERT_EQ(1u, returned_groups.size());
+  EXPECT_EQ(returned_groups[0]->id,
+            tab_groups::LocalTabGroupIDToString(local_id));
+
+  handler_remote->ShowContextMenu(returned_groups[0]->id,
+                                  gfx::Rect(10, 20, 30, 40), base::DoNothing());
+  handler_remote.FlushForTesting();
+  ASSERT_TRUE(handler.IsContextMenuRunningForTesting());
+
+  tab_groups::STGTabsMenuModel* const model = handler.menu_model_for_testing();
+  ASSERT_TRUE(model);
+  EXPECT_FALSE(GetIndexOfElementId(
+                   model, tab_groups::STGTabsMenuModel::kDeleteGroupMenuItem)
+                   .has_value());
+  EXPECT_FALSE(GetIndexOfElementId(
+                   model, tab_groups::STGTabsMenuModel::kLeaveGroupMenuItem)
+                   .has_value());
+
+  std::optional<size_t> close_index =
+      GetIndexOfElementId(model, tab_groups::STGTabsMenuModel::kCloseGroup);
+  ASSERT_TRUE(close_index.has_value());
+  model->ActivatedAt(close_index.value());
+  EXPECT_FALSE(tsm->group_model()->ContainsTabGroup(local_id));
+  EXPECT_FALSE(organizer_controller->IsOrganizerPanelVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(TabGroupsOrganizerPageHandlerContextMenuBrowserTest,
+                       ShowContextMenuForUnsavedGroupInRegularProfile) {
+  tab_groups::TabGroupSyncService* const service = sync_service();
+  ASSERT_TRUE(service);
+
+  TabStripModel* const tsm = browser()->GetTabStripModel();
+  const tab_groups::TabGroupId local_id = tsm->AddToNewGroup({0});
+  service->RemoveGroup(local_id);
+  ASSERT_FALSE(service->GetGroup(local_id).has_value());
+
+  OrganizerPanelController* const organizer_controller =
+      OrganizerPanelController::From(browser());
+  ASSERT_TRUE(organizer_controller);
+  organizer_controller->SetOrganizerVisible(true, /*immediate=*/true);
+  RunScheduledLayouts();
+  ASSERT_TRUE(organizer_controller->IsOrganizerPanelVisible());
+
+  FakeTabGroupsOrganizerPage page;
+  mojo::Remote<organizer_panel::mojom::TabGroupsOrganizerPageHandler>
+      handler_remote;
+  TabGroupsOrganizerPageHandler handler(
+      handler_remote.BindNewPipeAndPassReceiver(), page.BindAndPassRemote(),
+      organizer_controller->web_contents());
+
+  handler_remote->ShowContextMenu(tab_groups::LocalTabGroupIDToString(local_id),
+                                  gfx::Rect(10, 20, 30, 40), base::DoNothing());
+  handler_remote.FlushForTesting();
+  ASSERT_TRUE(handler.IsContextMenuRunningForTesting());
+
+  tab_groups::STGTabsMenuModel* const model = handler.menu_model_for_testing();
+  ASSERT_TRUE(model);
+  EXPECT_TRUE(
+      GetIndexOfElementId(model, tab_groups::STGTabsMenuModel::kCloseGroup)
+          .has_value());
+  EXPECT_FALSE(GetIndexOfElementId(
+                   model, tab_groups::STGTabsMenuModel::kDeleteGroupMenuItem)
+                   .has_value());
+  EXPECT_FALSE(GetIndexOfElementId(
+                   model, tab_groups::STGTabsMenuModel::kLeaveGroupMenuItem)
+                   .has_value());
 }
 
 }  // namespace

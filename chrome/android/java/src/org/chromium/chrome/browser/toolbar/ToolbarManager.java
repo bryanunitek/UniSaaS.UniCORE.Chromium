@@ -75,7 +75,6 @@ import org.chromium.chrome.browser.back_press.BackPressMetrics.PredictiveGesture
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.bookmarks.BookmarkModelObserver;
 import org.chromium.chrome.browser.bookmarks.TabBookmarker;
-import org.chromium.chrome.browser.bottombar.BottomBarContainerCoordinator;
 import org.chromium.chrome.browser.browser_controls.BottomControlsStacker;
 import org.chromium.chrome.browser.browser_controls.BottomControlsStacker.LayerType;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsSizer;
@@ -238,6 +237,7 @@ import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuDelegate;
 import org.chromium.chrome.browser.ui.appmenu.MenuButtonDelegate;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarConfigUtils;
+import org.chromium.chrome.browser.ui.bottombar.BottomBarContainerCoordinator;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarEducationDialogCoordinator;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarHostManager;
 import org.chromium.chrome.browser.ui.bottombar.BottomBarMetrics;
@@ -2966,9 +2966,10 @@ public class ToolbarManager
 
         PictureInPictureWindowManagerBridge.initializeWithNative();
 
-        if (DownloadFeatures.isDownloadToolbarButtonEnabled()) {
-            // The offline content aggregator requires native, so the download model, controller and
-            // tray are created here.
+        if (DownloadFeatures.isDownloadToolbarButtonEnabled()
+                && mToolbarLayout instanceof ToolbarTablet) {
+            // Only ToolbarTablet has the download button stub, and the offline content aggregator
+            // requires native, so the download model, controller and tray are created here.
             mDownloadStateModel = new DownloadStateModel(OfflineContentAggregatorFactory.get());
             mDownloadToolbarButtonController =
                     new DownloadToolbarButtonController(
@@ -2994,6 +2995,9 @@ public class ToolbarManager
     }
 
     private void onDownloadButtonClicked() {
+        if (mDownloadToolbarButtonController != null) {
+            mDownloadToolbarButtonController.recordButtonClicked();
+        }
         if (mDownloadTrayCoordinator != null) {
             mDownloadTrayCoordinator.toggleFullTray();
         }

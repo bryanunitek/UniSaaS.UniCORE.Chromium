@@ -184,6 +184,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
+#include "base/mac/workgroup.h"
 #include "content/renderer/theme_helper_mac.h"
 #include "third_party/blink/public/platform/mac/web_scrollbar_theme.h"
 #endif
@@ -1368,11 +1369,6 @@ void RenderThreadImpl::SetIsIsolatedContext(bool value) {
   blink::SetIsIsolatedContext(value);
 }
 
-void RenderThreadImpl::SetWebUIResourceUrlToCodeCacheMap(
-    const base::flat_map<GURL, int>& resource_map) {
-  blink_platform_impl_->set_webui_resource_to_code_cache_id_map(resource_map);
-}
-
 void RenderThreadImpl::CompositingModeFallbackToSoftware() {
   gpu_->LoseChannel();
   is_gpu_compositing_disabled_ = true;
@@ -1585,6 +1581,13 @@ RenderThreadImpl::GetMediaSequencedTaskRunner() {
   return media_thread_->task_runner();
 }
 
+// static
+gpu::SchedulingPriority RenderThreadImpl::GetGpuWorkerStreamPriority() {
+  return base::FeatureList::IsEnabled(features::kLowPriorityGpuWorkerStream)
+             ? gpu::SchedulingPriority::kLow
+             : kGpuStreamPriorityWorker;
+}
+
 scoped_refptr<viz::RasterContextProvider>
 RenderThreadImpl::SharedCompositorWorkerContextProvider(
     cc::RasterDarkModeFilter* dark_mode_filter) {
@@ -1616,13 +1619,10 @@ RenderThreadImpl::SharedCompositorWorkerContextProvider(
       support_gpu_rasterization ? gpu::SharedMemoryLimits::ForGPURasterContext()
                                 : gpu::SharedMemoryLimits();
   base::TimeTicks create_start_time = base::TimeTicks::Now();
-  const gpu::SchedulingPriority stream_priority =
-      base::FeatureList::IsEnabled(features::kLowPriorityGpuWorkerStream)
-          ? gpu::SchedulingPriority::kLow
-          : kGpuStreamPriorityWorker;
   shared_worker_context_provider_ =
       viz::ContextProviderCommandBuffer::CreateForRaster(
-          std::move(gpu_channel_host), kGpuStreamIdWorker, stream_priority,
+          std::move(gpu_channel_host), kGpuStreamIdWorker,
+          GetGpuWorkerStreamPriority(),
           GURL("chrome://gpu/RenderThreadImpl::CreateOffscreenContext/"
                "RenderWorker"),
           /*automatic_flushes=*/false, /*support_locking=*/true,
@@ -1668,12 +1668,9 @@ void RenderThreadImpl::SharedMediaContextProvider(
 
   auto shared_memory_limits = gpu::SharedMemoryLimits::ForGPURasterContext();
 
-  const gpu::SchedulingPriority stream_priority =
-      base::FeatureList::IsEnabled(features::kLowPriorityGpuWorkerStream)
-          ? gpu::SchedulingPriority::kLow
-          : kGpuStreamPriorityWorker;
   auto context_provider = viz::ContextProviderCommandBuffer::CreateForRaster(
-      std::move(gpu_channel_host), kGpuStreamIdWorker, stream_priority,
+      std::move(gpu_channel_host), kGpuStreamIdWorker,
+      GetGpuWorkerStreamPriority(),
       GURL("chrome://gpu/RenderThreadImpl::CreateOffscreenContext/"
            "MediaWorker"),
       /*automatic_flushes=*/false, /*support_locking=*/true,
@@ -1716,6 +1713,12 @@ void RenderThreadImpl::OnRendererHidden() {
         base::Process::Priority::kBestEffort);
   }
 
+#if BUILDFLAG(IS_MAC)
+  if (!IsInBrowserProcess()) {
+    base::mac::SetProcessForegroundWorkgroupEnabled(false);
+  }
+#endif
+
   blink_isolates_pressure_listener_.OnRendererHidden();
 #if BUILDFLAG(IS_ANDROID)
   blink::WebMemoryFeatures::SetRendererVisible(false);
@@ -1728,6 +1731,13 @@ void RenderThreadImpl::OnRendererVisible() {
     blink::WebV8Features::SetIsolatePriority(
         base::Process::Priority::kUserBlocking);
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (!IsInBrowserProcess()) {
+    base::mac::SetProcessForegroundWorkgroupEnabled(true);
+  }
+#endif
+
   blink_isolates_pressure_listener_.OnRendererVisible();
 #if BUILDFLAG(IS_ANDROID)
   blink::WebMemoryFeatures::SetRendererVisible(true);

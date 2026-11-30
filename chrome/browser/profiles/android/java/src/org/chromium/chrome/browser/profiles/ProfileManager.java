@@ -10,6 +10,7 @@ import org.jni_zero.CalledByNative;
 import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
+import org.chromium.base.Callback;
 import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
@@ -119,11 +120,11 @@ public class ProfileManager {
      * by native, so that it can be used before native is initialized. Returns null if native hasn't
      * recorded one yet.
      *
-     * <p>Native records the profile it starts with, and, with AndroidMultiprofileStartupData, the
-     * profile it will start with whenever the last used profile changes, e.g. when a profile is
-     * activated. This is only a hint for the profile that native will start with: until native
-     * starts, it may be stale, e.g. after a crash or a flag change. Callers must check it against
-     * the profile native starts with.
+     * <p>Native records the profile it starts with, and, with AndroidMultiprofile, the profile it
+     * will start with whenever the last used profile changes, e.g. when a profile is activated.
+     * This is only a hint for the profile that native will start with: until native starts, it may
+     * be stale, e.g. after a crash or a flag change. Callers must check it against the profile
+     * native starts with.
      */
     public static @Nullable String getLastUsedProfileBaseName() {
         return ChromeSharedPreferences.getInstance()
@@ -133,6 +134,19 @@ public class ProfileManager {
     /** Return the fully loaded and initialized Profiles (excluding off the record Profiles). */
     public static List<Profile> getLoadedProfiles() {
         return ProfileManagerJni.get().getLoadedProfiles();
+    }
+
+    /**
+     * Asynchronously creates a new profile in the next available multiprofile directory. Must only
+     * be called if {@code kAndroidMultiprofile} is enabled.
+     *
+     * @param name The name of the new profile. Must not be empty.
+     * @param initializedCallback Called when profile initialization is done, with the created
+     *     {@link Profile} or null if creation failed.
+     */
+    public static void createMultiProfileAsync(
+            String name, Callback<@Nullable Profile> initializedCallback) {
+        ProfileManagerJni.get().createMultiProfileAsync(name, initializedCallback);
     }
 
     public static void onProfileActivated(Profile profile) {
@@ -179,5 +193,10 @@ public class ProfileManager {
 
         @JniType("std::vector<Profile*>")
         List<Profile> getLoadedProfiles();
+
+        void createMultiProfileAsync(
+                @JniType("std::u16string") String name,
+                @JniType("base::OnceCallback<void(Profile*)>")
+                        Callback<@Nullable Profile> initializedCallback);
     }
 }

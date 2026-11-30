@@ -33,9 +33,8 @@ namespace policies {
 
 class WorkingSetTrimmerPolicyChromeOSTest;
 
-// ChromeOS specific WorkingSetTrimmerPolicy which uses the default policy on
-// all frames frozen, additionally it will add working set trim under memory
-// pressure.
+// ChromeOS specific WorkingSetTrimmerPolicy which trims working sets under
+// memory pressure.
 class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
                                         chromeos::PowerManagerClient::Observer,
                                         public base::MemoryConsumer {
@@ -50,15 +49,12 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
     // Returns ReclaimType other than kReclaimNone when ARCVM has been idle for
     // more than |arcvm_inactivity_time| and therefore is safe to reclaim its
     // memory. The function is called only on the UI thread.
-    // If |trim_once_type_after_arcvm_boot| is not kReclaimNone, the function
-    // returns |trim_once_type_after_arcvm_boot| when the function is called for
-    // the first time after ARCVM boot - in which case it will set the
-    // value of |is_first_trim_post_boot| output parameter to true.
+    // On the first call after ARCVM boot, the function returns
+    // kReclaimGuestPageCaches and sets |is_first_trim_post_boot| to true.
     // Use NULL for |is_first_trim_post_boot| if you don't care about
     // whether it is the first call post-boot or not.
     virtual mechanism::ArcVmReclaimType IsEligibleForReclaim(
         const base::TimeDelta& arcvm_inactivity_time,
-        mechanism::ArcVmReclaimType trim_once_type_after_arcvm_boot,
         bool* is_first_trim_post_boot) = 0;
   };
 
@@ -79,9 +75,6 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
   void OnTakenFromGraph(Graph* graph) override;
   void OnPassedToGraph(Graph* graph) override;
 
-  // ProcessNodeObserver implementation:
-  void OnAllFramesInProcessFrozen(const ProcessNode* process_node) override;
-
   // PowerManagerClient::Observer implementations:
   void SuspendImminent(power_manager::SuspendImminent::Reason reason) override;
   void SuspendDone(base::TimeDelta duration) override;
@@ -91,7 +84,6 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
   base::TimeDelta GetTimeSinceLastArcProcessTrim(base::ProcessId pid) const;
   void SetArcProcessLastTrimTime(base::ProcessId pid, base::TimeTicks time);
 
-  bool trim_on_freeze() const { return trim_on_freeze_; }
   bool trim_arc_on_memory_pressure() const {
     return trim_arc_on_memory_pressure_;
   }
@@ -108,8 +100,6 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
   void OnReleaseMemory() override;
   void OnUpdateMemoryLimit() override;
   virtual mechanism::WorkingSetTrimmerChromeOS* GetTrimmer();
-
-  void set_trim_on_freeze(bool enabled) { trim_on_freeze_ = enabled; }
 
   void set_trim_arc_on_memory_pressure(bool enabled) {
     trim_arc_on_memory_pressure_ = enabled;
@@ -129,7 +119,7 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
 
   // TrimArcVmProcesses will ask the delegate if it is safe to reclaim memory
   // from ARCVM, and do that when it is. These are virtual for testing.
-  virtual void TrimArcVmProcesses(bool is_critical);
+  virtual void TrimArcVmProcesses();
   virtual void OnTrimArcVmProcesses(mechanism::ArcVmReclaimType reclaim_type,
                                     bool is_first_trim_post_boot);
   virtual void OnArcVmTrimStarting();
@@ -158,7 +148,6 @@ class WorkingSetTrimmerPolicyChromeOS : public WorkingSetTrimmerPolicy,
   std::optional<base::MemoryConsumerRegistration> memory_consumer_registration_;
 
  private:
-  bool trim_on_freeze_ = false;
   bool trim_arc_on_memory_pressure_ = false;
   bool trim_arcvm_on_memory_pressure_ = false;
   bool trim_imperceptible_process_ = false;

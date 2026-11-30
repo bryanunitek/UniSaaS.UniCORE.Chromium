@@ -20,7 +20,6 @@
 #include "mojo/public/cpp/bindings/message.h"
 #include "net/base/isolation_info.h"
 #include "net/base/load_timing_info.h"
-#include "net/base/net_errors.h"
 #include "services/network/public/cpp/url_util.h"
 #include "services/network/public/mojom/network_context.mojom.h"
 #include "third_party/blink/public/common/features.h"
@@ -138,24 +137,17 @@ DeclarativePerformanceObserver::DeclarativePerformanceObserver(
     AddEntryToBuffer(BuildVisibilityStateEntry(started_in_foreground_));
   }
 
-  // The storage partition associated with the RenderFrameHost is guaranteed to
-  // be a `StoragePartitionImpl` in production and in all standard test
-  // harnesses. We can safely downcast it here to retrieve the DPO store.
-  // Note that `storage_partition_for_testing_` is only injected
-  // post-construction, so the constructor always retrieves the store from the
-  // default partition.
-  auto* partition =
-      static_cast<StoragePartitionImpl*>(rfh->GetStoragePartition());
-  DeclarativePerformanceObserverStore* store =
-      partition ? partition->GetDeclarativePerformanceObserverStore() : nullptr;
+  if (DeclarativePerformanceObserverStore* store = GetEarlyFailureStore()) {
+    store->SetEarlyFailurePolicy(url::Origin::Create(committed_url_),
+                                 policy->capture_early_failures);
+  }
 
-  if (store) {
-    url::Origin origin = url::Origin::Create(committed_url_);
-    store->SetEarlyFailurePolicy(origin, policy->capture_early_failures);
-    store->TakeEarlyFailureReports(
-        origin, base::BindOnce(
-                    &DeclarativePerformanceObserver::OnEarlyFailureReportsTaken,
-                    weak_factory_.GetWeakPtr()));
+  // Taking the reports deletes them from the store, so a prerendered document
+  // must not take them: if the prerender is discarded they would be lost
+  // without ever being sent. Leave them in the store and take them at
+  // activation instead.
+  if (!navigation_handle->IsInPrerenderedMainFrame()) {
+    TakeEarlyFailureReports();
   }
 }
 
@@ -206,6 +198,9 @@ void DeclarativePerformanceObserver::OnPrerenderActivation(
            base::NotFatalUntil::M160);
   CHECK(navigation_handle->IsPrerenderedPageActivation(),
         base::NotFatalUntil::M160);
+
+  // The constructor deferred this while the page was only prerendered.
+  TakeEarlyFailureReports();
 
   for (auto& entry : buffered_entries_) {
     if (entry.is_dict()) {
@@ -454,8 +449,7 @@ void DeclarativePerformanceObserver::DidObservePerformanceEntries(
 
 void DeclarativePerformanceObserver::RecordEarlyNavigationFailure(
     NavigationHandle* handle,
-    StoragePartition* partition,
-    int net_error) {
+    StoragePartition* partition) {
   if (!base::FeatureList::IsEnabled(
           blink::features::kDeclarativePerformanceObserver) ||
       !blink::features::
@@ -484,64 +478,31 @@ void DeclarativePerformanceObserver::RecordEarlyNavigationFailure(
     nav_start = now;
   }
 
-  const NavigationHandleTiming& timing = handle->GetNavigationHandleTiming();
-
   base::DictValue entry;
   entry.Set("name", origin.GetURL().spec());
   entry.Set("entryType", "navigation");
   entry.Set("startTime", 0.0);
+  // TODO(crbug.com/587822046): Failure time is carried in `duration` until the
+  // explainer settles where pre-header failure timestamps belong
+  // (https://github.com/explainers-by-googlers/declarative-performance-observer/issues/6).
   entry.Set("duration", (now - nav_start).InMillisecondsF());
   entry.Set("deliveryType", "");
 
+  // NavigationRequest only populates NavigationHandleTiming's DNS, connect, and
+  // SSL fields when a response head arrives
+  // (UpdateNavigationHandleTimingsOnResponseReceived()), whereas this path runs
+  // before any response head is received (when `!response()`). Leave network
+  // stage timestamps at 0 rather than reading NavigationHandleTiming (which
+  // would either be null or, if a post-redirect failure ever reaches here,
+  // carry the prior redirect hop's timings instead of the failed request's).
   entry.Set("responseStart", 0.0);
   entry.Set("requestStart", 0.0);
-
-  if (!timing.first_request_domain_lookup_start_time.is_null() &&
-      timing.first_request_domain_lookup_start_time >= nav_start) {
-    entry.Set("domainLookupStart",
-              (timing.first_request_domain_lookup_start_time - nav_start)
-                  .InMillisecondsF());
-    base::TimeTicks dns_end = timing.first_request_domain_lookup_end_time;
-    if (dns_end.is_null() ||
-        dns_end < timing.first_request_domain_lookup_start_time) {
-      dns_end = now;
-    }
-    entry.Set("domainLookupEnd", (dns_end - nav_start).InMillisecondsF());
-  } else {
-    entry.Set("domainLookupStart", 0.0);
-    entry.Set("domainLookupEnd", 0.0);
-  }
-
-  if (!timing.first_request_connect_start_time.is_null() &&
-      timing.first_request_connect_start_time >= nav_start) {
-    entry.Set("connectStart",
-              (timing.first_request_connect_start_time - nav_start)
-                  .InMillisecondsF());
-    base::TimeTicks connect_end = timing.first_request_connect_end_time;
-    if (connect_end.is_null() ||
-        connect_end < timing.first_request_connect_start_time) {
-      connect_end = now;
-    }
-    entry.Set("connectEnd", (connect_end - nav_start).InMillisecondsF());
-  } else {
-    entry.Set("connectStart", 0.0);
-    entry.Set("connectEnd", 0.0);
-  }
-
-  if (!timing.first_request_ssl_start_time.is_null() &&
-      timing.first_request_ssl_start_time >= nav_start) {
-    entry.Set(
-        "secureConnectionStart",
-        (timing.first_request_ssl_start_time - nav_start).InMillisecondsF());
-  } else {
-    entry.Set("secureConnectionStart", 0.0);
-  }
-
+  entry.Set("domainLookupStart", 0.0);
+  entry.Set("domainLookupEnd", 0.0);
+  entry.Set("connectStart", 0.0);
+  entry.Set("connectEnd", 0.0);
+  entry.Set("secureConnectionStart", 0.0);
   entry.Set("activationStart", 0.0);
-
-  base::DictValue error_detail;
-  error_detail.Set("netError", net::ErrorToShortString(net_error));
-  entry.Set("error", std::move(error_detail));
 
   store->StoreEarlyFailureReport(origin, std::move(entry));
 }
@@ -606,6 +567,31 @@ void DeclarativePerformanceObserver::FlushAbortedPostHeaderNavigation(
       isolation_info.network_anonymization_key(),
       base::DictValue().Set("entries", std::move(entries)));
   network_context->SendReportsAndRemoveSource(reporting_source);
+}
+
+DeclarativePerformanceObserverStore*
+DeclarativePerformanceObserver::GetEarlyFailureStore() const {
+  // The storage partition associated with the RenderFrameHost is guaranteed to
+  // be a `StoragePartitionImpl` in production and in all standard test
+  // harnesses. `storage_partition_for_testing_` is deliberately not consulted
+  // here: it can hold a `TestStoragePartition`, which is not a
+  // `StoragePartitionImpl`.
+  auto* partition = static_cast<StoragePartitionImpl*>(
+      render_frame_host().GetStoragePartition());
+  return partition ? partition->GetDeclarativePerformanceObserverStore()
+                   : nullptr;
+}
+
+void DeclarativePerformanceObserver::TakeEarlyFailureReports() {
+  DeclarativePerformanceObserverStore* store = GetEarlyFailureStore();
+  if (!store) {
+    return;
+  }
+  store->TakeEarlyFailureReports(
+      url::Origin::Create(committed_url_),
+      base::BindOnce(
+          &DeclarativePerformanceObserver::OnEarlyFailureReportsTaken,
+          weak_factory_.GetWeakPtr()));
 }
 
 void DeclarativePerformanceObserver::OnEarlyFailureReportsTaken(

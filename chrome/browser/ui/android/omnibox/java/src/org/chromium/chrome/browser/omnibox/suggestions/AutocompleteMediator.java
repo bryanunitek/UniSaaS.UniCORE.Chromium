@@ -100,6 +100,7 @@ import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.WebContents;
+import org.chromium.omnibox.mojom.NavigationPredictor;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.base.PageTransition;
 import org.chromium.ui.base.WindowAndroid;
@@ -421,16 +422,29 @@ class AutocompleteMediator
     }
 
     /**
+     * Retrieve the default (first) omnibox suggestion, if available.
+     *
+     * @return The default suggestion, or {@code null} if unavailable.
+     */
+    @Nullable AutocompleteMatch getDefaultMatch() {
+        if (mAutocompleteResult == null) return null;
+        var suggestions = mAutocompleteResult.getSuggestionsList();
+        return suggestions.isEmpty() ? null : suggestions.get(0);
+    }
+
+    /**
      * Retrieve the omnibox suggestion at the specified index. The index represents the ordering in
      * the underlying model. The index does not represent visibility due to the current scroll
      * position of the list.
      *
      * @param matchIndex The index of the suggestion to fetch.
-     * @return The suggestion at the given index.
+     * @return The suggestion at the given index, or {@code null} if unavailable or out of bounds.
      */
-    public @Nullable AutocompleteMatch getSuggestionAt(int matchIndex) {
-        return mAutocompleteResult != null
-                ? mAutocompleteResult.getSuggestionsList().get(matchIndex)
+    @Nullable AutocompleteMatch getSuggestionAtForTest(int matchIndex) {
+        if (mAutocompleteResult == null) return null;
+        var suggestions = mAutocompleteResult.getSuggestionsList();
+        return (matchIndex >= 0 && matchIndex < suggestions.size())
+                ? suggestions.get(matchIndex)
                 : null;
     }
 
@@ -777,7 +791,7 @@ class AutocompleteMediator
         if (!isInInputSession()) return;
 
         if (suggestion.getTakeoverAction() != null) {
-            onOmniboxActionClicked(suggestion.getTakeoverAction(), matchIndex);
+            onOmniboxActionClicked(suggestion, suggestion.getTakeoverAction(), matchIndex);
             return;
         }
 
@@ -841,6 +855,23 @@ class AutocompleteMediator
     @Override
     public void onSuggestionTouchDown(
             AutocompleteMatch suggestion, int matchIndex, long eventTime) {
+        onNavigationLikely(suggestion, matchIndex, eventTime, NavigationPredictor.TOUCH_DOWN);
+    }
+
+    /**
+     * Signals that the user is likely about to navigate to a suggestion (non-search matches are
+     * ignored natively).
+     *
+     * @param suggestion The AutocompleteMatch that is about to be opened.
+     * @param matchIndex Position of the suggestion in the drop down view.
+     * @param eventTime Uptime of the triggering input event in milliseconds.
+     * @param navigationPredictor The user interaction that triggered this signal.
+     */
+    void onNavigationLikely(
+            AutocompleteMatch suggestion,
+            int matchIndex,
+            long eventTime,
+            @NavigationPredictor.EnumType int navigationPredictor) {
         if (!isInInputSession()) return;
         if (mNumTouchDownEventForwardedInOmniboxSession
                 >= OmniboxFeatures.getMaxPrefetchesPerOmniboxSession()) {
@@ -851,9 +882,10 @@ class AutocompleteMediator
         OmniboxMetrics.recordSuggestionTouchDownDelay(
                 new UptimeMillisTimer(eventTime).getElapsedMillis());
 
+        @Nullable WebContents webContents = mSessionState.getContextualTasksWebContents();
         boolean wasPrefetchStarted =
-                mAutocomplete.onSuggestionTouchDown(
-                        mSessionState.getContextualTasksWebContents(), suggestion, matchIndex);
+                mAutocomplete.onNavigationLikely(
+                        webContents, suggestion, matchIndex, navigationPredictor);
         if (wasPrefetchStarted) {
             mNumPrefetchesStartedInOmniboxSession++;
             mLastPrefetchStartedSuggestion = suggestion;
@@ -861,11 +893,9 @@ class AutocompleteMediator
     }
 
     @Override
-    public void onOmniboxActionClicked(OmniboxAction action, int position) {
-        var match = getSuggestionAt(position);
-        if (match != null) {
-            recordMetrics(match, action, position, action.disposition);
-        }
+    public void onOmniboxActionClicked(
+            AutocompleteMatch suggestion, OmniboxAction action, int position) {
+        recordMetrics(suggestion, action, position, action.disposition);
         if (action.execute(mOmniboxActionDelegate)) {
             finishInteraction();
         }
@@ -1670,7 +1700,7 @@ class AutocompleteMediator
                 && urlText.trim().equals(mUrlTextAfterSuggestionsReceived.trim())) {
             // Common case: the user typed something, received suggestions, then pressed enter.
             // This triggers the Default Match.
-            return getSuggestionAt(0);
+            return getDefaultMatch();
         } else {
             // Less common case: there are no valid omnibox suggestions. This can happen if the
             // user tapped the URL bar to dismiss the suggestions, then pressed enter. This can
@@ -1909,14 +1939,16 @@ class AutocompleteMediator
         @Nullable AutocompleteMatch match =
                 autocomplete != null ? autocomplete.classify(query) : null;
 
-        GURL url;
-        if (match == null
-                || match.isSearchSuggestion()
-                || ToolModeUtils.isAimRequest(requestType)) {
-            url = TemplateUrlServiceFactory.getForProfile(profile).getUrlForVoiceSearchQuery(query);
-        } else {
-            url = match.getUrl();
-        }
+        @Nullable GURL directUrl =
+                ToolModeUtils.isAimRequest(requestType)
+                        ? null
+                        : OmniboxUrlUtils.getDirectVoiceNavigationUrl(match);
+        GURL url =
+                directUrl != null
+                        ? directUrl
+                        : TemplateUrlServiceFactory.getForProfile(profile)
+                                .getUrlForVoiceSearchQuery(query);
+        if (GURL.isEmptyOrInvalid(url)) return;
 
         boolean openInNewTab = shouldOpenAimRequestInNewTab();
         adjustGurlForRequestType(url, finalUrl -> finishLoadUrlFromVoice(finalUrl, openInNewTab));

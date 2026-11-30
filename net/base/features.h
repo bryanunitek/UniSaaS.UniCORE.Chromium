@@ -537,9 +537,6 @@ NET_EXPORT BASE_DECLARE_FEATURE(kForceThirdPartyCookieBlocking);
 // Enables Early Hints on HTTP/1.1.
 NET_EXPORT BASE_DECLARE_FEATURE(kEnableEarlyHintsOnHttp11);
 
-// Enables draft-07 version of WebTransport over HTTP/3.
-NET_EXPORT BASE_DECLARE_FEATURE(kEnableWebTransportDraft07);
-
 // Enables a smarter throttling strategy based in the server's IP.
 NET_EXPORT BASE_DECLARE_FEATURE(kWebTransportFineGrainedThrottling);
 
@@ -632,6 +629,14 @@ NET_EXPORT BASE_DECLARE_FEATURE(kDeviceBoundSessionsIncludeAudienceClaim);
 // deleted, and proactive refreshes do not start.
 // TODO(crbug.com/509885112): Remove once this has shipped to stable.
 NET_EXPORT BASE_DECLARE_FEATURE(kDeviceBoundSessionsDrainDeferredOnAllCanceled);
+
+// Controls whether a DBSC refresh without a cached challenge sends its
+// unsigned request while the session binding key is still being restored,
+// instead of waiting for the restore to finish first. Has no effect if
+// `kDeviceBoundSessionsRequireSameSiteRefresh` is disabled.
+// TODO(crbug.com/562888709): Remove this flag and the refresh path it replaces
+// once the experiment has concluded.
+NET_EXPORT BASE_DECLARE_FEATURE(kDeviceBoundSessionsConcurrentKeyRestore);
 
 // Enables more checks when creating a SpdySession for proxy. These checks are
 // already applied to non-proxy SpdySession creations.
@@ -848,17 +853,7 @@ NET_EXPORT extern const base::FeatureParam<std::string>
 // Finch-controlled list of ports that should be blocked on localhost.
 NET_EXPORT BASE_DECLARE_FEATURE(kRestrictAbusePortsOnLocalhost);
 
-// Enables TLS Trust Anchor IDs
-// (https://tlswg.org/tls-trust-anchor-ids/draft-ietf-tls-trust-anchor-ids.html),
-// a TLS extension to help the server serve a certificate that the client will
-// trust.
-NET_EXPORT BASE_DECLARE_FEATURE(kTLSTrustAnchorIDs);
-
-// Controls whether TLS Trust Anchor IDs that are not for MTCs are sent.
-NET_EXPORT BASE_DECLARE_FEATURE(kNonMtcTrustAnchorIDs);
-
-// Enables support for Merkle Tree Certificates. `kTLSTrustAnchorIDs` must also
-// be enabled for this to be useful.
+// Enables support for Merkle Tree Certificates.
 NET_EXPORT BASE_DECLARE_FEATURE(kVerifyMTCs);
 
 // Indicates if the client is participating in TCP socket pool limit
@@ -1237,6 +1232,24 @@ NET_EXPORT BASE_DECLARE_FEATURE(kValidateNegotiateCnameAllowlist);
 // with TCP (0ms main-job delay) and disables 0-RTT until a QUIC handshake
 // succeeds on the current network.
 NET_EXPORT BASE_DECLARE_FEATURE(kAssumeQuicBrokenUntilVerifiedOnCurrentNetwork);
+
+// If enabled, certificate parsing accepts serial numbers that are not valid DER
+// INTEGERs (e.g. empty or non-minimally encoded). This is disabled by default
+// and is available as an emergency restore switch.
+// TODO(crbug.com/533048005): Remove this flag once rejecting invalid serial
+// numbers has safely shipped to stable.
+NET_EXPORT BASE_DECLARE_FEATURE(kAllowInvalidCertificateSerialNumbers);
+
+// When enabled, QUIC defaults to Prague-Cubic (L4S) congestion control unless a
+// feature flag or connection option configures some other algorithm.
+// TODO(crbug.com/590261527): Remove this flag once it has been verified safe.
+NET_EXPORT BASE_DECLARE_FEATURE(kQuicDefaultPragueCubic);
+
+// If enabled, `PacFileFetcherImpl` blocks credentials (cookies, HTTP server
+// auth, and client certificates) when fetching PAC scripts.
+// TODO(crbug.com/588407199): Remove the `base::Feature` once it has been
+// verified safe.
+NET_EXPORT BASE_DECLARE_FEATURE(kBlockCredentialsInPacFileFetcher);
 
 }  // namespace net::features
 

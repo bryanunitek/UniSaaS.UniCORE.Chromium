@@ -204,6 +204,7 @@ ActorTask::ActorTask(base::PassKey<ActorKeyedService, ActorTask>,
                         : glic::mojom::FeatureMode::kUnspecified),
       skip_history_recording_(options.skip_history_recording),
       glic_initial_invocation_source_(options.glic_initial_invocation_source),
+      retain_tabs_after_act_(options.retain_tabs_after_act),
       policy_checker_(*policy_checker),
       delegate_(options.delegate),
       ui_weak_ptr_factory_(ui_event_dispatcher_.get()) {
@@ -473,7 +474,7 @@ void ActorTask::OnFinishedAct(
 
   // TODO(b/472322151): There's a subtle bug here - when we pause a task
   // callback_for_act_ is invoked immediately and
-  // ExecutionEngine::CancelOngoingActions is used to terminate ExecutionEngine.
+  // ExecutionEngine::CancelOngoingAct is used to terminate ExecutionEngine.
   // This relies on ActorTask's state not changing until the callback from
   // ExecutionEngine (this function) is invoked. However, if that takes longer
   // than expected and the task is resumed and a new action is sent to Act we
@@ -493,8 +494,19 @@ void ActorTask::OnFinishedAct(
     DCHECK(state_ == State::kCreated || state_ == State::kActing ||
            state_ == State::kReflecting);
     action_tracker_for_metrics_->OnFinishedAct(*result);
-    std::move(callback_for_act_)
-        .Run(std::move(action_results), std::move(observation_strategy));
+    // Remove surfaces before running the callback, which may call `Act()`
+    // again. Take the callback first in case removing a surface stops or pauses
+    // the task.
+    ActCallback callback = std::move(callback_for_act_);
+    base::WeakPtr<ActorTask> weak_this = GetWeakPtr();
+    ClearTabStateIfNotRetainingTabs();
+    std::move(callback).Run(std::move(action_results),
+                            std::move(observation_strategy));
+    // The callback may have destroyed the task or called Act() again. A new
+    // call owns the state from here.
+    if (!weak_this || callback_for_act_) {
+      return;
+    }
   }
 
   if (state_ == State::kActing) {
@@ -568,6 +580,9 @@ void ActorTask::Pause(bool from_actor) {
   }
 
   CancelOngoingActions(mojom::ActionResultCode::kTaskPaused);
+  // `OnFinishedAct()` does not clear tabs for a paused call, since the
+  // callback has already run.
+  ClearTabStateIfNotRetainingTabs();
   if (from_actor) {
     SetState(State::kPausedByActor);
   } else {
@@ -592,7 +607,7 @@ void ActorTask::Interrupt(bool retain_user_control,
   // TODO(crbug.com/484367299): Implement a proper actor task state for
   // interrupt-with-user-control.
   interrupted_task_needs_user_control_ = retain_user_control;
-  execution_engine_->PauseOngoingActions();
+  execution_engine_->PauseOngoingAct();
   interrupt_reason_ = interrupt_reason;
   SetState(State::kWaitingOnUser);
 }
@@ -630,7 +645,7 @@ bool ActorTask::CancelOngoingActions(mojom::ActionResultCode reason) {
     return false;
   }
   did_add_tabs_callback_.Cancel();
-  execution_engine_->CancelOngoingActions(reason);
+  execution_engine_->CancelOngoingAct(reason);
 
   switch (reason) {
     case mojom::ActionResultCode::kTaskWentAway:
@@ -712,9 +727,13 @@ void ActorTask::AddActorSurface(ActorSurfaceHandle actor_surface_handle,
   }
 
   if (controlled_tabs_.contains(actor_surface_handle)) {
+    const bool changed = last_actuated_tab_ != actor_surface_handle;
     last_actuated_tab_ = actor_surface_handle;
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(std::move(callback), MakeOkResult()));
+    if (changed) {
+      service_->NotifyTaskSurfacesChanged(*this);
+    }
     return;
   }
 
@@ -767,6 +786,7 @@ void ActorTask::AddActorSurface(ActorSurfaceHandle actor_surface_handle,
         FROM_HERE, base::BindOnce(&ActorTaskDelegate::OnTabAddedToTask,
                                   delegate_, id_, tab_handle));
   }
+  service_->NotifyTaskSurfacesChanged(*this);
 }
 
 void ActorTask::OnActorSurfacePromoted(
@@ -797,6 +817,7 @@ void ActorTask::OnActorSurfacePromoted(
   // and hears about the new visible tab through
   // `OnTaskTabsVisibilityChanged()`.
   RecomputeHasVisibleTab();
+  service_->NotifyTaskSurfacesChanged(*this);
 }
 
 void ActorTask::NotifyUiOfAddedTab(tabs::TabHandle tab_handle,
@@ -866,6 +887,9 @@ void ActorTask::RemoveActorSurface(ActorSurfaceHandle actor_surface_handle) {
     // before dispatching the event.
     ui_event_dispatcher_->OnActorTaskSyncChange(
         ui::UiEventDispatcher::RemoveTab{.task_id = id_, .handle = tab_handle});
+    if (!stopped_reason_.has_value()) {
+      service_->NotifyTaskSurfacesChanged(*this);
+    }
   }
 }
 
@@ -999,6 +1023,17 @@ void ActorTask::RecomputeHasVisibleTab() {
     delegate_->OnTaskTabsVisibilityChanged(id_, has_visible_tab_);
   }
   service_->NotifyTaskVisibilityChanged(*this);
+}
+
+void ActorTask::ClearTabStateIfNotRetainingTabs() {
+  if (retain_tabs_after_act_) {
+    return;
+  }
+  while (!controlled_tabs_.empty()) {
+    RemoveActorSurface(controlled_tabs_.begin()->first);
+  }
+  ResetToObserveTabsSet();
+  ResetAdditionalTabObservations();
 }
 
 void ActorTask::ResetToObserveTabsSet() {
@@ -1265,6 +1300,11 @@ void ActorTask::SetStepProgress(std::string step_progress) {
 void ActorTask::OnActRequested() {
   ui_event_dispatcher_->OnActorTaskSyncChange(
       ui::UiEventDispatcher::ActRequested{.task_id = id_});
+}
+
+void ActorTask::SetDelegateForTesting(
+    base::WeakPtr<ActorTaskDelegate> delegate) {
+  delegate_ = std::move(delegate);
 }
 
 // static

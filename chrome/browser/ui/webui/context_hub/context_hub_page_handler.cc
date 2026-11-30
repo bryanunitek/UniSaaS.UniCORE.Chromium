@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,6 +57,7 @@
 #include "chrome/browser/page_image_service/image_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
+#include "chrome/browser/ui/webui/context_hub/context_hub.mojom.h"
 #include "chrome/common/channel_info.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/favicon_base/fallback_icon_style.h"
@@ -86,6 +88,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/context_hub/memory_banks_shortcut.h"
 #include "chrome/browser/context_hub/record_replay/recording_artifacts.h"
+#include "chrome/browser/context_hub/record_replay/skill_recording_service.h"  // nogncheck
 #include "chrome/browser/context_hub/record_replay/skill_recording_service_factory.h"
 #include "chrome/browser/glic/host/context/glic_sharing_utils.h"  // nogncheck
 #include "chrome/browser/glic/host/glic.mojom.h"                  // nogncheck
@@ -93,6 +96,7 @@
 #include "chrome/browser/glic/public/glic_instance.h"             // nogncheck
 #include "chrome/browser/glic/public/glic_invoke_options.h"       // nogncheck
 #include "chrome/browser/glic/public/glic_keyed_service.h"        // nogncheck
+#include "chrome/browser/skills/skills_service_factory.h"         // nogncheck
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -416,8 +420,10 @@ ContextHubPageHandler::ContextHubPageHandler(
       page_->OnFirstPartyAutoTodosGenerationStateChanged(true);
     }
   }
-  // TODO(b/586300169): Observe `LaunchpadService` and forward task and
-  // generation state updates to `page_`.
+  if (launchpad::LaunchpadService* launchpad_service =
+          LaunchpadServiceFactory::GetForProfile(profile_)) {
+    launchpad_service_observation_.Observe(launchpad_service);
+  }
 #if !BUILDFLAG(IS_ANDROID)
   // Proactively prune stale clipboard staging directories (>1 hour old)
   // created during prior sessions so temporary user notes do not linger in
@@ -512,6 +518,17 @@ void ContextHubPageHandler::OnMemoryBankEntriesDeleted(
   page_->OnMemoryBankEntriesDeleted(ids);
 }
 
+void ContextHubPageHandler::OnTasksChanged(
+    base::span<const launchpad::LaunchpadTask> tasks) {
+  page_->OnTasksChanged(
+      std::vector<launchpad::LaunchpadTask>(tasks.begin(), tasks.end()));
+}
+
+void ContextHubPageHandler::OnTasksGenerationStateChanged(
+    const launchpad::TasksGenerationMetadata& metadata) {
+  page_->OnTasksGenerationStateChanged(metadata);
+}
+
 #if !BUILDFLAG(IS_ANDROID)
 void ContextHubPageHandler::OnTranscriptUpdate(const std::string& text,
                                                base::TimeDelta timestamp,
@@ -519,6 +536,43 @@ void ContextHubPageHandler::OnTranscriptUpdate(const std::string& text,
   page_->OnTranscriptUpdate(text, timestamp, is_final);
 }
 #endif
+
+void ContextHubPageHandler::OnAutoTabGroupsPreferencesChanged(
+    const std::string& effective_text,
+    browser::context_hub::mojom::PreferencesChangeSource source) {
+  page_->OnAutoTabGroupsPreferencesChanged(effective_text, source);
+}
+
+void ContextHubPageHandler::GetAutoTabGroupsPreferences(
+    GetAutoTabGroupsPreferencesCallback callback) {
+  context_hub::ContextHubService* service =
+      ContextHubServiceFactory::GetForProfile(profile_);
+  std::move(callback).Run(service
+                              ? service->GetEffectiveAutoTabGroupsPreferences()
+                              : std::string());
+}
+
+void ContextHubPageHandler::SetAutoTabGroupsPreferences(
+    const std::string& text,
+    SetAutoTabGroupsPreferencesCallback callback) {
+  // The WebUI measures the draft in UTF-8 bytes (TextEncoder) against the
+  // same cap and disables Save when over it, and JS Mojo bindings encode
+  // strings as UTF-8, so oversized or non-UTF-8 inputs did not come from our
+  // UI.
+  if (text.size() >
+          browser::context_hub::mojom::kMaxAutoTabGroupsPreferencesLength ||
+      !base::IsStringUTF8AllowingNoncharacters(text)) {
+    receiver_.ReportBadMessage("Invalid AutoTabGroups preferences");
+    return;
+  }
+  context_hub::ContextHubService* service =
+      ContextHubServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    std::move(callback).Run(false);
+    return;
+  }
+  std::move(callback).Run(service->SetAutoTabGroupsPreferences(text));
+}
 
 void ContextHubPageHandler::GenerateFirstPartyAutoTodos(
     GenerateFirstPartyAutoTodosCallback callback) {
@@ -880,6 +934,46 @@ glic::GlicKeyedService* GetGlicServiceIfEnabled(Profile* profile) {
     return nullptr;
   }
   return glic::GlicKeyedService::Get(profile);
+}
+
+void MaybeInvokeGlicWithSkillInstructions(Profile* profile,
+                                          content::WebContents* web_contents,
+                                          std::string_view skill_instructions) {
+  if (!web_contents ||
+      !skills::SkillsServiceFactory::IsSkillsEnabledForProfile(profile)) {
+    return;
+  }
+  glic::GlicKeyedService* glic_service = GetGlicServiceIfEnabled(profile);
+  if (!glic_service) {
+    return;
+  }
+  tabs::TabInterface* tab =
+      tabs::TabInterface::MaybeGetFromContents(web_contents);
+  if (!tab) {
+    return;
+  }
+
+  glic::GlicInvokeOptions options(
+      glic::Target(*tab, glic::NewConversation()),
+      glic::mojom::InvocationSource::kContextHubRecordReplay);
+
+  // Unlocalized LLM prompt prefix used to seed Glic skill creation for the
+  // experimental Record and Replay feature.
+  // TODO(crbug.com/587049387): Move to a localized GRD string resource once GRD
+  // strings are added.
+  std::string prompt =
+      base::StrCat({"Help me create and save a Chrome skill with the following "
+                    "instructions:\n\n",
+                    skill_instructions});
+  options.prompts.push_back(std::move(prompt));
+  options.pin_on_bind = false;
+  options.disable_zss = true;
+  options.wait_for_panel_open = true;
+  if (!glic::GlicEnabling::HasConsentedForProfile(profile)) {
+    options.timeout = base::Minutes(5);
+  }
+
+  glic_service->Invoke(std::move(options));
 }
 #endif
 
@@ -1949,6 +2043,19 @@ void ContextHubPageHandler::OnCopyAttachmentsToClipboardWritten(
   std::move(callback).Run(
       browser::context_hub::mojom::CopyAttachmentsToClipboardStatus::kSuccess);
 }
+
+void ContextHubPageHandler::OnSkillGeneratedForGlic(
+    GenerateSkillFromRecordingCallback callback,
+    std::optional<std::string> skill_instructions) {
+  if (!skill_instructions.has_value() || skill_instructions->empty()) {
+    std::move(callback).Run(std::string());
+    return;
+  }
+
+  MaybeInvokeGlicWithSkillInstructions(profile_, web_contents_,
+                                       skill_instructions.value());
+  std::move(callback).Run(std::move(skill_instructions).value());
+}
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 void ContextHubPageHandler::StartSkillRecording() {
@@ -1978,6 +2085,24 @@ void ContextHubPageHandler::StopSkillRecording(
 #endif  // !BUILDFLAG(IS_ANDROID)
 }
 
+void ContextHubPageHandler::GenerateSkillFromRecording(
+    GenerateSkillFromRecordingCallback callback) {
+#if BUILDFLAG(IS_ANDROID)
+  std::move(callback).Run(std::string());
+#else
+  context_hub::SkillRecordingService* service =
+      SkillRecordingServiceFactory::GetForProfile(profile_);
+  if (!service) {
+    std::move(callback).Run(std::string());
+    return;
+  }
+
+  service->GenerateSkillFromRecording(
+      base::BindOnce(&ContextHubPageHandler::OnSkillGeneratedForGlic,
+                     weak_factory_.GetWeakPtr(), std::move(callback)));
+#endif  // BUILDFLAG(IS_ANDROID)
+}
+
 void ContextHubPageHandler::GenerateTasks(GenerateTasksCallback callback) {
   launchpad::LaunchpadService* service =
       LaunchpadServiceFactory::GetForProfile(profile_);
@@ -1994,15 +2119,19 @@ void ContextHubPageHandler::GetTasks(GetTasksCallback callback) {
   launchpad::LaunchpadService* service =
       LaunchpadServiceFactory::GetForProfile(profile_);
   if (!service) {
-    std::move(callback).Run({});
+    std::move(callback).Run({}, launchpad::TasksGenerationMetadata());
     return;
   }
 
+  const launchpad::TasksGenerationMetadata metadata =
+      service->GetGenerationMetadata();
   service->GetAllTasks(base::BindOnce(
-      [](GetTasksCallback callback,
+      [](GetTasksCallback callback, launchpad::TasksGenerationMetadata metadata,
          std::vector<launchpad::LaunchpadTask> tasks) {
-        std::move(callback).Run(tasks);
+        std::move(callback).Run(std::move(tasks), std::move(metadata));
       },
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          std::move(callback), std::vector<launchpad::LaunchpadTask>())));
+          std::move(callback), std::vector<launchpad::LaunchpadTask>(),
+          metadata),
+      metadata));
 }

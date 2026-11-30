@@ -15,6 +15,7 @@
 #include "base/notreached.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/webui/context_hub/context_hub.mojom.h"
+#include "components/personal_context/proto/features/common_data.pb.h"
 #include "mojo/public/cpp/base/time_mojom_traits.h"
 #include "third_party/abseil-cpp/absl/functional/overload.h"
 #include "url/gurl.h"
@@ -383,6 +384,16 @@ bool UnionTraits<browser::context_hub::mojom::SourceReferenceDataView,
 }
 
 // static
+bool StructTraits<browser::context_hub::mojom::TasksGenerationMetadataDataView,
+                  launchpad::TasksGenerationMetadata>::
+    Read(browser::context_hub::mojom::TasksGenerationMetadataDataView data,
+         launchpad::TasksGenerationMetadata* out) {
+  out->is_generating = data.is_generating();
+  out->has_error = data.has_error();
+  return data.ReadLastGenerationTime(&out->last_generation_time);
+}
+
+// static
 bool StructTraits<browser::context_hub::mojom::LaunchpadTaskDataView,
                   launchpad::LaunchpadTask>::
     Read(browser::context_hub::mojom::LaunchpadTaskDataView data,
@@ -459,6 +470,7 @@ UnionTraits<browser::context_hub::mojom::SourceReferenceDataView,
     case personal_context::proto::SourceReference::kSearchQuery:
       return browser::context_hub::mojom::SourceReferenceDataView::Tag::
           kSearchQuery;
+    case personal_context::proto::SourceReference::kCalendarEvent:
     case personal_context::proto::SourceReference::SOURCE_REFERENCE_NOT_SET:
       NOTREACHED();
   }
@@ -476,9 +488,9 @@ UnionTraits<browser::context_hub::mojom::SourceReferenceDataView,
 }
 
 // static
-browser::context_hub::mojom::PhotosReferencePtr UnionTraits<
-    browser::context_hub::mojom::SourceReferenceDataView,
-    personal_context::proto::SourceReference>::
+browser::context_hub::mojom::PhotosReferencePtr
+UnionTraits<browser::context_hub::mojom::SourceReferenceDataView,
+            personal_context::proto::SourceReference>::
     photos(const personal_context::proto::SourceReference& ref) {
   auto photos = browser::context_hub::mojom::PhotosReference::New();
   photos->photos_url = GURL(ref.photos().photos_url());

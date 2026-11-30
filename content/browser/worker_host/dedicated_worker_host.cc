@@ -842,6 +842,9 @@ DedicatedWorkerHost::CreateNetworkFactoryForSubresources(
   // Worker subresources are not outermost-main-frame requests even when their
   // creator frame is outermost.
   factory_params->is_outermost_main_frame = false;
+  // The DevTools target of this worker owns the network conditions that
+  // DevTools emulates for the worker's requests.
+  factory_params->devtools_throttling_profile_id = GetToken().value();
   if (is_opaque_worker) {
     factory_params->require_cross_site_request_for_cookies = true;
     if (policy_container_host_ &&
@@ -1031,13 +1034,22 @@ void DedicatedWorkerHost::CreateWebTransportConnector(
     receiver.ResetWithReason(0, "The worker script has not loaded yet.");
     return;
   }
+  base::UnguessableToken devtools_token;
+  if (const auto* parent_worker_token =
+          std::get_if<blink::DedicatedWorkerToken>(&creator_)) {
+    devtools_token = parent_worker_token->value();
+  } else {
+    devtools_token =
+        ancestor_render_frame_host->GetLocalRoot()->GetDevToolsFrameToken();
+  }
   mojo::MakeSelfOwnedReceiver(
       std::make_unique<WebTransportConnectorImpl>(
           worker_process_host_->GetDeprecatedID(),
           ancestor_render_frame_host->GetWeakPtr(), ancestor_document_,
           GetWorkerStorageKey().origin(),
           isolation_info_.network_anonymization_key(),
-          worker_client_security_state_->Clone(), network_restrictions_id_),
+          worker_client_security_state_->Clone(), network_restrictions_id_,
+          devtools_token),
       std::move(receiver));
 }
 

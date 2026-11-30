@@ -126,6 +126,7 @@
 <translation id="1276975447697633661">Izberite datoteko, nato pritisnite <ph name="KEY" /></translation>
 <translation id="1279938420744323401"><ph name="DISPLAY_NAME" /> (<ph name="ANNOTATION" />)</translation>
 <translation id="1281746473742296584">{NUM_OF_FILES,plural, =1{Datoteke ni mogoče odpreti}one{Datotek ni mogoče odpreti}two{Datotek ni mogoče odpreti}few{Datotek ni mogoče odpreti}other{Datotek ni mogoče odpreti}}</translation>
+<translation id="1282910319809323663">{NUM_LINKS,plural, =1{in še 1}one{in še #}two{in še #}few{in še #}other{in še #}}</translation>
 <translation id="1283126956823499975">Pri nastavljanju naprave je prišlo do napake</translation>
 <translation id="1285992161347843613">Iskanje telefona</translation>
 <translation id="1287002645302686982">Shranjeno namizje z imenom <ph name="DESK_TEMPLATE_NAME" /> že obstaja.</translation>
@@ -447,6 +448,7 @@ Nastavitve tega računa je mogoče upravljati z namestitvijo aplikacije Family L
 <translation id="2053312383184521053">Podatki o stanju nedejavnosti</translation>
 <translation id="2058456167109518507">Zaznana je bila naprava</translation>
 <translation id="2064048859448024834">Predogled kamere je vklopljen</translation>
+<translation id="2065569506469674977">{NUM_LINKS,plural, =1{1 povezava}one{# povezava}two{# povezavi}few{# povezave}other{# povezav}}</translation>
 <translation id="2067220651560163985">Prikaz temperature v stopinjah Celzija</translation>
 <translation id="206960706005837784">Aplikacija <ph name="APP_NAME" /> je končala tiskanje s tiskalnikom <ph name="PRINTER_NAME" /></translation>
 <translation id="2075520525463668108">Preklop funkcije <ph name="CAPTURE_MEDIUM" />. Nastavitev funkcije <ph name="CAPTURE_MEDIUM" /> je: <ph name="CAPTURE_STATE" />.</translation>
@@ -2194,6 +2196,7 @@ Nobena naprava ni povezana.</translation>
 <translation id="6249795363855770621">Ni bilo mogoče označiti kot dokončano. Poskusite znova z vzpostavljeno povezavo.</translation>
 <translation id="625369703868467034">Stanje delovanja omrežja</translation>
 <translation id="6254629735336163724">Zaklenjeno na ležeče</translation>
+<translation id="6259567134396197679">{NUM_LINKS,plural, =1{in še 1 povezava}one{in še # povezava}two{in še # povezavi}few{in še # povezave}other{in še # povezav}}</translation>
 <translation id="6259776178973198997">Osveži podatke o lastnikih Wi-Fi Direct</translation>
 <translation id="6260038345397266744"><ph name="TITLE" />. <ph name="DESCRIPTION" /></translation>
 <translation id="6267036997247669271"><ph name="NAME" />: Aktiviranje ...</translation>

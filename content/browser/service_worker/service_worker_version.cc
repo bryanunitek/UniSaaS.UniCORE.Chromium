@@ -331,7 +331,12 @@ ServiceWorkerVersion::ServiceWorkerVersion(
       creator_network_restrictions_id_(creator_network_restrictions_id),
       creator_policies_(creator_policies.Clone()),
       network_restrictions_id_(
-          network_restrictions_id.value_or(base::UnguessableToken::Create())) {
+          network_restrictions_id.value_or(base::UnguessableToken::Create())),
+      storage_partition_(
+          (context_ && context_->wrapper() &&
+           context_->wrapper()->storage_partition())
+              ? context_->wrapper()->storage_partition()->GetWeakPtr()
+              : nullptr) {
   DCHECK_NE(blink::mojom::kInvalidServiceWorkerVersionId, version_id);
   DCHECK(context_);
   DCHECK(registration);
@@ -373,6 +378,20 @@ ServiceWorkerVersion::~ServiceWorkerVersion() {
 
   if (context_) {
     context_->RemoveLiveVersion(version_id_);
+  }
+
+  // Note: `ServiceWorkerNewScriptFetcher` and `ServiceWorkerNewScriptLoader`
+  // hold a `scoped_refptr<ServiceWorkerVersion>`, so
+  // `NetworkRestrictionsWorkerThrottle` cannot register
+  // `network_restrictions_id_` after `~ServiceWorkerVersion()`.
+  // TODO(crbug.com/580435305): Guard `NetworkRestrictionsWorkerThrottle`
+  // registration with an owner `WeakPtr` (or ref-counted RAII handle) so
+  // in-flight `WorkerScriptFetcher` loads cannot register restrictions after
+  // `DedicatedWorkerHost` or `SharedWorkerHost` destruction.
+  if (storage_partition_ &&
+      storage_partition_->HasNetworkRestrictions(network_restrictions_id_)) {
+    storage_partition_->ClearNetworkRestrictionsAfterDelay(
+        {network_restrictions_id_});
   }
 
   embedded_worker_->RemoveObserver(this);
@@ -1185,6 +1204,9 @@ void ServiceWorkerVersion::Uncontrol(const std::string& client_uuid) {
 void ServiceWorkerVersion::EvictBackForwardCachedControllees(
     BackForwardCacheMetrics::NotRestoredReason reason) {
   DCHECK(IsBackForwardCacheEnabled());
+  // Evicting a controllee can drop the last reference to `this`. See
+  // EvictBackForwardCachedControllee().
+  scoped_refptr<ServiceWorkerVersion> protect(this);
   while (!bfcached_controllee_map_.empty()) {
     auto controllee = bfcached_controllee_map_.begin();
     EvictBackForwardCachedControllee(controllee->second.get(), reason);
@@ -1194,11 +1216,20 @@ void ServiceWorkerVersion::EvictBackForwardCachedControllees(
 void ServiceWorkerVersion::EvictBackForwardCachedControllee(
     ServiceWorkerClient* controllee,
     BackForwardCacheMetrics::NotRestoredReason reason) {
-  controllee->EvictFromBackForwardCache(reason);
-  controllees_to_be_evicted_[controllee->client_uuid()] = reason;
+  // Evicting the controllee can synchronously run arbitrary code (e.g. restart
+  // a navigation that was restoring the evicted page, destroy processes and
+  // start a prerender that activates another version, which re-entrantly calls
+  // EvictBackForwardCachedControllees() on `this` and drops the last reference
+  // to `this`). Keep `this` alive and update the back/forward cache controllee
+  // maps before evicting so re-entrant eviction or controllee destruction sees
+  // consistent state. See https://crbug.com/590071818.
+  scoped_refptr<ServiceWorkerVersion> protect(this);
+  const std::string client_uuid = controllee->client_uuid();
+  controllees_to_be_evicted_[client_uuid] = reason;
   if (controllee->was_controlled_when_entered_back_forward_cache()) {
-    RemoveControlleeFromBackForwardCacheMap(controllee->client_uuid());
+    RemoveControlleeFromBackForwardCacheMap(client_uuid);
   }
+  controllee->EvictFromBackForwardCache(reason);
 }
 
 void ServiceWorkerVersion::AddObserver(Observer* observer) {

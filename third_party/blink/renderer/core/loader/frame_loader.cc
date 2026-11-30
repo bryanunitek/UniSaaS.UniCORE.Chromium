@@ -934,8 +934,8 @@ void FrameLoader::StartNavigation(FrameLoadRequest& request,
           LogJavaScriptUrlHistogram(origin_window, url.GetPath());
         }
 
-        frame_->GetDocument()->ProcessJavaScriptUrl(url,
-                                                    request.JavascriptWorld());
+        frame_->GetDocument()->ProcessJavaScriptUrl(
+            url, request.JavascriptWorld(), origin_window);
       } else {
         // Any possible navigation policy that ends up creating a new browsing
         // context will create a browsing context with no opener relation. The
@@ -964,6 +964,7 @@ void FrameLoader::StartNavigation(FrameLoadRequest& request,
     auto* params = MakeGarbageCollected<NavigateEventDispatchParams>(
         url, NavigateEventType::kCrossDocument, frame_load_type);
     params->source_element = request.GetSourceElement();
+    params->has_transient_user_activation = resource_request.HasUserGesture();
     if (request.GetTriggeringEventInfo() ==
         mojom::blink::TriggeringEventInfo::kFromTrustedEvent) {
       params->involvement = UserNavigationInvolvement::kActivation;

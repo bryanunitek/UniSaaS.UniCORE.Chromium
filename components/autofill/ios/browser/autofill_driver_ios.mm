@@ -245,10 +245,6 @@ bool AutofillDriverIOS::CanShowAutofillUi() const {
   return true;
 }
 
-bool AutofillDriverIOS::DocumentUsedWebOtp() const {
-  return false;
-}
-
 base::flat_set<FieldGlobalId> AutofillDriverIOS::ApplyFormAction(
     mojom::FormActionType action_type,
     mojom::ActionPersistence action_persistence,
@@ -503,7 +499,9 @@ void AutofillDriverIOS::ExtractLabeledTextNodeValue(
   NOTIMPLEMENTED();
 }
 
-void AutofillDriverIOS::LoadCustomFormControlScript(const std::string& script) {
+void AutofillDriverIOS::LoadCustomFormControlScript(
+    const std::string& script,
+    base::OnceCallback<void(bool success)> callback) {
   NOTIMPLEMENTED();
 }
 
@@ -636,8 +634,13 @@ void AutofillDriverIOS::FormSubmitted(
 void AutofillDriverIOS::CaretMovedInFormField(const FormData& form,
                                               const FieldGlobalId& field_id,
                                               const gfx::Rect& caret_bounds) {
-  GetAutofillManager().OnCaretMovedInFormField(form, field_id, caret_bounds,
-                                               /*pass_key=*/{});
+  auto callback = [](AutofillDriver& driver, const FormData& form,
+                     const FieldGlobalId& field_id,
+                     const gfx::Rect& caret_bounds) {
+    driver.GetAutofillManager().OnCaretMovedInFormField(
+        form, field_id, caret_bounds, /*pass_key=*/{});
+  };
+  router_->CaretMovedInFormField(callback, *this, form, field_id, caret_bounds);
 }
 
 void AutofillDriverIOS::TextFieldValueChanged(const FormData& form,

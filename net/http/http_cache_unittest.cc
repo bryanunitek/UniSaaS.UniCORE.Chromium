@@ -1677,6 +1677,33 @@ TEST_F(HttpCacheSimpleGetTest, LoadSkipCacheValidationVaryStar) {
   EXPECT_EQ(1, cache.disk_cache()->create_count());
 }
 
+// Vary: Authorization forces revalidation since it's not actually evaluable
+// at the cache layer.
+// See crbug.com/578657348.
+TEST_F(HttpCacheSimpleGetTest, LoadSkipCacheValidationVaryAuth) {
+  MockHttpCache cache;
+
+  // Write to the cache.
+  ScopedMockTransaction transaction(kSimpleGET_Transaction);
+  transaction.response_headers =
+      "Cache-Control: max-age=10000\n"
+      "Vary: Authorization\n";
+  RunTransactionTest(cache.http_cache(), transaction);
+
+  // Attempt to read from the cache... we will still load it from network,
+  // since we can't check vary; and even if LOAD_SKIP_CACHE_VALIDATION is
+  // set.
+  transaction.load_flags |= LOAD_SKIP_CACHE_VALIDATION;
+  LoadTimingInfo load_timing_info;
+  RunTransactionTestAndGetTiming(cache.http_cache(), transaction,
+                                 NetLogWithSource::Make(NetLogSourceType::NONE),
+                                 &load_timing_info);
+
+  EXPECT_EQ(2, cache.network_layer()->transaction_count());
+  EXPECT_EQ(1, cache.disk_cache()->open_count());
+  EXPECT_EQ(1, cache.disk_cache()->create_count());
+}
+
 // Tests that was_cached was set properly on a failure, even if the cached
 // response wasn't returned.
 TEST_F(HttpCacheSimpleGetTest, CacheSignalFailure) {
@@ -18567,6 +18594,43 @@ TEST_F(HttpCacheTest, SetMaxBytesZeroAfterInit) {
   // Internally converts to 1 to avoid confusion with the special 0 value that
   // means "pick a default".
   EXPECT_EQ(base::ByteSize(1), backend->GetMaxBytesForTesting());
+}
+
+TEST_F(HttpCacheTest, ReadReleasesBufferOnSyncCompletion) {
+  MockHttpCache cache;
+  MockHttpCache::SetTestMode(TEST_MODE_SYNC_ALL);
+  base::ScopedClosureRunner reset_mode(
+      base::BindOnce(&MockHttpCache::SetTestMode, 0));
+
+  ScopedMockTransaction transaction(kSimpleGET_Transaction);
+  transaction.test_mode = TEST_MODE_SYNC_ALL;
+
+  // Verify both an uncached network read and a subsequent cache hit release
+  // `read_buf_` when `Read()` completes synchronously.
+  for (int i = 0; i < 2; ++i) {
+    MockHttpRequest request(transaction);
+    std::unique_ptr<HttpTransaction> trans = cache.CreateTransaction();
+    ASSERT_TRUE(trans);
+
+    TestCompletionCallback callback;
+    int rv = trans->Start(&request, callback.callback(), NetLogWithSource());
+    rv = callback.GetResult(rv);
+    ASSERT_THAT(rv, IsOk());
+
+    auto buf = base::MakeRefCounted<IOBufferWithSize>(256);
+    rv = trans->Read(buf.get(), buf->size(), callback.callback());
+    ASSERT_GT(rv, 0);
+    EXPECT_TRUE(buf->HasOneRef());
+
+    // Drain to EOF so the first pass commits the entry to the cache.
+    while (rv > 0) {
+      rv = trans->Read(buf.get(), buf->size(), callback.callback());
+      ASSERT_NE(rv, ERR_IO_PENDING);
+      EXPECT_TRUE(buf->HasOneRef());
+    }
+    EXPECT_EQ(0, rv);
+  }
+  EXPECT_EQ(1, cache.network_layer()->transaction_count());
 }
 
 }  // namespace net

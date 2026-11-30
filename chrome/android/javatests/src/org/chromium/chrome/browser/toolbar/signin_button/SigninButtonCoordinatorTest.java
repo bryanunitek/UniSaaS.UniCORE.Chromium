@@ -39,7 +39,6 @@ import org.chromium.base.DeviceInfo;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CriteriaHelper;
-import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.RequiresRestart;
@@ -77,7 +76,6 @@ import org.chromium.ui.util.ValueUtils;
 /** Integration tests for {@link SigninButtonCoordinator}. */
 @RunWith(ChromeJUnit4ClassRunner.class)
 @Batch(Batch.PER_CLASS)
-@EnableFeatures(SigninFeatures.SIGNIN_LEVEL_UP_BUTTON)
 public class SigninButtonCoordinatorTest {
 
     // Mock sign-in environment needs to be destroyed after ChromeTabbedActivity in case there are
@@ -616,7 +614,6 @@ public class SigninButtonCoordinatorTest {
         SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU,
         SigninFeatures.SIGNIN_BUTTON_PROFILE_MENU_REFINEMENTS
     })
-    @DisabledTest(message = "https://crbug.com/584456702")
     public void testClickSigninButton_managedAccount_opensManagementPage() {
         DeviceInfo.setIsDesktopForTesting(true);
         startActivityOnNtp();

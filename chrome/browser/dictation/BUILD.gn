@@ -16,13 +16,12 @@ source_set("metrics") {
 
 source_set("dictation") {
   public = [
-    "application_registration_delegate.h",
     "connector_component_extension.h",
     "dictation_keyed_service.h",
     "dictation_keyed_service_factory.h",
     "dictation_multiplexer.h",
+    "dom_target.h",
     "format_transcription.h",
-    "hotkey_hold_watcher.h",
     "hotkey_manager.h",
     "logging.h",
     "onboarding_manager.h",
@@ -41,6 +40,8 @@ source_set("dictation") {
     ":features",
     "//base",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/voice/hotkeys",
+    "//components/tabs:public",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//services/device/public/mojom",
@@ -51,14 +52,12 @@ source_set("dictation") {
     ":metrics",
     "//chrome/browser/ui/views/dictation",
     "//components/prefs",
-    "//components/tabs:public",
     "//ui/views",
   ]
 }
 
 source_set("impl") {
   sources = [
-    "application_registration_delegate.cc",
     "connector_component_extension.cc",
     "dictation_context.cc",
     "dictation_context.h",
@@ -67,8 +66,8 @@ source_set("impl") {
     "dictation_keyed_service.cc",
     "dictation_keyed_service_factory.cc",
     "dictation_multiplexer.cc",
+    "dom_target.cc",
     "format_transcription.cc",
-    "hotkey_hold_watcher.cc",
     "hotkey_manager.cc",
     "listener_stream_provider.cc",
     "listener_stream_provider.h",
@@ -178,6 +177,7 @@ source_set("unit_tests") {
     "dictation_page_eligibility_unittest.cc",
     "format_transcription_unittest.cc",
     "hotkey_manager_unittest.cc",
+    "listener_stream_provider_unittest.cc",
     "logging_unittest.cc",
     "scoped_global_hotkey_unittest.cc",
     "session_controller_unittest.cc",
@@ -193,6 +193,7 @@ source_set("unit_tests") {
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/ui:accelerator_table",
     "//chrome/browser/ui:test_support",
+    "//chrome/browser/voice/hotkeys:test_support",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/input",

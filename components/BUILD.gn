@@ -7,6 +7,7 @@ import("//build/config/cast.gni")
 import("//build/config/chrome_build.gni")
 import("//build/config/features.gni")
 import("//build/config/ui.gni")
+import("//components/bidi_mapper/buildflags.gni")
 import("//components/compose/features.gni")
 import("//components/enterprise/buildflags/buildflags.gni")
 import("//components/guest_contents/common/buildflags.gni")
@@ -525,8 +526,10 @@ test("components_unittests") {
       "//components/language/content/browser:unit_tests",
       "//components/language_detection/content/browser:unit_tests",
       "//components/link_header_util:unit_tests",
+      "//components/login_detection:unit_tests",
       "//components/media_device_salt:unit_tests",
       "//components/media_effects:unit_tests",
+      "//components/media_gallery_util:unit_tests",
       "//components/mirroring:mirroring_tests",
       "//components/navigation_interception:unit_tests",
       "//components/no_state_prefetch/browser:unit_tests",
@@ -671,6 +674,10 @@ test("components_unittests") {
       "//components/user_education/webui:unit_tests",
     ]
 
+    if (!is_win) {  #!iOS and!Windows
+      deps += [ "//components/cast:unit_tests" ]
+    }
+
     if (!is_fuchsia) {  #!iOS and!Fuchsia
       deps += [
         "//components/crash/content/browser:unit_tests",
@@ -696,6 +703,7 @@ test("components_unittests") {
       "//base:base_unittest_support_java",
       "//components/android_autofill/browser:unit_tests",
       "//components/autofill/android:main_autofill_java",
+      "//components/autofill/android:unit_tests",
       "//components/browser_ui/accessibility/android:unit_tests",
       "//components/browser_ui/contacts_picker/android:unit_tests",
       "//components/browser_ui/site_settings/android:unit_tests",
@@ -751,6 +759,7 @@ test("components_unittests") {
       "//components/supervised_user/core/browser/android:unit_tests",
       "//components/sync_preferences/cross_device_pref_tracker/android:java",
       "//components/tab_groups:tab_groups_java",
+      "//components/thin_webview/internal:unit_tests",
       "//components/translate/content/android:unit_tests",
       "//components/variations:variations_associated_data",
       "//components/variations/android:variations_java",
@@ -972,6 +981,10 @@ test("components_unittests") {
       "//components/remote_cocoa/common:unit_tests",
       "//components/wifi:unit_tests",
     ]
+  }
+
+  if (enable_bidi_mapper) {
+    deps += [ "//components/bidi_mapper/host:unit_tests" ]
   }
 
   if (enable_on_device_translation) {
@@ -1201,6 +1214,7 @@ if (use_blink) {
       "//components/facilitated_payments/content/renderer:browser_tests",
       "//components/input:browser_tests",
       "//components/js_injection/browser:browser_tests",
+      "//components/login_detection:browser_tests",
       "//components/metrics:content",
       "//components/network_session_configurator/common",
       "//components/optimization_guide/content/browser",
@@ -1333,6 +1347,13 @@ if (use_blink) {
         ":components_browsertests_assets",
         ":components_browsertests_java",
       ]
+
+      # Meet effects assets are only used by the GPU integration tests in
+      # //content/test/gpu, so do not push them to the device.
+      device_data_filters = [
+        "-//content/test/data/gpu/meet_effects/*",
+        "-//content/test/data/gpu/meet_effects_videos/*",
+      ]
     }
 
     if (is_chromeos) {
@@ -1346,6 +1367,10 @@ if (use_blink) {
         "//testing/gmock",
         "//testing/gtest",
       ]
+    }
+
+    if (enable_bidi_mapper) {
+      deps += [ "//components/bidi_mapper/host:browser_tests" ]
     }
 
     if (enable_printing) {
@@ -1524,8 +1549,11 @@ if (is_android) {
       "//components/stylus_handwriting/android:stylus_handwriting_junit_tests",
       "//components/subresource_filter/android:junit",
       "//components/supervised_user/android:junit",
+      "//components/sync/android:junit",
+      "//components/sync_preferences/synced_set_up/android:junit",
       "//components/tab_groups:junit",
       "//components/thin_webview/internal:junit",
+      "//components/trusted_vault/android:junit",
       "//components/ukm/android:ukm_junit_tests",
       "//components/variations/android:components_variations_junit_tests",
       "//components/webapk/android/libs/client:junit",

@@ -3243,6 +3243,8 @@ data/accessibility/event/add-dialog-no-info-expected-mac.txt
 data/accessibility/event/add-dialog-no-info-expected-uia-win.txt
 data/accessibility/event/add-dialog-no-info-expected-win.txt
 data/accessibility/event/add-dialog-no-info.html
+data/accessibility/event/add-dialog-with-focus-expected-android.txt
+data/accessibility/event/add-dialog-with-focus.html
 data/accessibility/event/add-dialog.html
 data/accessibility/event/add-hidden-attribute-expected-android.txt
 data/accessibility/event/add-hidden-attribute-expected-auralinux.txt
@@ -3297,6 +3299,8 @@ data/accessibility/event/aria-checked-changed-expected-auralinux.txt
 data/accessibility/event/aria-checked-changed-expected-uia-win.txt
 data/accessibility/event/aria-checked-changed-expected-win.txt
 data/accessibility/event/aria-checked-changed.html
+data/accessibility/event/aria-combo-box-autocomplete-both-expected-android.txt
+data/accessibility/event/aria-combo-box-autocomplete-both.html
 data/accessibility/event/aria-combo-box-collapse-expected-android.txt
 data/accessibility/event/aria-combo-box-collapse-expected-auralinux.txt
 data/accessibility/event/aria-combo-box-collapse-expected-mac.txt
@@ -4846,6 +4850,11 @@ data/accessibility/html/details-name-expected-uia-win.txt
 data/accessibility/html/details-name-expected-win.txt
 data/accessibility/html/details-name.html
 data/accessibility/html/details.html
+data/accessibility/html/dfn-and-abbr-expected-android-external.txt
+data/accessibility/html/dfn-and-abbr-expected-android.txt
+data/accessibility/html/dfn-and-abbr-expected-blink.txt
+data/accessibility/html/dfn-and-abbr-new-class-feature-expected-android-external.txt
+data/accessibility/html/dfn-and-abbr.html
 data/accessibility/html/dfn-expected-android-assist-data.txt
 data/accessibility/html/dfn-expected-android-external.txt
 data/accessibility/html/dfn-expected-android.txt

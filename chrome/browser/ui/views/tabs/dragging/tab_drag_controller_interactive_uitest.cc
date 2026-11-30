@@ -23,8 +23,8 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/location.h"
-#include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/metrics/statistics_recorder.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
@@ -45,6 +45,8 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+#include "chrome/browser/ui/interaction/browser_elements.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
@@ -66,6 +68,9 @@
 #include "chrome/browser/ui/views/tabs/dragging/window_finder.h"
 #include "chrome/browser/ui/views/tabs/tab.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
+#include "chrome/browser/ui/waap/initial_webui_window_metrics_manager.h"
+#include "chrome/browser/ui/waap/waap_ui_metrics_service.h"
+#include "chrome/browser/ui/waap/waap_utils.h"
 #include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/web_applications/model/display_override.h"
 #include "chrome/browser/web_applications/test/os_integration_test_override_impl.h"
@@ -121,6 +126,9 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
+#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+#include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
+#include "ui/base/test/scoped_fake_nswindow_fullscreen.h"
 #endif
 
 #if defined(USE_AURA)
@@ -152,7 +160,6 @@
 #include "chrome/browser/ash/boca/on_task/on_task_locked_controller.h"
 #include "chrome/browser/ash/system_web_apps/test_support/test_system_web_app_installation.h"
 #include "chrome/browser/ui/chromeos/locked_state/locked_state_controller.h"
-#include "chrome/browser/ui/immersive/immersive_mode_controller.h"
 #include "chrome/browser/ui/views/frame/immersive_mode_controller_chromeos.h"
 #include "chrome/common/chrome_features.h"
 #include "chromeos/ui/frame/immersive/immersive_fullscreen_controller_test_api.h"
@@ -284,7 +291,6 @@ class TabDragControllerInteractiveUITestUserData
 aura::Window* GetWindowForTabStrip(TabStrip* tab_strip) {
   return tab_strip ? tab_strip->GetWidget()->GetNativeWindow() : nullptr;
 }
-#endif
 
 void WaitForBrowserActivation(BrowserWindowInterface* browser) {
   views::test::WaitForWidgetActive(
@@ -293,6 +299,7 @@ void WaitForBrowserActivation(BrowserWindowInterface* browser) {
     ADD_FAILURE() << "New browser window isn't active";
   }
 }
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
 // `task` usually executes OS events (like `ReleaseInput()`) to
 // end the drag. Because dragging on some platforms blocks in a nested
@@ -605,7 +612,6 @@ using test::IDString;
 using test::IsDragSessionActive;
 using test::ResetIDs;
 using test::SetID;
-using test::WaitForBrowserActivation;
 using ui_test_utils::GetCenterInScreenCoordinates;
 
 TabDragControllerTest::TabDragControllerTest() {
@@ -1267,6 +1273,113 @@ IN_PROC_BROWSER_TEST_F(TabDragControllerWebUIOmniboxPopupTest,
   EXPECT_EQ("1 0", IDString(browser()->GetTabStripModel()));
 }
 
+// Verifies that dragging a tab in an inactive browser window doesn't activate
+// it.
+IN_PROC_BROWSER_TEST_F(TabDragControllerTest,
+                       DragInInactiveWindowKeepsOtherWindowActive) {
+  AddTabsAndResetBrowser(browser(), 1);
+  TabStrip* tab_strip = GetTabStripForBrowser(browser());
+  views::Widget* browser_widget = tab_strip->GetWidget();
+
+  auto other_widget = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+      views::Widget::InitParams::TYPE_WINDOW);
+  params.context = browser_widget->GetNativeWindow();
+  params.bounds = gfx::Rect(0, 0, 200, 100);
+  other_widget->Init(std::move(params));
+  other_widget->Show();
+  other_widget->Activate();
+  views::test::WaitForWidgetActive(other_widget.get(), true);
+  views::test::WaitForWidgetActive(browser_widget, false);
+
+  Tab* tab1 = tab_strip->tab_at(1);
+  const gfx::Point tab_0_center =
+      GetCenterInScreenCoordinates(tab_strip->tab_at(0));
+  const gfx::Point tab_1_center = GetCenterInScreenCoordinates(tab1);
+
+  ui::MouseEvent press_event(ui::EventType::kMousePressed,
+                             tab1->GetLocalBounds().CenterPoint(), tab_1_center,
+                             base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
+                             ui::EF_LEFT_MOUSE_BUTTON);
+  tab_strip->MaybeStartDrag(tab1, press_event, tab_strip->GetSelectionModel());
+  ASSERT_TRUE(TabDragController::IsActive());
+
+  TabDragController* controller =
+      tab_strip->GetDragContext()->GetDragController();
+  ASSERT_NE(controller, nullptr);
+  SetWindowFinderForTabStrip(tab_strip, std::make_unique<FixedWindowFinder>(
+                                            browser_widget->GetNativeWindow()));
+
+  ASSERT_EQ(controller->Drag(tab_1_center + gfx::Vector2d(20, 0)),
+            TabDragController::Liveness::kAlive);
+  ASSERT_EQ(controller->Drag(tab_0_center),
+            TabDragController::Liveness::kAlive);
+  controller->EndDrag(EndDragReason::kComplete);
+  EXPECT_FALSE(TabDragController::IsActive());
+  EXPECT_EQ("1 0", IDString(browser()->GetTabStripModel()));
+  EXPECT_TRUE(other_widget->IsActive());
+  EXPECT_FALSE(browser_widget->IsActive());
+}
+
+#if BUILDFLAG(IS_MAC)
+// Verifies that dragging a tab in immersive fullscreen clears focus from the
+// omnibox. On Mac, the tab strip lives in a non-activatable child overlay
+// widget that shares the browser window's `FocusManager`. Its `IsActive()` is
+// false even while the omnibox is focused.
+IN_PROC_BROWSER_TEST_F(TabDragControllerTest,
+                       DragClearsFocusInImmersiveFullscreen) {
+  ui::test::ScopedFakeNSWindowFullscreen fake_fullscreen;
+  AddTabsAndResetBrowser(browser(), 1);
+
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+  auto* const immersive_controller = ImmersiveModeController::From(browser());
+  ASSERT_TRUE(immersive_controller->IsEnabled());
+  std::unique_ptr<ImmersiveRevealedLock> reveal_lock =
+      immersive_controller->GetRevealedLock(
+          ImmersiveModeController::ANIMATE_REVEAL_NO);
+
+  BrowserView* const browser_view =
+      BrowserView::GetBrowserViewForBrowser(browser());
+  views::Widget* const browser_widget = browser_view->GetWidget();
+  TabStrip* const tab_strip = GetTabStripForBrowser(browser());
+  views::Widget* const tab_strip_widget = tab_strip->GetWidget();
+  ASSERT_NE(tab_strip_widget, browser_widget);
+  ASSERT_FALSE(tab_strip_widget->IsActive());
+
+  OmniboxViewViews* const omnibox_view =
+      browser_view->GetLocationBarView()->omnibox_view();
+  omnibox_view->RequestFocus();
+  views::FocusManager* const focus_manager =
+      tab_strip_widget->GetFocusManager();
+  ASSERT_EQ(focus_manager, browser_widget->GetFocusManager());
+  ASSERT_EQ(omnibox_view, focus_manager->GetFocusedView());
+
+  Tab* tab1 = tab_strip->tab_at(1);
+  const gfx::Point tab_1_center = GetCenterInScreenCoordinates(tab1);
+  ui::MouseEvent press_event(ui::EventType::kMousePressed,
+                             tab1->GetLocalBounds().CenterPoint(), tab_1_center,
+                             base::TimeTicks::Now(), ui::EF_LEFT_MOUSE_BUTTON,
+                             ui::EF_LEFT_MOUSE_BUTTON);
+  tab_strip->MaybeStartDrag(tab1, press_event, tab_strip->GetSelectionModel());
+  ASSERT_TRUE(TabDragController::IsActive());
+
+  TabDragController* controller =
+      tab_strip->GetDragContext()->GetDragController();
+  ASSERT_NE(controller, nullptr);
+  SetWindowFinderForTabStrip(tab_strip, std::make_unique<FixedWindowFinder>(
+                                            browser_widget->GetNativeWindow()));
+
+  ASSERT_EQ(controller->Drag(tab_1_center + gfx::Vector2d(20, 0)),
+            TabDragController::Liveness::kAlive);
+  EXPECT_EQ(nullptr, focus_manager->GetFocusedView());
+
+  controller->EndDrag(EndDragReason::kComplete);
+  EXPECT_FALSE(TabDragController::IsActive());
+  EXPECT_EQ(omnibox_view, focus_manager->GetFocusedView());
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 class DetachToBrowserTabDragControllerTest
     : public TabDragControllerInteractiveTestMixin<TabDragControllerTest>,
       public ::testing::WithParamInterface<
@@ -1496,39 +1609,6 @@ class DetachToBrowserTabDragControllerTest
     observer.Wait();
   }
 
-  // Executes `task` once the `new_browser` exists in the BrowserCollection and
-  // its widget is visible. Effectively guarantees execution safely after
-  // TabDragController's VisibilityWaiter has exited. A generic asynchronous
-  // browser waiter that intercepts OnBrowserCreated and queues a
-  // double-PostTask before RunMoveLoop() spins up.
-  class AsyncBrowserWaiter : public BrowserCollectionObserver {
-   public:
-    explicit AsyncBrowserWaiter(
-        base::OnceCallback<void(BrowserWindowInterface*)> callback)
-        : callback_(std::move(callback)) {
-      browser_collection_observation_.Observe(
-          GlobalBrowserCollection::GetInstance());
-    }
-    ~AsyncBrowserWaiter() override = default;
-
-    void OnBrowserCreated(BrowserWindowInterface* browser) override {
-      browser_collection_observation_.Reset();
-      test::PostTaskToRunMoveLoop(base::BindOnce(
-          [](base::WeakPtr<AsyncBrowserWaiter> w, BrowserWindowInterface* b) {
-            if (w && w->callback_) {
-              std::move(w->callback_).Run(b);
-            }
-          },
-          weak_ptr_factory_.GetWeakPtr(), browser));
-    }
-
-   private:
-    base::OnceCallback<void(BrowserWindowInterface*)> callback_;
-    base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
-        browser_collection_observation_{this};
-    base::WeakPtrFactory<AsyncBrowserWaiter> weak_ptr_factory_{this};
-  };
-
   // Waits for the drag to attach to `target_tab_strip` with
   // `expected_tab_count` tabs, then settles the attach animation. Call before
   // indexing into the target: the drag input that triggers the attach is sent
@@ -1586,6 +1666,9 @@ class DetachToBrowserTabDragControllerTest
           gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED)};
 };
 
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<int>,
+                                    kTabCountState);
+
 // Test fixture for Kombucha-based (`RunTestSequence`) tab dragging tests. The
 // steps live in `TabDragControllerInteractiveStepsMixin`.
 class DetachToBrowserTabDragControllerInteractiveTest
@@ -1605,6 +1688,24 @@ class DetachToBrowserTabDragControllerInteractiveTest
       ASSERT_TRUE(mouse_util().SetTouchMode(true));
     }
 #endif
+  }
+
+  // Checks that the whole source window is being dragged: `source` still has
+  // the drag session, `target` doesn't have it yet, and no window was created.
+  auto CheckDraggingSourceWindow(TabStrip* source, TabStrip* target) {
+    return Do([source, target]() {
+      EXPECT_TRUE(IsDragSessionActive(source));
+      EXPECT_FALSE(IsDragSessionActive(target));
+      EXPECT_TRUE(TabDragController::IsActive());
+      EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
+    });
+  }
+
+  // Waits until `tab_strip` has `count` tabs.
+  auto WaitForTabCount(TabStrip* tab_strip, int count) {
+    return PollStateUntil(
+        kTabCountState, [tab_strip]() { return tab_strip->GetTabCount(); },
+        count);
   }
 };
 
@@ -2205,76 +2306,75 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
 
 // Drags a tab within the window (without dragging the whole window) then
 // pressing a key ends the drag.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        KeyPressShouldEndDragTest) {
   AddTabsAndResetBrowser(browser(), 1);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
+  RunTestSequence(StartDragStatePollers(),
 
-  ASSERT_TRUE(TabDragController::IsActive());
+                  // Drag the second tab over the first, without releasing.
+                  PressTab(tab_strip, 1), MoveToTab(tab_strip, 0),
+                  WaitForState(kTabDragActiveState, true),
 
-  ASSERT_TRUE(ui_test_utils::SendKeyPressSync(browser(), ui::VKEY_TAB, false,
-                                              false, false, false));
-  StopAnimating(tab_strip);
-
-  EXPECT_EQ("1 0", IDString(browser()->GetTabStripModel()));
-  EXPECT_FALSE(TabDragController::IsActive());
-  EXPECT_FALSE(IsDragSessionActive(tab_strip));
+                  // Pressing a key ends the drag and keeps the new order.
+                  SendKeyPress(kBrowserViewElementId, ui::VKEY_TAB),
+                  WaitForState(kTabDragActiveState, false),
+                  Do([&]() { StopAnimating(tab_strip); }),
+                  CheckTabOrder(browser(), "1 0"),
+                  Check([&]() { return !IsDragSessionActive(tab_strip); },
+                        "No drag session"));
 }
 
 // Can't start another drag session while the previous one is still ending.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        StartDragWhileEndingPreviousDragDoesNothingTest) {
   AddTabsAndResetBrowser(browser(), 2);
-
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  ASSERT_TRUE(TabDragController::IsActive());
-  StopAnimating(tab_strip);
+      // Drag the second tab over the first.
+      PressTab(tab_strip, 1), MoveToTab(tab_strip, 0),
+      WaitForState(kTabDragActiveState, true),
+      Do([&]() { StopAnimating(tab_strip); }),
 
-  ASSERT_TRUE(ReleaseInput());
+      // Drop it, then try to start another drag while the dropped tab is still
+      // animating into place.
+      //
+      // This uses `ReleaseMouse()` rather than `ReleaseDrag()`, which waits on
+      // a poller, so the checks run before the ~200ms end-of-drag animation
+      // finishes. The second press calls `OnMousePressed()` directly for the
+      // same reason: real OS input is asynchronous and could arrive after the
+      // animation has finished on a loaded bot.
+      ReleaseMouse(ui_controls::LEFT), Do([&]() {
+        // The drag is over...
+        ASSERT_FALSE(TabDragController::IsActive());
+        ASSERT_FALSE(IsDragSessionActive(tab_strip));
 
-  // The drag is over...
-  ASSERT_FALSE(TabDragController::IsActive());
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
+        // ...but the tab is still animating and still belongs to the
+        // TabDragContext.
+        ASSERT_TRUE(tab_strip->IsAnimatingInTabStrip());
+        ASSERT_TRUE(tab_strip->tab_at(0)->dragging());
+        ASSERT_EQ(tab_strip->tab_at(0)->parent(), tab_strip->GetDragContext());
+        ASSERT_EQ("1 0 2", IDString(browser()->GetTabStripModel()));
 
-  // But the tab is still animating and still belongs to the TabDragContext.
-  ASSERT_TRUE(tab_strip->IsAnimatingInTabStrip());
-  ASSERT_TRUE(tab_strip->tab_at(0)->dragging());
-  ASSERT_EQ(tab_strip->tab_at(0)->parent(), tab_strip->GetDragContext());
+        ui::MouseEvent press_event(ui::EventType::kMousePressed, gfx::Point(),
+                                   gfx::Point(), base::TimeTicks::Now(),
+                                   ui::EF_LEFT_MOUSE_BUTTON,
+                                   ui::EF_LEFT_MOUSE_BUTTON);
+        tab_strip->tab_at(2)->OnMousePressed(press_event);
 
-  ASSERT_EQ("1 0 2", IDString(browser()->GetTabStripModel()));
-
-  // Attempt to start *another* drag session while the animation is still going.
-  // We do not use interactive OS input (e.g. PressInput) here because it
-  // dispatches events asynchronously and pumps the message loop. On heavily
-  // loaded test bots, the end-drag animation (~200ms) could complete before
-  // the OS event is received, causing the drag to succeed and flaking the test.
-  // Directly invoking OnMousePressed synchronously guarantees the event is
-  // processed while the animation is still active.
-  ASSERT_TRUE(tab_strip->IsAnimatingInTabStrip());
-  ASSERT_TRUE(tab_strip->tab_at(0)->dragging());
-  ASSERT_EQ(tab_strip->tab_at(0)->parent(), tab_strip->GetDragContext());
-
-  ui::MouseEvent press_event(ui::EventType::kMousePressed, gfx::Point(),
-                             gfx::Point(), base::TimeTicks::Now(),
-                             ui::EF_LEFT_MOUSE_BUTTON,
-                             ui::EF_LEFT_MOUSE_BUTTON);
-  tab_strip->tab_at(2)->OnMousePressed(press_event);
-
-  // This should not actually start. The previous animation should also still
-  // be in progress.
-  EXPECT_FALSE(TabDragController::IsActive());
-  EXPECT_FALSE(IsDragSessionActive(tab_strip));
-  EXPECT_TRUE(tab_strip->IsAnimatingInTabStrip());
-  EXPECT_TRUE(tab_strip->tab_at(0)->dragging());
-  EXPECT_EQ(tab_strip->tab_at(0)->parent(), tab_strip->GetDragContext());
-  EXPECT_EQ("1 0 2", IDString(browser()->GetTabStripModel()));
+        // This should not actually start. The previous animation should also
+        // still be in progress.
+        EXPECT_FALSE(TabDragController::IsActive());
+        EXPECT_FALSE(IsDragSessionActive(tab_strip));
+        EXPECT_TRUE(tab_strip->IsAnimatingInTabStrip());
+        EXPECT_TRUE(tab_strip->tab_at(0)->dragging());
+        EXPECT_EQ(tab_strip->tab_at(0)->parent(), tab_strip->GetDragContext());
+        EXPECT_EQ("1 0 2", IDString(browser()->GetTabStripModel()));
+      }));
 }
 
 #if defined(USE_AURA)
@@ -2293,7 +2393,7 @@ bool SubtreeShouldBeExplored(aura::Window* window,
 
 // The logic to find the target tabstrip should take the window mask into
 // account. This test hangs without the fix. crbug.com/40412236.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragWithMaskedWindows) {
   AddTabsAndResetBrowser(browser(), 1);
 
@@ -2317,16 +2417,9 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   ASSERT_TRUE(SubtreeShouldBeExplored(masked_window.get(),
                                       gfx::Point(bounds.width() - 9, 0)));
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
-  TabStripModel* model = browser()->GetTabStripModel();
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
-  ASSERT_TRUE(ReleaseInput());
-  StopAnimating(tab_strip);
-
-  EXPECT_EQ("1 0", IDString(model));
-  EXPECT_FALSE(TabDragController::IsActive());
-  EXPECT_FALSE(IsDragSessionActive(tab_strip));
+  RunTestSequence(DragTabInStripAndRelease(tab_strip, /*from=*/1, /*to=*/0),
+                  CheckTabOrder(browser(), "1 0"), CheckDragEnded());
 }
 #endif  // USE_AURA
 
@@ -2432,7 +2525,6 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
 // from source to target before the target browser finishes ending drags.
 IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
                        MAYBE_DragToSeparateWindowDuringDragEnd) {
-
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
   AddTabsAndResetBrowser(browser(), 1);
@@ -2483,7 +2575,6 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   ASSERT_FALSE(TabDragController::IsActive());
 }
 
-
 // Canceling tab dragging while the detached tab is reattached should
 // not cause dangling ptr. (crbug.com/459242414)
 IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
@@ -2525,7 +2616,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
 // Create two browsers, with the second one occluded, and drag from first over
 // second. This should create a third browser, w/o bringing forward the second
 // browser, because it's occluded.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragToOccludedWindow) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
@@ -2544,13 +2635,14 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
       ->SetNativeWindowOcclusionState(aura::Window::OcclusionState::OCCLUDED,
                                       {});
 
-  // Drag a tab from first browser to middle of first tab of the second,
-  // occluded browser, and drop. This should create a third browser window.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
-  ASSERT_TRUE(DragInputToCenterAsync(tab_strip2->tab_at(0)));
-  ASSERT_TRUE(ReleaseInput());
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  EXPECT_EQ(3u, GlobalBrowserCollection::GetInstance()->GetSize());
+      // Drag a tab from the first browser over the first tab of the occluded
+      // second browser, and drop it there. This creates a third browser
+      // window instead of attaching to the occluded one.
+      PressTab(tab_strip, 1), MoveTabOutUntilDetached(tab_strip, 1),
+      MoveToTab(tab_strip2, 0), ReleaseDrag(), WaitForBrowserCount(3u));
 }
 
 #endif  // BUILDFLAG(IS_WIN)
@@ -2584,21 +2676,28 @@ class CaptureLoseWindowFinder : public WindowFinder {
 
 // Calls OnMouseCaptureLost() from WindowFinder::GetLocalProcessWindowAtPoint()
 // and verifies we don't crash. This simulates a crash seen on windows.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        CaptureLostDuringDrag) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
   AddTabsAndResetBrowser(browser(), 1);
 
-  // Press on first tab so drag is active. Reset WindowFinder to one that causes
-  // capture to be lost from within GetLocalProcessWindowAtPoint(), then
-  // continue drag. The capture lost should trigger the drag to cancel.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
-  ASSERT_TRUE(IsDragSessionActive(tab_strip));
-  SetWindowFinderForTabStrip(
-      tab_strip, base::WrapUnique(new CaptureLoseWindowFinder(tab_strip)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(1)));
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
+  RunTestSequence(
+      // Press on the first tab so a drag session starts.
+      PressTab(tab_strip, 0),
+      Check([&]() { return IsDragSessionActive(tab_strip); },
+            "Drag session started"),
+
+      // Make the window finder drop capture from within
+      // `GetLocalProcessWindowAtPoint()`. Continuing the drag should then
+      // cancel it.
+      Do([&]() {
+        SetWindowFinderForTabStrip(
+            tab_strip, std::make_unique<CaptureLoseWindowFinder>(tab_strip));
+      }),
+      MoveToTab(tab_strip, 1),
+      Check([&]() { return !IsDragSessionActive(tab_strip); },
+            "Drag was cancelled"));
 }
 
 namespace {
@@ -2665,6 +2764,54 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
       CheckResult([&]() { return browser()->GetWindow()->GetBounds(); },
                   initial_bounds, "Initial window bounds are unchanged"),
       CheckNoBrowserMaximized());
+}
+
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
+                       DetachToNewBrowserRecordsFromTriggerMetric) {
+  constexpr char kAllSourcesFromTrigger[] =
+      "InitialWebUI.NewWindow.AllSources.WithExistingWindow."
+      "BrowserWindow.FirstPaint.FromTrigger3";
+  constexpr char kFromTrigger[] =
+      "InitialWebUI.NewWindow.DragToNewWindow.WithExistingWindow."
+      "BrowserWindow.FirstPaint.FromTrigger3";
+  constexpr char kFromConstructor[] =
+      "InitialWebUI.NewWindow.DragToNewWindow.WithExistingWindow."
+      "BrowserWindow.FirstPaint.FromConstructor3";
+
+  AddTabsAndResetBrowser(browser(), 1);
+  TabStrip* tab_strip = GetTabStripForBrowser(browser());
+  WaapUIMetricsService::SkipStartupForTesting();
+  base::HistogramTester histogram_tester;
+  base::StatisticsRecorder::HistogramWaiter trigger_waiter(kFromTrigger);
+
+  RunTestSequence(StartDragStatePollers(), PressTab(tab_strip, 1),
+                  MoveTabOutUntilDetached(tab_strip, 1),
+                  WaitForBrowserCount(2u), ReleaseDrag(), CheckDragEnded());
+
+  BrowserWindowInterface* new_browser =
+      ui_test_utils::GetBrowserNotInSet({browser()});
+  ASSERT_TRUE(new_browser);
+  auto* manager = InitialWebUIWindowMetricsManager::From(new_browser);
+  ASSERT_TRUE(manager);
+  EXPECT_EQ(waap::NewWindowCreationSource::kDragToNewWindow,
+            manager->GetCreationSourceForTesting());
+  const base::TimeTicks trigger_time = manager->GetTriggerTimeForTesting();
+  ASSERT_FALSE(trigger_time.is_null());
+  EXPECT_LE(trigger_time, base::TimeTicks::Now());
+  trigger_waiter.Wait();
+
+  const auto trigger = histogram_tester.GetAllSamples(kFromTrigger);
+  const auto all_sources =
+      histogram_tester.GetAllSamples(kAllSourcesFromTrigger);
+  const auto constructor = histogram_tester.GetAllSamples(kFromConstructor);
+  ASSERT_EQ(1u, trigger.size());
+  ASSERT_EQ(1, trigger[0].count);
+  ASSERT_EQ(1u, all_sources.size());
+  EXPECT_EQ(1, all_sources[0].count);
+  EXPECT_EQ(trigger[0].min, all_sources[0].min);
+  ASSERT_EQ(1u, constructor.size());
+  ASSERT_EQ(1, constructor[0].count);
+  EXPECT_GE(trigger[0].min, constructor[0].min);
 }
 
 class ActiveTabTracker : public TabStripModelObserver {
@@ -2831,7 +2978,7 @@ class TabDragControllerTestDialog : public views::DialogDelegateView {
 
 // Drags from browser that has a web dialog to separate window.
 // The dialog should follow the new browser window.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowWithDialog) {
   const gfx::Rect initial_bounds(browser()->GetWindow()->GetBounds());
   AddTabsAndResetBrowser(browser(), 1);
@@ -2848,38 +2995,40 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   gfx::Vector2d initial_offset =
       dialog_initial_position - initial_bounds.origin();
 
-  // Move to the first tab and drag it enough so that it detaches.
   int tab_0_width = tab_strip->tab_at(0)->width();
   gfx::Point initial_drag_position =
       GetCenterInScreenCoordinates(tab_strip->tab_at(0));
   int detach_y = GetDetachY(tab_strip);
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      browser(),
-      base::BindLambdaForTesting([&](BrowserWindowInterface* source_browser,
-                                     BrowserWindowInterface* detached_browser) {
-        // Drags further.
-        DragInputTo(initial_drag_position + gfx::Vector2d(0, 2 * detach_y),
-                    gfx::NativeWindow()),
-            ReleaseInputAfterWindowDetached(tab_0_width, source_browser,
-                                            detached_browser);
-      }));
-  ASSERT_TRUE(new_browser);
 
-  // Check that the dialog's parent window is the new browser's window.
-  EXPECT_EQ(dialog->parent(), views::Widget::GetWidgetForNativeWindow(
-                                  new_browser->GetWindow()->GetNativeWindow()));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // The relative offset from the new browser to the dialog should remain
-  // unchanged after dragging.
-  gfx::Point dialog_position = dialog->GetRestoredBounds().origin();
-  gfx::Point browser_position = new_browser->GetWindow()->GetBounds().origin();
-  gfx::Vector2d offset = dialog_position - browser_position;
+      // Move to the first tab and drag it enough so that it detaches.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
 
-  EXPECT_EQ(initial_offset, offset);
+      // Drags further.
+      MoveMouseTo(initial_drag_position + gfx::Vector2d(0, 2 * detach_y)),
+      WaitForBrowserCount(2u), CheckDetachedTabWidth(browser(), tab_0_width),
+      ReleaseDrag(),
 
-  // The bounds of the initial window should not have changed.
-  EXPECT_EQ(initial_bounds.ToString(),
-            browser()->GetWindow()->GetBounds().ToString());
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            // Check that the dialog's parent window is the new
+            // browser's window.
+            EXPECT_EQ(dialog->parent(),
+                      views::Widget::GetWidgetForNativeWindow(
+                          new_browser->GetWindow()->GetNativeWindow()));
+
+            // The relative offset from the new browser to the
+            // dialog should remain unchanged after dragging.
+            EXPECT_EQ(initial_offset,
+                      dialog->GetRestoredBounds().origin() -
+                          new_browser->GetWindow()->GetBounds().origin());
+          })),
+
+      // The bounds of the initial window should not have changed.
+      CheckResult([&]() { return browser()->GetWindow()->GetBounds(); },
+                  initial_bounds, "Initial window bounds are unchanged"));
 }
 
 // TODO(crbug.com/40934892): ChromeOS and Wayland flakes for tests that involve
@@ -3167,7 +3316,7 @@ IN_PROC_BROWSER_TEST_P(TabDragTargetTest, DelegateRemovesDraggedTabFromGroup) {
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_CHROMEOS)
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowWithNonVisibleOnAllWorkspaceState) {
   // Set the source browser to be visible on all workspace.
   ASSERT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
@@ -3179,45 +3328,36 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
       aura::client::kWindowWorkspaceVisibleOnAllWorkspaces);
 
   AddTabsAndResetBrowser(browser(), 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Move to the first tab and drag it enough so that it detaches.
-  int tab_0_width = tab_strip->tab_at(0)->width();
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      browser(), base::BindOnce(&DetachToBrowserTabDragControllerTest::
-                                    ReleaseInputAfterWindowDetached,
-                                base::Unretained(this), tab_0_width));
-  ASSERT_TRUE(new_browser);
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // Should no longer be dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
+      // Move to the first tab and drag it enough so that it detaches.
+      DragTabOutAndRelease(browser(), 0), WaitForNewBrowserActive({browser()}),
 
-  WaitForBrowserActivation(new_browser);
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-  EXPECT_FALSE(IsDragSessionActive(tab_strip2));
+      // Should no longer be dragging.
+      CheckDragEnded(), CheckTabOrder(browser(), "1"),
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
 
-  EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
+            // After this both windows should still be manageable.
+            EXPECT_TRUE(IsWindowPositionManaged(
+                browser()->GetWindow()->GetNativeWindow()));
+            EXPECT_TRUE(IsWindowPositionManaged(
+                new_browser->GetWindow()->GetNativeWindow()));
 
-  EXPECT_FALSE(GetIsDragged(browser()));
-  EXPECT_FALSE(GetIsDragged(new_browser));
-  // After this both windows should still be manageable.
-  EXPECT_TRUE(
-      IsWindowPositionManaged(browser()->GetWindow()->GetNativeWindow()));
-  EXPECT_TRUE(
-      IsWindowPositionManaged(new_browser->GetWindow()->GetNativeWindow()));
-
-  auto* new_window = new_browser->GetWindow()->GetNativeWindow();
-  // The new window should not be visible on all workspace.
-  ASSERT_FALSE(new_window->GetProperty(aura::client::kWindowWorkspaceKey) ==
-               aura::client::kWindowWorkspaceVisibleOnAllWorkspaces);
+            // The new window should not be visible on all workspace.
+            EXPECT_NE(new_browser->GetWindow()->GetNativeWindow()->GetProperty(
+                          aura::client::kWindowWorkspaceKey),
+                      aura::client::kWindowWorkspaceVisibleOnAllWorkspaces);
+          })));
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 // Tests that a tab can be dragged from a browser window that is resized to full
 // screen.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachFromFullsizeWindow) {
   // Resize the browser window so that it is as big as the work area.
   gfx::Rect work_area =
@@ -3227,50 +3367,39 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   ui_test_utils::SetAndWaitForBounds(*browser(), work_area);
   const gfx::Rect initial_bounds(browser()->GetWindow()->GetBounds());
   AddTabsAndResetBrowser(browser(), 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Move to the first tab and drag it enough so that it detaches.
-  int tab_0_width = tab_strip->tab_at(0)->width();
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      browser(), base::BindOnce(&DetachToBrowserTabDragControllerTest::
-                                    ReleaseInputAfterWindowDetached,
-                                base::Unretained(this), tab_0_width));
-  ASSERT_TRUE(new_browser);
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // Should no longer be dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
+      // Move to the first tab and drag it enough so that it detaches.
+      DragTabOutAndRelease(browser(), 0), WaitForNewBrowserActive({browser()}),
 
-  WaitForBrowserActivation(new_browser);
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
+      // Should no longer be dragging.
+      CheckDragEnded(), CheckTabOrder(browser(), "1"),
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
 
-  EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
+            // After this both windows should still be manageable.
+            EXPECT_TRUE(IsWindowPositionManaged(
+                browser()->GetWindow()->GetNativeWindow()));
+            EXPECT_TRUE(IsWindowPositionManaged(
+                new_browser->GetWindow()->GetNativeWindow()));
+          })),
 
-  // The bounds of the initial window should not have changed.
-  EXPECT_EQ(initial_bounds.ToString(),
-            browser()->GetWindow()->GetBounds().ToString());
-
-  EXPECT_FALSE(GetIsDragged(browser()));
-  EXPECT_FALSE(GetIsDragged(new_browser));
-  // After this both windows should still be manageable.
-  EXPECT_TRUE(
-      IsWindowPositionManaged(browser()->GetWindow()->GetNativeWindow()));
-  EXPECT_TRUE(
-      IsWindowPositionManaged(new_browser->GetWindow()->GetNativeWindow()));
-
-  // The tab strip should no longer have capture because the drag was ended and
-  // mouse/touch was released.
-  EXPECT_FALSE(tab_strip->GetWidget()->HasCapture());
-  EXPECT_FALSE(tab_strip2->GetWidget()->HasCapture());
+      // The bounds of the initial window should not have changed.
+      CheckResult([&]() { return browser()->GetWindow()->GetBounds(); },
+                  initial_bounds, "Initial window bounds are unchanged"));
 }
 
 // This test doesn't make sense on Mac, since it has no concept of "maximized".
 #if !BUILDFLAG(IS_MAC)
 
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                    kNewBrowserMaximizedState);
+
 // Drags from browser to a separate window and releases mouse.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowFromMaximizedWindow) {
   // InitialWebUI defers window visibility. If we Maximize() before the window
   // is visible, the OS may silently cache or drop the request, causing tests to
@@ -3289,37 +3418,6 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   }
 
   AddTabsAndResetBrowser(browser(), 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(browser());
-
-  // Move to the first tab and drag it enough so that it detaches.
-  int tab_0_width = tab_strip->tab_at(0)->width();
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      browser(), base::BindOnce(&DetachToBrowserTabDragControllerTest::
-                                    ReleaseInputAfterWindowDetached,
-                                base::Unretained(this), tab_0_width));
-  ASSERT_TRUE(new_browser);
-
-  // Should no longer be dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-
-  WaitForBrowserActivation(new_browser);
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
-
-  EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
-
-  // The bounds of the initial window should not have changed.
-  EXPECT_TRUE(browser()->GetWindow()->IsMaximized());
-
-  EXPECT_FALSE(GetIsDragged(browser()));
-  EXPECT_FALSE(GetIsDragged(new_browser));
-  // After this both windows should still be manageable.
-  EXPECT_TRUE(
-      IsWindowPositionManaged(browser()->GetWindow()->GetNativeWindow()));
-  EXPECT_TRUE(
-      IsWindowPositionManaged(new_browser->GetWindow()->GetNativeWindow()));
 
   const bool kMaximizedStateRetainedOnTabDrag =
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -3328,18 +3426,49 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
       true;
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 
-  if (kMaximizedStateRetainedOnTabDrag) {
-    ASSERT_TRUE(base::test::RunUntil(
-        [&]() { return new_browser->GetWindow()->IsMaximized(); }));
-  }
-  EXPECT_EQ(new_browser->GetWindow()->IsMaximized(),
-            kMaximizedStateRetainedOnTabDrag);
+  RunTestSequence(
+      StartDragStatePollers(),
+
+      // Move to the first tab and drag it enough so that it detaches.
+      DragTabOutAndRelease(browser(), 0), WaitForNewBrowserActive({browser()}),
+
+      // Should no longer be dragging.
+      CheckDragEnded(), CheckTabOrder(browser(), "1"),
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
+
+            // After this both windows should still be manageable.
+            EXPECT_TRUE(IsWindowPositionManaged(
+                browser()->GetWindow()->GetNativeWindow()));
+            EXPECT_TRUE(IsWindowPositionManaged(
+                new_browser->GetWindow()->GetNativeWindow()));
+          })),
+
+      // The initial window should still be maximized.
+      Check([&]() { return browser()->GetWindow()->IsMaximized(); },
+            "Initial window is still maximized"),
+
+      // The new window is maximized only where tab drags keep that state.
+      If([&]() { return kMaximizedStateRetainedOnTabDrag; },
+         Then(PollStateUntil(
+             kNewBrowserMaximizedState,
+             [&]() {
+               BrowserWindowInterface* const new_browser =
+                   ui_test_utils::GetBrowserNotInSet({browser()});
+               return new_browser && new_browser->GetWindow()->IsMaximized();
+             },
+             true)),
+         Else(CheckNewBrowser(base::BindLambdaForTesting(
+             [](BrowserWindowInterface* new_browser) {
+               EXPECT_FALSE(new_browser->GetWindow()->IsMaximized());
+             })))));
 }
 
 // Drags from a browser that was launched maximized with work-area bounds
 // (simulating first launch without smaller restored bounds) to a separate
 // window and releases mouse.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowFromInitiallyMaximizedWindow) {
   const gfx::Rect work_area =
       display::Screen::Get()
@@ -3351,7 +3480,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   params.initial_bounds = work_area;
   params.initial_show_state = ui::mojom::WindowShowState::kMaximized;
   BrowserWindowInterface* maximized_browser =
-      CreateBrowserWindow(std::move(params));
+      CreateBrowserWindowForTesting(std::move(params));
   AddBlankTabAndShow(maximized_browser);
   ASSERT_TRUE(base::test::RunUntil([&]() {
     return maximized_browser->GetWindow()->GetNativeWindow()->IsVisible();
@@ -3360,41 +3489,38 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   CloseBrowserSynchronously(browser());
 
   AddTabsAndResetBrowser(maximized_browser, 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(maximized_browser);
 
-  // Move to the first tab and drag it enough so that it detaches.
-  int tab_0_width = tab_strip->tab_at(0)->width();
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      maximized_browser, base::BindOnce(&DetachToBrowserTabDragControllerTest::
-                                            ReleaseInputAfterWindowDetached,
-                                        base::Unretained(this), tab_0_width));
-  ASSERT_TRUE(new_browser);
+  // `browser()` is closed, so run in `maximized_browser`'s context.
+  RunTestSequenceInContext(
+      BrowserElements::From(maximized_browser)->GetContext(),
+      StartDragStatePollers(),
 
-  // Should no longer be dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
+      // Move to the first tab and drag it enough so that it detaches.
+      DragTabOutAndRelease(maximized_browser, 0),
+      WaitForNewBrowserActive({maximized_browser}),
 
-  WaitForBrowserActivation(new_browser);
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
-
-  EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
-  EXPECT_EQ("1", IDString(maximized_browser->GetTabStripModel()));
-
-  EXPECT_FALSE(new_browser->GetWindow()->IsFullscreen());
+      // Should no longer be dragging.
+      CheckDragEnded(), CheckTabOrder(maximized_browser, "1"),
+      CheckNewBrowser(
+          {maximized_browser},
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
+            EXPECT_FALSE(new_browser->GetWindow()->IsFullscreen());
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
-  EXPECT_FALSE(new_browser->GetWindow()->IsMaximized());
-  const gfx::Rect new_bounds = new_browser->GetWindow()->GetBounds();
-  EXPECT_LE(new_bounds.width(), work_area.width() - 20);
-  EXPECT_LE(new_bounds.height(), work_area.height() - 20);
+            EXPECT_FALSE(new_browser->GetWindow()->IsMaximized());
+            const gfx::Rect new_bounds = new_browser->GetWindow()->GetBounds();
+            EXPECT_LE(new_bounds.width(), work_area.width() - 20);
+            EXPECT_LE(new_bounds.height(), work_area.height() - 20);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 
 #if BUILDFLAG(IS_LINUX)
-  if (maximized_browser->GetWindow()->IsMaximized()) {
-    EXPECT_LT(new_bounds.size().Area64(), (work_area.size().Area64() / 5) * 4);
-  }
+            if (maximized_browser->GetWindow()->IsMaximized()) {
+              EXPECT_LT(new_bounds.size().Area64(),
+                        (work_area.size().Area64() / 5) * 4);
+            }
 #endif  // BUILDFLAG(IS_LINUX)
+          })));
 }
 #endif  // !BUILDFLAG(IS_MAC)
 
@@ -3403,7 +3529,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 // This test makes sense only on Chrome OS where we have the immersive
 // fullscreen mode. The detached tab to a new browser window should remain in
 // immersive fullscreen mode.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowWhileInImmersiveFullscreenMode) {
   // Toggle the immersive fullscreen mode for the initial browser.
   chrome::ToggleFullscreenMode(browser());
@@ -3416,197 +3542,199 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
       controller->GetRevealedLock(ImmersiveModeController::ANIMATE_REVEAL_NO);
 
   AddTabsAndResetBrowser(browser(), 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Move to the first tab and drag it enough so that it detaches.
-  int tab_0_width = tab_strip->tab_at(0)->width();
-  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
-      browser(), base::BindOnce(&DetachToBrowserTabDragControllerTest::
-                                    ReleaseInputAfterWindowDetached,
-                                base::Unretained(this), tab_0_width));
-  ASSERT_TRUE(new_browser);
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // Should no longer be dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
+      // Move to the first tab and drag it enough so that it detaches.
+      DragTabOutAndRelease(browser(), 0), WaitForNewBrowserActive({browser()}),
 
-  WaitForBrowserActivation(new_browser);
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
+      // Should no longer be dragging.
+      CheckDragEnded(), CheckTabOrder(browser(), "1"),
 
-  EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
+      // The initial window should still be in immersive fullscreen mode.
+      Do([&]() {
+        EXPECT_TRUE(browser()->GetWindow()->IsFullscreen());
+        EXPECT_TRUE(controller->IsEnabled());
+      }),
 
-  // The bounds of the initial window should not have changed.
-  EXPECT_TRUE(browser()->GetWindow()->IsFullscreen());
-  ASSERT_TRUE(controller->IsEnabled());
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_EQ("0", IDString(new_browser->GetTabStripModel()));
 
-  EXPECT_FALSE(GetIsDragged(browser()));
-  EXPECT_FALSE(GetIsDragged(new_browser));
-  // After this both windows should still be manageable.
-  EXPECT_TRUE(
-      IsWindowPositionManaged(browser()->GetWindow()->GetNativeWindow()));
-  EXPECT_TRUE(
-      IsWindowPositionManaged(new_browser->GetWindow()->GetNativeWindow()));
+            // After this both windows should still be manageable.
+            EXPECT_TRUE(IsWindowPositionManaged(
+                browser()->GetWindow()->GetNativeWindow()));
+            EXPECT_TRUE(IsWindowPositionManaged(
+                new_browser->GetWindow()->GetNativeWindow()));
 
-  // The new browser should be in immersive fullscreen mode.
-  ASSERT_TRUE(ImmersiveModeController::From(new_browser)->IsEnabled());
-  EXPECT_TRUE(new_browser->GetWindow()->IsFullscreen());
+            // The new browser should be in immersive fullscreen mode.
+            EXPECT_TRUE(
+                ImmersiveModeController::From(new_browser)->IsEnabled());
+            EXPECT_TRUE(new_browser->GetWindow()->IsFullscreen());
+          })));
 }
 
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 // Deletes a tab being dragged before the user moved enough to start a drag.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DeleteBeforeStartedDragging) {
   AddTabsAndResetBrowser(browser(), 1);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Click on the first tab, but don't move it.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
+  RunTestSequence(
+      // Press on the first tab, but don't move it. A drag session starts.
+      PressTab(tab_strip, 0), Do([&]() {
+        ASSERT_TRUE(IsDragSessionActive(tab_strip));
+        ASSERT_TRUE(TabDragController::IsActive());
+      }),
 
-  // Should be dragging.
-  ASSERT_TRUE(IsDragSessionActive(tab_strip));
-  ASSERT_TRUE(TabDragController::IsActive());
-
-  // Delete the tab being dragged.
-  browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
-
-  // Should have canceled dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
-  EXPECT_FALSE(GetIsDragged(browser()));
+      // Deleting the pressed tab cancels the drag.
+      Do([&]() {
+        browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
+      }),
+      Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip));
+        ASSERT_FALSE(TabDragController::IsActive());
+      }),
+      CheckTabOrder(browser(), "1"),
+      Check([&]() { return !GetIsDragged(browser()); },
+            "Window is not marked as dragged"));
 }
 
 // Replaces a tab being dragged before the user moved enough to start a drag.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        ReplaceBeforeStartedDragging) {
   AddTabsAndResetBrowser(browser(), 1);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Click on the first tab, but don't move it.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // A drag session should exist, but the drag should not have started.
-  ASSERT_TRUE(IsDragSessionActive(tab_strip));
-  ASSERT_TRUE(TabDragController::IsActive());
-  ASSERT_FALSE(HasDragStarted(tab_strip));
+      // Press on the first tab, but don't move it. A drag session exists, but
+      // the drag has not started.
+      PressTab(tab_strip, 0), Do([&]() {
+        ASSERT_TRUE(IsDragSessionActive(tab_strip));
+        ASSERT_TRUE(TabDragController::IsActive());
+        ASSERT_FALSE(HasDragStarted(tab_strip));
+      }),
 
-  // Replace the tab being dragged.
-  std::unique_ptr<content::WebContents> new_web_contents =
-      content::WebContents::Create(
-          content::WebContents::CreateParams(browser()->GetProfile()));
-  browser()->GetTabStripModel()->DiscardWebContents(
-      browser()->GetTabStripModel()->GetWebContentsAt(0),
-      std::move(new_web_contents));
+      // Replacing the pressed tab's contents keeps the session, still not
+      // started.
+      Do([&]() {
+        std::unique_ptr<content::WebContents> new_web_contents =
+            content::WebContents::Create(
+                content::WebContents::CreateParams(browser()->GetProfile()));
+        browser()->GetTabStripModel()->DiscardWebContents(
+            browser()->GetTabStripModel()->GetWebContentsAt(0),
+            std::move(new_web_contents));
+      }),
+      Do([&]() {
+        ASSERT_TRUE(IsDragSessionActive(tab_strip));
+        ASSERT_TRUE(TabDragController::IsActive());
+        ASSERT_FALSE(HasDragStarted(tab_strip));
+      }),
 
-  // The drag session should still exist, and still not be started.
-  ASSERT_TRUE(IsDragSessionActive(tab_strip));
-  ASSERT_TRUE(TabDragController::IsActive());
-  ASSERT_FALSE(HasDragStarted(tab_strip));
+      // Moving far enough starts the drag. It doesn't matter whether this is
+      // enough to create a window or not.
+      MoveToTab(tab_strip, 0, gfx::Vector2d(40, 0)),
+      Check([&]() { return HasDragStarted(tab_strip); }, "Drag started"),
 
-  // Move the mouse enough to start the drag.  It doesn't matter whether this
-  // is enough to create a window or not.
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0), gfx::Vector2d(40, 0)));
-
-  // Drag should now have started.
-  ASSERT_TRUE(HasDragStarted(tab_strip));
-
-  // The replaced webcontents should not have an id character.
-  EXPECT_EQ("? 1", IDString(browser()->GetTabStripModel()));
-
-  EXPECT_TRUE(ReleaseInput());
+      // The replaced WebContents has no ID character.
+      CheckTabOrder(browser(), "? 1"), ReleaseDrag());
 }
 
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragDoesntStartFromClick) {
   AddTabsAndResetBrowser(browser(), 1);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Click on the first tab, but don't move it.
-  EXPECT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // A drag session should exist, but the drag should not have started.
-  EXPECT_TRUE(IsDragSessionActive(tab_strip));
-  EXPECT_TRUE(TabDragController::IsActive());
-  EXPECT_FALSE(HasDragStarted(tab_strip));
+      // Press on the first tab, but don't move it. A drag session exists, but
+      // the drag has not started.
+      PressTab(tab_strip, 0), Do([&]() {
+        EXPECT_TRUE(IsDragSessionActive(tab_strip));
+        EXPECT_TRUE(TabDragController::IsActive());
+        EXPECT_FALSE(HasDragStarted(tab_strip));
+      }),
 
-  // Move the mouse enough to start the drag.  It doesn't matter whether this
-  // is enough to create a window or not.
-  EXPECT_TRUE(DragInputToCenter(tab_strip->tab_at(0), gfx::Vector2d(20, 0)));
-
-  // Drag should now have started.
-  EXPECT_TRUE(HasDragStarted(tab_strip));
-
-  EXPECT_TRUE(ReleaseInput());
+      // Moving far enough starts the drag. It doesn't matter whether this is
+      // enough to create a window or not.
+      MoveToTab(tab_strip, 0, gfx::Vector2d(20, 0)),
+      Check([&]() { return HasDragStarted(tab_strip); }, "Drag started"),
+      ReleaseDrag());
 }
 
 // Deletes a tab being dragged while still attached.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DeleteTabWhileAttached) {
   AddTabsAndResetBrowser(browser(), 1);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Click on the first tab and move it enough so that it starts dragging but is
-  // still attached.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0), gfx::Vector2d(20, 0)));
+  RunTestSequence(
+      // Press on the first tab and move it enough to start dragging, while
+      // staying attached.
+      PressTab(tab_strip, 0), MoveToTab(tab_strip, 0, gfx::Vector2d(20, 0)),
+      Do([&]() {
+        ASSERT_TRUE(IsDragSessionActive(tab_strip));
+        ASSERT_TRUE(TabDragController::IsActive());
+      }),
 
-  // Should be dragging.
-  ASSERT_TRUE(IsDragSessionActive(tab_strip));
-  ASSERT_TRUE(TabDragController::IsActive());
-
-  // Delete the tab being dragged.
-  browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
-
-  // Should have canceled dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-
-  EXPECT_EQ("1", IDString(browser()->GetTabStripModel()));
-
-  EXPECT_FALSE(GetIsDragged(browser()));
+      // Deleting the dragged tab cancels the drag.
+      Do([&]() {
+        browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
+      }),
+      Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip));
+        ASSERT_FALSE(TabDragController::IsActive());
+      }),
+      CheckTabOrder(browser(), "1"),
+      Check([&]() { return !GetIsDragged(browser()); },
+            "Window is not marked as dragged"));
 }
 
 // Selects 1 tab out of 4, drags it out and closes the new browser window while
 // dragging.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DeleteTabsWhileDetached) {
   AddTabsAndResetBrowser(browser(), 3);
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
   EXPECT_EQ("0 1 2 3", IDString(browser()->GetTabStripModel()));
 
-  ui_test_utils::BrowserDestroyedObserver browser_destroyed_observer;
-  DragTabForDetachAndNotify(
-      browser(),
-      base::BindLambdaForTesting([&](BrowserWindowInterface* source_browser,
-                                     BrowserWindowInterface* detached_browser) {
-        ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-        EXPECT_EQ("0 1 3", IDString(source_browser->GetTabStripModel()));
-        EXPECT_EQ("2", IDString(detached_browser->GetTabStripModel()));
-        chrome::CloseTab(detached_browser);
-        // Ensure that the newly created tab strip is "closeable" just after
-        // requesting to close it, even if we are still waiting for the nested
-        // move loop to exit. Regression test for https://crbug.com/40059182.
-        EXPECT_TRUE(
-            GetTabStripForBrowser(detached_browser)->IsTabStripCloseable());
+  RunTestSequence(
+      StartDragStatePollers(),
+
+      // Drag the third tab out into a new window.
+      PressTab(tab_strip, 2), MoveTabOutUntilDetached(tab_strip, 2),
+      WaitForBrowserCount(2u), CheckTabOrder(browser(), "0 1 3"),
+
+      // Close the new window while still dragging.
+      CheckNewBrowser(base::BindLambdaForTesting(
+          [&](BrowserWindowInterface* detached_browser) {
+            EXPECT_EQ("2", IDString(detached_browser->GetTabStripModel()));
+            chrome::CloseTab(detached_browser);
+
+            // Ensure that the newly created tab strip is "closeable" just
+            // after requesting to close it, even if we are still waiting for
+            // the nested move loop to exit. Regression test for
+            // https://crbug.com/40059182.
+            EXPECT_TRUE(
+                GetTabStripForBrowser(detached_browser)->IsTabStripCloseable());
+          })),
+
+      // Ensure completion of asynchronous browser destruction.
+      WaitForBrowserCount(1u), WaitForState(kTabDragActiveState, false),
+
+      // Dragged out tab (and its owning window) should get closed.
+      Do([&]() {
+        EXPECT_FALSE(IsDragSessionActive(tab_strip));
+        EXPECT_FALSE(TabDragController::IsActive());
+        EXPECT_FALSE(GetIsDragged(browser()));
       }),
-      2);
-  // Ensure completion of asynchronous browser destruction.
-  browser_destroyed_observer.Wait();
-
-  // Should no longer be dragging.
-  ASSERT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-
-  // Dragged out tab (and its owning window) should get closed.
-  EXPECT_EQ("0 1 3", IDString(browser()->GetTabStripModel()));
-
-  // No longer dragging.
-  EXPECT_FALSE(GetIsDragged(browser()));
+      CheckTabOrder(browser(), "0 1 3"));
 }
 
 // Detaches a tab and while detached presses escape to revert the drag.
@@ -3666,8 +3794,11 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
 
 // Tests that the TabDragPinnedness UMA metric is correctly logged for same
 // window drags.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragInSameWindowPinnedness) {
+  static constexpr char kHistogram[] =
+      "TabStrip.HorizontalTabStrip.TabDragPinnedness";
+
   // Case 1: Drag an unpinned tab.
   {
     AddTabsAndResetBrowser(browser(), 2);
@@ -3675,14 +3806,11 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
     StopAnimating(tab_strip);
 
     base::HistogramTester histogram_tester;
-    ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(2)));
-    // Drag enough to ensure it starts.
-    ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
-    ASSERT_TRUE(ReleaseInput());
-    StopAnimating(tab_strip);
-    histogram_tester.ExpectUniqueSample(
-        "TabStrip.HorizontalTabStrip.TabDragPinnedness", 0 /* kAllUnpinned */,
-        1);
+    RunTestSequence(DragTabInStripAndRelease(tab_strip, /*from=*/2, /*to=*/0),
+                    Do([&]() {
+                      histogram_tester.ExpectUniqueSample(
+                          kHistogram, 0 /* kAllUnpinned */, 1);
+                    }));
   }
 
   // Case 2: Drag a pinned tab.
@@ -3694,15 +3822,17 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
     model2->SetTabPinned(0, true);
     model2->ActivateTabAt(0);
     StopAnimating(tab_strip2);
+    ui_test_utils::WaitForBrowserSetLastActive(browser2);
 
+    // Run in `browser2`'s context so the mouse press targets its window (on
+    // Mac, `ui_controls` posts mouse events to a specific window).
     base::HistogramTester histogram_tester;
-    ASSERT_TRUE(PressInputAtCenter(tab_strip2->tab_at(0)));
-    // Drag further to the right.
-    ASSERT_TRUE(DragInputToCenter(tab_strip2->tab_at(2)));
-    ASSERT_TRUE(ReleaseInput());
-    StopAnimating(tab_strip2);
-    histogram_tester.ExpectUniqueSample(
-        "TabStrip.HorizontalTabStrip.TabDragPinnedness", 1 /* kAllPinned */, 1);
+    RunTestSequenceInContext(
+        BrowserElements::From(browser2)->GetContext(),
+        DragTabInStripAndRelease(tab_strip2, /*from=*/0, /*to=*/2), Do([&]() {
+          histogram_tester.ExpectUniqueSample(kHistogram, 1 /* kAllPinned */,
+                                              1);
+        }));
   }
 
   // Case 3: Drag a mix of pinned and unpinned tabs.
@@ -3718,48 +3848,55 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
     selection.set_active(0);
     model3->SetSelectionFromModel(selection);
     StopAnimating(tab_strip3);
+    ui_test_utils::WaitForBrowserSetLastActive(browser3);
 
+    // Run in `browser3`'s context so the mouse press targets its window.
     base::HistogramTester histogram_tester;
-    ASSERT_TRUE(PressInputAtCenter(tab_strip3->tab_at(0)));
-    ASSERT_TRUE(DragInputToCenter(tab_strip3->tab_at(2)));
-    ASSERT_TRUE(ReleaseInput());
-    StopAnimating(tab_strip3);
-    histogram_tester.ExpectUniqueSample(
-        "TabStrip.HorizontalTabStrip.TabDragPinnedness", 2 /* kMixed */, 1);
+    RunTestSequenceInContext(
+        BrowserElements::From(browser3)->GetContext(),
+        DragTabInStripAndRelease(tab_strip3, /*from=*/0, /*to=*/2), Do([&]() {
+          histogram_tester.ExpectUniqueSample(kHistogram, 2 /* kMixed */, 1);
+        }));
   }
 }
 
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        TabDragContextOwnsDraggedTabs) {
   AddTabsAndResetBrowser(browser(), 1);
 
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
   TabDragContext* drag_context = tab_strip->GetDragContext();
   Tab* dragged_tab = tab_strip->tab_at(1);
+  const auto drag_context_owns_tab = [&]() {
+    return drag_context->Contains(dragged_tab);
+  };
 
   // Tabs are not in the TabDragContext when they aren't being dragged.
-  ASSERT_FALSE(drag_context->Contains(dragged_tab));
+  ASSERT_FALSE(drag_context_owns_tab());
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
-  EXPECT_FALSE(drag_context->Contains(dragged_tab));
+  RunTestSequence(
+      // Pressing the tab doesn't hand it to the TabDragContext...
+      PressTab(tab_strip, 1),
+      CheckResult(drag_context_owns_tab, false, "Not owned after press"),
 
-  // TabDragContext gets them only after the drag truly begins.
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
-  EXPECT_TRUE(drag_context->Contains(dragged_tab));
+      // ...it gets it only after the drag truly begins.
+      MoveToTab(tab_strip, 0),
+      CheckResult(drag_context_owns_tab, true, "Owned while dragging"),
 
-  // TabDragContext keeps them after the drag ends...
-  ASSERT_TRUE(ReleaseInput());
-  EXPECT_TRUE(drag_context->Contains(dragged_tab));
-
-  // Until they animate back into place.
-  StopAnimating(tab_strip);
-  EXPECT_FALSE(drag_context->Contains(dragged_tab));
-
-  EXPECT_FALSE(TabDragController::IsActive());
-  EXPECT_FALSE(IsDragSessionActive(tab_strip));
+      // The TabDragContext keeps it after the drag ends, until it animates back
+      // into place. `ReleaseMouse()` is used rather than `ReleaseDrag()`, which
+      // waits on a poller, so the check runs before the animation finishes.
+      ReleaseMouse(ui_controls::LEFT),
+      CheckResult(drag_context_owns_tab, true, "Owned while animating"),
+      Do([&]() { StopAnimating(tab_strip); }),
+      CheckResult(drag_context_owns_tab, false, "Not owned after animating"),
+      CheckDragEnded());
 }
 
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                    kDraggedTabIsFirstState);
+
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        TabDragContextOwnsClosingDraggedTabs) {
   AddTabsAndResetBrowser(browser(), 1);
 
@@ -3767,28 +3904,31 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   TabDragContext* drag_context = tab_strip->GetDragContext();
   Tab* dragged_tab = tab_strip->tab_at(1);
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(1)));
+  RunTestSequence(
+      // Drag the second tab until it becomes the first.
+      PressTab(tab_strip, 1), MoveToTab(tab_strip, 0),
+      PollStateUntil(
+          kDraggedTabIsFirstState,
+          [&]() { return tab_strip->tab_at(0) == dragged_tab; }, true),
 
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(0)));
+      // Deleting the dragged tab cancels the drag, but the TabDragContext still
+      // owns the tab while it's closing.
+      Do([&]() {
+        browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
+      }),
+      Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip));
+        ASSERT_FALSE(TabDragController::IsActive());
+        ASSERT_TRUE(dragged_tab->closing());
+        EXPECT_TRUE(drag_context->Contains(dragged_tab));
+      }),
 
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return tab_strip->tab_at(0) == dragged_tab; }));
-
-  // Delete the tab being dragged.
-  browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
-
-  // Should have canceled dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-
-  // TabDragContext still owns the tab while it's closing.
-  ASSERT_TRUE(dragged_tab->closing());
-  EXPECT_TRUE(drag_context->Contains(dragged_tab));
-
-  // Completing the close animation destroys the tab.
-  views::ViewTracker dragged_tab_tracker(dragged_tab);
-  StopAnimating(tab_strip);
-  EXPECT_EQ(dragged_tab_tracker.view(), nullptr);
+      // Completing the close animation destroys the tab.
+      Do([&]() {
+        views::ViewTracker dragged_tab_tracker(dragged_tab);
+        StopAnimating(tab_strip);
+        EXPECT_EQ(dragged_tab_tracker.view(), nullptr);
+      }));
 }
 
 namespace {
@@ -4109,7 +4249,7 @@ void DragAllToSeparateWindowCenterStep2(
 
 // Creates two browsers, then drags a combination of pinned and unpinned tabs
 // from one to the other.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragPinnedAndUnpinnedToSeparateWindow) {
   ASSERT_TRUE(browser()->GetTabStripModel()->SupportsTabGroups());
 
@@ -4126,31 +4266,34 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   ResetIDs(model2, 100);
   StopAnimating(tab_strip2);
 
-  // Click the first tab and select the second tab so they are the only ones
-  // selected.
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
-  ASSERT_TRUE(ReleaseInput());
+  // Select the first and second tabs so they are the only ones selected. This
+  // sets the selection directly instead of clicking, because a click's mouse
+  // release can arrive late on Wayland and reset the selection.
+  browser()->GetTabStripModel()->ActivateTabAt(0);
   browser()->GetTabStripModel()->SelectTabAt(1);
 
-  DragTabAndNotify(tab_strip, base::BindOnce(&DragAllToSeparateWindowStep2,
-                                             this, tab_strip, tab_strip2));
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/tab_strip2),
 
-  ASSERT_TRUE(WaitForAttach(tab_strip2, 4));
+      // Drag both tabs into `browser2`.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2),
+      MoveOverTabStripUntilAttached(tab_strip2, /*source=*/tab_strip),
+      WaitForTabCount(tab_strip2, 4),
 
-  // Drag to the trailing end of the tabstrip to ensure we're in a
-  // predictable spot within the strip.
-  StopAnimating(tab_strip2);
-  ASSERT_TRUE(DragInputToCenter(tab_strip2->tab_at(3)));
-  // Release mouse or touch, stopping the drag session.
-  ASSERT_TRUE(ReleaseInput());
+      // Drag to the trailing end of the tabstrip to ensure we're in a
+      // predictable spot within the strip.
+      MoveToTab(tab_strip2, 3),
 
-  EXPECT_EQ("0 100 101 1", IDString(model2));
-  EXPECT_TRUE(browser2->GetTabStripModel()->IsTabPinned(0));
-  EXPECT_FALSE(browser2->GetTabStripModel()->IsTabPinned(1));
+      // Release mouse or touch, stopping the drag session.
+      ReleaseDrag(), CheckTabOrder(browser2, "0 100 101 1"),
+      Check([&]() { return model2->IsTabPinned(0); }, "First tab is pinned"),
+      Check([&]() { return !model2->IsTabPinned(1); },
+            "Second tab is not pinned"));
 }
 
 // Creates two browsers, then drags a split tab from one to the other.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragSplitTabToSeparateWindow) {
   ASSERT_TRUE(browser()->GetTabStripModel()->SupportsTabGroups());
 
@@ -4171,29 +4314,39 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   ResetIDs(model2, 100);
   StopAnimating(tab_strip2);
 
-  DragTabAndNotify(tab_strip, base::BindOnce(&DragAllToSeparateWindowStep2,
-                                             this, tab_strip, tab_strip2));
+  static constexpr char kTargetTabStrip[] = "TargetTabStrip";
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/tab_strip2),
 
-  ASSERT_TRUE(WaitForAttach(tab_strip2, 4));
+      // Drag the split tab into `browser2`.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2),
+      MoveOverTabStripUntilAttached(tab_strip2, /*source=*/tab_strip),
+      WaitForTabCount(tab_strip2, 4),
 
-  // Drag to the trailing end of the tabstrip to ensure we're in a
-  // predictable spot within the strip. Target the trailing edge of `tab_strip2`
-  // directly rather than `tab_at(1)` or `tab_at(3)` because those slots may be
-  // occupied by the dragged split tabs (which are narrower than regular tabs
-  // and skipped by `SnapToIdealBounds()`).
-  StopAnimating(tab_strip2);
-  BrowserView::GetBrowserViewForBrowser(browser2)
-      ->GetWidget()
-      ->LayoutRootViewIfNecessary();
-  ASSERT_TRUE(DragInputToCenter(
-      tab_strip2, gfx::Vector2d(tab_strip2->width() / 2 - 10, 0)));
-  // Release mouse or touch, stopping the drag session.
-  ASSERT_TRUE(ReleaseInput());
+      // Drag to the trailing end of the tabstrip to ensure we're in a
+      // predictable spot within the strip. Target the trailing edge of
+      // `tab_strip2` directly rather than `tab_at(1)` or `tab_at(3)` because
+      // those slots may be occupied by the dragged split tabs (which are
+      // narrower than regular tabs and skipped by `SnapToIdealBounds()`).
+      Do([&]() {
+        StopAnimating(tab_strip2);
+        BrowserView::GetBrowserViewForBrowser(browser2)
+            ->GetWidget()
+            ->LayoutRootViewIfNecessary();
+      }),
+      NameView(kTargetTabStrip, tab_strip2),
+      MoveMouseTo(kTargetTabStrip,
+                  base::BindLambdaForTesting([&](ui::TrackedElement* el) {
+                    return el->GetScreenBounds().CenterPoint() +
+                           gfx::Vector2d(tab_strip2->width() / 2 - 10, 0);
+                  })),
 
-  EXPECT_EQ("100 101 0 1", IDString(model2));
-  EXPECT_EQ(
-      browser2->GetTabStripModel()->GetSplitData(split_id)->ListTabs().size(),
-      2u);
+      // Release mouse or touch, stopping the drag session.
+      ReleaseDrag(), CheckTabOrder(browser2, "100 101 0 1"),
+      CheckResult(
+          [&]() { return model2->GetSplitData(split_id)->ListTabs().size(); },
+          2u, "Split still has two tabs"));
 }
 
 // Creates two browsers, selects all tabs in first and drags into second.
@@ -4289,43 +4442,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
       }));
 }
 
-namespace {
-
-// Invoked from the nested run loop.
-void DoubleNestedRunLoopStep2(DetachToBrowserTabDragControllerTest* test,
-                              TabStrip* attached_tab_strip,
-                              TabStrip* target_tab_strip) {
-  EXPECT_TRUE(IsDragSessionActive(attached_tab_strip));
-  EXPECT_FALSE(IsDragSessionActive(target_tab_strip));
-  EXPECT_TRUE(TabDragController::IsActive());
-  EXPECT_TRUE(
-      TabDragController::IsAttachedTo(attached_tab_strip->GetDragContext()));
-  EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-
-  TabDragController* const drag_controller =
-      attached_tab_strip->GetDragContext()->GetDragController();
-  const gfx::Point target_center =
-      GetCenterInScreenCoordinates(target_tab_strip);
-
-  // Drag to target_tab_strip. This should cause TabDragController to ask to end
-  // the nested run loop. Normally, we'd return from here to allow the nested
-  // loop to exit, but to reproduce the conditions for the crash, we won't.
-  ASSERT_EQ(drag_controller->Drag(target_center),
-            TabDragController::Liveness::kAlive);
-
-  // Call Drag directly - still on the nested run loop! - in a way that would
-  // spawn a nested run loop if processed.
-  ASSERT_EQ(drag_controller->Drag(
-                target_center + gfx::Vector2d(0, GetDetachY(target_tab_strip))),
-            TabDragController::Liveness::kAlive);
-
-  // Release input to ensure the nested run loop does actually exit.
-  EXPECT_TRUE(test->ReleaseInput(0, /*async=*/true));
-}
-
-}  // namespace
-
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragToSeparateWindowAttemptToSpawnDoubleNestedRunLoop) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
@@ -4343,14 +4460,48 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 
   browser()->GetTabStripModel()->SelectTabAt(0);
 
-  // Move to the first tab and drag it enough so that it detaches, but not
-  // enough that it attaches to browser2.
-  DragTabAndNotify(tab_strip, base::BindOnce(&DoubleNestedRunLoopStep2, this,
-                                             tab_strip, tab_strip2));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // The drag should have ended.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
-  ASSERT_FALSE(TabDragController::IsActive());
+      // Move to the first tab and drag it enough so that it detaches, but not
+      // enough that it attaches to browser2.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2), Do([&]() {
+        EXPECT_TRUE(
+            TabDragController::IsAttachedTo(tab_strip->GetDragContext()));
+
+        TabDragController* const drag_controller =
+            tab_strip->GetDragContext()->GetDragController();
+        const gfx::Point target_center =
+            GetCenterInScreenCoordinates(tab_strip2);
+
+        // Drag to target_tab_strip. This should cause TabDragController to ask
+        // to end the nested run loop. Normally, we'd return from here to allow
+        // the nested loop to exit, but to reproduce the conditions for the
+        // crash, we won't.
+        ASSERT_EQ(drag_controller->Drag(target_center),
+                  TabDragController::Liveness::kAlive);
+
+        // Call Drag directly - still on the nested run loop! - in a way that
+        // would spawn a nested run loop if processed.
+        ASSERT_EQ(drag_controller->Drag(
+                      target_center + gfx::Vector2d(0, GetDetachY(tab_strip2))),
+                  TabDragController::Liveness::kAlive);
+
+        // Release input to ensure the nested run loop does actually exit.
+        // This must happen in the same step as the Drag() calls above.
+        // Releasing in a later step, e.g. via ReleaseDrag(), leaves the drag
+        // running on Windows and the test hangs.
+        ASSERT_TRUE(
+            ui_controls::SendMouseEvents(ui_controls::LEFT, ui_controls::UP));
+      }),
+      WaitForState(kTabDragActiveState, false),
+
+      // The drag should have ended.
+      Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip2));
+        ASSERT_FALSE(TabDragController::IsActive());
+      }));
 }
 
 #if BUILDFLAG(IS_MAC) && defined(ARCH_CPU_ARM64)
@@ -4404,7 +4555,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 }
 
 // Creates two browsers, then drags a group from one to the other.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragGroupHeaderToSeparateWindow) {
   ASSERT_TRUE(browser()->GetTabStripModel()->SupportsTabGroups());
 
@@ -4421,24 +4572,26 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   TabStripModel* model2 = browser2->GetTabStripModel();
   StopAnimating(tab_strip2);
 
-  // Drag the group by its header into the second browser.
-  DragToDetachGroupAndNotify(tab_strip,
-                             base::BindOnce(&DragAllToSeparateWindowStep2, this,
-                                            tab_strip, tab_strip2),
-                             group);
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/tab_strip2),
 
-  ASSERT_TRUE(WaitForAttach(tab_strip2, 3));
-  ASSERT_TRUE(ReleaseInput());
+      // Drag the group by its header into the second browser.
+      PressGroupHeader(tab_strip, group),
+      MoveGroupHeaderOutUntilDetached(tab_strip, group),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2),
+      MoveOverTabStripUntilAttached(tab_strip2, /*source=*/tab_strip),
+      WaitForTabCount(tab_strip2, 3), ReleaseDrag(),
 
-  // Expect the group to be in browser2, but with a new tab_groups::TabGroupId.
-  EXPECT_EQ("100 0 1", IDString(model2));
-  EXPECT_EQ(model2->group_model()->GetTabGroup(group)->ListTabs(),
-            gfx::Range(1, 3));
-  EXPECT_EQ(tab_strip2->GetGroupColorId(group), group_color);
+      // Expect the group to be in browser2, but with a new
+      // tab_groups::TabGroupId.
+      CheckTabOrder(browser2, "100 0 1"),
+      CheckTabGroupRange(model2->group_model(), group, gfx::Range(1, 3)),
+      CheckResult([&]() { return tab_strip2->GetGroupColorId(group); },
+                  group_color, "Group keeps its color"));
 }
 
 // Creates two browsers, then drags a group from one to the other.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragGroupHeaderWithSplitToSeparateWindow) {
   ASSERT_TRUE(browser()->GetTabStripModel()->SupportsTabGroups());
 
@@ -4460,20 +4613,21 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   TabStripModel* model2 = browser2->GetTabStripModel();
   StopAnimating(tab_strip2);
 
-  // Drag the group by its header into the second browser.
-  DragToDetachGroupAndNotify(tab_strip,
-                             base::BindOnce(&DragAllToSeparateWindowStep2, this,
-                                            tab_strip, tab_strip2),
-                             group);
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/tab_strip2),
 
-  ASSERT_TRUE(WaitForAttach(tab_strip2, 3));
-  ASSERT_TRUE(ReleaseInput());
+      // Drag the group by its header into the second browser.
+      PressGroupHeader(tab_strip, group),
+      MoveGroupHeaderOutUntilDetached(tab_strip, group),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2),
+      MoveOverTabStripUntilAttached(tab_strip2, /*source=*/tab_strip),
+      WaitForTabCount(tab_strip2, 3), ReleaseDrag(),
 
-  // Expect the group to be in browser2.
-  EXPECT_EQ("100 0 1", IDString(model2));
-  EXPECT_EQ(model2->group_model()->GetTabGroup(group)->ListTabs(),
-            gfx::Range(1, 3));
-  EXPECT_EQ(tab_strip2->GetGroupColorId(group), group_color);
+      // Expect the group to be in browser2.
+      CheckTabOrder(browser2, "100 0 1"),
+      CheckTabGroupRange(model2->group_model(), group, gfx::Range(1, 3)),
+      CheckResult([&]() { return tab_strip2->GetGroupColorId(group); },
+                  group_color, "Group keeps its color"));
 }
 
 // Drags a tab group by the header to a new position toward the right and
@@ -5105,13 +5259,16 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTestWithTabbedWebApp,
 }
 #endif  // !BUILDFLAG(IS_MAC)
 
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                    kSourceContextClearedState);
+
 // Creates two browsers, selects all tabs in first, drags into second, then hits
 // escape.
 //
 // Escape does not revert this drag: dragging every tab out clears
 // `source_context_`, and EndDrag() treats a cancel as a revert only while that
 // context exists. The drag completes in place instead.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragAllToSeparateWindowAndCancel) {
 #if BUILDFLAG(IS_OZONE)
   if (::ui::OzonePlatform::RunningOnWaylandForTest()) {
@@ -5128,55 +5285,52 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 
   browser()->GetTabStripModel()->SelectTabAt(0);
 
-  // Move to the first tab and drag it enough so that it detaches, but not
-  // enough that it attaches to browser2.
-  DragTabAndNotify(tab_strip, base::BindOnce(&DragAllToSeparateWindowStep2,
-                                             this, tab_strip, tab_strip2));
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/tab_strip2),
 
-  // Should now be attached to tab_strip2. For touch drags the emptied source
-  // browser remains alive until the drag ends.
-  ASSERT_TRUE(IsDragSessionActive(tab_strip2));
-  ASSERT_TRUE(WaitForAttach(tab_strip2, 3));
-  ASSERT_TRUE(TabDragController::IsActive());
-  ASSERT_EQ(ExpectedBrowserCountWithEmptiedSource(1u),
-            GlobalBrowserCollection::GetInstance()->GetSize());
+      // Move to the first tab and drag it enough so that it detaches, but not
+      // enough that it attaches to browser2.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      CheckDraggingSourceWindow(tab_strip, tab_strip2),
+      MoveOverTabStripUntilAttached(tab_strip2, /*source=*/tab_strip),
 
-  // `source_context_` decides revert-versus-complete and is cleared from a
-  // TabStripModelObserver callback, so escape races it.
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return TabDragController::GetSourceContext() == nullptr; }));
-  ASSERT_TRUE(TabDragController::IsActive());
+      // Should now be attached to tab_strip2. For touch drags the emptied
+      // source browser remains alive until the drag ends.
+      WaitForTabCount(tab_strip2, 3),
+      WaitForBrowserCount(ExpectedBrowserCountWithEmptiedSource(1u)),
+      Check([&]() { return IsDragSessionActive(tab_strip2); },
+            "Drag is attached to tab_strip2"),
 
-  // Drag to the trailing end of the tabstrip to ensure we're in a
-  // predictable spot within the strip.
-  StopAnimating(tab_strip2);
-  ASSERT_TRUE(DragInputToCenter(tab_strip2->tab_at(1)));
+      // `source_context_` decides revert-versus-complete and is cleared from a
+      // TabStripModelObserver callback, so escape races it.
+      PollStateUntil(
+          kSourceContextClearedState,
+          []() { return TabDragController::GetSourceContext() == nullptr; },
+          true),
+      Check([]() { return TabDragController::IsActive(); },
+            "Drag is still active"),
 
-  // Target the window holding capture, not whichever browser is focused.
-  ASSERT_TRUE(ui_test_utils::SendKeyPressToWindowSync(
-      browser2->GetWindow()->GetNativeWindow(), ui::VKEY_ESCAPE, false, false,
-      false, false));
+      // Drag to the trailing end of the tabstrip to ensure we're in a
+      // predictable spot within the strip.
+      MoveToTab(tab_strip2, 1),
 
-  ASSERT_TRUE(
-      base::test::RunUntil([&]() { return !TabDragController::IsActive(); }));
-  ASSERT_FALSE(IsDragSessionActive(tab_strip2));
-  ASSERT_FALSE(TabDragController::IsActive());
-  EXPECT_EQ("100 0 1", IDString(browser2->GetTabStripModel()));
+      // Target the window holding capture, not whichever browser is focused.
+      CancelDragWithEsc(), CheckTabOrder(browser2, "100 0 1"),
 
-  // browser() will have been destroyed, but browser2 should remain.
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return GlobalBrowserCollection::GetInstance()->GetSize() == 1u;
-  }));
+      // browser() will have been destroyed, but browser2 should remain.
+      WaitForBrowserCount(1u), Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip2));
+        ASSERT_FALSE(TabDragController::IsActive());
+        EXPECT_FALSE(GetIsDragged(browser2));
+      }),
 
-  EXPECT_FALSE(GetIsDragged(browser2));
-
-  // Remaining browser window should not be maximized
-  EXPECT_FALSE(browser2->GetWindow()->IsMaximized());
+      // Remaining browser window should not be maximized
+      CheckNoBrowserMaximized());
 }
 
 // Creates two browsers, selects all tabs in first, drags into second, then hits
 // escape.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragAllToSeparateWindowWithPinnedTabs) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
@@ -5193,37 +5347,28 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   target_browser->GetTabStripModel()->SetTabPinned(0, true);
   StopAnimating(target_tab_strip);
 
-  // Drag the selected tabs to `target_tab_strip`.
-  DragTabAndNotify(
-      tab_strip, base::BindOnce(&DragAllToSeparateWindowStep2, this, tab_strip,
-                                target_tab_strip));
+  RunTestSequence(
+      StartDragStatePollers(/*attach_target=*/target_tab_strip),
 
-  // Should now be attached to `target_tab_strip`. For touch drags the emptied
-  // source browser remains alive until the drag ends.
-  ASSERT_TRUE(IsDragSessionActive(target_tab_strip));
-  ASSERT_TRUE(WaitForAttach(target_tab_strip, 3));
-  ASSERT_TRUE(TabDragController::IsActive());
-  ASSERT_EQ(ExpectedBrowserCountWithEmptiedSource(1u),
-            GlobalBrowserCollection::GetInstance()->GetSize());
+      // Drag the selected tabs to `target_tab_strip`.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      CheckDraggingSourceWindow(tab_strip, target_tab_strip),
+      MoveOverTabStripUntilAttached(target_tab_strip, /*source=*/tab_strip),
 
-  // Drag to the trailing end of the tabstrip to ensure we're in a consistent
-  // spot within the strip.
-  StopAnimating(target_tab_strip);
-  ASSERT_TRUE(DragInputToCenter(target_tab_strip->tab_at(1)));
+      // Should now be attached to `target_tab_strip`. For touch drags the
+      // emptied source browser remains alive until the drag ends.
+      WaitForTabCount(target_tab_strip, 3),
+      WaitForBrowserCount(ExpectedBrowserCountWithEmptiedSource(1u)),
+      Check([&]() { return IsDragSessionActive(target_tab_strip); },
+            "Drag is attached to target_tab_strip"),
 
-  // Release the mouse, stopping the drag session.
-  ASSERT_TRUE(ReleaseInput());
-  ASSERT_FALSE(IsDragSessionActive(target_tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return GlobalBrowserCollection::GetInstance()->GetSize() == 1u;
-  }));
-  EXPECT_EQ("100 0 1", IDString(target_browser->GetTabStripModel()));
+      // Drag to the trailing end of the tabstrip to ensure we're in a
+      // consistent spot within the strip.
+      MoveToTab(target_tab_strip, 1),
 
-  EXPECT_FALSE(GetIsDragged(target_browser));
-
-  // Remaining browser window should not be maximized
-  EXPECT_FALSE(target_browser->GetWindow()->IsMaximized());
+      // Release the mouse, stopping the drag session.
+      ReleaseDrag(), WaitForBrowserCount(1u), CheckDragEnded(),
+      CheckTabOrder(target_browser, "100 0 1"), CheckNoBrowserMaximized());
 }
 
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
@@ -5361,36 +5506,14 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 }
 
 #if !BUILDFLAG(IS_MAC)
-namespace {
-
-// Invoked from the nested run loop.
-void CancelOnNewTabWhenDraggingStep2(DetachToBrowserTabDragControllerTest* test,
-                                     BrowserWindowInterface* new_browser,
-                                     base::OnceClosure quit_closure,
-                                     content::WebContents** contents_out) {
-  if (!new_browser) {
-    new_browser = ui_test_utils::GetBrowserNotInSet({test->browser()});
-  }
-  CHECK(new_browser);
-  EXPECT_TRUE(TabDragController::IsActive());
-  EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-
-  // Finds the new browser opened by the test, and waits until it becomes
-  // the last active one.
-  CHECK(new_browser);
-  ui_test_utils::WaitForBrowserSetLastActive(new_browser);
-
-  *contents_out = chrome::AddAndReturnTabAt(
-      GetLastActiveBrowserWindowInterfaceWithAnyProfile(),
-      GURL(url::kAboutBlankURL), 0, false);
-  std::move(quit_closure).Run();
-}
-
-}  // namespace
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                    kNewTabLoadedState);
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
+                                    kNewBrowserLastActiveState);
 
 // Adds another tab, detaches into separate window, adds another tab and
 // verifies the run loop ends.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        CancelOnNewTabWhenDragging) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
@@ -5402,41 +5525,55 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   }
 
   AddTabsAndResetBrowser(browser(), 1);
-
-  // Move to the first tab and drag it enough so that it detaches.
-  const Tab* tab = tab_strip->tab_at(0);
-  ASSERT_TRUE(PressInputAtCenter(tab));
-
-  base::RunLoop run_loop;
-  auto quit_closure = run_loop.QuitClosure();
   WebContents* web_contents = nullptr;
-  // Add another tab. This should trigger exiting the nested loop. Add at the
-  // beginning to exercise past crash when model/tabstrip got out of sync.
-  // crbug.com/40081794
-  AsyncBrowserWaiter waiter(
-      base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
-        CancelOnNewTabWhenDraggingStep2(this, new_browser,
-                                        std::move(quit_closure), &web_contents);
-      }));
 
-  ASSERT_TRUE(
-      DragInputToCenterAsync(tab, gfx::Vector2d(0, GetDetachY(tab_strip))));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  run_loop.Run();
-  ASSERT_TRUE(!!web_contents);
-  content::WaitForLoadStop(web_contents);
+      // Move to the first tab and drag it enough so that it detaches.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+      WaitForBrowserCount(2u),
+      PollStateUntil(
+          kNewBrowserLastActiveState,
+          [&]() {
+            BrowserWindowInterface* const new_browser =
+                ui_test_utils::GetBrowserNotInSet({browser()});
+            return new_browser &&
+                   new_browser ==
+                       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+          },
+          true),
 
-  // Should be two windows and not dragging.
-  ASSERT_FALSE(IsDragSessionActive(tab_strip));
-  ASSERT_FALSE(TabDragController::IsActive());
-  ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-      [](BrowserWindowInterface* browser) {
-        EXPECT_FALSE(GetIsDragged(browser));
-        // Should not be maximized
-        EXPECT_FALSE(browser->GetWindow()->IsMaximized());
-        return true;
-      });
+      // Add another tab. This should trigger exiting the nested loop. Add at
+      // the beginning to exercise past crash when model/tabstrip got out of
+      // sync. crbug.com/40081794
+      Do([&]() {
+        EXPECT_TRUE(TabDragController::IsActive());
+        BrowserWindowInterface* const new_browser =
+            ui_test_utils::GetBrowserNotInSet({browser()});
+        ASSERT_TRUE(new_browser);
+        web_contents = chrome::AddAndReturnTabAt(
+            new_browser, GURL(url::kAboutBlankURL), 0, false);
+      }),
+      WaitForState(kTabDragActiveState, false),
+      PollStateUntil(
+          kNewTabLoadedState,
+          [&]() { return web_contents && !web_contents->IsLoading(); }, true),
+
+      // Should be two windows and not dragging.
+      Do([&]() {
+        ASSERT_FALSE(IsDragSessionActive(tab_strip));
+        ASSERT_FALSE(TabDragController::IsActive());
+        ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
+        ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+            [](BrowserWindowInterface* browser) {
+              EXPECT_FALSE(GetIsDragged(browser));
+              return true;
+            });
+      }),
+
+      // Should not be maximized
+      CheckNoBrowserMaximized());
 }
 #endif  // !BUILDFLAG(IS_MAC)
 
@@ -5636,36 +5773,8 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTestWithFocusMode,
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
-namespace {
-
-void DragInMaximizedWindowStep2(DetachToBrowserTabDragControllerTest* test,
-                                BrowserWindowInterface* browser,
-                                TabStrip* tab_strip) {
-  // There should be another browser.
-  EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-  BrowserWindowInterface* const new_browser =
-      ui_test_utils::GetBrowserNotInSet({browser});
-  EXPECT_NE(browser, new_browser);
-  ui_test_utils::BrowserActivationWaiter activation_waiter(new_browser);
-  activation_waiter.WaitForActivation();
-  EXPECT_TRUE(new_browser->GetWindow()->IsActive());
-  TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
-
-  EXPECT_TRUE(IsDragSessionActive(tab_strip2));
-  EXPECT_FALSE(IsDragSessionActive(tab_strip));
-
-  // Both windows should be visible.
-  EXPECT_TRUE(tab_strip->GetWidget()->IsVisible());
-  EXPECT_TRUE(tab_strip2->GetWidget()->IsVisible());
-
-  // Stops dragging.
-  EXPECT_TRUE(test->ReleaseInput());
-}
-
-}  // namespace
-
 // Creates a browser with two tabs, maximizes it, drags the tab out.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DragInMaximizedWindow) {
   {
     auto waiter = ui_test_utils::CreateAsyncWidgetRequestWaiter(*browser());
@@ -5677,42 +5786,52 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
 
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
-  // Move to the first tab and drag it enough so that it detaches.
-  ui_test_utils::BrowserCreatedObserver browser_created_observer;
-  DragTabAndNotify(tab_strip, base::BindOnce(&DragInMaximizedWindowStep2, this,
-                                             browser(), tab_strip));
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  // There should now be another browser.
-  BrowserWindowInterface* const new_browser = browser_created_observer.Wait();
-  ASSERT_TRUE(new_browser);
+      // Move to the first tab and drag it enough so that it detaches.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
 
-  ASSERT_FALSE(TabDragController::IsActive());
+      // There should be another browser, which now has the drag.
+      WaitForBrowserCount(2u), WaitForNewBrowserActive({browser()}),
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
+            EXPECT_TRUE(IsDragSessionActive(tab_strip2));
+            EXPECT_FALSE(IsDragSessionActive(tab_strip));
 
-  WaitForBrowserActivation(new_browser);
+            // Both windows should be visible.
+            EXPECT_TRUE(tab_strip->GetWidget()->IsVisible());
+            EXPECT_TRUE(tab_strip2->GetWidget()->IsVisible());
+          })),
 
-  EXPECT_TRUE(browser()->GetWindow()->GetNativeWindow()->IsVisible());
-  EXPECT_TRUE(new_browser->GetWindow()->GetNativeWindow()->IsVisible());
+      // Stops dragging.
+      ReleaseDrag(), WaitForNewBrowserActive({browser()}), CheckDragEnded(),
 
-  EXPECT_FALSE(GetIsDragged(browser()));
-  EXPECT_FALSE(GetIsDragged(new_browser));
-
-  // The source window should be maximized.
-  EXPECT_TRUE(browser()->GetWindow()->IsMaximized());
-  // The new window should be maximized.
-  EXPECT_TRUE(new_browser->GetWindow()->IsMaximized());
+      // Both windows should be visible and maximized.
+      CheckNewBrowser(
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+            EXPECT_TRUE(browser()->GetWindow()->GetNativeWindow()->IsVisible());
+            EXPECT_TRUE(
+                new_browser->GetWindow()->GetNativeWindow()->IsVisible());
+            EXPECT_TRUE(browser()->GetWindow()->IsMaximized());
+            EXPECT_TRUE(new_browser->GetWindow()->IsMaximized());
+          })));
 }
 
 // Test that tab dragging can work on a browser window with its initial show
 // state is MAXIMIZED.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        NewBrowserWindowState) {
   // Create a browser window whose initial show state is MAXIMIZED.
   BrowserWindowCreateParams params(browser()->GetProfile(),
                                    /*from_user_gesture=*/false);
   params.initial_show_state = ui::mojom::WindowShowState::kMaximized;
-  BrowserWindowInterface* browser = CreateBrowserWindow(std::move(params));
+  BrowserWindowInterface* browser =
+      CreateBrowserWindowForTesting(std::move(params));
   AddBlankTabAndShow(browser);
   AddTabsAndResetBrowser(browser, 1);
+  TabStrip* tab_strip = GetTabStripForBrowser(browser);
 
   // Maximize the browser window.
   browser->GetWindow()->Maximize();
@@ -5720,24 +5839,25 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
                 aura::client::kShowStateKey),
             ui::mojom::WindowShowState::kMaximized);
 
-  // Drag it far enough that the first tab detaches.
-  DragTabForDetachAndNotify(
-      browser,
-      base::BindLambdaForTesting([&](BrowserWindowInterface* source_browser,
-                                     BrowserWindowInterface* detached_browser) {
-        // There should be two browser windows, including the newly created one
-        // for the dragged tab.
-        EXPECT_EQ(3u, GlobalBrowserCollection::GetInstance()->GetSize());
+  RunTestSequenceInContext(
+      BrowserElements::From(browser)->GetContext(), StartDragStatePollers(),
 
-        aura::Window* const window =
-            detached_browser->GetWindow()->GetNativeWindow();
-        EXPECT_NE(window->GetProperty(aura::client::kShowStateKey),
-                  ui::mojom::WindowShowState::kMaximized);
-        EXPECT_EQ(window->GetProperty(aura::client::kShowStateKey),
-                  ui::mojom::WindowShowState::kDefault);
+      // Drag it far enough that the first tab detaches.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
 
-        EXPECT_TRUE(ReleaseInput());
-      }));
+      // There should be three browser windows, including the newly created
+      // one for the dragged tab.
+      WaitForBrowserCount(3u),
+      CheckNewBrowser(
+          {this->browser(), browser},
+          base::BindLambdaForTesting(
+              [](BrowserWindowInterface* detached_browser) {
+                aura::Window* const window =
+                    detached_browser->GetWindow()->GetNativeWindow();
+                EXPECT_EQ(window->GetProperty(aura::client::kShowStateKey),
+                          ui::mojom::WindowShowState::kDefault);
+              })),
+      ReleaseDrag());
 }
 
 IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
@@ -5820,25 +5940,12 @@ class DraggedWindowObserver : public aura::WindowObserver {
   gfx::Point end_point_;
 };
 
-void DoNotObserveDraggedWidgetAfterDragEndsStep2(
-    DetachToBrowserTabDragControllerTest* test,
-    DraggedWindowObserver* observer,
-    TabStrip* attached_tab_strip) {
-  EXPECT_TRUE(IsDragSessionActive(attached_tab_strip));
-  EXPECT_TRUE(TabDragController::IsActive());
-
-  // Start observe the dragged window.
-  observer->StartObserving(attached_tab_strip->GetWidget()->GetNativeWindow());
-
-  EXPECT_TRUE(test->ReleaseInput());
-}
-
 }  // namespace
 
 // Test that after the drag ends, TabDragController is no longer an observer of
 // the dragged widget, so that if the bounds of the dragged widget change,
 // TabDragController won't be put into dragging process again.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DoNotObserveDraggedWidgetAfterDragEnds) {
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
 
@@ -5853,13 +5960,24 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
       tab_strip2->GetWidget()->GetNativeWindow()->bounds(),
       GetCenterInScreenCoordinates(tab_strip2)));
 
-  // Drag the tab long enough so that it moves.
-  DragTabAndNotify(tab_strip,
-                   base::BindOnce(&DoNotObserveDraggedWidgetAfterDragEndsStep2,
-                                  this, observer.get(), tab_strip));
+  RunTestSequence(
+      StartDragStatePollers(),
+
+      // Drag the tab long enough so that it moves.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0), Do([&]() {
+        EXPECT_TRUE(IsDragSessionActive(tab_strip));
+        EXPECT_TRUE(TabDragController::IsActive());
+
+        // Start observe the dragged window.
+        observer->StartObserving(tab_strip->GetWidget()->GetNativeWindow());
+      }),
+      ReleaseDrag());
 
   // There should be still two browsers at this moment. `tab_strip` should not
   // be merged into `tab_strip2`.
+  // Checked after `RunTestSequence()` returns, because the observer's
+  // `MoveInputTo()` spins a nested run loop that can run steps before its
+  // `SetBounds()`.
   EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 
   ASSERT_FALSE(TabDragController::IsActive());
@@ -5876,53 +5994,54 @@ bool WebContentsIsFastResized(BrowserWindowInterface* browser) {
   return contents_web_view->holder()->fast_resize();
 }
 
-void FastResizeDuringDraggingStep2(DetachToBrowserTabDragControllerTest* test,
-                                   BrowserWindowInterface* not_attached_browser,
-                                   BrowserWindowInterface* target_browser) {
-  TabStrip* const target_tab_strip = GetTabStripForBrowser(target_browser);
-  // There should be three browser windows, including the newly created one for
-  // the dragged tab.
-  EXPECT_EQ(3u, GlobalBrowserCollection::GetInstance()->GetSize());
-
-#if !BUILDFLAG(IS_LINUX)
-  // Get this new created window for the drag. It should have fast resize set.
-  BrowserWindowInterface* const new_browser =
-      ui_test_utils::GetBrowserNotInSet({not_attached_browser, target_browser});
-  EXPECT_TRUE(WebContentsIsFastResized(new_browser));
-  // The source window should also have fast resize set.
-  EXPECT_TRUE(WebContentsIsFastResized(test->browser()));
-#endif
-
-  // Now drag to target_tab_strip.
-  EXPECT_TRUE(test->DragInputToCenter(target_tab_strip));
-
-  EXPECT_TRUE(test->ReleaseInput());
-}
-
 }  // namespace
 
 // Tests that we use fast resize to resize the web contents of the dragged
 // window and the source window during tab dragging process, and don't use fast
 // resize after tab dragging ends.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        FastResizeDuringDragging) {
   TabStrip* const tab_strip = GetTabStripForBrowser(browser());
   AddTabsAndResetBrowser(browser(), 1);
 
   // Create another browser.
   BrowserWindowInterface* const browser2 = CreateAnotherBrowserAndResize();
+  TabStrip* const tab_strip2 = GetTabStripForBrowser(browser2);
   EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 
   EXPECT_FALSE(WebContentsIsFastResized(browser()));
   EXPECT_FALSE(WebContentsIsFastResized(browser2));
 
-  // Move to the first tab and drag it enough so that it detaches, but not
-  // enough that it attaches to browser2.
-  DragTabAndNotify(tab_strip, base::BindOnce(&FastResizeDuringDraggingStep2,
-                                             this, browser(), browser2));
+  static constexpr char kTargetTabStrip[] = "TargetTabStrip";
+  RunTestSequence(
+      StartDragStatePollers(),
 
-  EXPECT_FALSE(WebContentsIsFastResized(browser()));
-  EXPECT_FALSE(WebContentsIsFastResized(browser2));
+      // Move to the first tab and drag it enough so that it detaches, but not
+      // enough that it attaches to browser2.
+      PressTab(tab_strip, 0), MoveTabOutUntilDetached(tab_strip, 0),
+
+      // There should be three browser windows, including the newly created one
+      // for the dragged tab.
+      WaitForBrowserCount(3u),
+      CheckNewBrowser(
+          {browser(), browser2},
+          base::BindLambdaForTesting([&](BrowserWindowInterface* new_browser) {
+#if !BUILDFLAG(IS_LINUX)
+            // Get this new created window for the drag. It should have fast
+            // resize set.
+            EXPECT_TRUE(WebContentsIsFastResized(new_browser));
+            // The source window should also have fast resize set.
+            EXPECT_TRUE(WebContentsIsFastResized(browser()));
+#endif
+          })),
+
+      // Now drag to target_tab_strip.
+      NameView(kTargetTabStrip, tab_strip2),
+      MoveMouseTo(kTargetTabStrip).SetMustRemainVisible(false), ReleaseDrag(),
+      Do([&]() {
+        EXPECT_FALSE(WebContentsIsFastResized(browser()));
+        EXPECT_FALSE(WebContentsIsFastResized(browser2));
+      }));
 }
 
 class DetachToBrowserTabDragControllerTestWithTabbedSystemApp
@@ -6099,7 +6218,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserInSeparateDisplayTabDragControllerTest,
   ASSERT_FALSE(IsDragSessionActive(tab_strip));
   ASSERT_FALSE(TabDragController::IsActive());
 
-  WaitForBrowserActivation(new_browser);
+  test::WaitForBrowserActivation(new_browser);
   TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
   ASSERT_FALSE(IsDragSessionActive(tab_strip2));
 
@@ -6258,7 +6377,7 @@ IN_PROC_BROWSER_TEST_P(
   ASSERT_FALSE(TabDragController::IsActive());
 
   // There should only be a single browser.
-  WaitForBrowserActivation(browser());
+  test::WaitForBrowserActivation(browser());
   ASSERT_FALSE(IsDragSessionActive(tab_strip));
 
   // Browser now resides in display 2.
@@ -6363,7 +6482,8 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserInSeparateDisplayTabDragControllerTest,
                                    /*from_user_gesture=*/true);
   params.initial_show_state = ui::mojom::WindowShowState::kNormal;
   params.initial_bounds = work_area;
-  BrowserWindowInterface* browser2 = CreateBrowserWindow(std::move(params));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindowForTesting(std::move(params));
   AddBlankTabAndShow(browser2);
 
   TabStrip* tab_strip2 = GetTabStripForBrowser(browser2);
@@ -6818,7 +6938,7 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTestTouch,
   ASSERT_FALSE(IsDragSessionActive(tab_strip));
   ASSERT_FALSE(TabDragController::IsActive());
 
-  WaitForBrowserActivation(new_browser);
+  test::WaitForBrowserActivation(new_browser);
   TabStrip* tab_strip2 = GetTabStripForBrowser(new_browser);
   ASSERT_FALSE(IsDragSessionActive(tab_strip2));
 
@@ -6958,7 +7078,7 @@ class SelectTabDuringDragObserver : public TabStripModelObserver {
 }  // namespace
 
 // Bug fix for crbug.com/40055468. Don't change tab selection while dragging.
-IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
+IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        SelectTabDuringDrag) {
   TabStripModel* model = browser()->GetTabStripModel();
   TabStrip* tab_strip = GetTabStripForBrowser(browser());
@@ -6969,15 +7089,17 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerTest,
   AddTabsAndResetBrowser(browser(), 1);
   ASSERT_EQ(2, model->count());
 
-  ASSERT_TRUE(PressInputAtCenter(tab_strip->tab_at(0)));
-  ASSERT_TRUE(DragInputToCenter(tab_strip->tab_at(1)));
-  {
-    gfx::Rect tab_bounds = tab_strip->tab_at(1)->GetLocalBounds();
-    views::View::ConvertRectToScreen(tab_strip->tab_at(1), &tab_bounds);
-    ASSERT_TRUE(
-        DragInputTo(tab_bounds.right_center(), GetWindowHint(tab_strip)));
-  }
-  ASSERT_TRUE(ReleaseInput());
+  RunTestSequence(
+      StartDragStatePollers(),
+
+      // Drag the first tab past the second while `observer` tries to change
+      // the selection on every move.
+      PressTab(tab_strip, 0), MoveToTab(tab_strip, 1),
+      MoveToTab(tab_strip, 1,
+                base::BindLambdaForTesting([](ui::TrackedElement* el) {
+                  return el->GetScreenBounds().right_center();
+                })),
+      ReleaseDrag());
 }
 
 // Regression test for http://crbug.com/505371980.

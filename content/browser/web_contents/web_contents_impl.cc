@@ -130,6 +130,7 @@
 #include "content/browser/site_instance_impl.h"
 #include "content/browser/surface_embed/surface_embed_connector_impl.h"
 #include "content/browser/wake_lock/wake_lock_context_host.h"
+#include "content/browser/web_contents/background_execution_booster.h"
 #include "content/browser/web_contents/file_chooser_impl.h"
 #include "content/browser/web_contents/java_script_dialog_commit_deferring_condition.h"
 #include "content/browser/web_contents/slow_web_preference_cache.h"
@@ -486,14 +487,12 @@ class FullscreenUserData : public base::SupportsUserData::Data {
   FullscreenUserData(const FullscreenUserData&) = delete;
   FullscreenUserData& operator=(const FullscreenUserData&) = delete;
 
-  base::flat_set<raw_ptr<WebContentsImpl, DanglingUntriaged>>* set() {
-    return &set_;
-  }
+  base::flat_set<raw_ptr<WebContentsImpl>>* set() { return &set_; }
 
   std::map<url::Origin, base::TimeTicks>* last_exits() { return &last_exits_; }
 
  private:
-  base::flat_set<raw_ptr<WebContentsImpl, DanglingUntriaged>> set_;
+  base::flat_set<raw_ptr<WebContentsImpl>> set_;
   // Track latest exits by origin to briefly block re-entry without a gesture.
   std::map<url::Origin, base::TimeTicks> last_exits_;
 };
@@ -511,8 +510,8 @@ FullscreenUserData* GetFullscreenUserData(BrowserContext* browser_context) {
   return set_holder;
 }
 
-base::flat_set<raw_ptr<WebContentsImpl, DanglingUntriaged>>*
-FullscreenContentsSet(BrowserContext* browser_context) {
+base::flat_set<raw_ptr<WebContentsImpl>>* FullscreenContentsSet(
+    BrowserContext* browser_context) {
   return GetFullscreenUserData(browser_context)->set();
 }
 
@@ -6471,10 +6470,16 @@ void WebContentsImpl::RequestMediaAccessPermission(
                         "render_process_id", request.render_process_id,
                         "render_frame_id", request.render_frame_id);
 
+  if (!render_frame_host || !render_frame_host->IsActive()) {
+    std::move(callback).Run(blink::mojom::StreamDevicesSet(),
+                            blink::mojom::MediaStreamRequestResult::
+                                FAILED_DUE_TO_SHUTDOWN_NO_RFH_IN_HANDLER,
+                            std::unique_ptr<MediaStreamUI>());
+    return;
+  }
+
   if (GuestPageHolderImpl* guest =
-          render_frame_host
-              ? GuestPageHolderImpl::FromRenderFrameHost(*render_frame_host)
-              : nullptr) {
+          GuestPageHolderImpl::FromRenderFrameHost(*render_frame_host)) {
     if (auto* delegate = guest->delegate()) {
       delegate->GuestRequestMediaAccessPermission(request, std::move(callback));
       return;
@@ -6502,12 +6507,21 @@ void WebContentsImpl::ProcessSelectAudioOutput(
     SelectAudioOutputCallback callback) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
 
-  if (delegate_) {
-    delegate_->ProcessSelectAudioOutput(request, std::move(callback));
-  } else {
+  if (!delegate_) {
     std::move(callback).Run(
         base::unexpected(content::SelectAudioOutputError::kNotSupported));
+    return;
   }
+
+  RenderFrameHostImpl* render_frame_host =
+      RenderFrameHostImpl::FromID(request.render_frame_host_id());
+  if (!render_frame_host || !render_frame_host->IsActive()) {
+    std::move(callback).Run(
+        base::unexpected(content::SelectAudioOutputError::kOtherError));
+    return;
+  }
+
+  delegate_->ProcessSelectAudioOutput(request, std::move(callback));
 }
 
 bool WebContentsImpl::CheckMediaAccessPermission(
@@ -9152,6 +9166,12 @@ void WebContentsImpl::ScriptToolsReadyStateChanged(
                              render_frame_host);
 }
 
+void WebContentsImpl::OnDocumentUsedWebOtp(
+    RenderFrameHostImpl* render_frame_host) {
+  observers_.NotifyObservers(&WebContentsObserver::OnDocumentUsedWebOtp,
+                             render_frame_host);
+}
+
 void WebContentsImpl::OnDidFinishLoad(RenderFrameHostImpl* render_frame_host,
                                       const GURL& url) {
   OPTIONAL_TRACE_EVENT2("content", "WebContentsImpl::OnDidFinishLoad",
@@ -11294,6 +11314,10 @@ bool WebContentsImpl::IsPrivileged() {
   return privileged_params_.has_value();
 }
 
+void WebContentsImpl::BoostBackgroundExecution() {
+  BackgroundExecutionBooster::CreateForWebContents(this);
+}
+
 bool WebContentsImpl::DoesWebContentsDisallowServiceWorkerControl() {
   return privileged_params_ &&
          privileged_params_->disallow_service_worker_control;
@@ -13258,6 +13282,11 @@ void WebContentsImpl::UpdateBrowserControlsState(
   // they are controlled from the renderer by the main RenderFrame(Host).
   GetPrimaryPage().UpdateBrowserControlsState(constraints, current, animate,
                                               offset_tag_modifications);
+}
+
+void WebContentsImpl::StartBrowserControlsAnimation(
+    const cc::BrowserControlsAnimationParams& params) {
+  GetPrimaryPage().StartBrowserControlsAnimation(params);
 }
 
 void WebContentsImpl::SetSupportsDraggableRegions(

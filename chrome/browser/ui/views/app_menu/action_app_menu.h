@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 #include "base/containers/flat_map.h"
@@ -107,6 +108,7 @@ class ActionAppMenu : public views::MenuDelegate,
   // AppMenuSearchController::Delegate:
   void ShowSearchResults(actions::ActionItem* results) override;
   void RestoreMenu() override;
+  void OpenSettingsSearch(std::u16string_view query) override;
 
   views::MenuItemView* root_menu_item_for_testing() { return root_; }
   AppMenuSearchBarView* search_bar_for_testing() { return search_bar_; }
@@ -142,6 +144,8 @@ class ActionAppMenu : public views::MenuDelegate,
   void DispatchMenuCommand(actions::ActionId action_id, int mouse_event_flags);
 
   void CancelAndEvaluate(actions::ActionId action_id, int mouse_event_flags);
+
+  void NotifySearchResultClicked();
 
   // Pins the root menu to its current width: the submenu's minimum preferred
   // width is the floor and GetMaxWidthForMenu() is the ceiling while the
@@ -216,6 +220,10 @@ class ActionAppMenu : public views::MenuDelegate,
 
   // The search bar view in the menu, if kChroMenuSearch is enabled.
   raw_ptr<AppMenuSearchBarView> search_bar_ = nullptr;
+
+  // Owner widget hosting the menu, retained for custom events emitted after
+  // MenuRunner destroys the menu host widget.
+  base::WeakPtr<views::Widget> owner_widget_;
 
   // Runs the searches for search_bar_. Created along with the search bar.
   std::unique_ptr<AppMenuSearchController> search_controller_;

@@ -33,7 +33,20 @@ source_set("settings_overridden_dialog_view_utils") {
     "settings_overridden_dialog_view_utils.cc",
     "settings_overridden_dialog_view_utils.h",
   ]
-  deps = [ "//ui/views" ]
+  deps = [
+    "//base",
+    "//components/image_fetcher/core",
+    "//components/vector_icons",
+    "//extensions/common:common_constants",
+    "//net/traffic_annotation",
+    "//skia",
+    "//ui/base:features",
+    "//ui/color:color_headers",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//url",
+  ]
   public_deps = [
     "//chrome/browser/ui/extensions",
     "//chrome/browser/ui/extensions:extensions_menu_handler",
@@ -242,6 +255,7 @@ source_set("unit_tests") {
   sources = [
     "chooser_dialog_view_unittest.cc",
     "expandable_container_view_unittest.cc",
+    "expandable_site_list_view_unittest.cc",
   ]
   deps = [
     ":extensions_views_utils",
@@ -480,6 +494,8 @@ source_set("extensions_views_utils") {
     "chooser_dialog_view.h",
     "expandable_container_view.cc",
     "expandable_container_view.h",
+    "expandable_site_list_view.cc",
+    "expandable_site_list_view.h",
     "extension_context_menu_controller.cc",
     "extension_context_menu_controller.h",
     "extension_keybinding_registry_views.cc",
@@ -504,6 +520,8 @@ source_set("extensions_views_utils") {
     "//chrome/browser/ui/views:device_chooser_content_view",
     "//chrome/browser/ui/views:layout_provider",
     "//components/constrained_window",
+    "//extensions/browser",
+    "//extensions/strings",
     "//ui/base/mojom:ui_base_types",
     "//ui/color",
     "//ui/events",

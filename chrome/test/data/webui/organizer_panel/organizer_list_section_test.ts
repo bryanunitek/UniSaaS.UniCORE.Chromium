@@ -4,9 +4,10 @@
 
 import 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 
-import {INITIAL_ITEM_COUNT, organizerPanelBrowserProxyFactory, OrganizerPanelPageHandlerRemote, OrganizerSectionMenuOption, OrganizerSectionToggleAction, SearchApiProxyImpl, SectionId} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
+import {INITIAL_ITEM_COUNT, OrganizerPanelAction, organizerPanelBrowserProxyFactory, OrganizerPanelPageHandlerRemote, OrganizerSectionMenuOption, OrganizerSectionToggleAction, SearchApiProxyImpl, SectionId} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import type {OrganizerListSectionElement, OrganizerListSectionItem, OrganizerListSectionItemElement, OrganizerPanelPageRemote} from 'chrome://organizer-panel.top-chrome/organizer_panel.js';
 import type {CrCollapseElement} from 'chrome://resources/cr_elements/cr_collapse/cr_collapse.js';
+import {PromiseResolver} from 'chrome://resources/js/promise_resolver.js';
 import {html} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
@@ -18,7 +19,6 @@ import {TestSearchApiProxy} from './test_search_api_proxy.js';
 import {TestSectionDelegate} from './test_section_delegate.js';
 
 suite('OrganizerListSectionTest', () => {
-  const originalMatchMedia = window.matchMedia;
   let listSection: OrganizerListSectionElement;
   let mockHandler: TestMock<OrganizerPanelPageHandlerRemote>&
       OrganizerPanelPageHandlerRemote;
@@ -45,7 +45,6 @@ suite('OrganizerListSectionTest', () => {
 
   teardown(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    window.matchMedia = originalMatchMedia;
   });
 
   test('renders header and items from delegate', async () => {
@@ -676,8 +675,8 @@ suite('OrganizerListSectionTest', () => {
       'ignores item updates while searching until searchQuery changes',
       async () => {
         const delegateItems: Array<OrganizerListSectionItem<unknown>> = [
-          {title: ['Google'], description: [{text: 'google.com'}]},
-          {title: ['YouTube'], description: [{text: 'youtube.com'}]},
+          {id: '1', title: ['Google'], description: [{text: 'google.com'}]},
+          {id: '2', title: ['YouTube'], description: [{text: 'youtube.com'}]},
         ];
         listSection.delegate =
             new TestSectionDelegate('Open Tabs', delegateItems);
@@ -692,8 +691,13 @@ suite('OrganizerListSectionTest', () => {
         assertDeepEquals(['YouTube'], listItems[0]!.item.title);
 
         listSection.onItemsChanged([
-          {title: ['Updated Title'], description: [{text: 'example.com'}]},
           {
+            id: '1',
+            title: ['Updated Title'],
+            description: [{text: 'example.com'}],
+          },
+          {
+            id: '2',
             title: ['YouTube Music'],
             description: [{text: 'music.youtube.com'}],
           },
@@ -770,6 +774,105 @@ suite('OrganizerListSectionTest', () => {
         assertDeepEquals(['YouTube Music'], listItems[1]!.item.title);
         assertFalse(listSection.hidden);
       });
+
+  test(
+      'updates filtered items while searching only when item ids change',
+      async () => {
+        listSection.delegate = new TestSectionDelegate('Open Tabs', [
+          {id: '1', title: ['Google']},
+          {id: '2', title: ['YouTube']},
+        ]);
+        await microtasksFinished();
+
+        listSection.searchQuery = 'You';
+        await microtasksFinished();
+
+        let listItems = listSection.shadowRoot.querySelectorAll(
+            'organizer-list-section-item');
+        assertEquals(1, listItems.length);
+        assertDeepEquals(['YouTube'], listItems[0]!.item.title);
+
+        listSection.onItemsChanged([
+          {id: '2', title: ['Vimeo']},
+          {id: '1', title: ['Google']},
+        ]);
+        await microtasksFinished();
+
+        listItems = listSection.shadowRoot.querySelectorAll(
+            'organizer-list-section-item');
+        assertEquals(1, listItems.length);
+        assertDeepEquals(['YouTube'], listItems[0]!.item.title);
+
+        listSection.onItemsChanged([
+          {id: '3', title: ['YouTube Music']},
+          {id: '1', title: ['Google']},
+        ]);
+        await microtasksFinished();
+
+        listItems = listSection.shadowRoot.querySelectorAll(
+            'organizer-list-section-item');
+        assertEquals(1, listItems.length);
+        assertDeepEquals(['YouTube Music'], listItems[0]!.item.title);
+      });
+
+  test(
+      'updates filtered items while searching for items without IDs',
+      async () => {
+        listSection.delegate = new TestSectionDelegate(
+            'Open Tabs', [{title: ['Google']}, {title: ['YouTube']}]);
+        await microtasksFinished();
+
+        listSection.searchQuery = 'You';
+        await microtasksFinished();
+
+        listSection.onItemsChanged(
+            [{title: ['Google']}, {title: ['YouTube Music']}]);
+        await microtasksFinished();
+
+        const listItems = listSection.shadowRoot.querySelectorAll(
+            'organizer-list-section-item');
+        assertEquals(1, listItems.length);
+        assertDeepEquals(['YouTube Music'], listItems[0]!.item.title);
+      });
+
+  test('ignores results of outdated searches', async () => {
+    const pendingSearches: Array<PromiseResolver<void>> = [];
+    const getRanges =
+        testSearchProxy.getRangesIgnoringCaseAndAccents.bind(testSearchProxy);
+    testSearchProxy.getRangesIgnoringCaseAndAccents =
+        async (searchText: string, targets: string[]) => {
+      const pendingSearch = new PromiseResolver<void>();
+      pendingSearches.push(pendingSearch);
+      await pendingSearch.promise;
+      return getRanges(searchText, targets);
+    };
+
+    listSection.delegate = new TestSectionDelegate(
+        'Open Tabs', [{title: ['Google']}, {title: ['YouTube']}]);
+    await microtasksFinished();
+
+    listSection.searchQuery = 'You';
+    await microtasksFinished();
+    listSection.onItemsChanged([{title: ['Google']}]);
+    await microtasksFinished();
+    assertEquals(2, pendingSearches.length);
+
+    pendingSearches[1]!.resolve();
+    await microtasksFinished();
+    assertEquals(
+        0,
+        listSection.shadowRoot.querySelectorAll('organizer-list-section-item')
+            .length);
+    assertTrue(listSection.hidden);
+
+    pendingSearches[0]!.resolve();
+    await microtasksFinished();
+    assertEquals(
+        0,
+        listSection.shadowRoot.querySelectorAll('organizer-list-section-item')
+            .length);
+    assertTrue(listSection.hidden);
+  });
 
   test('hides section only when search query has no matches', async () => {
     listSection.delegate = new TestSectionDelegate('Open Tabs', []);
@@ -1195,14 +1298,10 @@ suite('OrganizerListSectionTest', () => {
             0,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfSwitchTabInFilteredList'));
-        assertEquals(
-            1,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToSwitchTabInUnfilteredList'));
-        assertEquals(
-            0,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToSwitchTabInFilteredList'));
+        assertEquals(1, mockHandler.getCallCount('recordTimeToAction'));
+        assertDeepEquals(
+            [OrganizerPanelAction.kSwitchTab, false],
+            mockHandler.getArgs('recordTimeToAction')[0]);
 
         listItems[2]!.shadowRoot.querySelector<HTMLElement>(
                                     '#actionButton')!.click();
@@ -1215,13 +1314,10 @@ suite('OrganizerListSectionTest', () => {
             0,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfCloseTabInFilteredList'));
-        assertEquals(
-            1,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToCloseTabInUnfilteredList'));
-        assertEquals(
-            0,
-            metrics.count('Tabs.Organizer.WebUI.TimeToCloseTabInFilteredList'));
+        assertEquals(2, mockHandler.getCallCount('recordTimeToAction'));
+        assertDeepEquals(
+            [OrganizerPanelAction.kCloseTab, false],
+            mockHandler.getArgs('recordTimeToAction')[1]);
 
         // Filter items and verify filtered index and time are recorded.
         listSection.searchQuery = 'YouTube';
@@ -1236,10 +1332,10 @@ suite('OrganizerListSectionTest', () => {
             1,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfSwitchTabInFilteredList', 1));
-        assertEquals(
-            1,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToSwitchTabInFilteredList'));
+        assertEquals(3, mockHandler.getCallCount('recordTimeToAction'));
+        assertDeepEquals(
+            [OrganizerPanelAction.kSwitchTab, true],
+            mockHandler.getArgs('recordTimeToAction')[2]);
 
         listItems[0]!.shadowRoot.querySelector<HTMLElement>(
                                     '#actionButton')!.click();
@@ -1248,9 +1344,10 @@ suite('OrganizerListSectionTest', () => {
             1,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfCloseTabInFilteredList', 0));
-        assertEquals(
-            1,
-            metrics.count('Tabs.Organizer.WebUI.TimeToCloseTabInFilteredList'));
+        assertEquals(4, mockHandler.getCallCount('recordTimeToAction'));
+        assertDeepEquals(
+            [OrganizerPanelAction.kCloseTab, true],
+            mockHandler.getArgs('recordTimeToAction')[3]);
       });
 
   test(
@@ -1285,55 +1382,18 @@ suite('OrganizerListSectionTest', () => {
             0,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfSwitchTabInUnfilteredList'));
-        assertEquals(
-            0,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToCloseTabInUnfilteredList'));
-        assertEquals(
-            0,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToSwitchTabInUnfilteredList'));
+        assertEquals(0, mockHandler.getCallCount('recordTimeToAction'));
 
         listItems[0]!.click();
         assertEquals(
             1,
             metrics.count(
                 'Tabs.Organizer.WebUI.IndexOfSwitchTabInUnfilteredList', 0));
-        assertEquals(
-            1,
-            metrics.count(
-                'Tabs.Organizer.WebUI.TimeToSwitchTabInUnfilteredList'));
+        assertEquals(1, mockHandler.getCallCount('recordTimeToAction'));
+        assertDeepEquals(
+            [OrganizerPanelAction.kSwitchTab, false],
+            mockHandler.getArgs('recordTimeToAction')[0]);
       });
-
-  test('sets no-animation on cr-collapse for reduced motion', async () => {
-    const reducedMotionQuery =
-        Object.assign(new EventTarget(), {matches: true});
-    window.matchMedia = (query: string) => {
-      if (query === '(prefers-reduced-motion: reduce)') {
-        return reducedMotionQuery as unknown as MediaQueryList;
-      }
-      return originalMatchMedia.call(window, query);
-    };
-
-    document.body.innerHTML = window.trustedTypes!.emptyHTML;
-    const section = document.createElement('organizer-list-section');
-    document.body.appendChild(section);
-    await microtasksFinished();
-
-    const itemsContainer =
-        section.shadowRoot.querySelector<CrCollapseElement>('#items')!;
-    assertTrue(itemsContainer.noAnimation);
-
-    reducedMotionQuery.matches = false;
-    reducedMotionQuery.dispatchEvent(new Event('change'));
-    await microtasksFinished();
-    assertFalse(itemsContainer.noAnimation);
-
-    reducedMotionQuery.matches = true;
-    reducedMotionQuery.dispatchEvent(new Event('change'));
-    await microtasksFinished();
-    assertTrue(itemsContainer.noAnimation);
-  });
 
   test('defers delegate init until connected to DOM', async () => {
     const detachedSection = document.createElement('organizer-list-section');

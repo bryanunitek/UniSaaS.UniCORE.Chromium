@@ -108,7 +108,10 @@ enum class CannotActReason {
   // the policy. Actuation is disabled because the policy pref default value
   // is disabled.
   kEnterpriseWithoutManagement = 4,
-  kMaxValue = kEnterpriseWithoutManagement,
+  // The profile's Glic provider doesn't support actuation (see
+  // `GlicProviderSpec::IsActuationSupported()`).
+  kProviderUnsupported = 5,
+  kMaxValue = kProviderUnsupported,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/actor/enums.xml:ActorTaskCreateFailedReason)
 
@@ -320,7 +323,7 @@ enum class ClientLoadErrorReason {
 
   kMaxValue = kProviderSwitchNotice,
 };
-// LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/host/glic_page_handler.cc:ToClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_task.cc:IsGatePanelReason,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_handler.cc:ClientLoadErrorReasonToDiagnosticString)
+// LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/host/glic_page_handler.cc:ToClientLoadErrorReason,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_handler.cc:ClientLoadErrorReasonToDiagnosticString)
 
 // Why a Glic instance was removed. Invocations still running on the instance
 // fail with the matching GlicInvokeError::kInstanceDestroyed* value.

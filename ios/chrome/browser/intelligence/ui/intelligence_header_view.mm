@@ -5,6 +5,7 @@
 #import "ios/chrome/browser/intelligence/ui/intelligence_header_view.h"
 
 #import "base/apple/foundation_util.h"
+#import "base/check.h"
 #import "base/notreached.h"
 #import "ios/chrome/browser/intelligence/ui/gradient_activity_indicator_view.h"
 #import "ios/chrome/browser/intelligence/ui/intelligence_header_item.h"
@@ -194,6 +195,8 @@ UIView* CreateGroupedCapsule(NSArray<IntelligenceHeaderItem*>* items,
   capsule.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(
       0.0, kIntelligenceSpacingTiny, 0.0, kIntelligenceSpacingTiny);
   capsule.layoutMarginsRelativeArrangement = YES;
+  // Keeps the same margins under the status bar.
+  capsule.insetsLayoutMarginsFromSafeArea = NO;
   return capsule;
 }
 
@@ -240,6 +243,17 @@ bool ShouldGroupItems(NSArray<IntelligenceHeaderItem*>* items) {
     [self setupConstraints];
   }
   return self;
+}
+
+- (void)applyConfiguration:(IntelligenceHeaderConfiguration*)configuration {
+  CHECK(configuration);
+  self.leadingIcon = configuration.leadingIcon;
+  self.title = configuration.title;
+  self.subtitle = configuration.subtitle;
+  self.activity = configuration.activity;
+  self.density = configuration.density;
+  self.primaryItem = configuration.primaryItem;
+  self.secondaryItems = configuration.secondaryItems;
 }
 
 - (void)reset {
@@ -408,6 +422,9 @@ bool ShouldGroupItems(NSArray<IntelligenceHeaderItem*>* items) {
   [_contentStackView setCustomSpacing:kIntelligenceSpacingSmall
                             afterView:_textStackView];
   _contentStackView.layoutMarginsRelativeArrangement = YES;
+  // The margins only depend on the density, so that the header keeps the same
+  // height wherever it is laid out, e.g. under the status bar.
+  _contentStackView.insetsLayoutMarginsFromSafeArea = NO;
   _contentStackView.translatesAutoresizingMaskIntoConstraints = NO;
   [self addSubview:_contentStackView];
   [self updateContentMargins];

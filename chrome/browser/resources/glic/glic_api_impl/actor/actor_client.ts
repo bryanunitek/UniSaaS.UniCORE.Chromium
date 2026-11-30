@@ -88,7 +88,7 @@ import {                        //
 import {assertNever, ErrorWithReasonImpl} from '../glic_client_common.js';
 import {rgbaImageToBlob} from '../image_utils.js';
 import type {CheckEnumCompatibility} from '../legacy_enum_check.js';
-import {maybeWrapWithLogging} from '../mojo_logging.js';
+import {wrapMojoRemote} from '../mojo_remote.js';
 
 // Implements actor-specific methods on GlicBrowserHost.
 export class GlicBrowserHostActor implements ActorClientInterface,
@@ -142,8 +142,9 @@ export class GlicBrowserHostActor implements ActorClientInterface,
       return;
     }
 
-    this.actorHandler = maybeWrapWithLogging(
-        new ActorHandlerRemote(), {prefix: 'ActorHandler'});
+    this.actorHandler = wrapMojoRemote(
+        new ActorHandlerRemote(),
+        {prefix: 'ActorHandler', hangOnDisconnect: true});
     this.actorClientReceiver = new ActorClientReceiver(this);
     handler.createActorHandler(
         this.actorHandler.$.bindNewPipeAndPassReceiver(),
@@ -159,17 +160,6 @@ export class GlicBrowserHostActor implements ActorClientInterface,
     if (!initialState.enableGetContextActor) {
       // MOJO_RUNTIME_FEATURE_GATED GetContextForActorFromTab
       this.getContextForActorFromTab = undefined;
-    }
-  }
-
-  destroyActor(): void {
-    if (this.actorHandler) {
-      this.actorHandler.$.close();
-      this.actorHandler = undefined;
-    }
-    if (this.actorClientReceiver) {
-      this.actorClientReceiver.$.close();
-      this.actorClientReceiver = undefined;
     }
   }
 

@@ -41,6 +41,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
+#include "net/cookies/site_for_cookies.h"
 #include "services/network/public/cpp/features.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -3207,11 +3208,12 @@ TEST_P(ResourceFetcherTest,
   platform_->GetURLLoaderMockFactory()->ServeAsynchronousRequests();
 }
 
-// Uses of Early Hints preloads by isolated worlds must not be exposed to the
-// page via the SpeculationMeasurement API, neither directly via the `used`
-// timestamp, nor by keeping the page's own later use from being recorded.
-TEST_P(ResourceFetcherTest,
-       IsolatedWorldLoadDoesNotMarkEarlyHintsPreloadAsUsed) {
+// Early Hints preloads are made on behalf of the document, so loads initiated
+// by isolated worlds must not consume them. Otherwise, the page could observe
+// such loads, either directly via the SpeculationMeasurement API's `used`
+// timestamp, or by its own later load not being attributed to Early Hints (e.g.
+// in Resource Timing's `initiatorType`) or marked as used.
+TEST_P(ResourceFetcherTest, IsolatedWorldLoadDoesNotConsumeEarlyHintsPreload) {
   ScopedSpeculationMeasurementForTest enable_speculation_measurement(true);
   auto* fetcher = CreateFetcher();
   DOMWrapperWorld* isolated_world = DOMWrapperWorld::EnsureIsolatedWorld(
@@ -3240,9 +3242,12 @@ TEST_P(ResourceFetcherTest,
   ASSERT_TRUE(isolated_resource);
   platform_->GetURLLoaderMockFactory()->ServeAsynchronousRequests();
   EXPECT_TRUE(isolated_resource->IsLoaded());
+  // The isolated world's load is served from the Early Hints preload, but
+  // doesn't consume it.
+  EXPECT_TRUE(isolated_resource->IsPreloadedByEarlyHints());
   EXPECT_FALSE(it->value.used_time.has_value());
 
-  // A later main world load of the same URL marks the preload as used.
+  // A later main world load of the same URL consumes the Early Hints preload.
   FetchParameters main_params =
       FetchParameters::CreateForTest(ResourceRequest(url));
   Resource* main_resource = MockResource::Fetch(main_params, fetcher, nullptr);
@@ -3250,7 +3255,51 @@ TEST_P(ResourceFetcherTest,
   EXPECT_NE(isolated_resource, main_resource);
   platform_->GetURLLoaderMockFactory()->ServeAsynchronousRequests();
   EXPECT_TRUE(main_resource->IsLoaded());
+  EXPECT_TRUE(main_resource->IsPreloadedByEarlyHints());
   EXPECT_TRUE(it->value.used_time.has_value());
+}
+
+// The `used` timestamp of an Early Hints preload reflects its first use. A
+// consumer can match an in-flight <link rel=preload> of the same URL before the
+// link preload's response consumes the Early Hints preload, which must not
+// overwrite the timestamp.
+TEST_P(ResourceFetcherTest, EarlyHintsPreloadKeepsFirstUseTime) {
+  ScopedSpeculationMeasurementForTest enable_speculation_measurement(true);
+  auto* fetcher = CreateFetcher();
+
+  KURL url("http://127.0.0.1:8000/foo.png");
+  RegisterMockedURLLoad(url);
+  HashMap<KURL, EarlyHintsPreloadEntry> early_hints_preloads;
+  early_hints_preloads.insert(
+      url, EarlyHintsPreloadEntry(
+               network::mojom::LinkAsAttribute::kImage,
+               network::mojom::CrossOriginAttribute::kUnspecified));
+  fetcher->SetEarlyHintsPreloadedResources(std::move(early_hints_preloads));
+
+  // A <link rel=preload> of the same URL, whose response hasn't arrived yet.
+  FetchParameters preload_params =
+      FetchParameters::CreateForTest(ResourceRequest(url));
+  preload_params.SetLinkPreload(true);
+  Resource* preload = MockResource::Fetch(preload_params, fetcher, nullptr);
+  ASSERT_TRUE(preload);
+
+  // A consumer matches the in-flight preload, which marks it as used.
+  FetchParameters params = FetchParameters::CreateForTest(ResourceRequest(url));
+  Resource* resource = MockResource::Fetch(params, fetcher, nullptr);
+  EXPECT_EQ(preload, resource);
+  const auto& preload_records = fetcher->GetPreloadRecords();
+  ASSERT_TRUE(preload_records.Contains(url));
+  const std::optional<base::TimeTicks> first_use_time =
+      preload_records.find(url)->value.used_time;
+  ASSERT_TRUE(first_use_time.has_value());
+
+  // The preload's response then consumes the Early Hints preload, which
+  // doesn't overwrite the time of its first use.
+  task_environment_.AdvanceClock(base::Seconds(1));
+  platform_->GetURLLoaderMockFactory()->ServeAsynchronousRequests();
+  EXPECT_TRUE(preload->IsLoaded());
+  EXPECT_TRUE(preload->IsPreloadedByEarlyHints());
+  EXPECT_EQ(preload_records.find(url)->value.used_time, first_use_time);
 }
 
 // Receiving a response marks Early Hints preloads as used, but receiving a link
@@ -3426,6 +3475,72 @@ TEST_P(ResourceFetcherTest, UpdateImagePrioritiesWithAdditionalRequests) {
   fetcher->UpdateImagePrioritiesAndSpeculativeDecodes();
   EXPECT_EQ(cached_update_count, 1);
   EXPECT_EQ(pending_update_count, 1);
+}
+
+class ResourceFetcherSiteForCookiesTest : public ResourceFetcherTestBase {
+ protected:
+  void SetUp() override {
+    ResourceFetcherTestBase::SetUp();
+    ResourceResponse response(url_);
+    response.SetHttpStatusCode(200);
+    response.SetHttpHeaderField(http_names::kCacheControl,
+                                AtomicString("private, max-age=3600"));
+    platform_->GetURLLoaderMockFactory()->RegisterURL(
+        url_, WrappedResourceResponse(response),
+        test::PlatformTestDataPath(kTestResourceFilename));
+  }
+
+  Resource* FetchAndServe(const net::SiteForCookies& site_for_cookies) {
+    ResourceRequest request(url_);
+    request.SetRequestorOrigin(origin_);
+    request.SetSiteForCookies(site_for_cookies);
+    FetchParameters fetch_params =
+        FetchParameters::CreateForTest(std::move(request));
+    Resource* resource =
+        MockResource::Fetch(fetch_params, CreateFetcher(), nullptr);
+    if (!resource) {
+      return nullptr;
+    }
+    platform_->GetURLLoaderMockFactory()->ServeAsynchronousRequests();
+    EXPECT_TRUE(resource->IsLoaded());
+    EXPECT_TRUE(MemoryCache::Get()->Contains(resource));
+    return resource;
+  }
+
+  const KURL url_{"http://127.0.0.1:8000/foo.js"};
+  const scoped_refptr<const SecurityOrigin> origin_ =
+      SecurityOrigin::Create(url_);
+  const net::SiteForCookies first_party_site_ =
+      net::SiteForCookies::FromUrl(GURL(url_));
+};
+
+TEST_F(ResourceFetcherSiteForCookiesTest, MismatchFirstPartyToCrossSite) {
+  // Fetch the resource in a first-party context.
+  Resource* resource_1 = FetchAndServe(first_party_site_);
+  ASSERT_TRUE(resource_1);
+
+  // A subsequent fetch with an equivalent first-party SiteForCookies should
+  // reuse the cached resource.
+  Resource* resource_2 = FetchAndServe(first_party_site_);
+  EXPECT_EQ(resource_1, resource_2);
+
+  // A subsequent fetch from the same origin in a cross-site context (null
+  // SiteForCookies) must not reuse the first-party cached resource.
+  Resource* resource_3 = FetchAndServe(net::SiteForCookies());
+  ASSERT_TRUE(resource_3);
+  EXPECT_NE(resource_1, resource_3);
+}
+
+TEST_F(ResourceFetcherSiteForCookiesTest, MismatchCrossSiteToFirstParty) {
+  // Fetch the resource in a cross-site context (null SiteForCookies).
+  Resource* resource_1 = FetchAndServe(net::SiteForCookies());
+  ASSERT_TRUE(resource_1);
+
+  // A subsequent fetch in a first-party context must not reuse the resource
+  // cached with a null (cross-site) SiteForCookies.
+  Resource* resource_2 = FetchAndServe(first_party_site_);
+  ASSERT_TRUE(resource_2);
+  EXPECT_NE(resource_1, resource_2);
 }
 
 }  // namespace blink

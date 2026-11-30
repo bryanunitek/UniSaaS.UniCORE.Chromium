@@ -271,6 +271,21 @@ constexpr base::TimeDelta kInitialPageLoadTimeout = base::Seconds(20);
                                 kSettingsAutofillAndPasswordsCellId)];
 }
 
+// Opens "Bandwidth" settings and verifies that the "Preload webpages" row is
+// managed, displays `expectedStatusID`, and presents the enterprise popover.
+- (void)verifyNetworkPredictionManagedSettingsUIWithStatusID:
+    (int)expectedStatusID {
+  [self openSettingsMenu];
+  [ChromeEarlGreyUI
+      tapSettingsMenuButton:grey_accessibilityID(kSettingsBandwidthCellId)];
+  [[EarlGrey selectElementWithMatcher:grey_accessibilityID(
+                                          kSettingsManagedPreloadCellId)]
+      assertWithMatcher:grey_accessibilityValue(
+                            l10n_util::GetNSString(expectedStatusID))];
+  VerifyManagedSettingItem(kSettingsManagedPreloadCellId,
+                           kBandwidthSettingsTableViewId);
+}
+
 - (AppLaunchConfiguration)appConfigurationForTestCase {
   // Use commandline args to insert fake policy data into NSUserDefaults. To the
   // app, this policy data will appear under the
@@ -1191,6 +1206,90 @@ constexpr base::TimeDelta kInitialPageLoadTimeout = base::Seconds(20);
       [DataProtectionAppInterface canGenerateFullPageScreenshotPDF],
       @"Full Page screenshot PDF should be generated when DisableScreenshots "
       @"is false.");
+}
+
+// Tests that the dinosaur game is playable on `chrome://dino/` when the
+// `AllowDinosaurEasterEgg` enterprise policy is set to `true`.
+- (void)testAllowDinosaurEasterEggEnabled {
+  SetPolicy(true, policy::key::kAllowDinosaurEasterEgg);
+  [ChromeEarlGrey loadURL:GURL(kChromeDinoGameURL)
+              withTimeout:kInitialPageLoadTimeout];
+  ElementSelector* containerSelector =
+      [ElementSelector selectorWithCSSSelector:".runner-container"];
+  [ChromeEarlGrey waitForWebStateContainingElement:containerSelector];
+  [ChromeEarlGrey
+      waitForWebStateContainingElement:
+          [ElementSelector selectorWithCSSSelector:".runner-canvas"]];
+  [ChromeEarlGrey waitForWebStateNotContainingElement:
+                      [ElementSelector selectorWithCSSSelector:".snackbar"]];
+  [ChromeEarlGrey
+      waitForWebStateNotContainingText:l10n_util::GetStringUTF8(
+                                           IDS_ERRORPAGE_FUN_DISABLED)];
+
+  // Tapping the runner container starts the game.
+  [[EarlGrey selectElementWithMatcher:chrome_test_util::WebViewMatcher()]
+      performAction:chrome_test_util::TapWebElementUnverified(
+                        containerSelector)];
+  [ChromeEarlGrey waitForWebStateContainingElement:
+                      [ElementSelector selectorWithCSSSelector:".controller"]];
+}
+
+// Tests that `chrome://dino/` shows the disabled page instead of the dinosaur
+// game when the `AllowDinosaurEasterEgg` enterprise policy is set to `false`.
+- (void)testAllowDinosaurEasterEggDisabled {
+  SetPolicy(false, policy::key::kAllowDinosaurEasterEgg);
+  [ChromeEarlGrey loadURL:GURL(kChromeDinoGameURL)];
+  [ChromeEarlGrey
+      waitForWebStateContainingText:l10n_util::GetStringUTF8(
+                                        IDS_ERRORPAGE_FUN_DISABLED)];
+  [ChromeEarlGrey
+      waitForWebStateNotContainingElement:
+          [ElementSelector selectorWithCSSSelector:".runner-canvas"]];
+  // The page creates the snackbar and registers its keydown listener together.
+  [ChromeEarlGrey waitForWebStateContainingElement:
+                      [ElementSelector selectorWithCSSSelector:".snackbar"]];
+
+  // A Space keydown on the disabled page shows the disabled message and icon.
+  // The event is dispatched from JavaScript because a simulated hardware key
+  // press does not reach this page on physical devices.
+  [ChromeEarlGrey
+      evaluateJavaScriptForSideEffect:
+          @"document.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', "
+          @"code: 'Space', keyCode: 32, which: 32, bubbles: true, "
+          @"cancelable: true}));"];
+  [ChromeEarlGrey
+      waitForWebStateContainingElement:
+          [ElementSelector selectorWithCSSSelector:".snackbar.snackbar-show"]];
+  [ChromeEarlGrey
+      waitForWebStateContainingElement:
+          [ElementSelector selectorWithCSSSelector:".icon.icon-disabled"]];
+}
+
+// Tests that setting `NetworkPredictionOptions` to `0`
+// (`NetworkPredictionAlways`) locks the "Preload webpages" row to "Always" in
+// "Bandwidth" settings.
+- (void)testNetworkPredictionOptionsAlways {
+  SetPolicy(0, policy::key::kNetworkPredictionOptions);
+  [self verifyNetworkPredictionManagedSettingsUIWithStatusID:
+            IDS_IOS_OPTIONS_DATA_USAGE_ALWAYS];
+}
+
+// Tests that setting `NetworkPredictionOptions` to `1`
+// (`NetworkPredictionWifiOnly`) locks the "Preload webpages" row to
+// "Only on Wi-Fi" in "Bandwidth" settings.
+- (void)testNetworkPredictionOptionsWifiOnly {
+  SetPolicy(1, policy::key::kNetworkPredictionOptions);
+  [self verifyNetworkPredictionManagedSettingsUIWithStatusID:
+            IDS_IOS_OPTIONS_DATA_USAGE_ONLY_WIFI];
+}
+
+// Tests that setting `NetworkPredictionOptions` to `2`
+// (`NetworkPredictionNever`) locks the "Preload webpages" row to "Never" in
+// "Bandwidth" settings.
+- (void)testNetworkPredictionOptionsNever {
+  SetPolicy(2, policy::key::kNetworkPredictionOptions);
+  [self verifyNetworkPredictionManagedSettingsUIWithStatusID:
+            IDS_IOS_OPTIONS_DATA_USAGE_NEVER];
 }
 
 @end

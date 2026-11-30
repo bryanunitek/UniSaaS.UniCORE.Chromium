@@ -96,6 +96,13 @@ static_library("os_utils") {
       "file_path_util_linux.h",
     ]
   }
+
+  if (is_linux) {
+    sources += [
+      "secure_file_reader.cc",
+      "secure_file_reader.h",
+    ]
+  }
 }
 
 static_library("codec_utils") {
@@ -587,6 +594,8 @@ source_set("unit_tests") {
       "//remoting/base/crash",
       "//remoting/base/crash:crashpad_db_mgr",
       "//third_party/crashpad/crashpad/client",
+      "//third_party/crashpad/crashpad/util",
+      "//third_party/zlib/google:compression_utils",
     ]
   }
 
@@ -595,14 +604,13 @@ source_set("unit_tests") {
       "crash/crashpad_win_unittest.cc",
       "registry_util_win_unittest.cc",
     ]
-    deps += [
-      "//third_party/crashpad/crashpad/util",
-      "//third_party/zlib/google:compression_utils",
-    ]
   }
 
   if (is_linux) {
-    sources += [ "crash/crashpad_linux_unittest.cc" ]
+    sources += [
+      "crash/crashpad_linux_unittest.cc",
+      "secure_file_reader_unittest.cc",
+    ]
   }
 
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and

@@ -10,10 +10,10 @@ import type {TemplateResult} from '//resources/lit/v3_0/lit.rollup.js';
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 import {TabGroupDotSize} from '/tab_group_shared/tab_group_dot.js';
 
-import type {OrganizerAction, OrganizerListSectionClient, OrganizerListSectionDelegate} from '../organizer_list_section_delegate.js';
+import type {OrganizerListSectionClient, OrganizerListSectionDelegate} from '../organizer_list_section_delegate.js';
 import type {OrganizerListSectionItem} from '../organizer_list_section_item.js';
 import {OrganizerListSectionItemIconType} from '../organizer_list_section_item.js';
-import {SectionId} from '../organizer_panel.mojom-webui.js';
+import {Action, SectionId} from '../organizer_panel.mojom-webui.js';
 import type {BrowserProxy, TabGroup} from '../tab_groups.mojom-webui.js';
 import {browserProxyFactory} from '../tab_groups.mojom-webui.js';
 
@@ -82,8 +82,8 @@ export class TabGroupsDelegate implements
     this.browserProxy_.handler.openTabGroup(data.id);
   }
 
-  getItemClickAction(): OrganizerAction {
-    return 'OpenTabGroup';
+  getItemClickAction(): Action {
+    return Action.kOpenTabGroup;
   }
 
   async onItemActionButtonClicked(
@@ -148,6 +148,7 @@ export class TabGroupsDelegate implements
     const stateText = group.isOpen ? loadTimeData.getString('openTabGroup') :
                                      loadTimeData.getString('savedTabGroup');
     return {
+      id: group.id,
       title: [group.title],
       ariaLabel: hasTitle ? undefined : [stateText],
       description: group.lastActiveElapsedText ?

@@ -25,9 +25,14 @@
 #import "ios/chrome/browser/download/coordinator/download_list_coordinator.h"
 #import "ios/chrome/browser/download/coordinator/pass_kit_coordinator.h"
 #import "ios/chrome/browser/download/model/external_app_util.h"
+#import "ios/chrome/browser/first_run/coordinator/deferred_first_run_coordinator.h"
 #import "ios/chrome/browser/fullscreen/ui_bundled/test/test_fullscreen_controller.h"
 #import "ios/chrome/browser/intelligence/actor/coordinator/actor_overlay_coordinator.h"
+#import "ios/chrome/browser/picture_in_picture/coordinator/picture_in_picture_coordinator.h"
+#import "ios/chrome/browser/picture_in_picture/public/picture_in_picture_configuration.h"
 #import "ios/chrome/browser/promos_manager/coordinator/promos_manager_coordinator.h"
+#import "ios/chrome/browser/push_notification/coordinator/notifications_opt_in_coordinator.h"
+#import "ios/chrome/browser/push_notification/model/constants.h"
 #import "ios/chrome/browser/save_to_photos/ui_bundled/save_to_photos_coordinator.h"
 #import "ios/chrome/browser/send_tab_to_self/coordinator/send_tab_to_self_coordinator.h"
 #import "ios/chrome/browser/settings/clear_browsing_data/coordinator/quick_delete_coordinator.h"
@@ -45,6 +50,8 @@
 #import "ios/chrome/browser/shared/public/commands/credential_provider_promo_commands.h"
 #import "ios/chrome/browser/shared/public/commands/download_list_commands.h"
 #import "ios/chrome/browser/shared/public/commands/non_modal_signin_promo_commands.h"
+#import "ios/chrome/browser/shared/public/commands/notifications_opt_in_commands.h"
+#import "ios/chrome/browser/shared/public/commands/picture_in_picture_commands.h"
 #import "ios/chrome/browser/shared/public/commands/promos_manager_commands.h"
 #import "ios/chrome/browser/shared/public/commands/quick_delete_commands.h"
 #import "ios/chrome/browser/shared/public/commands/save_image_to_photos_command.h"
@@ -64,11 +71,82 @@
 #import "ios/chrome/browser/tab_picker/public/tab_picker_snackbar_presenter.h"
 #import "ios/web/public/test/fakes/fake_web_state.h"
 #import "ios/web/public/test/web_task_environment.h"
+#import "ios/web/public/thread/web_task_traits.h"
+#import "ios/web/public/thread/web_thread.h"
 #import "testing/platform_test.h"
+#import "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "third_party/ocmock/gtest_support.h"
 #import "url/gurl.h"
 #import "url/origin.h"
+
+// View controller test double exposing a controllable `transitionCoordinator`
+// to simulate an active UIKit presentation or dismissal transition.
+@interface FakeTransitioningViewController : UIViewController
+
+// Active transition coordinator returned by `-transitionCoordinator`.
+@property(nonatomic) id<UIViewControllerTransitionCoordinator>
+    fakeTransitionCoordinator;
+
+// Number of transition completion blocks registered on the active transition.
+@property(nonatomic, readonly) NSUInteger registeredCompletionCount;
+
+// Installs a mock `transitionCoordinator` that records completion blocks
+// registered via `-animateAlongsideTransition:completion:`.
+- (void)beginFakeTransition;
+
+// Clears `fakeTransitionCoordinator` and invokes all recorded completion
+// blocks.
+- (void)completeFakeTransition;
+
+@end
+
+@implementation FakeTransitioningViewController {
+  NSMutableArray<void (^)(id<UIViewControllerTransitionCoordinatorContext>)>*
+      _transitionCompletions;
+}
+
+- (NSUInteger)registeredCompletionCount {
+  return _transitionCompletions.count;
+}
+
+- (void)beginFakeTransition {
+  _transitionCompletions = [[NSMutableArray alloc] init];
+  NSMutableArray<void (^)(id<UIViewControllerTransitionCoordinatorContext>)>*
+      completions = _transitionCompletions;
+  id mockTransitionCoordinator =
+      OCMProtocolMock(@protocol(UIViewControllerTransitionCoordinator));
+  OCMStub(
+      [mockTransitionCoordinator
+          animateAlongsideTransition:nil
+                          completion:[OCMArg checkWithBlock:^BOOL(id block) {
+                            if (block) {
+                              [completions addObject:[block copy]];
+                            }
+                            return YES;
+                          }]])
+      .andReturn(YES);
+  self.fakeTransitionCoordinator = mockTransitionCoordinator;
+}
+
+- (void)completeFakeTransition {
+  NSArray<void (^)(id<UIViewControllerTransitionCoordinatorContext>)>*
+      completions = [_transitionCompletions copy];
+  _transitionCompletions = nil;
+  self.fakeTransitionCoordinator = nil;
+  for (void (^completion)(id<UIViewControllerTransitionCoordinatorContext>)
+           in completions) {
+    completion(nil);
+  }
+}
+
+#pragma mark - UIViewController
+
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator {
+  return self.fakeTransitionCoordinator;
+}
+
+@end
 
 // Test fixture for BrowserModalHost testing.
 class BrowserModalHostTest : public PlatformTest {
@@ -103,6 +181,14 @@ class BrowserModalHostTest : public PlatformTest {
 
   web::WebState* GetActiveWebState() {
     return browser_->GetWebStateList()->GetActiveWebState();
+  }
+
+  // Flushes tasks already queued on the UI thread task runner.
+  void FlushUITaskRunner() {
+    base::test::TestFuture<void> flush_future;
+    web::GetUIThreadTaskRunner({})->PostTask(FROM_HERE,
+                                             flush_future.GetCallback());
+    EXPECT_TRUE(flush_future.Wait());
   }
 
   web::WebTaskEnvironment task_environment_;
@@ -412,6 +498,61 @@ TEST_F(BrowserModalHostTest, StartsAndDismissesNonModalSignInPromo) {
   EXPECT_OCMOCK_VERIFY(classMock);
 }
 
+// Tests that `-showNotificationsOptInFromAccessPoint:baseViewController:`
+// starts the NotificationsOptInCoordinator on the given base view controller,
+// and that `-clearPresentedState` stops it.
+TEST_F(BrowserModalHostTest, StartsAndClearsNotificationsOptInCoordinator) {
+  UIViewController* presentingViewController = [[UIViewController alloc] init];
+  id classMock = OCMClassMock([NotificationsOptInCoordinator class]);
+  NotificationsOptInCoordinator* mockCoordinator = classMock;
+  OCMExpect([classMock alloc]).andReturn(classMock);
+  OCMExpect([[classMock ignoringNonObjectArgs]
+                initWithBaseViewController:presentingViewController
+                                   browser:browser_.get()])
+      .andReturn(mockCoordinator);
+  OCMExpect(
+      [mockCoordinator setAccessPoint:NotificationOptInAccessPoint::kTips]);
+  OCMExpect([mockCoordinator start]);
+
+  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+  id<NotificationsOptInCommands> handler =
+      HandlerForProtocol(dispatcher, NotificationsOptInCommands);
+
+  [handler
+      showNotificationsOptInFromAccessPoint:NotificationOptInAccessPoint::kTips
+                         baseViewController:presentingViewController];
+
+  EXPECT_OCMOCK_VERIFY(classMock);
+
+  OCMExpect([mockCoordinator stop]);
+  [modal_host_ clearPresentedState];
+
+  EXPECT_OCMOCK_VERIFY(classMock);
+}
+
+// Tests that `-hideNotificationsOptIn` stops the NotificationsOptInCoordinator.
+TEST_F(BrowserModalHostTest, HidesNotificationsOptInCoordinator) {
+  id classMock = OCMClassMock([NotificationsOptInCoordinator class]);
+  NotificationsOptInCoordinator* mockCoordinator = classMock;
+  OCMStub([classMock alloc]).andReturn(classMock);
+  OCMStub([[classMock ignoringNonObjectArgs]
+              initWithBaseViewController:[OCMArg any]
+                                 browser:browser_.get()])
+      .andReturn(mockCoordinator);
+
+  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+  id<NotificationsOptInCommands> handler =
+      HandlerForProtocol(dispatcher, NotificationsOptInCommands);
+  [handler showNotificationsOptInFromAccessPoint:NotificationOptInAccessPoint::
+                                                     kSetUpList
+                              baseViewController:base_view_controller_];
+
+  OCMExpect([mockCoordinator stop]);
+  [handler hideNotificationsOptIn];
+
+  EXPECT_OCMOCK_VERIFY(classMock);
+}
+
 // Tests that `-showAppStoreWithParameters:` clears presented state, starts the
 // StoreKitCoordinator, and delegate stops it.
 TEST_F(BrowserModalHostTest, StartsAndStopsStoreKitCoordinator) {
@@ -650,6 +791,200 @@ TEST_F(BrowserModalHostTest, StopQuickDeleteForAnimationWithCompletion) {
   EXPECT_OCMOCK_VERIFY(mockSceneCommands);
 }
 
+// Tests that `-showPictureInPictureWithConfig:` starts
+// `PictureInPictureCoordinator` synchronously when no transition is active.
+TEST_F(BrowserModalHostTest,
+       ShowPictureInPictureStartsImmediatelyWithoutActiveTransition) {
+  PictureInPictureConfiguration* config =
+      [[PictureInPictureConfiguration alloc] init];
+  id class_mock = OCMStrictClassMock([PictureInPictureCoordinator class]);
+  PictureInPictureCoordinator* mock_coordinator = class_mock;
+  // Detaches strict mocks before fixture teardown, even if an `ASSERT_*` exits
+  // the test early.
+  absl::Cleanup cleanup = [&] {
+    OCMStub([mock_coordinator stop]);
+    [modal_host_ clearPresentedState];
+    [class_mock stopMocking];
+  };
+
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([class_mock initWithConfiguration:config
+                           baseViewController:base_view_controller_
+                                      browser:browser_.get()])
+      .andReturn(mock_coordinator);
+  OCMExpect([mock_coordinator start]);
+
+  id<PictureInPictureCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PictureInPictureCommands);
+  [handler showPictureInPictureWithConfig:config];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  OCMExpect([mock_coordinator stop]);
+  [handler dismissPictureInPicture];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
+// Tests that `-showPictureInPictureWithConfig:` waits for an active dismissal
+// or presentation transition on the base view controller to finish before
+// starting `PictureInPictureCoordinator`.
+TEST_F(BrowserModalHostTest,
+       ShowPictureInPictureWaitsForActiveTransitionToComplete) {
+  FakeTransitioningViewController* transitioning_view_controller =
+      [[FakeTransitioningViewController alloc] init];
+  [modal_host_ setBaseViewControllerForModals:transitioning_view_controller];
+  [transitioning_view_controller beginFakeTransition];
+
+  PictureInPictureConfiguration* config =
+      [[PictureInPictureConfiguration alloc] init];
+  id class_mock = OCMStrictClassMock([PictureInPictureCoordinator class]);
+  PictureInPictureCoordinator* mock_coordinator = class_mock;
+  // Detaches strict mocks before fixture teardown, even if an `ASSERT_*` exits
+  // the test early.
+  absl::Cleanup cleanup = [&] {
+    OCMStub([mock_coordinator stop]);
+    [modal_host_ clearPresentedState];
+    [class_mock stopMocking];
+  };
+
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([class_mock initWithConfiguration:config
+                           baseViewController:transitioning_view_controller
+                                      browser:browser_.get()])
+      .andReturn(mock_coordinator);
+
+  id<PictureInPictureCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PictureInPictureCommands);
+  [handler showPictureInPictureWithConfig:config];
+  FlushUITaskRunner();
+
+  EXPECT_OCMOCK_VERIFY(class_mock);
+  ASSERT_EQ(1u, transitioning_view_controller.registeredCompletionCount);
+
+  // Completing the transition starts `PictureInPictureCoordinator`.
+  __block base::test::TestFuture<void> start_future;
+  OCMExpect([mock_coordinator start]).andDo(^(NSInvocation* invocation) {
+    start_future.SetValue();
+  });
+  [transitioning_view_controller completeFakeTransition];
+
+  EXPECT_TRUE(start_future.Wait());
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  OCMExpect([mock_coordinator stop]);
+  [handler dismissPictureInPicture];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
+// Tests that `-dismissPictureInPicture` while waiting for an active transition
+// cancels the deferred `PictureInPictureCoordinator` `-start`.
+TEST_F(BrowserModalHostTest,
+       DismissPictureInPictureDuringActiveTransitionCancelsDeferredStart) {
+  FakeTransitioningViewController* transitioning_view_controller =
+      [[FakeTransitioningViewController alloc] init];
+  [modal_host_ setBaseViewControllerForModals:transitioning_view_controller];
+  [transitioning_view_controller beginFakeTransition];
+
+  PictureInPictureConfiguration* config =
+      [[PictureInPictureConfiguration alloc] init];
+  id class_mock = OCMStrictClassMock([PictureInPictureCoordinator class]);
+  PictureInPictureCoordinator* mock_coordinator = class_mock;
+  // Detaches strict mocks before fixture teardown, even if an `ASSERT_*` exits
+  // the test early.
+  absl::Cleanup cleanup = [&] {
+    OCMStub([mock_coordinator stop]);
+    [modal_host_ clearPresentedState];
+    [class_mock stopMocking];
+  };
+
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([class_mock initWithConfiguration:config
+                           baseViewController:transitioning_view_controller
+                                      browser:browser_.get()])
+      .andReturn(mock_coordinator);
+
+  id<PictureInPictureCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PictureInPictureCommands);
+  [handler showPictureInPictureWithConfig:config];
+  ASSERT_EQ(1u, transitioning_view_controller.registeredCompletionCount);
+
+  OCMExpect([mock_coordinator stop]);
+  [handler dismissPictureInPicture];
+
+  [transitioning_view_controller completeFakeTransition];
+  FlushUITaskRunner();
+
+  EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
+// Tests that calling `-showPictureInPictureWithConfig:` a second time during an
+// active transition stops the superseded coordinator and starts only the latest
+// coordinator when the transition completes.
+TEST_F(BrowserModalHostTest,
+       ShowPictureInPictureDuringActiveTransitionSupersedesPendingCoordinator) {
+  FakeTransitioningViewController* transitioning_view_controller =
+      [[FakeTransitioningViewController alloc] init];
+  [modal_host_ setBaseViewControllerForModals:transitioning_view_controller];
+  [transitioning_view_controller beginFakeTransition];
+
+  PictureInPictureConfiguration* first_config =
+      [[PictureInPictureConfiguration alloc] init];
+  PictureInPictureConfiguration* second_config =
+      [[PictureInPictureConfiguration alloc] init];
+  id first_mock = OCMStrictClassMock([PictureInPictureCoordinator class]);
+  id class_mock = OCMStrictClassMock([PictureInPictureCoordinator class]);
+  PictureInPictureCoordinator* first_coordinator = first_mock;
+  PictureInPictureCoordinator* second_coordinator = class_mock;
+  // Detaches strict mocks before fixture teardown, even if an `ASSERT_*` exits
+  // the test early.
+  absl::Cleanup cleanup = [&] {
+    OCMStub([first_coordinator stop]);
+    OCMStub([second_coordinator stop]);
+    [modal_host_ clearPresentedState];
+    [first_mock stopMocking];
+    [class_mock stopMocking];
+  };
+
+  OCMExpect([class_mock alloc]).andReturn(first_mock);
+  OCMExpect([first_mock initWithConfiguration:first_config
+                           baseViewController:transitioning_view_controller
+                                      browser:browser_.get()])
+      .andReturn(first_coordinator);
+
+  id<PictureInPictureCommands> handler = HandlerForProtocol(
+      browser_->GetCommandDispatcher(), PictureInPictureCommands);
+  [handler showPictureInPictureWithConfig:first_config];
+  ASSERT_EQ(1u, transitioning_view_controller.registeredCompletionCount);
+
+  // Second request stops `first_coordinator` and replaces it with
+  // `second_coordinator`.
+  OCMExpect([first_coordinator stop]);
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([class_mock initWithConfiguration:second_config
+                           baseViewController:transitioning_view_controller
+                                      browser:browser_.get()])
+      .andReturn(second_coordinator);
+  [handler showPictureInPictureWithConfig:second_config];
+  ASSERT_EQ(2u, transitioning_view_controller.registeredCompletionCount);
+  EXPECT_OCMOCK_VERIFY(first_mock);
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  // Completing the transition starts only `second_coordinator`.
+  __block base::test::TestFuture<void> start_future;
+  OCMExpect([second_coordinator start]).andDo(^(NSInvocation* invocation) {
+    start_future.SetValue();
+  });
+  [transitioning_view_controller completeFakeTransition];
+  EXPECT_TRUE(start_future.Wait());
+  FlushUITaskRunner();
+
+  EXPECT_OCMOCK_VERIFY(first_mock);
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  OCMExpect([second_coordinator stop]);
+  [handler dismissPictureInPicture];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
 // Tests that `-dismissCurrentPromo` stops PromosManagerCoordinator.
 TEST_F(BrowserModalHostTest, DismissesCurrentPromo) {
   CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
@@ -715,34 +1050,63 @@ TEST_F(BrowserModalHostTest, HidesDefaultBrowserPromo) {
 // initial `scrimVisible` value, updates `scrimVisible` in place without
 // restarting the coordinator on subsequent show calls, and stops it on hide.
 TEST_F(BrowserModalHostTest, StartsUpdatesAndStopsActorOverlayCoordinator) {
-  InsertWebState();
-  web::WebState* web_state = GetActiveWebState();
-
   id class_mock = OCMStrictClassMock([ActorOverlayCoordinator class]);
   [class_mock setExpectationOrderMatters:YES];
   ActorOverlayCoordinator* mock_coordinator = class_mock;
   OCMExpect([class_mock alloc]).andReturn(class_mock);
   OCMExpect([mock_coordinator initWithBaseViewController:base_view_controller_
-                                                 browser:browser_.get()
-                                                webState:web_state])
+                                                 browser:browser_.get()])
       .andReturn(mock_coordinator);
   OCMExpect([mock_coordinator setScrimVisible:NO]);
   OCMExpect([mock_coordinator start]);
 
   id<ActorOverlayCommands> handler = HandlerForProtocol(
       browser_->GetCommandDispatcher(), ActorOverlayCommands);
-  [handler showActorOverlayForWebState:web_state showScrim:NO];
+  [handler showActorOverlayWithoutScrim];
   EXPECT_OCMOCK_VERIFY(class_mock);
 
-  // Calling `-showActorOverlayForWebState:showScrim:` while already started
-  // updates `scrimVisible` in place without re-allocating or re-starting.
+  // Calling `-showActorOverlayWithScrim` while already started updates
+  // `scrimVisible` in place without re-allocating or re-starting.
   OCMExpect([mock_coordinator setScrimVisible:YES]);
-  [handler showActorOverlayForWebState:web_state showScrim:YES];
+  [handler showActorOverlayWithScrim];
   EXPECT_OCMOCK_VERIFY(class_mock);
 
   OCMExpect([mock_coordinator stop]);
   [handler hideActorOverlay];
   EXPECT_OCMOCK_VERIFY(class_mock);
+}
+
+// Tests that `-showDeferredFirstRunPromo` starts `DeferredFirstRunCoordinator`
+// and ignores duplicate calls while active, and that
+// `-hideDeferredFirstRunPromo` stops it.
+TEST_F(BrowserModalHostTest, StartsAndDismissesDeferredFirstRunCoordinator) {
+  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+  id<PromosManagerCommands> promos_handler =
+      HandlerForProtocol(dispatcher, PromosManagerCommands);
+
+  id class_mock = OCMClassMock([DeferredFirstRunCoordinator class]);
+  DeferredFirstRunCoordinator* mock_coordinator = class_mock;
+  OCMExpect([class_mock alloc]).andReturn(class_mock);
+  OCMExpect([[class_mock ignoringNonObjectArgs]
+                initWithBaseViewController:base_view_controller_
+                                   browser:browser_.get()])
+      .andReturn(mock_coordinator);
+  OCMExpect([mock_coordinator setPromosUIHandler:[OCMArg any]]);
+  OCMExpect([mock_coordinator start]);
+
+  [promos_handler showDeferredFirstRunPromo];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  // Calling `-showDeferredFirstRunPromo` while already active should be a
+  // no-op.
+  OCMReject([class_mock alloc]);
+  [promos_handler showDeferredFirstRunPromo];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+
+  OCMExpect([mock_coordinator stop]);
+  [promos_handler hideDeferredFirstRunPromo];
+  EXPECT_OCMOCK_VERIFY(class_mock);
+  [class_mock stopMocking];
 }
 
 namespace {

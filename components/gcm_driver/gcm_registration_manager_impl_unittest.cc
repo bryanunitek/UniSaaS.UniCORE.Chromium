@@ -10,12 +10,23 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/strings/strcat.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_clock.h"
+#include "base/test/task_environment.h"
 #include "base/test/test_future.h"
+#include "components/fcm/engine/checkin_info.h"
+#include "components/fcm/engine/chrome_build_info.h"
+#include "components/fcm/engine/fcm_stats_recorder_impl.h"
 #include "components/gcm_driver/registration_info.h"
 #include "google_apis/gcm/base/gcm_features.h"
 #include "google_apis/gcm/engine/fake_gcm_store.h"
+#include "google_apis/gcm/engine/gservices_settings.h"
+#include "google_apis/gcm/engine/registration_request.h"
+#include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
+#include "services/network/test/test_url_loader_factory.h"
+#include "services/network/test/test_utils.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -23,19 +34,38 @@ namespace gcm {
 namespace {
 
 using ::testing::ElementsAre;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
+using ::testing::Not;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::UnorderedElementsAre;
 
+constexpr uint64_t kDeviceAndroidId = 54321;
+constexpr uint64_t kDeviceSecurityToken = 12345;
+constexpr char kChromeVersion[] = "45.0.0.1";
+constexpr char kProductCategoryForSubtypes[] = "com.chrome.macosx";
+// Valid 32-character [a-p] Chrome extension ID (passes
+// `crx_file::id_util::IdIsValid()`, which skips subtypes for Instance ID).
+constexpr char kExtensionAppId[] = "abcdefghijklmnopabcdefghijklmnop";
 constexpr char kTestAppId[] = "test_app_id";
 constexpr char kTestAppId2[] = "test_app_id_2";
 constexpr char kDeprecatedAppId[] = "com.google.android.gms";
 constexpr char kSenderId[] = "sender_1";
 constexpr char kSenderId2[] = "sender_2";
+constexpr char kScope[] = "GCM";
 constexpr char kRegistrationId[] = "reg_id_1";
 constexpr char kInstanceId[] = "iid_1";
 constexpr char kExtraData[] = "extra_1";
+constexpr char kRegisterUrl[] =
+    "https://android.clients.google.com/c2dm/register3";
+
+fcm::ChromeBuildInfo CreateChromeBuildInfo() {
+  fcm::ChromeBuildInfo info;
+  info.version = kChromeVersion;
+  info.product_category_for_subtypes = kProductCategoryForSubtypes;
+  return info;
+}
 
 scoped_refptr<GCMRegistrationInfo> CreateGCMRegistrationInfo(
     const std::string& app_id,
@@ -46,20 +76,59 @@ scoped_refptr<GCMRegistrationInfo> CreateGCMRegistrationInfo(
   return info;
 }
 
+scoped_refptr<InstanceIDTokenInfo> CreateInstanceIDTokenInfo(
+    const std::string& app_id,
+    const std::string& authorized_entity,
+    const std::string& scope) {
+  auto info = base::MakeRefCounted<InstanceIDTokenInfo>();
+  info->app_id = app_id;
+  info->authorized_entity = authorized_entity;
+  info->scope = scope;
+  return info;
+}
+
 class GCMRegistrationManagerImplTest : public testing::Test {
  public:
-  GCMRegistrationManagerImplTest() { clock_.SetNow(base::Time::Now()); }
+  GCMRegistrationManagerImplTest() {
+    clock_.SetNow(base::Time::Now());
+    registration_manager_.SetDeviceCheckinInfo(
+        fcm::CheckinInfo(kDeviceAndroidId, kDeviceSecurityToken));
+  }
 
   FakeGCMStore& gcm_store() { return gcm_store_; }
   base::SimpleTestClock& clock() { return clock_; }
+  network::TestURLLoaderFactory& url_loader_factory() {
+    return test_url_loader_factory_;
+  }
   GCMRegistrationManagerImpl& registration_manager() {
     return registration_manager_;
   }
 
+  void RegisterToken(scoped_refptr<InstanceIDTokenInfo> token_info,
+                     const std::string& token) {
+    base::test::TestFuture<const std::string&, GCMClient::Result> future;
+    registration_manager_.GetToken(std::move(token_info), future.GetCallback());
+    ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+        kRegisterUrl, base::StrCat({"token=", token})));
+    const auto& [returned_token, result] = future.Get();
+    ASSERT_EQ(result, GCMClient::SUCCESS);
+    ASSERT_EQ(returned_token, token);
+  }
+
  private:
+  base::test::SingleThreadTaskEnvironment task_environment_;
   FakeGCMStore gcm_store_;
   base::SimpleTestClock clock_;
-  GCMRegistrationManagerImpl registration_manager_{gcm_store_, clock_};
+  fcm::FcmStatsRecorderImpl recorder_;
+  network::TestURLLoaderFactory test_url_loader_factory_;
+  GCMRegistrationManagerImpl registration_manager_{
+      gcm_store_,
+      clock_,
+      CreateChromeBuildInfo(),
+      base::MakeRefCounted<network::WeakWrapperSharedURLLoaderFactory>(
+          &test_url_loader_factory_),
+      base::SingleThreadTaskRunner::GetCurrentDefault(),
+      recorder_};
 };
 
 TEST_F(GCMRegistrationManagerImplTest, AddAndGetInstanceIDData) {
@@ -351,5 +420,373 @@ TEST_F(GCMRegistrationManagerImplTest, OnRegisterCompletedUntrackedRequest) {
   EXPECT_THAT(gcm_store().registrations(), IsEmpty());
 }
 
+TEST_F(GCMRegistrationManagerImplTest, GetToken) {
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+
+  base::test::TestFuture<const std::string&, GCMClient::Result> future;
+  registration_manager().GetToken(token_info, future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=token_1"));
+
+  const auto& [token, result] = future.Get();
+  EXPECT_EQ(token, "token_1");
+  EXPECT_EQ(result, GCMClient::SUCCESS);
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(token_info, "token_1"));
+  EXPECT_THAT(
+      gcm_store().registrations(),
+      UnorderedElementsAre(Pair(token_info->GetSerializedKey(),
+                                token_info->GetSerializedValue("token_1"))));
+}
+
+TEST_F(GCMRegistrationManagerImplTest, GetTokenFromCache) {
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+
+  base::test::TestFuture<const std::string&, GCMClient::Result> future;
+  registration_manager().GetToken(token_info, future.GetCallback());
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=token_1"));
+  const auto& [initial_token, initial_result] = future.Get();
+  ASSERT_EQ(initial_result, GCMClient::SUCCESS);
+
+  // Subsequent `GetToken()` while fresh returns the cached token without a
+  // network request.
+  base::test::TestFuture<const std::string&, GCMClient::Result> cached_future;
+  registration_manager().GetToken(token_info, cached_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  const auto& [cached_token, cached_result] = cached_future.Get();
+  EXPECT_EQ(cached_token, "token_1");
+  EXPECT_EQ(cached_result, GCMClient::SUCCESS);
+}
+
+TEST_F(GCMRegistrationManagerImplTest, GetTokenUsesSubtypeForNonExtensionApp) {
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+
+  base::test::TestFuture<const std::string&, GCMClient::Result> future;
+  registration_manager().GetToken(token_info, future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body,
+              HasSubstr(base::StrCat({"app=", kProductCategoryForSubtypes})));
+  EXPECT_THAT(upload_body, HasSubstr(base::StrCat({"X-subtype=", kTestAppId})));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=token_subtype"));
+
+  const auto& [token, result] = future.Get();
+  EXPECT_EQ(token, "token_subtype");
+  EXPECT_EQ(result, GCMClient::SUCCESS);
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(token_info, "token_subtype"));
+}
+
+TEST_F(GCMRegistrationManagerImplTest, GetTokenOmitsSubtypeForExtensionApp) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+
+  base::test::TestFuture<const std::string&, GCMClient::Result> future;
+  registration_manager().GetToken(token_info, future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body, HasSubstr(base::StrCat({"app=", kExtensionAppId})));
+  EXPECT_THAT(upload_body, Not(HasSubstr("X-subtype=")));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=token_ext"));
+
+  const auto& [token, result] = future.Get();
+  EXPECT_EQ(token, "token_ext");
+  EXPECT_EQ(result, GCMClient::SUCCESS);
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(token_info, "token_ext"));
+}
+
+TEST_F(GCMRegistrationManagerImplTest,
+       GetTokenUsesRegistrationUrlFromGServicesSettings) {
+  constexpr char kCustomRegisterUrl[] = "http://alternative.url/registration";
+  GCMStore::LoadResult load_result;
+  load_result.gservices_settings["gcm_registration_url"] = kCustomRegisterUrl;
+  load_result.gservices_digest =
+      GServicesSettings::CalculateDigest(load_result.gservices_settings);
+  GServicesSettings gservices_settings;
+  gservices_settings.UpdateFromLoadResult(load_result);
+  registration_manager().SetGServicesSettings(gservices_settings);
+
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+
+  base::test::TestFuture<const std::string&, GCMClient::Result> future;
+  registration_manager().GetToken(token_info, future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kCustomRegisterUrl, "token=token_custom"));
+
+  const auto& [token, result] = future.Get();
+  EXPECT_EQ(token, "token_custom");
+  EXPECT_EQ(result, GCMClient::SUCCESS);
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteSingleToken) {
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info_1 =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+  scoped_refptr<InstanceIDTokenInfo> token_info_2 =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId2, kScope);
+
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info_1, "token_1"));
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info_2, "token_2"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info_2, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body, HasSubstr("delete=true"));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=foo"));
+
+  EXPECT_EQ(delete_future.Get(), GCMClient::SUCCESS);
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(token_info_1, "token_1"));
+  EXPECT_FALSE(
+      registration_manager().ValidateRegistration(token_info_2, "token_2"));
+  EXPECT_THAT(
+      gcm_store().registrations(),
+      UnorderedElementsAre(Pair(token_info_1->GetSerializedKey(),
+                                token_info_1->GetSerializedValue("token_1"))));
+
+  // Deleting the already-removed token returns INVALID_PARAMETER without
+  // issuing a network request.
+  base::test::TestFuture<GCMClient::Result> repeat_delete_future;
+  registration_manager().DeleteToken(token_info_2,
+                                     repeat_delete_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_EQ(repeat_delete_future.Get(), GCMClient::INVALID_PARAMETER);
+}
+
+TEST_F(GCMRegistrationManagerImplTest,
+       DeleteTokenUsesSubtypeForNonExtensionApp) {
+  registration_manager().AddInstanceIDData(kTestAppId, kInstanceId, kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_subtype"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body, HasSubstr("delete=true"));
+  EXPECT_THAT(upload_body,
+              HasSubstr(base::StrCat({"app=", kProductCategoryForSubtypes})));
+  EXPECT_THAT(upload_body, HasSubstr(base::StrCat({"X-subtype=", kTestAppId})));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=foo"));
+
+  EXPECT_EQ(delete_future.Get(), GCMClient::SUCCESS);
+  EXPECT_FALSE(
+      registration_manager().ValidateRegistration(token_info, "token_subtype"));
+  EXPECT_THAT(gcm_store().registrations(), IsEmpty());
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteTokenOmitsSubtypeForExtensionApp) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_ext"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body, HasSubstr("delete=true"));
+  EXPECT_THAT(upload_body, HasSubstr(base::StrCat({"app=", kExtensionAppId})));
+  EXPECT_THAT(upload_body, Not(HasSubstr("X-subtype=")));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=foo"));
+
+  EXPECT_EQ(delete_future.Get(), GCMClient::SUCCESS);
+  EXPECT_FALSE(
+      registration_manager().ValidateRegistration(token_info, "token_ext"));
+  EXPECT_THAT(gcm_store().registrations(), IsEmpty());
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteNonExistingToken) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_EQ(delete_future.Get(), GCMClient::INVALID_PARAMETER);
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteTokenWithPartialWildcard) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_1"));
+
+  // Partial wildcards fall through to single-token deletion and fail without
+  // issuing a network request or removing the existing token.
+  base::test::TestFuture<GCMClient::Result> wildcard_entity_future;
+  registration_manager().DeleteToken(
+      CreateInstanceIDTokenInfo(kExtensionAppId, /*authorized_entity=*/"*",
+                                kScope),
+      wildcard_entity_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_EQ(wildcard_entity_future.Get(), GCMClient::INVALID_PARAMETER);
+
+  base::test::TestFuture<GCMClient::Result> wildcard_scope_future;
+  registration_manager().DeleteToken(
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, /*scope=*/"*"),
+      wildcard_scope_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_EQ(wildcard_scope_future.Get(), GCMClient::INVALID_PARAMETER);
+
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(token_info, "token_1"));
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteAllTokens) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  registration_manager().AddInstanceIDData(kTestAppId, "iid_2", kExtraData);
+
+  // Seed a non-InstanceID GCM registration for the same app to verify wildcard
+  // token deletion leaves non-InstanceID registrations untouched.
+  scoped_refptr<GCMRegistrationInfo> gcm_info =
+      CreateGCMRegistrationInfo(kExtensionAppId, {kSenderId});
+  registration_manager().AddPendingRegistrationRequest(gcm_info,
+                                                       /*request=*/nullptr);
+  base::test::TestFuture<const std::string&, GCMClient::Result> reg_future;
+  registration_manager().OnRegisterCompleted(gcm_info, reg_future.GetCallback(),
+                                             RegistrationRequest::SUCCESS,
+                                             kRegistrationId);
+  const auto& [reg_id, reg_result] = reg_future.Get();
+  ASSERT_EQ(reg_result, GCMClient::SUCCESS);
+
+  // Register multiple tokens for the target app and one for a separate app.
+  scoped_refptr<InstanceIDTokenInfo> token_info_1 =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  scoped_refptr<InstanceIDTokenInfo> token_info_2 =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId2, kScope);
+  scoped_refptr<InstanceIDTokenInfo> other_app_token_info =
+      CreateInstanceIDTokenInfo(kTestAppId, kSenderId, kScope);
+
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info_1, "tok"));
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info_2, "tok"));
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(other_app_token_info, "tok"));
+
+  // Delete all tokens for `kExtensionAppId` using wildcard entity and scope.
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(
+      CreateInstanceIDTokenInfo(kExtensionAppId, /*authorized_entity=*/"*",
+                                /*scope=*/"*"),
+      delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  std::string upload_body = network::GetUploadData(
+      url_loader_factory().GetPendingRequest(0)->request);
+  EXPECT_THAT(upload_body, HasSubstr("delete=true"));
+  EXPECT_THAT(upload_body, HasSubstr("sender=*"));
+  EXPECT_THAT(upload_body, HasSubstr("scope=*"));
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "token=foo"));
+
+  // Only `kExtensionAppId`'s Instance ID tokens should be removed; its GCM
+  // registration and the other app's token should remain intact.
+  EXPECT_EQ(delete_future.Get(), GCMClient::SUCCESS);
+  EXPECT_FALSE(
+      registration_manager().ValidateRegistration(token_info_1, "tok"));
+  EXPECT_FALSE(
+      registration_manager().ValidateRegistration(token_info_2, "tok"));
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(gcm_info, kRegistrationId));
+  EXPECT_TRUE(
+      registration_manager().ValidateRegistration(other_app_token_info, "tok"));
+  EXPECT_THAT(gcm_store().registrations(),
+              UnorderedElementsAre(
+                  Pair(gcm_info->GetSerializedKey(),
+                       gcm_info->GetSerializedValue(kRegistrationId)),
+                  Pair(other_app_token_info->GetSerializedKey(),
+                       other_app_token_info->GetSerializedValue("tok"))));
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteAllTokensWhenNoneExist) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(
+      CreateInstanceIDTokenInfo(kExtensionAppId, /*authorized_entity=*/"*",
+                                /*scope=*/"*"),
+      delete_future.GetCallback());
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_EQ(delete_future.Get(), GCMClient::SUCCESS);
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteTokenInvalidParametersError) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_1"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "Error=INVALID_PARAMETERS"));
+
+  EXPECT_EQ(delete_future.Get(), GCMClient::INVALID_PARAMETER);
+}
+
+TEST_F(GCMRegistrationManagerImplTest, DeleteTokenServerError) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_1"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+  ASSERT_TRUE(url_loader_factory().SimulateResponseForPendingRequest(
+      kRegisterUrl, "Error=PHONE_REGISTRATION_ERROR"));
+
+  EXPECT_EQ(delete_future.Get(), GCMClient::SERVER_ERROR);
+}
+
+TEST_F(GCMRegistrationManagerImplTest,
+       CancelPendingRequestsCancelsUnregistration) {
+  registration_manager().AddInstanceIDData(kExtensionAppId, kInstanceId,
+                                           kExtraData);
+  scoped_refptr<InstanceIDTokenInfo> token_info =
+      CreateInstanceIDTokenInfo(kExtensionAppId, kSenderId, kScope);
+  ASSERT_NO_FATAL_FAILURE(RegisterToken(token_info, "token_1"));
+
+  base::test::TestFuture<GCMClient::Result> delete_future;
+  registration_manager().DeleteToken(token_info, delete_future.GetCallback());
+  ASSERT_EQ(1, url_loader_factory().NumPending());
+
+  registration_manager().CancelPendingRequests();
+  EXPECT_EQ(0, url_loader_factory().NumPending());
+  EXPECT_FALSE(delete_future.IsReady());
+}
 }  // namespace
 }  // namespace gcm

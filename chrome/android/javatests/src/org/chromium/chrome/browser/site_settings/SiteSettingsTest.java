@@ -17,13 +17,24 @@ import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
+import static org.chromium.base.test.transit.ViewFinder.waitForView;
 import static org.chromium.components.content_settings.PrefNames.DESKTOP_SITE_WINDOW_SETTING_ENABLED;
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.MediaDrm;
+import android.os.Bundle;
 
+import androidx.appcompat.widget.SearchView;
 import androidx.preference.Preference;
+import androidx.preference.PreferenceScreen;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.espresso.contrib.RecyclerViewActions;
 import androidx.test.filters.MediumTest;
@@ -43,6 +54,7 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.BaseSwitches;
 import org.chromium.base.ContextUtils;
+import org.chromium.base.StrictModeContext;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.Batch;
@@ -75,20 +87,26 @@ import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.util.AdvancedProtectionTestRule;
 import org.chromium.components.browser_ui.settings.ChromeBaseCheckBoxPreference;
+import org.chromium.components.browser_ui.settings.ChromeImageViewPreference;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.ExpandablePreferenceGroup;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.site_settings.BinaryStatePermissionPreference;
+import org.chromium.components.browser_ui.site_settings.ChosenObjectInfo;
+import org.chromium.components.browser_ui.site_settings.ChosenObjectSettings;
 import org.chromium.components.browser_ui.site_settings.ContentSettingsResources;
 import org.chromium.components.browser_ui.site_settings.SingleCategorySettings;
 import org.chromium.components.browser_ui.site_settings.SingleCategorySettingsConstants;
 import org.chromium.components.browser_ui.site_settings.SingleWebsiteSettings;
 import org.chromium.components.browser_ui.site_settings.SiteSettings;
 import org.chromium.components.browser_ui.site_settings.SiteSettingsCategory;
+import org.chromium.components.browser_ui.site_settings.Website;
+import org.chromium.components.browser_ui.site_settings.WebsiteAddress;
 import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridge;
 import org.chromium.components.browser_ui.site_settings.WebsitePreferenceBridgeJni;
 import org.chromium.components.content_settings.ContentSetting;
 import org.chromium.components.content_settings.ContentSettingsType;
+import org.chromium.components.permissions.PermissionDialogController;
 import org.chromium.components.permissions.nfc.NfcSystemLevelSetting;
 import org.chromium.components.policy.test.annotations.Policies;
 import org.chromium.components.prefs.PrefService;
@@ -99,6 +117,9 @@ import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.DeviceRestriction;
 import org.chromium.url.GURL;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
 /** Tests for global category switches, embargoed settings, and permissions in Site Settings. */
@@ -119,6 +140,9 @@ public class SiteSettingsTest {
         "anti_abuse_things_to_consider_header",
         "anti_abuse_things_to_consider_section_one"
     };
+
+    private static final UUID WIDEVINE_UUID =
+            UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed");
 
     /** Test case for site settings with a global toggle. */
     private static class TwoStatePermissionTestCaseWithToggle
@@ -255,6 +279,16 @@ public class SiteSettingsTest {
                 new PermissionUpdateWaiter(
                         expectGranted ? "Granted" : "Denied", mActivityTestRule.getActivity());
         ThreadUtils.runOnUiThreadBlocking(() -> tab.addObserver(mPermissionUpdateWaiter));
+    }
+
+    private static void assumeWidevineSupported() {
+        boolean isSupported = false;
+        try (StrictModeContext ignored = StrictModeContext.allowDiskReads()) {
+            isSupported = MediaDrm.isCryptoSchemeSupported(WIDEVINE_UUID);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // Broken or unavailable DRM HAL; treat Widevine as unsupported.
+        }
+        Assume.assumeTrue("Skipping test because Widevine DRM is not supported.", isSupported);
     }
 
     private void triggerEmbargoForOrigin(String url) throws TimeoutException {
@@ -1009,8 +1043,15 @@ public class SiteSettingsTest {
     public void testOsBlocksJavascriptOptimizer() {
         String pageOrigin = mPermissionTestRule.getOrigin();
 
-        SiteSettingsTestHelper.setContentSettingForOrigin(
-                ContentSettingsType.JAVASCRIPT_OPTIMIZER, pageOrigin, ContentSetting.ALLOW);
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    WebsitePreferenceBridge.setContentSettingDefaultScope(
+                            SiteSettingsTestHelper.getBrowserContextHandle(),
+                            ContentSettingsType.JAVASCRIPT_OPTIMIZER,
+                            new GURL(pageOrigin),
+                            new GURL(pageOrigin),
+                            ContentSetting.ALLOW);
+                });
 
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
 
@@ -1179,8 +1220,15 @@ public class SiteSettingsTest {
         final String pageUrl = mPermissionTestRule.getURL("/chrome/test/data/android/simple.html");
         String pageOrigin = mPermissionTestRule.getOrigin();
 
-        SiteSettingsTestHelper.setContentSettingForOrigin(
-                ContentSettingsType.JAVASCRIPT_OPTIMIZER, pageOrigin, ContentSetting.ALLOW);
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    WebsitePreferenceBridge.setContentSettingDefaultScope(
+                            SiteSettingsTestHelper.getBrowserContextHandle(),
+                            ContentSettingsType.JAVASCRIPT_OPTIMIZER,
+                            new GURL(pageOrigin),
+                            new GURL(pageOrigin),
+                            ContentSetting.ALLOW);
+                });
 
         mAdvancedProtectionRule.setIsAdvancedProtectionRequestedByOs(true);
 
@@ -1206,7 +1254,7 @@ public class SiteSettingsTest {
                             websitePreferences.findPreference("javascript_optimizer");
                     Assert.assertTrue(javascriptOptimizerPreference.isEnabled());
                 });
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     @Test
@@ -1261,7 +1309,7 @@ public class SiteSettingsTest {
                 });
         // Close the OS notification settings UI.
         UiAutomatorUtils.getInstance().pressBack();
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     @Test
@@ -1332,7 +1380,7 @@ public class SiteSettingsTest {
                     // Blocked origin should has no summary.
                     assertNull(blockedGroup.getPreference(1).getSummary());
                 });
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     /**
@@ -1378,13 +1426,14 @@ public class SiteSettingsTest {
                             context.getString(R.string.automatically_blocked),
                             fedCmPreference.getSummary());
                 });
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     @Test
     @MediumTest
     @Feature({"Preferences"})
     public void testProtectedContentDefaultOption() throws Exception {
+        assumeWidevineSupported();
         initializeUpdateWaiter(/* expectGranted= */ true);
         mPermissionTestRule.runNoPromptTest(
                 mPermissionUpdateWaiter,
@@ -1448,6 +1497,8 @@ public class SiteSettingsTest {
     @MediumTest
     @Feature({"Preferences"})
     public void testProtectedContentAllowThenBlock() throws Exception {
+        assumeWidevineSupported();
+
         initializeUpdateWaiter(/* expectGranted= */ true);
         mPermissionTestRule.runNoPromptTest(
                 mPermissionUpdateWaiter,
@@ -1456,22 +1507,18 @@ public class SiteSettingsTest {
                 0,
                 true);
 
-        SiteSettingsTestHelper.setGlobalTriStateToggleForCategory(
-                SiteSettingsCategory.Type.PROTECTED_MEDIA, ContentSetting.BLOCK);
-
-        String pageOrigin = mPermissionTestRule.getOrigin();
-        SiteSettingsTestHelper.setContentSettingForOrigin(
-                ContentSettingsType.PROTECTED_MEDIA_IDENTIFIER, pageOrigin, ContentSetting.DEFAULT);
-
-        mActivityTestRule.loadUrl("about:blank");
+        SettingsActivity settingsActivity =
+                SiteSettingsTestHelper.setGlobalTriStateToggleForCategory(
+                        SiteSettingsCategory.Type.PROTECTED_MEDIA, ContentSetting.BLOCK);
+        ApplicationTestUtils.finishActivity(settingsActivity);
 
         initializeUpdateWaiter(/* expectGranted= */ false);
-        mPermissionTestRule.runNoPromptTest(
-                mPermissionUpdateWaiter,
-                "/content/test/data/android/eme_permissions.html",
-                "requestEME()",
-                0,
-                true);
+        mActivityTestRule.runJavaScriptCodeWithUserGestureInCurrentTab("requestEME()");
+        mPermissionUpdateWaiter.waitForNumUpdates(0);
+        Assert.assertFalse(
+                "Modal permission prompt shown when none expected",
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> PermissionDialogController.getInstance().isDialogShownForTest()));
     }
 
     @Test
@@ -1512,7 +1559,7 @@ public class SiteSettingsTest {
                             "Window setting should be OFF.",
                             prefService.getBoolean(DESKTOP_SITE_WINDOW_SETTING_ENABLED));
                 });
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     @Test
@@ -1552,7 +1599,7 @@ public class SiteSettingsTest {
                 });
         histogramExpectation.assertExpected();
 
-        ApplicationTestUtils.finishActivity(settingsActivity);
+        settingsActivity.finish();
     }
 
     /** Test case for checking that settings with binary toggles are disabled by policy. */
@@ -1572,5 +1619,314 @@ public class SiteSettingsTest {
         testTwoStateToggleDisabledByPolicy(SiteSettingsCategory.Type.JAVASCRIPT_OPTIMIZER);
         // TODO(crbug.com/40879457): add a test for sensors once crash in the sensors settings page
         // is resolved.
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"Preferences"})
+    public void testChosenObjectSearchFilterRevokesMatchingSite() {
+        final String usbObject = "{\"name\":\"Test USB Device\",\"product-id\":1}";
+        final String alphaOrigin = "https://alpha.example";
+        final String gammaOrigin = "https://gamma.example";
+
+        ChosenObjectInfo alphaInfo =
+                new ChosenObjectInfo(
+                        ContentSettingsType.USB_CHOOSER_DATA,
+                        alphaOrigin,
+                        "Test USB Device",
+                        usbObject,
+                        /* isManaged= */ false);
+        ChosenObjectInfo gammaInfo =
+                new ChosenObjectInfo(
+                        ContentSettingsType.USB_CHOOSER_DATA,
+                        gammaOrigin,
+                        "Test USB Device",
+                        usbObject,
+                        /* isManaged= */ false);
+
+        ArrayList<ChosenObjectInfo> objectInfos = new ArrayList<>();
+        objectInfos.add(alphaInfo);
+        objectInfos.add(gammaInfo);
+
+        ArrayList<Website> sites = new ArrayList<>();
+        sites.add(new Website(WebsiteAddress.create(alphaOrigin), null));
+        sites.add(new Website(WebsiteAddress.create(gammaOrigin), null));
+
+        WebsitePreferenceBridge.Natives originalJni = WebsitePreferenceBridgeJni.get();
+        WebsitePreferenceBridge.Natives mockJni = mock(WebsitePreferenceBridge.Natives.class);
+        WebsitePreferenceBridgeJni.setInstanceForTesting(mockJni);
+        doAnswer(
+                        invocation -> {
+                            @SuppressWarnings("unchecked")
+                            List<ChosenObjectInfo> outList =
+                                    (List<ChosenObjectInfo>) invocation.getArgument(2);
+                            outList.addAll(objectInfos);
+                            return null;
+                        })
+                .when(mockJni)
+                .getChosenObjects(any(), eq(ContentSettingsType.USB_CHOOSER_DATA), any());
+
+        SettingsActivity settingsActivity = null;
+        try {
+            Bundle args = new Bundle();
+            args.putInt(ChosenObjectSettings.EXTRA_CATEGORY, ContentSettingsType.USB_GUARD);
+            args.putString(SingleCategorySettings.EXTRA_TITLE, "USB");
+            args.putSerializable(
+                    ChosenObjectSettings.EXTRA_OBJECT_INFOS, new ArrayList<>(objectInfos));
+            args.putSerializable(ChosenObjectSettings.EXTRA_SITES, new ArrayList<>(sites));
+
+            settingsActivity = SiteSettingsTestUtils.startChosenObjectSettings(args);
+            final ChosenObjectSettings fragment =
+                    (ChosenObjectSettings) settingsActivity.getMainFragment();
+            CriteriaHelper.pollUiThread(() -> fragment.getSearchViewForTesting() != null);
+
+            // Filter to gamma and click its revoke button.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        SearchView searchView = fragment.getSearchViewForTesting();
+                        assertNotNull(searchView);
+                        searchView.setIconified(false);
+                        searchView.setQuery("gamma", false);
+                    });
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        PreferenceScreen screen = fragment.getPreferenceScreen();
+                        if (screen.getPreferenceCount() != 3) return false;
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference) screen.getPreference(2);
+                        return gammaOrigin.equals(pref.getTitle()) && pref.getButton() != null;
+                    });
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference)
+                                        fragment.getPreferenceScreen().getPreference(2);
+                        Assert.assertEquals(gammaOrigin, pref.getTitle());
+                        pref.getButton().performClick();
+                    });
+
+            verify(mockJni)
+                    .revokeObjectPermission(
+                            any(),
+                            eq(ContentSettingsType.USB_CHOOSER_DATA),
+                            eq(gammaOrigin),
+                            eq(usbObject));
+            verify(mockJni, never())
+                    .revokeObjectPermission(
+                            any(),
+                            eq(ContentSettingsType.USB_CHOOSER_DATA),
+                            eq(alphaOrigin),
+                            eq(usbObject));
+
+            // Also filter to alpha and revoke it so the test is independent of HashMap order.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        SearchView searchView = fragment.getSearchViewForTesting();
+                        assertNotNull(searchView);
+                        searchView.setQuery("alpha", false);
+                    });
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        PreferenceScreen screen = fragment.getPreferenceScreen();
+                        if (screen.getPreferenceCount() != 3) return false;
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference) screen.getPreference(2);
+                        return alphaOrigin.equals(pref.getTitle()) && pref.getButton() != null;
+                    });
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference)
+                                        fragment.getPreferenceScreen().getPreference(2);
+                        Assert.assertEquals(alphaOrigin, pref.getTitle());
+                        pref.getButton().performClick();
+                    });
+
+            verify(mockJni)
+                    .revokeObjectPermission(
+                            any(),
+                            eq(ContentSettingsType.USB_CHOOSER_DATA),
+                            eq(alphaOrigin),
+                            eq(usbObject));
+        } finally {
+            if (settingsActivity != null) {
+                settingsActivity.finish();
+            }
+            WebsitePreferenceBridgeJni.setInstanceForTesting(originalJni);
+        }
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"Preferences"})
+    public void testChosenObjectSearchFilterPreservesManagedState() {
+        final String usbObject = "{\"name\":\"Test USB Device\",\"product-id\":2}";
+        final String alphaOrigin = "https://alpha.example";
+        final String gammaOrigin = "https://gamma.example";
+
+        ChosenObjectInfo alphaManagedInfo =
+                new ChosenObjectInfo(
+                        ContentSettingsType.USB_CHOOSER_DATA,
+                        alphaOrigin,
+                        "Test USB Device",
+                        usbObject,
+                        /* isManaged= */ true);
+        ChosenObjectInfo gammaUserInfo =
+                new ChosenObjectInfo(
+                        ContentSettingsType.USB_CHOOSER_DATA,
+                        gammaOrigin,
+                        "Test USB Device",
+                        usbObject,
+                        /* isManaged= */ false);
+
+        ArrayList<ChosenObjectInfo> objectInfos = new ArrayList<>();
+        objectInfos.add(alphaManagedInfo);
+        objectInfos.add(gammaUserInfo);
+
+        ArrayList<Website> sites = new ArrayList<>();
+        sites.add(new Website(WebsiteAddress.create(alphaOrigin), null));
+        sites.add(new Website(WebsiteAddress.create(gammaOrigin), null));
+
+        WebsitePreferenceBridge.Natives originalJni = WebsitePreferenceBridgeJni.get();
+        WebsitePreferenceBridge.Natives mockJni = mock(WebsitePreferenceBridge.Natives.class);
+        WebsitePreferenceBridgeJni.setInstanceForTesting(mockJni);
+        doAnswer(
+                        invocation -> {
+                            @SuppressWarnings("unchecked")
+                            List<ChosenObjectInfo> outList =
+                                    (List<ChosenObjectInfo>) invocation.getArgument(2);
+                            outList.addAll(objectInfos);
+                            return null;
+                        })
+                .when(mockJni)
+                .getChosenObjects(any(), eq(ContentSettingsType.USB_CHOOSER_DATA), any());
+
+        SettingsActivity settingsActivity = null;
+        try {
+            Bundle args = new Bundle();
+            args.putInt(ChosenObjectSettings.EXTRA_CATEGORY, ContentSettingsType.USB_GUARD);
+            args.putString(SingleCategorySettings.EXTRA_TITLE, "USB");
+            args.putSerializable(
+                    ChosenObjectSettings.EXTRA_OBJECT_INFOS, new ArrayList<>(objectInfos));
+            args.putSerializable(ChosenObjectSettings.EXTRA_SITES, new ArrayList<>(sites));
+
+            settingsActivity = SiteSettingsTestUtils.startChosenObjectSettings(args);
+            final ChosenObjectSettings fragment =
+                    (ChosenObjectSettings) settingsActivity.getMainFragment();
+            CriteriaHelper.pollUiThread(() -> fragment.getSearchViewForTesting() != null);
+
+            // Filter to the managed site (alpha) and verify it reports managed.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        SearchView searchView = fragment.getSearchViewForTesting();
+                        assertNotNull(searchView);
+                        searchView.setIconified(false);
+                        searchView.setQuery("alpha", false);
+                    });
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        PreferenceScreen screen = fragment.getPreferenceScreen();
+                        if (screen.getPreferenceCount() != 3) return false;
+                        return alphaOrigin.equals(screen.getPreference(2).getTitle());
+                    });
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference)
+                                        fragment.getPreferenceScreen().getPreference(2);
+                        Assert.assertEquals(alphaOrigin, pref.getTitle());
+                        Assert.assertTrue(pref.isManaged());
+                    });
+
+            // Filter to the unmanaged site (gamma) and verify it reports unmanaged.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        SearchView searchView = fragment.getSearchViewForTesting();
+                        assertNotNull(searchView);
+                        searchView.setQuery("gamma", false);
+                    });
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        PreferenceScreen screen = fragment.getPreferenceScreen();
+                        if (screen.getPreferenceCount() != 3) return false;
+                        return gammaOrigin.equals(screen.getPreference(2).getTitle());
+                    });
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        ChromeImageViewPreference pref =
+                                (ChromeImageViewPreference)
+                                        fragment.getPreferenceScreen().getPreference(2);
+                        Assert.assertEquals(gammaOrigin, pref.getTitle());
+                        Assert.assertFalse(pref.isManaged());
+                    });
+        } finally {
+            if (settingsActivity != null) {
+                settingsActivity.finish();
+            }
+            WebsitePreferenceBridgeJni.setInstanceForTesting(originalJni);
+        }
+    }
+
+    /**
+     * Tests that cancelling the site data disable confirmation dialog reverts the binary radio
+     * button selection back to the enabled state.
+     */
+    @Test
+    @SmallTest
+    @Feature({"Preferences"})
+    public void testSiteDataBlockCancelRevertsRadioButton() {
+        final SettingsActivity settingsActivity =
+                SiteSettingsTestUtils.startSiteSettingsCategory(
+                        SiteSettingsCategory.Type.SITE_DATA);
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    SingleCategorySettings preferences =
+                            (SingleCategorySettings) settingsActivity.getMainFragment();
+                    BinaryStatePermissionPreference binaryRadioButton =
+                            (BinaryStatePermissionPreference)
+                                    preferences.findPreference(
+                                            SingleCategorySettings.BINARY_RADIO_BUTTON_KEY);
+                    assertNotNull(binaryRadioButton);
+                    Assert.assertTrue(binaryRadioButton.isChecked());
+                    Assert.assertEquals(
+                            ContentSetting.ALLOW, binaryRadioButton.getCheckedSetting());
+                });
+
+        // Tapping "Don't allow" triggers the confirmation dialog and returns false from
+        // SingleCategorySettings#onPreferenceChange.
+        onView(withId(R.id.negative)).perform(click());
+        waitForView(withText(R.string.website_settings_site_data_page_block_confirm_dialog_title));
+        onView(
+                        withText(
+                                R.string
+                                        .website_settings_site_data_page_block_confirm_dialog_cancel_button))
+                .perform(click());
+
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    SingleCategorySettings preferences =
+                            (SingleCategorySettings) settingsActivity.getMainFragment();
+                    BinaryStatePermissionPreference binaryRadioButton =
+                            (BinaryStatePermissionPreference)
+                                    preferences.findPreference(
+                                            SingleCategorySettings.BINARY_RADIO_BUTTON_KEY);
+                    assertNotNull(binaryRadioButton);
+                    Assert.assertTrue(binaryRadioButton.isChecked());
+                    Assert.assertEquals(
+                            ContentSetting.ALLOW, binaryRadioButton.getCheckedSetting());
+                    assertNotNull(binaryRadioButton.findRadioButton(ContentSetting.ALLOW));
+                    assertNotNull(binaryRadioButton.findRadioButton(ContentSetting.BLOCK));
+                    Assert.assertTrue(
+                            binaryRadioButton.findRadioButton(ContentSetting.ALLOW).isChecked());
+                    Assert.assertFalse(
+                            binaryRadioButton.findRadioButton(ContentSetting.BLOCK).isChecked());
+                    Assert.assertTrue(
+                            WebsitePreferenceBridge.isCategoryEnabled(
+                                    SiteSettingsTestHelper.getBrowserContextHandle(),
+                                    ContentSettingsType.COOKIES));
+                });
+
+        settingsActivity.finish();
     }
 }

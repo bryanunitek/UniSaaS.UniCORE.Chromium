@@ -533,6 +533,9 @@ ManifestAssetManager::~ManifestAssetManager() {
   TRACE_EVENT("optimization_guide",
               "ManifestAssetManager::~ManifestAssetManager",
               perfetto::TerminatingFlow::FromPointer(this));
+  delegate_->SetDiskSpaceCheckPriority(
+      ManifestMonitorDelegate::DiskSpaceCheckReason::kAssetRegistration,
+      /*user_visible=*/false);
 }
 
 void ManifestAssetManager::RecordRegistrationMode(const std::string& asset_id,
@@ -826,6 +829,37 @@ void ManifestAssetManager::OnDiskSpaceEvaluated() {
   UpdateRegistrations();
 }
 
+void ManifestAssetManager::MaybeRecordDemandedInstallStagingFreeDiskSpace(
+    const ComponentContext& context,
+    const proto::OnDemandComponent* component,
+    const std::string& version,
+    bool is_already_installed) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (is_already_installed || !component ||
+      component->target_version() != version ||
+      !disk_space_status_.IsSufficientForOnDemandInstall() ||
+      !ShouldRetain(context)) {
+    return;
+  }
+  // Restrict to large (O(GiB)) general purpose base models so smaller asset
+  // (e.g. classifier, adaptations) downloads do not dilute staging-space
+  // metrics.
+  if (!IsBaseModelAsset(factory_->manifest(), context.asset_id()) ||
+      GetOnDeviceModelCategory(ConvertComponentKeyToEnum(context.asset_id())) !=
+          OnDeviceModelCategory::kGeneralPurpose) {
+    return;
+  }
+  delegate_->GetStagingFreeDiskSpace(
+      base::BindOnce([](std::optional<base::ByteSize> free_space) {
+        if (free_space.has_value()) {
+          base::UmaHistogramCounts10M(
+              "OptimizationGuide.OnDeviceModel."
+              "StagingFreeDiskSpaceAtDemandedInstall",
+              free_space->InMiB());
+        }
+      }));
+}
+
 bool ManifestAssetManager::CanSupportProactiveDownload() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!base::FeatureList::IsEnabled(kOnDeviceModelBackgroundDownload)) {
@@ -947,11 +981,33 @@ Manifest::UninstallReason ManifestAssetManager::RecordUninstallReason(
   return log_reason;
 }
 
+bool ManifestAssetManager::AnyAssetIsUserBlockingAndNotReady() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  for (const auto& [asset_id, component] :
+       factory_->manifest().GetAssets().on_demand_components()) {
+    if (!asset_priorities_.IsAtLeast(AssetPriority::kUserBlocking, asset_id)) {
+      continue;
+    }
+    const auto* context = ledger_.GetContext(component.public_key());
+    CHECK(context);
+    if (!context->IsReadyFor(component.target_version())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void ManifestAssetManager::UpdateRegistrations() {
   TRACE_EVENT("optimization_guide", "ManifestAssetManager::UpdateRegistrations",
               perfetto::Flow::FromPointer(this));
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!disk_space_status_.IsFresh()) {
+  const bool needs_disk_evaluation = !disk_space_status_.IsFresh();
+  const bool needs_foreground_evaluation =
+      needs_disk_evaluation && AnyAssetIsUserBlockingAndNotReady();
+  delegate_->SetDiskSpaceCheckPriority(
+      ManifestMonitorDelegate::DiskSpaceCheckReason::kAssetRegistration,
+      needs_foreground_evaluation);
+  if (needs_disk_evaluation) {
     // Don't do anything yet, just refresh the disk space status.
     if (!disk_space_status_.IsEvaluationPending()) {
       disk_space_status_.EnsureEvaluated(
@@ -1097,6 +1153,8 @@ void ManifestAssetManager::InstallerRegistered(const std::string& public_key,
 
   const proto::OnDemandComponent* component =
       factory_->manifest().GetAssetByPublicKey(public_key);
+  MaybeRecordDemandedInstallStagingFreeDiskSpace(*context, component, version,
+                                                 is_already_installed);
   if (component) {
     if (component->target_version() != version) {
       // We know we don't have the right version.

@@ -605,8 +605,8 @@ std::unique_ptr<net::test_server::HttpResponse> NotFoundResponse() {
                 @"Failed to release histogram tester.");
 }
 
-// Tests that opening Find in Page forces fullscreen and records kForcedByCode.
-// TODO(crbug.com/500414020): Implement force fullscreen in refactored code.
+// Tests that opening and closing Find in Page forces fullscreen and records
+// kForcedByCode on enter and exit.
 - (void)testEnterForcedByCodeFindInPage {
   _responses["/tallpage"] =
       base::StringPrintf("<p style='height:%dem'>a</p><p>b</p>", kPageHeightEM);
@@ -659,6 +659,14 @@ std::unique_ptr<net::test_server::HttpResponse> NotFoundResponse() {
                                                  @(kFindInPageDoneButtonID))];
   [ChromeEarlGrey waitForKeyboardToDisappear];
   [ChromeEarlGreyUI waitForToolbarVisible:YES];
+
+  // Closing Find in Page exits forced fullscreen, logging kForcedByCode.
+  NSError* exitError = [MetricsAppInterface
+       expectCount:1
+         forBucket:static_cast<int>(
+                       FullscreenModeTransitionTrigger::kForcedByCode)
+      forHistogram:@"IOS.Fullscreen.TransitionTrigger.Exit"];
+  GREYAssertNil(exitError, @"Histogram error: %@", exitError);
 
   GREYAssertNil([MetricsAppInterface releaseHistogramTester],
                 @"Failed to release histogram tester.");
@@ -924,6 +932,45 @@ std::unique_ptr<net::test_server::HttpResponse> NotFoundResponse() {
 
   GREYAssertNil([MetricsAppInterface releaseUserActionTester],
                 @"Failed to release user action tester.");
+  GREYAssertNil([MetricsAppInterface releaseHistogramTester],
+                @"Failed to release histogram tester.");
+}
+
+// Tests that tapping the status bar while in fullscreen expands the toolbars
+// (`kForcedByUser`) and suppresses scrolling to the top on the first tap.
+- (void)testStatusBarTapExitsFullscreen {
+  _responses["/tallpage"] =
+      base::StringPrintf("<p style='height:%dem'>a</p><p>b</p>", kPageHeightEM);
+
+  GURL URL = self.testServer->GetURL("/tallpage");
+  [ChromeEarlGrey loadURL:URL withTimeout:kWaitForPageLoadTimeout];
+  [ChromeEarlGreyUI waitForToolbarVisible:YES];
+  [ChromeEarlGrey waitForPageToFinishLoading];
+
+  HideToolbarUsingUI();
+  [ChromeEarlGreyUI waitForToolbarVisible:NO];
+
+  GREYAssertNil([MetricsAppInterface setupHistogramTester],
+                @"Failed to set up histogram tester.");
+
+  // First status bar tap while toolbars are collapsed should return NO and
+  // expand the toolbars with `kForcedByUser`.
+  GREYAssertFalse([FullscreenAppInterface shouldScrollToTopOnStatusBarTap],
+                  @"Scroll to top should be suppressed while in fullscreen.");
+  [ChromeEarlGreyUI waitForToolbarVisible:YES];
+
+  NSError* exitError = [MetricsAppInterface
+       expectCount:1
+         forBucket:static_cast<int>(
+                       FullscreenModeTransitionTrigger::kForcedByUser)
+      forHistogram:@"IOS.Fullscreen.TransitionTrigger.Exit"];
+  GREYAssertNil(exitError, @"Histogram error for Exit: %@", exitError);
+
+  // Second status bar tap once toolbars are expanded should allow scrolling to
+  // top.
+  GREYAssertTrue([FullscreenAppInterface shouldScrollToTopOnStatusBarTap],
+                 @"Scroll to top should be allowed when toolbars are visible.");
+
   GREYAssertNil([MetricsAppInterface releaseHistogramTester],
                 @"Failed to release histogram tester.");
 }
@@ -1512,11 +1559,6 @@ std::unique_ptr<net::test_server::HttpResponse> NotFoundResponse() {
 // TODO(crbug.com/499969010): Ensure PDFs display properly with new Fullscreen
 // implementation.
 - (void)testLongPDFScroll {
-  EARL_GREY_TEST_SKIPPED(@"Skipped for FullscreenRefactoringTestCase.");
-}
-
-// TODO(crbug.com/500414020): Implement force fullscreen in refactored code.
-- (void)testEnterForcedByCodeFindInPage {
   EARL_GREY_TEST_SKIPPED(@"Skipped for FullscreenRefactoringTestCase.");
 }
 

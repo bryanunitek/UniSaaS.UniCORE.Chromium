@@ -8,6 +8,7 @@
 #include <string>
 
 #include "base/compiler_specific.h"
+#include "base/scoped_observation.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -55,7 +56,7 @@ class TreeNodeModelTest : public testing::Test, public TreeModelObserver {
   int changed_count_ = 0;
 };
 
-typedef TreeNodeWithValue<int> TestNode;
+using TestNode = TreeNodeWithValue<int>;
 
 // Verifies if the model is properly adding a new node in the tree and
 // notifying the observers.
@@ -68,7 +69,8 @@ typedef TreeNodeWithValue<int> TestNode;
 TEST_F(TreeNodeModelTest, AddNode) {
   TreeModel model(std::make_unique<TreeModelNode>());
   TreeModelNode* root = model.GetRoot();
-  model.AddObserver(this);
+  base::ScopedObservation<TreeModel, TreeModelObserver> observation(this);
+  observation.Observe(&model);
 
   TreeModelNode* child1 = model.Add(root, std::make_unique<TreeModelNode>(), 0);
 
@@ -91,7 +93,8 @@ TEST_F(TreeNodeModelTest, AddNode) {
 TEST_F(TreeNodeModelTest, RemoveNode) {
   TreeModel model(std::make_unique<TreeModelNode>());
   TreeModelNode* root = model.GetRoot();
-  model.AddObserver(this);
+  base::ScopedObservation<TreeModel, TreeModelObserver> observation(this);
+  observation.Observe(&model);
 
   TreeModelNode* child1 = root->Add(std::make_unique<TreeModelNode>(), 0);
 
@@ -248,7 +251,8 @@ TEST_F(TreeNodeModelTest, GetTotalNodeCount) {
 TEST_F(TreeNodeModelTest, SetTitle) {
   TreeModel model(std::make_unique<TreeModelNode>(u"root"));
   TreeModelNode* root = model.GetRoot();
-  model.AddObserver(this);
+  base::ScopedObservation<TreeModel, TreeModelObserver> observation(this);
+  observation.Observe(&model);
 
   const std::u16string title(u"root2");
   model.SetTitle(root, title);

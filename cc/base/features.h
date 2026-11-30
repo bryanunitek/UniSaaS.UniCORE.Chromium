@@ -28,10 +28,6 @@ CC_BASE_EXPORT BASE_DECLARE_FEATURE(kOptimizeRemoveRenderPasses);
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(kDeferImplInvalidation);
 CC_BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(int, kDeferImplInvalidationFrames);
 
-// When no frames are produced in a certain time interval, reclaim prepaint
-// tiles.
-CC_BASE_EXPORT BASE_DECLARE_FEATURE(kReclaimPrepaintTilesWhenIdle);
-
 // Feature to reduce the area in which invisible tiles are kept around.
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(kSmallerInterestArea);
 
@@ -265,6 +261,11 @@ CC_BASE_EXPORT BASE_DECLARE_FEATURE_PARAM(
     double,
     kScrollJankV4MetricFlingContinuityThreshold);
 
+// When enabled, the `Event.ScrollJank.DelayedFramesPercentage4.*` UMA
+// histograms are rounded up (ceiling) instead of down (floor) to the nearest
+// integer percentage.
+CC_BASE_EXPORT BASE_DECLARE_FEATURE(kScrollJankV4MetricRoundPercentageUp);
+
 #if BUILDFLAG(IS_ANDROID)
 // When enabled, the V4 scroll jank metric will report statistics via
 // `View.reportAppJankStats()` on Android at the end of each damaging scroll.
@@ -355,6 +356,12 @@ CC_BASE_EXPORT BASE_DECLARE_FEATURE(
 // `ViewTransitionSnapshotState` to finish producing the `kSave` CompositorFrame
 // in parallel with the incoming navigation commit.
 CC_BASE_EXPORT BASE_DECLARE_FEATURE(kViewTransitionEarlySnapshotRelease);
+
+// When enabled, excludes `SingleThreadProxy`'s cc-internal commit, post-commit,
+// and draw work from PartitionAlloc safety checks for UI compositors
+// (`LayerTreeSettings::is_layer_tree_for_ui`).
+CC_BASE_EXPORT BASE_DECLARE_FEATURE(
+    kExcludeUiCompositorCommitAndDrawFromSafetyChecks);
 
 }  // namespace features
 

@@ -21,7 +21,6 @@
 #include "build/branding_buildflags.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
-#include "chrome/browser/autofill/personal_data_manager_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/browser_process_platform_part.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -39,6 +38,7 @@
 #include "chrome/browser/obsolete_system/obsolete_system.h"
 #include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
+#include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -77,20 +77,9 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
-#include "components/autofill/content/browser/content_autofill_client.h"
-#include "components/autofill/core/browser/data_manager/payments/payments_data_manager.h"
-#include "components/autofill/core/browser/data_manager/personal_data_manager.h"
-#include "components/autofill/core/browser/foundations/browser_autofill_manager.h"
-#include "components/autofill/core/browser/payments/credit_card_access_manager.h"
 #include "components/autofill/core/browser/payments/payments_service_url.h"
-#include "components/autofill/core/browser/payments/payments_util.h"
-#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
-#include "components/autofill/core/browser/permissions/device_reauth_util.h"
-#include "components/autofill/core/browser/studies/autofill_experiments.h"
-#include "components/autofill/core/common/autofill_constants.h"
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_payments_features.h"
-#include "components/autofill/core/common/autofill_prefs.h"
 #include "components/commerce/core/commerce_constants.h"
 #include "components/content_settings/core/common/features.h"
 #include "components/google/core/common/google_util.h"
@@ -102,6 +91,11 @@
 #include "components/performance_manager/public/features.h"
 #include "components/permissions/features.h"
 #include "components/personal_context/core/url_constants.h"
+#include "components/policy/core/common/policy_map.h"
+#include "components/policy/core/common/policy_namespace.h"
+#include "components/policy/core/common/policy_service.h"
+#include "components/policy/core/common/policy_types.h"
+#include "components/policy/policy_constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
 #include "components/safe_browsing/core/common/features.h"
@@ -122,11 +116,8 @@
 #include "components/sync/service/sync_service_utils.h"
 #include "components/sync/service/sync_user_settings.h"
 #include "components/translate/core/common/translate_features.h"
-#include "components/wallet/core/browser/walletable_permission_utils.h"
-#include "components/wallet/core/common/wallet_features.h"
 #include "components/web_distiller/core/web_distiller_features.h"
 #include "components/zoom/page_zoom_constants.h"
-#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui_data_source.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
@@ -317,7 +308,6 @@ void AddA11yStrings(content::WebUIDataSource* html_source) {
                           features::IsPageColorsSettingsEnabled());
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
-  AddAxAnnotationsSectionStrings(html_source);
   AddCaptionSubpageStrings(html_source);
 }
 
@@ -389,6 +379,15 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING) || \
     BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
   html_source->AddString("aboutTermsURL", chrome::kChromeUITermsURL);
+#endif
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  html_source->AddBoolean(
+      "feedbackDisabledDialogEnabled",
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+      base::FeatureList::IsEnabled(features::kFeedbackDisabledDialog));
+#else
+      false);
+#endif
 #endif
 }
 
@@ -536,6 +535,7 @@ void AddAiStrings(content::WebUIDataSource* html_source) {
       {"onDeviceAiModelDownloading",
        IDS_SETTINGS_ON_DEVICE_AI_MODEL_DOWNLOADING},
       {"onDeviceAiModelUpdating", IDS_SETTINGS_ON_DEVICE_AI_MODEL_UPDATING},
+      {"onDeviceAiSearch", IDS_SETTINGS_ON_DEVICE_AI_SEARCH},
 #endif
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
@@ -715,6 +715,7 @@ void AddAppearanceStrings(content::WebUIDataSource* html_source,
                                       ->GetPlatformRuntimeProperties()
                                       .supports_server_side_window_decorations;
   html_source->AddBoolean("showCustomChromeFrame", show_custom_chrome_frame);
+  html_source->AddBoolean("showQtThemeButton", ui::IsQtAvailable());
 #endif
 }
 
@@ -856,35 +857,92 @@ void AddDownloadsStrings(content::WebUIDataSource* html_source) {
   html_source->AddLocalizedStrings(kLocalizedStrings);
 }
 
-void AddGeicStrings(content::WebUIDataSource* html_source) {
+std::optional<policy::PolicyScope> GetGeminiEnterpriseUrlPolicyScope(
+    Profile* profile) {
+  if (!profile || !profile->GetProfilePolicyConnector() ||
+      !profile->GetProfilePolicyConnector()->policy_service()) {
+    return std::nullopt;
+  }
+  const policy::PolicyMap& policies =
+      profile->GetProfilePolicyConnector()->policy_service()->GetPolicies(
+          policy::PolicyNamespace(policy::POLICY_DOMAIN_CHROME, std::string()));
+  const policy::PolicyMap::Entry* entry =
+      policies.Get(policy::key::kGeminiEnterpriseUrl);
+  return entry ? std::optional(entry->scope) : std::nullopt;
+}
+
+void AddGeicStrings(content::WebUIDataSource* html_source, Profile* profile) {
   // Also registers the GEiC switcher strings shown on `glic_subpage` so that
   // `GetDeviceManagerIdentity()` is only queried once.
   static constexpr webui::LocalizedString kLocalizedStrings[] = {
       {"geicSectionTitle", IDS_SETTINGS_GEIC_SECTION_TITLE},
       {"geicRowSublabel", IDS_SETTINGS_GEIC_ROW_SUBLABEL},
-      {"geicDevicePolicyToggle",
-       IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE},
+      {"geicIntroHeading", IDS_SETTINGS_GEIC_INTRO_HEADING},
       {"geicDevicePolicyButton",
        IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_BUTTON},
-      {"glicSwitchToGeicToggle", IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE},
+      {"geicSwitchConsiderChatHistory",
+       IDS_SETTINGS_GEIC_SWITCH_CONSIDER_CHAT_HISTORY},
+      {"glicSwitchToGeicConsider1",
+       IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_CONSIDER_1},
+      {"glicSwitchToGeicConsider2",
+       IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_CONSIDER_2},
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
 
+  const std::u16string default_domain =
+      l10n_util::GetStringUTF16(IDS_SETTINGS_GEIC_DEFAULT_MANAGEMENT_DOMAIN);
   std::optional<std::string> device_manager = GetDeviceManagerIdentity();
-  const std::u16string manager_domain =
+  const std::u16string device_manager_domain =
       device_manager && !device_manager->empty()
           ? base::UTF8ToUTF16(*device_manager)
-          : l10n_util::GetStringUTF16(
-                IDS_SETTINGS_GEIC_DEFAULT_MANAGEMENT_DOMAIN);
+          : default_domain;
+  std::optional<std::string> account_manager =
+      GetAccountManagerIdentity(profile);
+  const std::u16string account_manager_domain =
+      account_manager && !account_manager->empty()
+          ? base::UTF8ToUTF16(*account_manager)
+          : default_domain;
+  std::u16string intro_manager_domain;
+  const std::optional<policy::PolicyScope> policy_scope =
+      GetGeminiEnterpriseUrlPolicyScope(profile);
+  if (policy_scope == policy::POLICY_SCOPE_MACHINE) {
+    intro_manager_domain = device_manager_domain;
+  } else if (policy_scope == policy::POLICY_SCOPE_USER) {
+    intro_manager_domain = account_manager_domain;
+  } else {
+    intro_manager_domain = account_manager && !account_manager->empty()
+                               ? base::UTF8ToUTF16(*account_manager)
+                               : device_manager_domain;
+  }
+  html_source->AddString(
+      "geicIntroDescription",
+      l10n_util::GetStringFUTF16(IDS_SETTINGS_GEIC_INTRO_DESCRIPTION,
+                                 intro_manager_domain));
+  html_source->AddString("geicDevicePolicyToggle",
+                         l10n_util::GetStringFUTF16(
+                             IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE,
+                             device_manager_domain));
   html_source->AddString(
       "geicDevicePolicyToggleSublabel",
       l10n_util::GetStringFUTF16(
           IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE_SUBLABEL,
-          manager_domain));
+          device_manager_domain));
   html_source->AddString(
-      "glicSwitchToGeicToggleSublabel",
-      l10n_util::GetStringFUTF16(
-          IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE_SUBLABEL, manager_domain));
+      "geicDevicePolicyConsider1",
+      l10n_util::GetStringFUTF16(IDS_SETTINGS_GEIC_SWITCH_TO_GIC_CONSIDER_1,
+                                 device_manager_domain));
+  html_source->AddString(
+      "geicDevicePolicyConsider2",
+      l10n_util::GetStringFUTF16(IDS_SETTINGS_GEIC_SWITCH_TO_GIC_CONSIDER_2,
+                                 device_manager_domain));
+  html_source->AddString(
+      "glicSwitchToGeicToggle",
+      l10n_util::GetStringFUTF16(IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE,
+                                 device_manager_domain));
+  html_source->AddString("glicSwitchToGeicToggleSublabel",
+                         l10n_util::GetStringFUTF16(
+                             IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE_SUBLABEL,
+                             device_manager_domain));
 
   html_source->AddString(
       "geicDefaultTabAccessToggleLearnMoreUrl",
@@ -1280,6 +1338,16 @@ void AddResetStrings(content::WebUIDataSource* html_source, Profile* profile) {
   };
   html_source->AddLocalizedStrings(kLocalizedStrings);
 
+  html_source->AddLocalizedString("resetDialogLearnMore",
+                                  features::IsSettingsRefresh2026Enabled()
+                                      ? IDS_SETTINGS_RESET_DIALOG_LEARN_MORE
+                                      : IDS_LEARN_MORE);
+  html_source->AddLocalizedString(
+      "resetDialogLearnMoreAccessibilityText",
+      features::IsSettingsRefresh2026Enabled()
+          ? IDS_SETTINGS_RESET_DIALOG_LEARN_MORE
+          : IDS_SETTINGS_RESET_LEARN_MORE_ACCESSIBILITY_TEXT);
+
   html_source->AddBoolean(
       "showResetProfileBanner",
       ResetSettingsHandler::ShouldShowResetProfileBanner(profile));
@@ -1633,23 +1701,6 @@ void AddOnStartupStrings(content::WebUIDataSource* html_source) {
 #endif
 }
 
-bool CheckDeviceAuthAvailability(content::WebContents* web_contents) {
-  // If `client` is not available, then don't show toggle switch.
-  autofill::ContentAutofillClient* client =
-      autofill::ContentAutofillClient::FromWebContents(web_contents);
-  return client && autofill::SupportsDeviceReauth(*client);
-}
-
-bool IsWalletServerStorageEnabled() {
-  return base::FeatureList::IsEnabled(syncer::kSyncWalletFlightReservations) ||
-         base::FeatureList::IsEnabled(syncer::kSyncWalletVehicleRegistrations);
-}
-
-bool AutofillSettingsEnterprisePolicyEnabled() {
-  return base::FeatureList::IsEnabled(
-      autofill::features::kAutofillEnableAutofillSettingsEnterprisePolicy);
-}
-
 // Returns the label with Google Wallet links shown on the payments settings
 // page.
 std::u16string GetManageCreditCardsLabel() {
@@ -1732,6 +1783,9 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
      IDS_AUTOFILL_OFFERS_AND_LOYALTY_CARDS_TITLE},
     {"offersAndLoyaltyCardsSublabel",
      IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL},
+    {"offersExpirationLabel", IDS_AUTOFILL_OFFERS_EXPIRES_ON},
+    {"offersPromoCodeLabel", IDS_AUTOFILL_PROMO_CODE_SUGGESTION_CODE_LABEL},
+    {"offersTitle", IDS_AUTOFILL_OFFERS_TITLE},
     {"yourSavedInfoOrdersChip", IDS_AUTOFILL_AI_ORDERS_TITLE},
     {"yourSavedInfoShipmentsChip", IDS_AUTOFILL_AI_SHIPMENTS_TITLE},
     {"shoppingOptInToggleLabel", IDS_AUTOFILL_SHOPPING_OPT_IN_TOGGLE_LABEL},
@@ -1903,6 +1957,8 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
     {"searchResultsSingular", IDS_SEARCH_RESULTS_SINGULAR},
     {"addVirtualCard", IDS_AUTOFILL_ADD_VIRTUAL_CARD},
     {"savedToThisDeviceOnly", IDS_SETTINGS_PAYMENTS_SAVED_TO_THIS_DEVICE_ONLY},
+    {"paymentsSavedToGoogleAccount",
+     IDS_SETTINGS_PAYMENTS_SAVED_TO_GOOGLE_ACCOUNT},
     {"localPasswordManager", IDS_PASSWORD_MANAGER_BRAND_NAME},
     {"removeVirtualCard", IDS_AUTOFILL_REMOVE_VIRTUAL_CARD},
     {"editServerCard", IDS_AUTOFILL_EDIT_SERVER_CREDIT_CARD},
@@ -1972,8 +2028,6 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
      IDS_SETTINGS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_VALIDATION_ERROR},
     {"autofillAiAddOrEditDialogRequiredFieldError",
      IDS_AUTOFILL_AI_ADD_OR_EDIT_DIALOG_REQUIRED_FIELD_ERROR},
-    {"saveInfoToWalletAccountNotice",
-     IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE},
     {"saveInfoToWalletSettingsAccountNotice",
      IDS_AUTOFILL_AI_SAVE_ENTITY_TO_WALLET_DIALOG_SUBTITLE_NEW},
     {"saveInfoToWalletPrivatePassAccountNotice",
@@ -2043,9 +2097,7 @@ constexpr webui::LocalizedString kAutofillLocalizedStrings[] = {
     {"autofillPersonalContextSettingsManageConnectedAppsSummary",
      IDS_AUTOFILL_PERSONAL_CONTEXT_SETTINGS_MANAGE_CONNECTED_APPS_SUMMARY}};
 
-void AddAutofillStrings(content::WebUIDataSource* html_source,
-                        Profile* profile,
-                        content::WebContents* web_contents) {
+void AddAutofillStrings(content::WebUIDataSource* html_source) {
   html_source->AddString("manageAddressesUrl",
                          autofill::payments::GetManageAddressesUrl().spec());
   html_source->AddString("manageCreditCardsLabel", GetManageCreditCardsLabel());
@@ -2077,30 +2129,6 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
                          chrome::kSyncTrustedVaultLearnMoreURL);
   html_source->AddString("autofillPayOverTimeSettingsLearnMoreUrl",
                          chrome::kPayOverTimeLearnMoreUrl);
-
-  autofill::PaymentsDataManager& payments_data =
-      autofill::PersonalDataManagerFactory::GetForBrowserContext(profile)
-          ->payments_data_manager();
-  html_source->AddBoolean("migrationEnabled", false);
-
-  html_source->AddBoolean("showIbansSettings",
-                          autofill::ShouldShowIbanOnSettingsPage(
-                              payments_data.GetCountryCodeForExperimentGroup(),
-                              profile->GetPrefs()));
-
-  html_source->AddBoolean("deviceAuthAvailable",
-                          CheckDeviceAuthAvailability(web_contents));
-
-  html_source->AddBoolean("cvcStorageAvailable", true);
-
-  bool is_mandatory_reauth_feature_flag_enabled = false;
-
-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_CHROMEOS)
-  // The feature is already launched on Windows, Mac and ChromeOS.
-  is_mandatory_reauth_feature_flag_enabled = true;
-#endif
-  html_source->AddBoolean("mandatoryReauthFeatureFlagEnabled",
-                          is_mandatory_reauth_feature_flag_enabled);
 
   const std::u16string opens_in_new_tab = base::EscapeForHTML(
       l10n_util::GetStringUTF16(IDS_SETTINGS_OPENS_IN_NEW_TAB));
@@ -2146,18 +2174,6 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
           ? IDS_SETTINGS_AUTOFILL_AI_TO_CONSIDER_DATA_USAGE_V2
           : IDS_SETTINGS_AUTOFILL_AI_TO_CONSIDER_DATA_USAGE);
 
-  html_source->AddBoolean(
-      "emailVerificationProtocolEnabled",
-      base::FeatureList::IsEnabled(features::kEmailVerificationProtocol));
-  // The Gmail OTP filling opt-in is shared by Actor OTP filling and Autofill
-  // Gmail OTP suggestions. Show it when either feature is enabled so that the
-  // two features don't depend on each other for launch.
-  html_source->AddBoolean(
-      "autofillGmailOtpFillingEnabled",
-      base::FeatureList::IsEnabled(
-          features::kGlicActorAutofillOneTimePassword) ||
-          base::FeatureList::IsEnabled(
-              autofill::features::kAutofillShowGmailOtpSuggestions));
   html_source->AddString(
       "enableGmailOtpFillingDescription",
       l10n_util::GetStringFUTF16(
@@ -2181,41 +2197,6 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
           base::EscapeForHTML(chrome::kGmailSmartFeaturesURL),
           opens_in_new_tab));
 
-  auto* autofill_client =
-      autofill::ContentAutofillClient::FromWebContents(web_contents);
-  html_source->AddBoolean(
-      "userEligibleForAutofillAi",
-      autofill_client &&
-          autofill::MayPerformAutofillAiAction(
-              *autofill_client, autofill::AutofillAiAction::kOptIn));
-  // TODO(crbug.com/515356902): Check enable/disable eligibility per entity
-  // type, similar to how it is done on Clank. See crrev.com/c/7847781
-  html_source->AddBoolean(
-      "canEnableOrDisableAutofillAi",
-      autofill_client &&
-          (autofill::MayPerformAutofillAiAction(
-              *autofill_client, autofill::AutofillAiAction::kEnableOrDisable)));
-  html_source->AddBoolean(
-      "isAutofillAiWalletPassBranding2026Enabled",
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillAiWalletPassBranding2026));
-  html_source->AddBoolean(
-      "isAutofillRegionalizedPrivatePassesUxRefineEnabled",
-      base::FeatureList::IsEnabled(
-          autofill::features::kAutofillRegionalizedPrivatePassesUxRefine));
-  html_source->AddBoolean("isWalletServerStorageEnabled",
-                          IsWalletServerStorageEnabled());
-  html_source->AddBoolean("AutofillSettingsEnterprisePolicyEnabled",
-                          AutofillSettingsEnterprisePolicyEnabled());
-
-  html_source->AddBoolean(
-      "isUserEligibleForWalletablePassDetection",
-      autofill_client &&
-          wallet::IsEligibleForWalletablePassDetection(
-              autofill_client->GetIdentityManager(),
-              wallet::GeoIpCountryCode(
-                  autofill_client->GetVariationConfigCountryCode().value())));
-
   html_source->AddString(
       "autofillPayOverTimeSettingsSublabel",
       l10n_util::GetStringFUTF16(
@@ -2231,10 +2212,6 @@ void AddAutofillStrings(content::WebUIDataSource* html_source,
                          chrome::kGoogleAccountWorkAddressURL);
   html_source->AddString("googleAccountNameEmailAddressEditUrl",
                          chrome::kGoogleAccountNameEmailAddressEditURL);
-
-  html_source->AddBoolean("autofillAiReauthOnViewingSensitiveDataEnabled",
-                          base::FeatureList::IsEnabled(
-                              autofill::features::kAutofillAiReauthRequired));
 
   html_source->AddString("personalContextConnectedAppsUrl",
                          personal_context::kPersonalContextConnectedAppsURL);
@@ -3099,6 +3076,8 @@ void AddSearchStrings(content::WebUIDataSource* html_source, Profile* profile) {
       {"searchPageTitle", IDS_SETTINGS_SEARCH},
       {"searchExplanationLearnMoreA11yLabel",
        IDS_SETTINGS_SEARCH_EXPLANATION_ACCESSIBILITY_LABEL},
+      {"searchExplanationLearnMore",
+       IDS_SETTINGS_SEARCH_EXPLANATION_LEARN_MORE},
       {"searchEngineChoiceEntryPointSubtitle",
        IDS_SEARCH_ENGINE_CHOICE_SETTINGS_ENTRY_POINT_SUBTITLE},
       {"searchEnginesChange",
@@ -4538,10 +4517,13 @@ std::optional<int> GetAutofillLocalizedStringId(std::string_view name) {
   return it->id;
 }
 
-void AddAutofillStringsForTesting(content::WebUIDataSource* html_source,
-                                  Profile* profile,
-                                  content::WebContents* web_contents) {
-  AddAutofillStrings(html_source, profile, web_contents);
+void AddAutofillStringsForTesting(content::WebUIDataSource* html_source) {
+  AddAutofillStrings(html_source);
+}
+
+void AddGeicStringsForTesting(content::WebUIDataSource* html_source,
+                              Profile* profile) {
+  AddGeicStrings(html_source, profile);
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -4552,18 +4534,17 @@ std::string GetPeopleSignInPromptSecondaryWithAccountForTesting(
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
 void AddLocalizedStrings(content::WebUIDataSource* html_source,
-                         Profile* profile,
-                         content::WebContents* web_contents) {
+                         Profile* profile) {
   AddA11yStrings(html_source);
   AddAboutStrings(html_source, profile);
   AddAiStrings(html_source);
-  AddAutofillStrings(html_source, profile, web_contents);
+  AddAutofillStrings(html_source);
   AddAppearanceStrings(html_source, profile);
   AddClearBrowsingDataStrings(html_source, profile);
   AddCommonStrings(html_source, profile);
   AddDownloadsStrings(html_source);
   AddExtensionsStrings(html_source);
-  AddGeicStrings(html_source);
+  AddGeicStrings(html_source, profile);
   AddGeneralStrings(html_source);
   AddGlicStrings(html_source, profile);
   AddPerformanceStrings(html_source);

@@ -213,6 +213,11 @@ class CORE_EXPORT Node : public EventTarget {
   // assigned, otherwise, assigns a new DOMNodeID and return that.
   DOMNodeId GetDomNodeId();
 
+  // Returns the existing DOMNodeID for the node if it has already been
+  // assigned, or kInvalidDOMNodeId if one hasn't been assigned. Defined in
+  // node-inl.h.
+  ALWAYS_INLINE DOMNodeId ExistingDomNodeId() const;
+
   // DOM methods & attributes for Node
 
   bool HasTagName(const HTMLQualifiedName&) const;
@@ -1107,9 +1112,14 @@ class CORE_EXPORT Node : public EventTarget {
       HeapHashMap<Member<MutationObserver>, MutationRecordDeliveryOptions>&,
       MutationType,
       const QualifiedName* attribute_name);
-  void RegisterMutationObserver(MutationObserver&,
-                                MutationObserverOptions,
-                                const HashSet<AtomicString>& attribute_filter);
+  void CollectActiveTemplateAttributeFilter(const MutationObserver&,
+                                            HashSet<AtomicString>& filter);
+  void RegisterMutationObserver(
+      MutationObserver&,
+      MutationObserverOptions,
+      const HashSet<AtomicString>& attribute_filter,
+      const HashSet<AtomicString>& active_template_attribute_filter =
+          HashSet<AtomicString>());
   void UnregisterMutationObserver(MutationObserverRegistration*);
   void RegisterTransientMutationObserver(MutationObserverRegistration*);
   void UnregisterTransientMutationObserver(MutationObserverRegistration*);

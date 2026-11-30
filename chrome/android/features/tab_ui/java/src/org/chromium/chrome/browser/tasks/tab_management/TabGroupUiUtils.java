@@ -40,6 +40,7 @@ import org.chromium.chrome.browser.tabwindow.WindowId;
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.tab_group_sync.ClosingSource;
 import org.chromium.components.tab_group_sync.LocalTabGroupId;
+import org.chromium.components.tab_group_sync.OpeningSource;
 import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.SavedTabGroupTab;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
@@ -150,17 +151,18 @@ public class TabGroupUiUtils {
             if (syncGroupId != null) {
                 savedGroup = syncService.getGroup(syncGroupId);
             } else if (groupId != null) {
-                savedGroup = syncService.getGroup(new LocalTabGroupId(groupId));
+                savedGroup =
+                        syncService.getGroup(new LocalTabGroupId(TabGroupId.fromRawToken(groupId)));
             }
             if (savedGroup != null) {
                 if (savedGroup.localId == null && groupId != null) {
-                    savedGroup.localId = new LocalTabGroupId(groupId);
+                    savedGroup.localId = new LocalTabGroupId(TabGroupId.fromRawToken(groupId));
                 }
                 Token effectiveGroupId =
                         groupId != null
                                 ? groupId
                                 : (savedGroup.localId != null
-                                        ? savedGroup.localId.tabGroupId
+                                        ? savedGroup.localId.tabGroupId.getToken()
                                         : null);
                 TabModel localTabModel = getTabModelForGroup(tabModel, effectiveGroupId);
                 return GroupWindowInfo.forSyncedGroup(
@@ -249,7 +251,7 @@ public class TabGroupUiUtils {
                 @WindowId
                 int windowId =
                         windowManager.findWindowIdForTabGroup(
-                                groupId,
+                                TabGroupId.fromRawToken(groupId),
                                 /* includeClosingGroups= */ isRemoteGroupOperationsEnabled());
                 if (windowId != TabWindowManager.INVALID_WINDOW_ID) {
                     TabModelSelector selector = windowManager.getTabModelSelectorById(windowId);
@@ -289,12 +291,14 @@ public class TabGroupUiUtils {
                 @WindowId
                 int windowId =
                         windowManager.findWindowIdForTabGroup(
-                                groupId,
+                                TabGroupId.fromRawToken(groupId),
                                 /* includeClosingGroups= */ isRemoteGroupOperationsEnabled());
                 if (windowId != TabWindowManager.INVALID_WINDOW_ID) {
                     List<Tab> windowTabs =
                             windowManager.getGroupedTabsByWindow(
-                                    windowId, groupId, currentTabModel.isIncognito());
+                                    windowId,
+                                    TabGroupId.fromRawToken(groupId),
+                                    currentTabModel.isIncognito());
                     if (windowTabs != null && !windowTabs.isEmpty()) {
                         return windowTabs;
                     }
@@ -387,7 +391,8 @@ public class TabGroupUiUtils {
         TabWindowManager windowManager = TabWindowManagerSingleton.getInstance();
         @WindowId
         int windowId =
-                windowManager.findWindowIdForTabGroup(groupId, /* includeClosingGroups= */ false);
+                windowManager.findWindowIdForTabGroup(
+                        TabGroupId.fromRawToken(groupId), /* includeClosingGroups= */ false);
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             return false;
         }
@@ -407,7 +412,8 @@ public class TabGroupUiUtils {
         TabWindowManager windowManager = TabWindowManagerSingleton.getInstance();
         @WindowId
         int windowId =
-                windowManager.findWindowIdForTabGroup(groupId, /* includeClosingGroups= */ true);
+                windowManager.findWindowIdForTabGroup(
+                        TabGroupId.fromRawToken(groupId), /* includeClosingGroups= */ true);
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             return false;
         }
@@ -443,7 +449,8 @@ public class TabGroupUiUtils {
         if (destinationGroup.syncId == null) {
             return TabWindowManagerSingleton.getInstance()
                             .findWindowIdForTabGroup(
-                                    destinationGroup.localId, /* includeClosingGroups= */ false)
+                                    TabGroupId.fromRawToken(destinationGroup.localId),
+                                    /* includeClosingGroups= */ false)
                     != TabWindowManager.INVALID_WINDOW_ID;
         }
         return true;
@@ -497,7 +504,8 @@ public class TabGroupUiUtils {
             return false;
         }
         TabWindowManager windowManager = TabWindowManagerSingleton.getInstance();
-        @WindowId int windowId = windowManager.findWindowIdForTabGroup(groupId);
+        @WindowId
+        int windowId = windowManager.findWindowIdForTabGroup(TabGroupId.fromRawToken(groupId));
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             return false;
         }
@@ -531,7 +539,7 @@ public class TabGroupUiUtils {
         }
         SavedTabGroup savedGroup = syncService.getGroup(syncId);
         if (savedGroup != null && savedGroup.localId != null) {
-            Token groupId = savedGroup.localId.tabGroupId;
+            Token groupId = savedGroup.localId.tabGroupId.getToken();
             commitClosingTabsForGroup(tabModel, groupId);
             TabModel targetModel = getTabModelForGroup(tabModel, groupId);
             if (targetModel != tabModel
@@ -548,7 +556,7 @@ public class TabGroupUiUtils {
                 }
             }
         }
-        uiActionHandler.openTabGroup(syncId);
+        uiActionHandler.openTabGroup(syncId, OpeningSource.OPENED_FROM_REVISIT_UI);
         return OpenTabGroupResult.CURRENT_WINDOW;
     }
 
@@ -571,7 +579,7 @@ public class TabGroupUiUtils {
         if (localId == null && syncService != null && groupInfo.syncId != null) {
             SavedTabGroup savedGroup = syncService.getGroup(groupInfo.syncId);
             if (savedGroup != null && savedGroup.localId != null) {
-                localId = savedGroup.localId.tabGroupId;
+                localId = savedGroup.localId.tabGroupId.getToken();
             }
         }
 
@@ -706,7 +714,7 @@ public class TabGroupUiUtils {
         openTabGroup(/* context= */ null, sourceTabModel, syncService, uiActionHandler, syncId);
         SavedTabGroup savedGroup = syncService.getGroup(syncId);
         return (savedGroup != null && savedGroup.localId != null)
-                ? savedGroup.localId.tabGroupId
+                ? savedGroup.localId.tabGroupId.getToken()
                 : null;
     }
 
@@ -744,7 +752,8 @@ public class TabGroupUiUtils {
         if (selector != null) {
             @TabId
             int destTabId =
-                    TabGroupUtils.getFirstTabIdInGroup(selector.getModel(isIncognito), localId);
+                    TabGroupUtils.getFirstTabIdInGroup(
+                            selector.getModel(isIncognito), TabGroupId.fromOptionalToken(localId));
             if (destTabId != Tab.INVALID_TAB_ID) {
                 return destTabId;
             }
@@ -759,7 +768,8 @@ public class TabGroupUiUtils {
         SavedTabGroup savedGroup =
                 destinationGroup.syncId != null
                         ? syncService.getGroup(destinationGroup.syncId)
-                        : syncService.getGroup(new LocalTabGroupId(localId));
+                        : syncService.getGroup(
+                                new LocalTabGroupId(TabGroupId.fromRawToken(localId)));
         if (savedGroup == null) {
             return Tab.INVALID_TAB_ID;
         }
@@ -785,7 +795,8 @@ public class TabGroupUiUtils {
         }
         Token localId = destinationGroup.localId;
         TabWindowManager windowManager = TabWindowManagerSingleton.getInstance();
-        @WindowId int windowId = windowManager.findWindowIdForTabGroup(localId);
+        @WindowId
+        int windowId = windowManager.findWindowIdForTabGroup(TabGroupId.fromRawToken(localId));
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             return;
         }
@@ -875,11 +886,15 @@ public class TabGroupUiUtils {
             return false;
         }
         @WindowId
-        int windowId = TabWindowManagerSingleton.getInstance().findWindowIdForTabGroup(groupId);
+        int windowId =
+                TabWindowManagerSingleton.getInstance()
+                        .findWindowIdForTabGroup(TabGroupId.fromRawToken(groupId));
         if (windowId == TabWindowManager.INVALID_WINDOW_ID) {
             return false;
         }
-        Tab selectedTab = TabGroupUtils.getSelectedOrFirstTabInGroup(targetModel, groupId);
+        Tab selectedTab =
+                TabGroupUtils.getSelectedOrFirstTabInGroup(
+                        targetModel, TabGroupId.fromOptionalToken(groupId));
         TabGroupMetadata metadata =
                 TabGroupMetadataExtractor.extractTabGroupMetadata(
                         targetModel,

@@ -42,14 +42,12 @@
 #include "chrome/browser/hid/hid_policy_allowed_devices.h"
 #include "chrome/browser/intranet_redirect_detector.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
-#include "chrome/browser/login_detection/login_detection_prefs.h"
 #include "chrome/browser/media/media_engagement_service.h"
 #include "chrome/browser/media/media_storage_id_salt.h"
 #include "chrome/browser/media/prefs/capture_device_ranking.h"
 #include "chrome/browser/media/unified_autoplay_config.h"
 #include "chrome/browser/media/webrtc/capture_policy_utils.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
-#include "chrome/browser/media/webrtc/permission_bubble_media_access_handler.h"
 #include "chrome/browser/memory/enterprise_memory_limit_pref_observer.h"
 #include "chrome/browser/metrics/chrome_metrics_service_client.h"
 #include "chrome/browser/metrics/tab_stats/tab_stats_tracker.h"
@@ -118,6 +116,7 @@
 #include "components/certificate_transparency/pref_names.h"
 #include "components/collaboration/public/pref_names.h"
 #include "components/commerce/core/prefs.h"
+#include "components/content_settings/core/browser/content_settings_utils.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/pref_names.h"
 #include "components/contextual_search/contextual_search_service.h"
@@ -143,6 +142,7 @@
 #include "components/language/core/browser/language_prefs.h"
 #include "components/lens/buildflags.h"
 #include "components/lens/lens_overlay_permission_utils.h"
+#include "components/login_detection/login_detection_prefs.h"
 #include "components/lookalikes/core/lookalike_url_util.h"
 #include "components/media_device_salt/media_device_id_salt.h"
 #include "components/metrics/demographics/user_demographics.h"
@@ -319,6 +319,7 @@
 #include "chrome/browser/nearby_sharing/common/nearby_share_prefs.h"
 #include "chrome/browser/new_tab_page/modules/file_suggestion/microsoft_files_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/v2/calendar/outlook_calendar_page_handler.h"
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/screen_ai/pref_names.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service.h"
 #include "chrome/browser/signin/signin_promo.h"
@@ -360,9 +361,11 @@
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_constants.h"
+#include "ash/constants/ash_features.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/public/cpp/ash_prefs.h"
 #include "base/check_deref.h"
+#include "base/feature_list.h"
 #include "chrome/browser/apps/app_preload_service/app_preload_service.h"
 #include "chrome/browser/apps/app_service/metrics/app_platform_metrics_service.h"
 #include "chrome/browser/ash/account_manager/account_apps_availability.h"
@@ -1233,7 +1236,16 @@ inline constexpr char kPrivacySandboxRelatedWebsiteSetsEnabled[] =
 // Deprecated 11/2026.
 constexpr char kObsoleteAccessibilityAXTreeFixingEnabled[] =
     "settings.a11y.enable_ax_tree_fixing";
+constexpr char kObsoleteAccessibilityMainNodeAnnotationsEnabled[] =
+    "settings.a11y.enable_main_node_annotations";
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+// Deprecated 11/2026.
+constexpr char kDefaultSupervisedUserFilteringBehavior[] =
+    "profile.managed.default_filtering_behavior";
+
+// Deprecated 11/2026.
+inline constexpr char kLomProfileId[] = "private_metrics.lom.profile_id";
 
 // Register local state used only for migration (clearing or moving to a new
 // key).
@@ -1787,7 +1799,16 @@ void RegisterProfilePrefsForMigration(
   // Deprecated 11/2026.
   registry->RegisterBooleanPref(kObsoleteAccessibilityAXTreeFixingEnabled,
                                 false);
+  registry->RegisterBooleanPref(
+      kObsoleteAccessibilityMainNodeAnnotationsEnabled, false);
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+  // Deprecated 11/2026.
+  // 0 == static_cast<int>(FilteringBehavior::kAllow)
+  registry->RegisterIntegerPref(kDefaultSupervisedUserFilteringBehavior, 0);
+
+  // Deprecated 11/2026.
+  registry->RegisterUint64Pref(kLomProfileId, 0u);
 }
 
 }  // namespace
@@ -2091,11 +2112,6 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   platform_experience::prefs::RegisterPrefs(*registry);
 #endif  // BUILDFLAG(IS_WIN) && BUILDFLAG(GOOGLE_CHROME_BRANDING)
 
-#if BUILDFLAG(ENABLE_PDF)
-  registry->RegisterBooleanPref(prefs::kPdfViewerOutOfProcessIframeEnabled,
-                                true);
-#endif  // BUILDFLAG(ENABLE_PDF)
-
 #if BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)
   registry->RegisterStringPref(
       prefs::kRestrictPdfSaveToGoogleDriveAccountsToPattern, "");
@@ -2208,7 +2224,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   payments::RegisterProfilePrefs(registry);
   performance_manager::user_tuning::prefs::RegisterProfilePrefs(registry);
   permissions::RegisterProfilePrefs(registry);
-  PermissionBubbleMediaAccessHandler::RegisterProfilePrefs(registry);
+  content_settings::RegisterMediaCaptureProfilePrefs(registry);
   PlatformNotificationServiceImpl::RegisterProfilePrefs(registry);
   policy::URLBlocklistManager::RegisterProfilePrefs(registry);
   PolicyUI::RegisterProfilePrefs(registry);
@@ -2623,9 +2639,6 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   registry->RegisterIntegerPref(prefs::kMemorySaverChipExpandedCount, 0);
   registry->RegisterTimePref(prefs::kLastMemorySaverChipExpandedTimestamp,
                              base::Time());
-  registry->RegisterBooleanPref(
-      prefs::kAccessibilityMainNodeAnnotationsEnabled, false,
-      user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
 #endif  // !BUILDFLAG(IS_ANDROID)
 
   registry->RegisterBooleanPref(
@@ -2836,6 +2849,18 @@ void MigrateObsoleteLocalStatePrefs(PrefService* local_state) {
 
   // Added 11/2026.
   local_state->ClearPref(kPumaRcClientId);
+
+#if BUILDFLAG(IS_CHROMEOS)
+  // Added 11/2026. User-set secure DNS settings are stored in profile prefs;
+  // Local State holds policy-provided DoH configuration only.
+  if (base::FeatureList::IsEnabled(
+          ash::features::kKeepUserSecureDnsOutOfLocalState)) {
+    local_state->ClearPref(prefs::kDnsOverHttpsMode);
+    local_state->ClearPref(prefs::kDnsOverHttpsTemplates);
+    local_state->ClearPref(ash::prefs::kDnsOverHttpsSalt);
+    local_state->ClearPref(ash::prefs::kDnsOverHttpsTemplatesWithIdentifiers);
+  }
+#endif  // BUILDFLAG(IS_CHROMEOS)
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_LOCAL_STATE_PREFS
@@ -3295,7 +3320,29 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
 #if !BUILDFLAG(IS_ANDROID)
   // Added 11/2026.
   profile_prefs->ClearPref(kObsoleteAccessibilityAXTreeFixingEnabled);
+  profile_prefs->ClearPref(kObsoleteAccessibilityMainNodeAnnotationsEnabled);
+
+  // Added 11/2026.
+  if (profile_prefs->HasPrefPath(prefs::kProfileAvatarIndex)) {
+    const int avatar_index =
+        profile_prefs->GetInteger(prefs::kProfileAvatarIndex);
+    if (avatar_index >= 0 && static_cast<size_t>(avatar_index) <
+                                 profiles::GetPlaceholderAvatarIndex()) {
+      profile_prefs->SetInteger(
+          prefs::kProfileAvatarIndex,
+          static_cast<int>(profiles::GetPlaceholderAvatarIndex()));
+      profile_prefs->SetBoolean(
+          prefs::kProfileUsingDefaultAvatar,
+          !profile_prefs->GetBoolean(prefs::kProfileUsingGAIAAvatar));
+    }
+  }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+  // Added 11/2026.
+  profile_prefs->ClearPref(kDefaultSupervisedUserFilteringBehavior);
+
+  // Added 11/2026.
+  profile_prefs->ClearPref(kLomProfileId);
 
   // Please don't delete the following line. It is used by PRESUBMIT.py.
   // END_MIGRATE_OBSOLETE_PROFILE_PREFS

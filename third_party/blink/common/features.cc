@@ -108,6 +108,14 @@ BASE_FEATURE_ENUM_PARAM(
     AsyncTouchMoveThrottlingPolicy::kUnthrottledWhenGsuUnconsumed,
     &async_touch_move_throttling_policies);
 
+BASE_FEATURE(kConfigurableAsyncTouchMoveInterval,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kConfigurableAsyncTouchMoveIntervalParam,
+                   &kConfigurableAsyncTouchMoveInterval,
+                   "interval",
+                   base::Milliseconds(25));
+
 // Exports this feature so that Rust code can use it.
 extern "C" {
 // Block all MIDI access with the MIDI_SYSEX permission
@@ -261,34 +269,6 @@ BASE_FEATURE_PARAM(std::string,
                    &kCacheStorageCodeCacheHintHeader,
                    "name",
                    "x-CacheStorageCodeCacheHint");
-
-// Flushes canvas if the recording limit has been exceeded. This is a heuristic
-// based on memory and GPU performance:
-// - High memory usage causes discarded resources in low-end devices.
-// - PaintOpBuffers that grow indefinitely. The OOPR-related jank is caused by
-// long-running RasterCHROMIUM calls that monopolize the main thread
-// of the GPU process. By flushing periodically, we allow the rasterization
-// of canvas contents to be interleaved with other compositing and UI work.
-//
-// The default values for these parameters were initially determined
-// empirically. They were selected to maximize the MotionMark score on
-// desktop computers. Field trials may be used to tune these parameters
-// further by using metrics data from the field.
-BASE_FEATURE(kCanvas2DAutoFlushParams, base::FEATURE_DISABLED_BY_DEFAULT);
-
-const base::FeatureParam<int> kMaxRecordedOpKB(&kCanvas2DAutoFlushParams,
-                                               "max_recorded_op_kb",
-                                               2 * 1024);
-
-const base::FeatureParam<int> kMaxPinnedImageKB(&kCanvas2DAutoFlushParams,
-                                                "max_pinned_image_kb",
-                                                32 * 1024);
-
-// Graphite can generally handle more ops, increase the size accordingly.
-const base::FeatureParam<int> kMaxRecordedOpGraphiteKB(
-    &kCanvas2DAutoFlushParams,
-    "max_recorded_op_graphite_kb",
-    6 * 1024);
 
 // Temporarily disabled due to issues:
 // - PDF blank previews
@@ -834,6 +814,38 @@ BASE_FEATURE_PARAM(size_t,
                    &kHTMLParserYieldByUserTiming,
                    "timeout_ms",
                    20);
+
+BASE_FEATURE(kHTMLTokenizerSimdScan, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE_PARAM(bool,
+                   kHTMLTokenizerSimdScanScriptData,
+                   &kHTMLTokenizerSimdScan,
+                   "script_data",
+                   true);
+
+BASE_FEATURE_PARAM(bool,
+                   kHTMLTokenizerSimdScanRawtext,
+                   &kHTMLTokenizerSimdScan,
+                   "rawtext",
+                   true);
+
+BASE_FEATURE_PARAM(bool,
+                   kHTMLTokenizerSimdScanAttributeValue,
+                   &kHTMLTokenizerSimdScan,
+                   "attribute_value",
+                   true);
+
+BASE_FEATURE_PARAM(size_t,
+                   kHTMLTokenizerSimdScanMinRemainingLength,
+                   &kHTMLTokenizerSimdScan,
+                   "min_remaining_length",
+                   64);
+
+BASE_FEATURE_PARAM(size_t,
+                   kHTMLTokenizerSimdScanMinBufferedLength,
+                   &kHTMLTokenizerSimdScan,
+                   "min_buffered_length",
+                   64);
 
 BASE_FEATURE(kHeapVectorPromptlyFree, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1835,8 +1847,6 @@ BASE_FEATURE(kReuseNoStoreImageOnSameSrcReassignment,
 BASE_FEATURE(kRenderSizeInScoreAdBrowserSignals,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kResamplingInputEvents, base::FEATURE_DISABLED_BY_DEFAULT);
-
 BASE_FEATURE(kResamplingScrollEvents, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(base::TimeDelta,
                    kScrollPredictorMaxResampleTime,
@@ -2159,9 +2169,6 @@ BASE_FEATURE(kStreamlineRendererInit, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSubSampleWindowProxyUsageMetrics,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kTaskAttributionTraceMicrotaskTaskState,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kThreadedBodyLoader, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kThreadedPreloadScanner, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -2248,6 +2255,12 @@ BASE_FEATURE(kUrgentMainFrameForInput,
 // to canonicalize URL properties. See https://crbug.com/409350827
 BASE_FEATURE(kURLPatternDummyURLCanonicalization,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+#if BUILDFLAG(IS_ANDROID)
+// If set, the PerformanceHelper determines when to boost CPU performance
+// via affinity hints.
+BASE_FEATURE(kUsePerformanceHelper, base::FEATURE_ENABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID)
 
 // Use PersistentCache on either side of blink.mojom.CodeCacheHost. This feature
 // is dependent on net::HttpCache::IsSplitCacheEnabled() being true. Always use
@@ -2336,13 +2349,6 @@ BASE_FEATURE(kWebAppEnableScopeExtensionsBySite,
 // navigations without scope extensions.
 BASE_FEATURE(kWebAppEnableScopeExtensionsForIsolatedWebApps,
              base::FEATURE_ENABLED_BY_DEFAULT);
-
-// Controls parsing of the "lock_screen" dictionary field and its "start_url"
-// entry in web app manifests.  See explainer for more information:
-// https://github.com/WICG/lock-screen/
-// Note: the lock screen API and OS integration is separately controlled by
-// the content feature `kWebLockScreenApi`.
-BASE_FEATURE(kWebAppManifestLockScreen, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Use deferred pull status update instead of updating the status directly
 // on audio thread. See https://crbug.com/40249972.

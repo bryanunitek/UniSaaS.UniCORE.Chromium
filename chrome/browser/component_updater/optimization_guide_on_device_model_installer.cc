@@ -16,7 +16,6 @@
 
 #include "base/byte_size.h"
 #include "base/callback_list.h"
-#include "base/command_line.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
@@ -35,8 +34,10 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/system/sys_info.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "base/task/updateable_sequenced_task_runner.h"
 #include "base/values.h"
 #include "base/version.h"
 #include "build/branding_buildflags.h"
@@ -51,6 +52,7 @@
 #include "components/update_client/crx_update_item.h"
 #include "components/update_client/update_client.h"
 #include "components/update_client/update_client_errors.h"
+#include "components/update_client/utils.h"
 #include "content/public/browser/browser_thread.h"
 #include "crypto/hash.h"
 #include "net/base/network_change_notifier.h"
@@ -208,37 +210,16 @@ FindInstalledAssetsOnDisk(const base::FilePath& component_install_dir) {
   return installed_assets;
 }
 
-void GetComponentFreeDiskSpace(
-    const base::FilePath& path,
-    base::OnceCallback<void(std::optional<base::ByteSize>)> callback) {
-#if BUILDFLAG(CHROME_FOR_TESTING)
-  // In Chrome for Testing, the components we will use are explicitly specified
-  // in configuration and are already on disk. Reporting max free space here
-  // will suppress attempts to save space by uninstalling or preventing
-  // installation of model components.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(std::move(callback), base::ByteSize::Max()));
-#else
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE,
-      {base::MayBlock(),
-       base::CommandLine::ForCurrentProcess()->HasSwitch(
-           optimization_guide::
-               kGetFreeDiskSpaceWithUserVisiblePriorityTaskSwitch)
-           ? base::TaskPriority::USER_VISIBLE
-           : base::TaskPriority::BEST_EFFORT},
-      base::BindOnce(
-          [](const base::FilePath& path) -> std::optional<base::ByteSize> {
-            std::optional<base::SysInfo::DiskSpaceInfo> disk_space =
-                base::SysInfo::AmountOfDiskSpace(path);
-            if (!disk_space) {
-              return std::nullopt;
-            }
-            return disk_space->available;
-          },
-          path),
-      std::move(callback));
-#endif
+std::optional<base::ByteSize> GetFreeDiskSpaceFromSystem(
+    const base::FilePath& path) {
+  std::optional<base::SysInfo::DiskSpaceInfo> disk_space =
+      base::SysInfo::AmountOfDiskSpace(path);
+  return disk_space ? std::make_optional(disk_space->available) : std::nullopt;
+}
+
+std::optional<base::ByteSize> GetStagingFreeDiskSpaceFromSystem() {
+  std::optional<base::FilePath> staging_dir = update_client::GetTempDirectory();
+  return staging_dir ? GetFreeDiskSpaceFromSystem(*staging_dir) : std::nullopt;
 }
 
 // A generic installer policy for components listed as Assets in the On-Device
@@ -359,10 +340,13 @@ class ManifestConfigInstallerPolicy final : public ComponentInstallerPolicy {
   using ReadyCallback = optimization_guide::ManifestProvider::ReadyCallback;
 
  public:
-  explicit ManifestConfigInstallerPolicy(ReadyCallback on_ready_callback,
-                                         base::FilePath required_file_name)
+  ManifestConfigInstallerPolicy(ReadyCallback on_ready_callback,
+                                base::FilePath required_file_name,
+                                bool allow_updates_on_metered_connections)
       : on_ready_callback_(std::move(on_ready_callback)),
-        required_file_name_(std::move(required_file_name)) {}
+        required_file_name_(std::move(required_file_name)),
+        allow_updates_on_metered_connections_(
+            allow_updates_on_metered_connections) {}
 
   ManifestConfigInstallerPolicy(const ManifestConfigInstallerPolicy&) = delete;
   ManifestConfigInstallerPolicy& operator=(
@@ -392,9 +376,7 @@ class ManifestConfigInstallerPolicy final : public ComponentInstallerPolicy {
   }
 
   bool AllowUpdatesOnMeteredConnections() const override {
-    // Disables updates on metered connections because we can't actually
-    // download the new models that a new manifest might specify.
-    return false;
+    return allow_updates_on_metered_connections_;
   }
 
   bool VerifyInstallation(const base::DictValue& manifest,
@@ -432,15 +414,19 @@ class ManifestConfigInstallerPolicy final : public ComponentInstallerPolicy {
   // The file expected in the component installation directory. Verification
   // policy rejects the installation if this path does not exist.
   const base::FilePath required_file_name_;
+  const bool allow_updates_on_metered_connections_;
 };
 
 class ManifestProviderImpl final : public optimization_guide::ManifestProvider {
  public:
   ManifestProviderImpl(
       base::FilePath required_file_name,
+      bool allow_updates_on_metered_connections,
       base::TaskPriority task_priority,
       std::optional<OnDemandUpdater::Priority> on_demand_priority)
       : required_file_name_(std::move(required_file_name)),
+        allow_updates_on_metered_connections_(
+            allow_updates_on_metered_connections),
         task_priority_(task_priority),
         on_demand_priority_(on_demand_priority) {}
 
@@ -471,7 +457,7 @@ class ManifestProviderImpl final : public optimization_guide::ManifestProvider {
         std::make_unique<ManifestConfigInstallerPolicy>(
             base::BindRepeating(&ManifestProviderImpl::OnManifestReady,
                                 weak_ptr_factory_.GetWeakPtr()),
-            required_file_name_),
+            required_file_name_, allow_updates_on_metered_connections_),
         /*action_handler=*/nullptr, task_priority_);
     installer->Register(
         cus, base::BindOnce(
@@ -493,6 +479,7 @@ class ManifestProviderImpl final : public optimization_guide::ManifestProvider {
   }
 
   const base::FilePath required_file_name_;
+  const bool allow_updates_on_metered_connections_;
   const base::TaskPriority task_priority_;
   const std::optional<OnDemandUpdater::Priority> on_demand_priority_;
   bool manifest_registered_ = false;
@@ -685,6 +672,9 @@ class ManifestAssetManagerDelegateImpl final
   ManifestAssetManagerDelegateImpl()
       : manifest_provider_(
             base::FilePath(optimization_guide::kManifestFileName),
+            // Desktop cannot download the manifest's models over metered
+            // connections.
+            /*allow_updates_on_metered_connections=*/false,
             base::TaskPriority::USER_VISIBLE,
             OnDemandUpdater::Priority::FOREGROUND) {
     CHECK_CURRENTLY_ON(content::BrowserThread::UI);
@@ -716,8 +706,35 @@ class ManifestAssetManagerDelegateImpl final
 
   void GetFreeDiskSpace(base::OnceCallback<void(std::optional<base::ByteSize>)>
                             callback) const override {
-    GetComponentFreeDiskSpace(GetComponentInstallDirectory(),
-                              std::move(callback));
+#if BUILDFLAG(CHROME_FOR_TESTING)
+    // In Chrome for Testing, the components we will use are explicitly
+    // specified in configuration and are already on disk. Reporting max free
+    // space here will suppress attempts to save space by uninstalling or
+    // preventing installation of model components.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(callback), base::ByteSize::Max()));
+#else
+    disk_task_runner_->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(&GetFreeDiskSpaceFromSystem,
+                       GetComponentInstallDirectory()),
+        std::move(callback));
+#endif
+  }
+
+  void UpdateDiskSpaceCheckPriority(bool user_visible) override {
+    disk_task_runner_->UpdatePriority(user_visible
+                                          ? base::TaskPriority::USER_VISIBLE
+                                          : base::TaskPriority::BEST_EFFORT);
+  }
+
+  void GetStagingFreeDiskSpace(
+      base::OnceCallback<void(std::optional<base::ByteSize>)> callback)
+      const override {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+        base::BindOnce(&GetStagingFreeDiskSpaceFromSystem),
+        std::move(callback));
   }
 
   void GetInstalledAssets(base::OnceCallback<void(std::vector<InstalledAsset>)>
@@ -838,6 +855,10 @@ class ManifestAssetManagerDelegateImpl final
   // Maps component IDs to public key hex strings. When non-empty, `this`
   // monitors updates for the mapped components for logging.
   base::flat_map<std::string, std::string> registered_components_;
+  const scoped_refptr<base::UpdateableSequencedTaskRunner> disk_task_runner_ =
+      base::ThreadPool::CreateUpdateableSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::BEST_EFFORT,
+           base::ThreadPolicy::PREFER_BACKGROUND});
 };
 
 }  // namespace
@@ -845,6 +866,18 @@ class ManifestAssetManagerDelegateImpl final
 std::unique_ptr<optimization_guide::ManifestAssetManagerDelegate>
 CreateManifestAssetManagerDelegate() {
   return std::make_unique<ManifestAssetManagerDelegateImpl>();
+}
+
+std::unique_ptr<optimization_guide::ManifestProvider> CreateManifestProvider(
+    base::FilePath required_file_name,
+    bool allow_updates_on_metered_connections) {
+  // Android uses this provider when USE_ON_DEVICE_MODEL_SERVICE is disabled,
+  // so the desktop asset manager does not register the same component ID.
+  // Registering both would replace the first policy.
+  return std::make_unique<ManifestProviderImpl>(
+      std::move(required_file_name), allow_updates_on_metered_connections,
+      base::TaskPriority::BEST_EFFORT,
+      /*on_demand_priority=*/std::nullopt);
 }
 
 }  // namespace component_updater

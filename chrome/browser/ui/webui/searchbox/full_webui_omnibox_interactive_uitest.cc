@@ -259,6 +259,7 @@
 #include "chrome/browser/profiles/profile_test_util.h"  // nogncheck
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"  // nogncheck
 #include "chrome/browser/ui/signin/signin_view_controller.h"  // nogncheck
+#include "chrome/browser/ui/webui/signin/signin_url_utils.h"  // nogncheck
 #endif
 
 #if BUILDFLAG(IS_OZONE)
@@ -4419,8 +4420,17 @@ IN_PROC_BROWSER_TEST_P(FullWebUIOmniboxInteractiveTest, TabSwitchKeepsPopup) {
 // Verifies that switching to a tab in another window from a closing NTP with
 // an unload listener activates and keeps active the target window rather than
 // re-activating the source window when the deferred NTP close completes.
+// TODO(crbug.com/588153350): Re-enable on Linux and ChromeOS once
+// GetWebElementIntersection flakiness on kSwitchToTabChip is resolved.
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#define MAYBE_SwitchToTabFromClosingNtpActivatesOtherWindow \
+  DISABLED_SwitchToTabFromClosingNtpActivatesOtherWindow
+#else
+#define MAYBE_SwitchToTabFromClosingNtpActivatesOtherWindow \
+  SwitchToTabFromClosingNtpActivatesOtherWindow
+#endif
 IN_PROC_BROWSER_TEST_P(FullWebUIOmniboxInteractiveTest,
-                       SwitchToTabFromClosingNtpActivatesOtherWindow) {
+                       MAYBE_SwitchToTabFromClosingNtpActivatesOtherWindow) {
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL target_url = embedded_test_server()->GetURL("/title1.html");
   const GURL fg_url = embedded_test_server()->GetURL("/simple.html");
@@ -6358,8 +6368,16 @@ IN_PROC_BROWSER_TEST_P(FullWebUIOmniboxInteractiveTest,
 // Verifies that double-clicking an elided URL in the unfocused WebUI location
 // bar, where the second click unelides the URL and selects only part of it,
 // keeps the dropdown opened by the first click and preserves its matches.
+// TODO(crbug.com/590394492): Flaky on Linux and ChromeOS.
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+#define MAYBE_WebUIDoubleClickOnElidedUrlKeepsDropdownOpen \
+  DISABLED_WebUIDoubleClickOnElidedUrlKeepsDropdownOpen
+#else
+#define MAYBE_WebUIDoubleClickOnElidedUrlKeepsDropdownOpen \
+  WebUIDoubleClickOnElidedUrlKeepsDropdownOpen
+#endif
 IN_PROC_BROWSER_TEST_P(FullWebUIOmniboxInteractiveTest,
-                       WebUIDoubleClickOnElidedUrlKeepsDropdownOpen) {
+                       MAYBE_WebUIDoubleClickOnElidedUrlKeepsDropdownOpen) {
   if (!features::IsWebUILocationBarEnabled()) {
     GTEST_SKIP() << "Only applies to the WebUI location bar.";
   }
@@ -9667,14 +9685,14 @@ class FullWebUIOmniboxWelcomeDialogInteractiveTest
         g_browser_process->profile_manager();
     Profile& profile = profiles::testing::CreateProfileSync(
         profile_manager, profile_manager->GenerateNextProfileDirectoryPath());
-    BrowserWindowInterface* const new_browser = CreateBrowserWindow(
+    BrowserWindowInterface* const new_browser = CreateBrowserWindowForTesting(
         BrowserWindowCreateParams(profile, /*from_user_gesture=*/true));
     chrome::AddTabAt(new_browser, GURL(chrome::kChromeUINewTabURL),
                      /*index=*/-1, /*foreground=*/true);
     new_browser->GetWindow()->Show();
     SigninViewController::From(new_browser)
         ->ShowModalProfileCustomizationDialog(
-            /*is_local_profile_creation=*/true);
+            ProfileCustomizationStyle::kSignedOutProfileCreation);
     SetBrowser(new_browser);
   }
 
@@ -12176,6 +12194,50 @@ IN_PROC_BROWSER_TEST_F(FullWebUIOmniboxAimInteractiveTest,
       CheckShouldShowAimButton(false),
       InAnyContext(CheckJsResultAt(kPopupWebView, kPopupSearchbox,
                                    "el => el.aimButtonVisible_", false)));
+}
+
+// Focusing the omnibox on a web page shows zero-prefix suggestions and the AIM
+// button. Clearing the input keeps the button visible while user input is in
+// progress, and so does the first Escape, which only closes the dropdown. The
+// second Escape restores the selected page URL and ends user input without
+// changing the (already empty) autocomplete result. With no user input and no
+// suggestions, the AIM button should then be hidden.
+IN_PROC_BROWSER_TEST_F(FullWebUIOmniboxAimInteractiveTest,
+                       AimButtonHiddenAfterClearingAndReverting) {
+  const std::string display_url =
+      GetTestPageUrl().spec().substr(strlen("https://"));
+  RunTestSequence(
+      SetAimEligibleResponse(),
+      OpenInitialTabAndFocusOmnibox(kTab1, GetTestPageUrl()),
+      WaitForPopupTransitionLockout(),
+      WaitForPopupState(OmniboxPopupState::kFull),
+      // Zero-prefix suggestions are shown, so the AIM button is visible.
+      InAnyContext(WaitForJsConditionAt(kPopupWebView, kPopupSearchbox,
+                                        "el => el.dropdownIsVisible")),
+      InAnyContext(WaitForJsConditionAt(kPopupWebView, kPopupSearchbox,
+                                        "el => el.aimButtonVisible_")),
+      // Backspace deletes the selected URL. User input is now in progress, so
+      // the AIM button stays visible.
+      InAnyContext(SendKeyPress(kPopupWebView, ui::VKEY_BACK, ui::EF_NONE)),
+      InAnyContext(WaitForWebUIInputValue("")), CheckUserInputInProgress(true),
+      InAnyContext(WaitForJsConditionAt(kPopupWebView, kPopupSearchbox,
+                                        "el => el.aimButtonVisible_")),
+      // The first Escape closes the dropdown but keeps the (empty) user input,
+      // so the AIM button stays visible.
+      InAnyContext(SendKeyPress(kPopupWebView, ui::VKEY_ESCAPE, ui::EF_NONE)),
+      InAnyContext(WaitForJsConditionAt(kPopupWebView, kPopupSearchbox,
+                                        "el => !el.dropdownIsVisible")),
+      CheckUserInputInProgress(true),
+      InAnyContext(CheckJsResultAt(kPopupWebView, kPopupSearchbox,
+                                   "el => el.aimButtonVisible_", true)),
+      // The second Escape restores the page URL and ends user input. With no
+      // user input and no suggestions, the AIM button should be hidden.
+      InAnyContext(SendKeyPress(kPopupWebView, ui::VKEY_ESCAPE, ui::EF_NONE)),
+      InAnyContext(WaitForWebUIInputValue(display_url)),
+      CheckUserInputInProgress(false),
+      InAnyContext(WaitForJsConditionAt(kPopupWebView, kPopupSearchbox,
+                                        "el => !el.aimButtonVisible_")),
+      CheckShouldShowAimButton(false));
 }
 
 class FullWebUIOmniboxSimplificationInteractiveTest

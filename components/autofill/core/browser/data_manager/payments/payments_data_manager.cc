@@ -1494,7 +1494,7 @@ void PaymentsDataManager::AddCreditCard(const CreditCard& credit_card) {
     return;
   }
 
-  if (credit_card.IsEmpty(std::string(app_locale_.tag_string()))) {
+  if (credit_card.IsEmpty(app_locale_)) {
     return;
   }
 
@@ -1559,7 +1559,7 @@ void PaymentsDataManager::UpdateCreditCard(const CreditCard& credit_card) {
     return;
   }
 
-  if (credit_card.IsEmpty(std::string(app_locale_.tag_string()))) {
+  if (credit_card.IsEmpty(app_locale_)) {
     RemoveByGUID(credit_card.guid());
     return;
   }
@@ -2083,7 +2083,7 @@ const std::string& PaymentsDataManager::GetCountryCodeForExperimentGroup()
   // guess.
   if (experiment_country_code_.empty()) {
     experiment_country_code_ =
-        AutofillCountry::CountryCodeForLocale(app_locale_.tag_string());
+        AutofillCountry::CountryCodeForLocale(app_locale_);
   }
 
   return experiment_country_code_;
@@ -2295,9 +2295,8 @@ size_t PaymentsDataManager::GetServerCardWithArtImageCount() const {
 std::string PaymentsDataManager::SaveImportedCreditCard(
     const CreditCard& imported_card) {
   // Potentially merge the card with an existing card.
-  const std::string app_locale(app_locale_.tag_string());
   for (std::unique_ptr<CreditCard>& card : local_credit_cards_) {
-    if (card->UpdateFromImportedCard(imported_card, app_locale)) {
+    if (card->UpdateFromImportedCard(imported_card, app_locale_)) {
       GetProfileDatabase()->UpdateCreditCard(*card);
       Refresh();
       return card->guid();

@@ -652,19 +652,24 @@ def _browser_startup_crossbench(
   #    third_party/crossbench.
   INITIAL_WEBUI_FEATURES = (
     "BypassOutdatedSurfaceActivation,"
+    "DeferBackgroundTabLoadsWhileVisiblePageLoads,"
     "DeferHistoryBackendInit,"
     "DeferLayoutDuringBrowserStartup,"
     "DeferSessionStorageScavengingOnStartup,"
     "DeferSpellcheckInitialization,"
     "GpuPersistentCacheAsyncInitialize,"
+    "GtkCacheNavButtonIcons,"
     "GtkPrefetchNavButtonIcons,"
     "InitialWebUI,"
+    "InitialWebUIChromeOptimizations,"
     "InitialWebUISurfaceSync:deadline_in_frames/12000/"
     "renderer_commit_delay_ms/100000,"
     "InitialWebUIWithoutExtensions,"
     "InitialWebUIWithoutSpellCheckForNtp,"
     "InitialWebUIWithoutTranslateForNtp,"
     "LazyKeyedServiceInstantiation,"
+    "MacDeferInputContextUntilFirstPaint,"
+    "MacPumpTasksBeforeFinishLaunching,"
     "OmniboxAimPopupDeferCreation,"
     "OmniboxWebUIPopupDeferCreation,"
     "OnlyUseWindowResizeHelperOnResize,"
@@ -672,8 +677,11 @@ def _browser_startup_crossbench(
     "PerDependencyDeadlines,"
     "PrioritizeCompositorTaskRunnerOnStartup,"
     "PrioritizeResizeTaskRunnerOnStartup,"
+    "PrioritizeWebUINavigationURLLoader,"
     "SendGPUChannelEarly,"
     "SkipIPCChannelPausingForNonGuests,"
+    "TopChromeWebUIPrerendering:TopChromeWebUIPrerenderingAtStartup/false/"
+    "TopChromeWebUIPrerenderingUnbound/true,"
     "TopChromeWebUISharedRenderer,"
     "WebUIBackForwardButton,"
     "WebUIBundledCodeCache,"
@@ -684,9 +692,11 @@ def _browser_startup_crossbench(
     "WebUIReloadButtonKeepVisibleUntilPaint/true/"
     "WebUIReloadButtonPrewarmWebUI/true/"
     "WebUIReloadButtonPrewarmWebUIPreNavigate/true/"
+    "WebUIReloadButtonProfilePrewarming/true/"
     "WebUIReloadButtonRestartUnresponsive/true/"
     "WebUIReloadButtonRestartUnresponsiveRenderersTimeout/5s,"
     "WebUISplitTabsButton,"
+    "WebUISyncDataPipeWrite,"
     "WebUIToolbarFrameEvictionOptOut,"
     "WebiumMetricsMapping:config/"
     "CjsKOUV2ZW50TGF0ZW5jeS5HZXN0dXJlU2Nyb2xsVXBkYXRlLlRvdWNoc2NyZWVuLlRvdGFs"
@@ -1297,12 +1307,6 @@ PLATFORM_INFO = {
     'is_fyi': False,
     'pinpoint_only': True,
   },
-  'android-pixel-fold-perf': {
-    'description': 'Android U',
-    'num_shards': 8,
-    'platform_os': 'android',
-    'is_fyi': False,
-  },
   'android-pixel-tangor-perf': {
     'description': 'Android U',
     'num_shards': 8,
@@ -1322,18 +1326,6 @@ PLATFORM_INFO = {
     'is_fyi': False,
   },
   'android-pixel9-perf': {
-    'description': 'Android B',
-    'num_shards': 4,
-    'platform_os': 'android',
-    'is_fyi': False,
-  },
-  'android-pixel9-pro-perf': {
-    'description': 'Android B',
-    'num_shards': 4,
-    'platform_os': 'android',
-    'is_fyi': False,
-  },
-  'android-pixel9-pro-xl-perf': {
     'description': 'Android B',
     'num_shards': 4,
     'platform_os': 'android',
@@ -1374,6 +1366,12 @@ PLATFORM_INFO = {
     'description': 'Android B',
     'num_shards': 1,
     'platform_os': 'android',
+    'is_fyi': False,
+  },
+  'ios-iphone15pro-perf': {
+    'description': 'iPhone 15 Pro (iPhone16,1), iOS 26',
+    'num_shards': 1,
+    'platform_os': 'ios',
     'is_fyi': False,
   },
   'fuchsia-perf-nsn': {

@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/check.h"
@@ -32,6 +33,7 @@
 #include "components/ttc/app/public/debug_sink.h"
 #include "components/ttc/app/public/server_journal_event.h"
 #include "components/ttc/features.h"
+#include "third_party/abseil-cpp/absl/functional/overload.h"
 
 namespace ttc {
 
@@ -62,6 +64,23 @@ ToProtoVerbalization(ToolDefinition::Verbalization verbalization) {
           VERBALIZATION_SILENT_ACTION;
     case ToolDefinition::Verbalization::kStandard:
       return optimization_guide::proto::ToolDefinition::VERBALIZATION_STANDARD;
+  }
+}
+
+optimization_guide::proto::ContextUpdate_PageRestrictionReason
+ToProtoRestrictionReason(PageRestrictionReason reason) {
+  using ProtoReason = optimization_guide::proto::ContextUpdate;
+  switch (reason) {
+    case PageRestrictionReason::kOther:
+      return ProtoReason::PAGE_RESTRICTION_REASON_OTHER;
+    case PageRestrictionReason::kUnsupportedScheme:
+      return ProtoReason::PAGE_RESTRICTION_REASON_UNSUPPORTED_SCHEME;
+    case PageRestrictionReason::kEnterprisePolicy:
+      return ProtoReason::PAGE_RESTRICTION_REASON_ENTERPRISE_POLICY;
+    case PageRestrictionReason::kSafetyPolicy:
+      return ProtoReason::PAGE_RESTRICTION_REASON_SAFETY_POLICY;
+    case PageRestrictionReason::kRendererUnavailable:
+      return ProtoReason::PAGE_RESTRICTION_REASON_RENDERER_UNAVAILABLE;
   }
 }
 
@@ -434,10 +453,6 @@ void TtcMesClient::HandleServerFrame(
 
   // TODO(b/576271717): A frame holds exactly one of these, so turn these `if`s
   // into a `switch` on `frame.frame_case()`.
-  if (frame.has_tool_call()) {
-    HandleToolCall(frame.tool_call());
-  }
-
   if (frame.has_tool_call_batch()) {
     HandleToolCallBatch(frame.tool_call_batch());
   }
@@ -485,22 +500,6 @@ void TtcMesClient::SendToolSetUpdate(const std::vector<ToolDefinition>& tools) {
   SendFrame(frame);
 }
 
-void TtcMesClient::HandleToolCall(
-    const optimization_guide::proto::ToolCall& tool_call) {
-  if (!observer_) {
-    return;
-  }
-  base::expected<ToolRequest, ToolResponse> tool_request =
-      ToToolRequest(tool_call);
-  if (!tool_request.has_value()) {
-    OnToolExecutionComplete(tool_call.call_id(), tool_call.name(),
-                            std::move(tool_request).error());
-    return;
-  }
-  observer_->OnToolCall(std::move(tool_request).value(),
-                        MakeToolResponseCallback(tool_call));
-}
-
 void TtcMesClient::HandleToolCallBatch(
     const optimization_guide::proto::ToolCallBatch& batch) {
   if (!observer_) {
@@ -526,19 +525,15 @@ void TtcMesClient::HandleToolCallBatch(
       aborted = true;
       continue;
     }
-    tool_calls.emplace_back(std::move(tool_request).value(),
-                            MakeToolResponseCallback(tool_call));
+    tool_calls.emplace_back(
+        std::move(tool_request).value(),
+        base::BindOnce(&TtcMesClient::OnToolExecutionComplete,
+                       weak_factory_.GetWeakPtr(), tool_call.call_id(),
+                       tool_call.name()));
   }
   if (!tool_calls.empty()) {
     observer_->OnToolCallBatch(std::move(tool_calls));
   }
-}
-
-ToolResponseCallback TtcMesClient::MakeToolResponseCallback(
-    const optimization_guide::proto::ToolCall& tool_call) {
-  return base::BindOnce(&TtcMesClient::OnToolExecutionComplete,
-                        weak_factory_.GetWeakPtr(), tool_call.call_id(),
-                        tool_call.name());
 }
 
 void TtcMesClient::OnToolExecutionComplete(const std::string& call_id,
@@ -582,20 +577,28 @@ void TtcMesClient::SendTextInput(const std::string& text) {
   SendFrame(frame);
 }
 
-void TtcMesClient::SendContextUpdate(
-    const TabContextInfo& tab,
-    const optimization_guide::proto::AnnotatedPageContent& apc) {
+void TtcMesClient::SendContextUpdate(PageContextUpdate update) {
   optimization_guide::proto::TtcClientFrame frame;
   frame.set_client_timestamp_ms(
       base::Time::Now().InMillisecondsSinceUnixEpoch());
   auto* ctx = frame.mutable_context_update();
-  auto* active_tab = ctx->mutable_active_tab();
-  active_tab->set_url(tab.url.spec());
-  active_tab->set_title(tab.title);
-  active_tab->set_mime_type(tab.mime_type);
-  if (apc.ByteSizeLong() > 0) {
-    *ctx->mutable_annotated_page_content() = apc;
-  }
+  std::visit(absl::Overload{
+                 [&](SharedPageContext shared) {
+                   auto* active_tab = ctx->mutable_active_tab();
+                   active_tab->set_url(shared.tab.url.spec());
+                   active_tab->set_title(shared.tab.title);
+                   active_tab->set_mime_type(shared.tab.mime_type);
+                   if (shared.apc.ByteSizeLong() > 0) {
+                     *ctx->mutable_annotated_page_content() =
+                         std::move(shared.apc);
+                   }
+                 },
+                 [&](const RestrictedPageContext& restricted) {
+                   ctx->set_restriction_reason(
+                       ToProtoRestrictionReason(restricted.reason));
+                 },
+             },
+             std::move(update));
   SendFrame(frame);
 }
 
@@ -752,15 +755,6 @@ void TtcMesClient::ReportServerFrameToDebugSink(
     case Frame::kTurnComplete:
       debug_sink_->OnServerFrame(DebugSink::TurnComplete());
       break;
-    case Frame::kToolCall: {
-      const auto& tool_call = frame.tool_call();
-      debug_sink_->OnServerFrame(DebugSink::ToolCall{
-          .call_id = tool_call.call_id(),
-          .name = tool_call.name(),
-          .arguments_json = tool_call.arguments_json(),
-      });
-      break;
-    }
     case Frame::kToolCallBatch:
       for (const auto& tool_call : frame.tool_call_batch().tool_calls()) {
         debug_sink_->OnServerFrame(DebugSink::ToolCall{
@@ -843,11 +837,19 @@ void TtcMesClient::LogClientFrame(
     case optimization_guide::proto::TtcClientFrame::kContextUpdate: {
       event_name = "ContextUpdate";
       const auto& ctx = frame.context_update();
-      details.Add("url", ctx.active_tab().url())
-          .Add("title", ctx.active_tab().title())
-          .Add("mime_type", ctx.active_tab().mime_type())
-          .Add("annotated_page_content_bytes",
-               ctx.annotated_page_content().ByteSizeLong());
+      if (ctx.restriction_reason() != optimization_guide::proto::ContextUpdate::
+                                          PAGE_RESTRICTION_REASON_UNSPECIFIED) {
+        details.Add("restriction_reason",
+                    EnumToString(ctx.restriction_reason(),
+                                 &optimization_guide::proto::
+                                     ContextUpdate_PageRestrictionReason_Name));
+      } else {
+        details.Add("url", ctx.active_tab().url())
+            .Add("title", ctx.active_tab().title())
+            .Add("mime_type", ctx.active_tab().mime_type())
+            .Add("annotated_page_content_bytes",
+                 ctx.annotated_page_content().ByteSizeLong());
+      }
       break;
     }
     case optimization_guide::proto::TtcClientFrame::kToolsetUpdate: {
@@ -939,14 +941,6 @@ void TtcMesClient::LogServerFrame(
       event_name = "ServerContent";
       details.Add("input_transcription", content.input_transcription())
           .Add("output_transcription", content.output_transcription());
-      break;
-    }
-    case optimization_guide::proto::TtcServerFrame::kToolCall: {
-      event_name = "ToolCall";
-      const auto& call = frame.tool_call();
-      details.Add("name", call.name())
-          .Add("call_id", call.call_id())
-          .Add("arguments_json", call.arguments_json());
       break;
     }
     case optimization_guide::proto::TtcServerFrame::kToolCallBatch: {

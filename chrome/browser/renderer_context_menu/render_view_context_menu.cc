@@ -57,6 +57,7 @@
 #include "chrome/browser/contextual_tasks/search_journey_tracker.h"
 #include "chrome/browser/contextual_tasks/search_journey_tracker_factory.h"
 #include "chrome/browser/custom_handlers/protocol_handler_registry_factory.h"
+#include "chrome/browser/devtools/devtools_availability_checker.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/dictation/features.h"
 #include "chrome/browser/download/download_prefs.h"
@@ -119,6 +120,7 @@
 #include "chrome/browser/translate/chrome_translate_client.h"
 #include "chrome/browser/translate/translate_service.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -3021,6 +3023,9 @@ void RenderViewContextMenu::AppendReadAnythingItem() {
           GetBrowser())) {
     menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,
                                     IDS_CONTENT_CONTEXT_READING_MODE);
+    menu_model_.SetElementIdentifierAt(
+        menu_model_.GetItemCount() - 1,
+        kReadAnythingEntryPointContextMenuElementId);
 
     if (is_menu_simplification_enabled) {
       menu_model_.SetIconForCommandId(
@@ -3766,8 +3771,9 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
     case IDC_CONTENT_CONTEXT_OPENAVNEWTAB:
       // Currently, a media element can be opened in a new tab iff it can
       // be saved. So rather than duplicating the MediaCanSave flag, we rely
-      // on that here.
-      return navigation_allowed &&
+      // on that here. `src_url` may be empty, e.g. for a data: URL too long to
+      // be sent over Mojo.
+      return navigation_allowed && params_.src_url.is_valid() &&
              !!(params_.media_flags & ContextMenuData::kMediaCanSave);
 
     case IDC_SAVE_PAGE:
@@ -4354,14 +4360,15 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
       break;
 
     case IDC_VIEW_SOURCE:
-    case IDC_CONTENT_CONTEXT_VIEWFRAMESOURCE:
+    case IDC_CONTENT_CONTEXT_VIEWFRAMESOURCE: {
       // The policy on the source_web_contents_ applies; when performing the
       // action, do it on the appropriate target (the embedder_web_contents_ or
       // the RenderFrameHost, respectively).
-      if (!DevToolsWindow::AllowDevToolsFor(GetProfile(),
-                                            source_web_contents_)) {
+      const DevToolsBlockReason block_reason =
+          DevToolsWindow::GetBlockReasonFor(GetProfile(), source_web_contents_);
+      if (block_reason != DevToolsBlockReason::kNotBlocked) {
 #if !BUILDFLAG(IS_ANDROID)
-        DevToolsPolicyDialog::Show(source_web_contents_);
+        DevToolsPolicyDialog::Show(source_web_contents_, block_reason);
 #endif
       } else {
         if (id == IDC_VIEW_SOURCE) {
@@ -4371,6 +4378,7 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
         }
       }
       break;
+    }
 
     case IDC_CONTENT_CONTEXT_INSPECTELEMENT:
       ExecInspectElement();

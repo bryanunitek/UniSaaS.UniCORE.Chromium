@@ -174,10 +174,11 @@ GpuFeatureStatus GetGpuRasterizationFeatureStatus(
 
   // Enable gpu rasterization for vulkan, unless it is overridden by
   // commandline.
+  auto* feature_list = base::FeatureList::GetInstance();
   if (features::IsUsingVulkan() &&
-      !base::FeatureList::GetInstance()->IsFeatureOverriddenFromCommandLine(
-          features::kDefaultEnableGpuRasterization.name,
-          base::FeatureList::OVERRIDE_DISABLE_FEATURE)) {
+      (!feature_list || !feature_list->IsFeatureOverriddenFromCommandLine(
+                            features::kDefaultEnableGpuRasterization.name,
+                            base::FeatureList::OVERRIDE_DISABLE_FEATURE))) {
     return kGpuFeatureStatusEnabled;
   }
 
@@ -1204,8 +1205,6 @@ void RecordDevicePerfInfoHistograms() {
   UMA_HISTOGRAM_COUNTS_1000("Hardware.TotalDiskSpace",
                             device_perf_info->total_disk_space_mb / 1024);
 #if BUILDFLAG(IS_WIN)
-  UMA_HISTOGRAM_COUNTS_100("Memory.Total.SystemCommitLimit",
-                           device_perf_info->system_commit_limit_mb / 1024);
   UMA_HISTOGRAM_ENUMERATION("GPU.D3D11FeatureLevel",
                             ConvertToHistogramD3D11FeatureLevel(
                                 device_perf_info->d3d11_feature_level));

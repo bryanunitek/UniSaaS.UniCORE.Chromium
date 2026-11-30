@@ -283,6 +283,11 @@ public class AccountSelectionCoordinator
                 AccountSelectionProperties.ITEM_TYPE_IDP,
                 new LayoutViewBuilder<>(R.layout.account_selection_active_mode_idp_item),
                 AccountSelectionViewBinder::bindIdpView);
+        adapter.registerType(
+                AccountSelectionProperties.ITEM_TYPE_SHOW_IDP_PICKER,
+                new LayoutViewBuilder<>(
+                        R.layout.account_selection_active_mode_add_account_row_item),
+                AccountSelectionViewBinder::bindShowIdpPickerView);
         sheetItemListView.setAdapter(adapter);
 
         return contentView;
@@ -311,7 +316,7 @@ public class AccountSelectionCoordinator
         // Only passive mode shows the failure dialog, so if the active mode sheet replaced the
         // passive mode one, show it in a new passive mode sheet, like desktop shows it in a new
         // bubble.
-        if (mMediator.wasSwitchedFromPassiveSheet()) {
+        if (!mMediator.wasDismissed() && mMediator.wasSwitchedFromPassiveSheet()) {
             replaceSheet(RpMode.PASSIVE);
         }
         return mMediator.showFailureDialog(rpData, idpForDisplay, idpMetadata, rpContext);

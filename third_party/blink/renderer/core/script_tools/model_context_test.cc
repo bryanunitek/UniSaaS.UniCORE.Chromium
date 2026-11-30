@@ -31,6 +31,7 @@
 #include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/page/validation_message_client.h"
+#include "third_party/blink/renderer/core/script_tools/dom_model_context.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_types.h"
 #include "third_party/blink/renderer/core/testing/sim/sim_request.h"
@@ -730,8 +731,8 @@ TEST_F(ModelContextTest, CancelToolReentrancy) {
   auto* model_context = ModelContextSupplement::modelContext(GetDocument());
 
   auto* listener = MakeGarbageCollected<ReentrantListener>(model_context);
-  model_context->addEventListener(event_type_names::kToolcancel, listener,
-                                  false);
+  ModelContextSupplement::domModelContext(GetDocument())
+      ->addEventListener(event_type_names::kToolcancel, listener, false);
 
   base::RunLoop run_loop;
 
@@ -1003,14 +1004,9 @@ TEST_F(ModelContextTest, ListTools) {
   EXPECT_EQ("squash", tools[2]->Name());
 }
 
-class ModelContextWaitForToolsUntilTest : public ModelContextTest {
- private:
-  ScopedWebMCPWaitForToolsUntilForTest scoped_wait_for_tools_until_{true};
-};
-
 // `waitForToolsUntil()` only tells the browser when the document's tools stop
 // and start being ready, however many promises it was given.
-TEST_F(ModelContextWaitForToolsUntilTest, NotifiesHostOnReadyTransitions) {
+TEST_F(ModelContextTest, WaitForToolsUntilNotifiesHostOnReadyTransitions) {
   SimRequest main_resource("https://example.com/", "text/html");
   LoadURL("https://example.com/");
 
@@ -1076,7 +1072,6 @@ class ModelContextWaitForToolsUntilWarningTest : public SimTest {
 
  private:
   ScopedWebMCPForTest scoped_webmcp_{true};
-  ScopedWebMCPWaitForToolsUntilForTest scoped_wait_for_tools_until_{true};
 };
 
 // The page is warned when promises passed to `waitForToolsUntil()` keep its

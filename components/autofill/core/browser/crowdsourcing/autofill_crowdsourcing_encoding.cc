@@ -41,6 +41,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/types/expected.h"
 #include "base/types/optional_ref.h"
+#include "build/build_config.h"
 #include "build/buildflag.h"
 #include "components/autofill/core/browser/autofill_field.h"
 #include "components/autofill/core/browser/autofill_format_string.h"
@@ -540,6 +541,11 @@ void EncodeFormFieldsForUpload(
       added_field->set_initial_value_changed(field->initial_value() !=
                                              field->value());
     }
+
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+    added_field->mutable_traits()->set_triggers_javascript_autofill(
+        field->did_trigger_javascript_autofill());
+#endif
 
     if (field_options) {
       for (const auto& [type, string] : field_options->format_strings) {
@@ -1181,8 +1187,7 @@ ServerPredictions::ServerPredictions(
     std::map<std::pair<FormSignature, FieldSignature>,
              std::deque<FieldSuggestion>>& field_signature_map,
     const FormData& form)
-    : version_(form.version()),
-      may_run_autofill_ai_model_(may_run_autofill_ai_model) {
+    : may_run_autofill_ai_model_(may_run_autofill_ai_model) {
   predictions_ =
       base::MakeFlatMap<FieldGlobalId, std::optional<FieldSuggestion>>(
           form.fields(), {}, [&](const FormFieldData& field) {
@@ -1204,10 +1209,6 @@ ServerPredictions& ServerPredictions::operator=(ServerPredictions&&) = default;
 ServerPredictions::~ServerPredictions() = default;
 
 void ServerPredictions::ApplyTo(FormStructure& form) const {
-  if (version_ < form.last_successfully_queried_version()) {
-    return;
-  }
-  form.set_last_successfully_queried_version(version_);
   form.set_may_run_autofill_ai_model(may_run_autofill_ai_model_);
 
   // Fields can share the same field signature. This map records for each

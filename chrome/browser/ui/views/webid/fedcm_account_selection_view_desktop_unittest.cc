@@ -3600,6 +3600,34 @@ TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
 }
 
 TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
+       AmbientBubbleShowsIframeOriginThatFedCmUiShows) {
+  auto controller = std::make_unique<TestFedCmAccountSelectionView>(
+      delegate_.get(), tab_interface_.get(), this);
+  controller->Show(
+      content::RelyingPartyData(kTopFrameEtldPlusOne,
+                                /*iframe_for_display=*/u"iframe.example"),
+      {idp_data_}, accounts_, blink::mojom::RpMode::kPassive,
+      /*new_accounts=*/{});
+
+  ambient_signin::AmbientLoginPermissionRequest* request =
+      WaitForAmbientBubble();
+  ASSERT_TRUE(request);
+  // The bubble's title asks the user to sign in to the iframe's origin.
+  EXPECT_EQ(request->title_origin_for_display(), u"iframe.example");
+}
+
+TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
+       AmbientBubbleDoesNotShowIframeOriginThatFedCmUiDoesNotShow) {
+  std::unique_ptr<TestFedCmAccountSelectionView> controller =
+      CreateAndShow(accounts_);
+
+  ambient_signin::AmbientLoginPermissionRequest* request =
+      WaitForAmbientBubble();
+  ASSERT_TRUE(request);
+  EXPECT_FALSE(request->title_origin_for_display().has_value());
+}
+
+TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
        AcceptingAmbientBubbleSelectsAccount) {
   std::unique_ptr<TestFedCmAccountSelectionView> controller =
       CreateAndShow(accounts_);
@@ -3968,11 +3996,15 @@ TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
   std::unique_ptr<TestFedCmAccountSelectionView> controller =
       CreateAndShow(accounts_);
 
-  // Only the chip is shown, and the bubble opens when the user clicks it.
+  // Only the chip is shown, and the bubble opens when the user clicks it. Its
+  // button says "Continue".
   ambient_signin::AmbientLoginPermissionRequest* request =
       WaitForAmbientBubble();
   ASSERT_TRUE(request);
   EXPECT_FALSE(request->ShouldBubbleStartOpen());
+  EXPECT_EQ(
+      request->button_label(),
+      ambient_signin::AmbientLoginPermissionRequest::ButtonLabel::kContinue);
 }
 
 TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
@@ -3983,11 +4015,33 @@ TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
   std::unique_ptr<TestFedCmAccountSelectionView> controller =
       CreateAndShow(accounts_);
 
-  // The bubble opens along with the chip.
+  // The bubble opens along with the chip, and its button says "Sign in".
   ambient_signin::AmbientLoginPermissionRequest* request =
       WaitForAmbientBubble();
   ASSERT_TRUE(request);
   EXPECT_TRUE(request->ShouldBubbleStartOpen());
+  EXPECT_EQ(
+      request->button_label(),
+      ambient_signin::AmbientLoginPermissionRequest::ButtonLabel::kSignIn);
+}
+
+TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,
+       SignUpAccountWithoutDisclosureShowsContinue) {
+  accounts_ = CreateAccounts({{kAccountId1, LoginState::kSignUp}}, idp_data_);
+  // No fields are shared, so choosing the account signs up right away.
+  accounts_[0]->fields.clear();
+  std::unique_ptr<TestFedCmAccountSelectionView> controller =
+      CreateAndShow(accounts_);
+
+  // The button still says "Continue", since the account signs up.
+  ambient_signin::AmbientLoginPermissionRequest* request =
+      WaitForAmbientBubble();
+  ASSERT_TRUE(request);
+  ASSERT_EQ(request->federated_credentials().size(), 1u);
+  EXPECT_TRUE(request->federated_credentials()[0].signs_in_directly);
+  EXPECT_EQ(
+      request->button_label(),
+      ambient_signin::AmbientLoginPermissionRequest::ButtonLabel::kContinue);
 }
 
 TEST_F(FedCmAccountSelectionViewAmbientBubbleTest,

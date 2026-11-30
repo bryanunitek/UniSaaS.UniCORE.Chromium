@@ -122,6 +122,10 @@
 #include "ui/gfx/linux/drm_util_linux.h"  // nogncheck
 #endif                                    // BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_LINUX)
+#include "third_party/libdrm/src/include/drm/drm_fourcc.h"
+#endif
+
 // Local versions of the SET_GL_ERROR macros
 #define LOCAL_SET_GL_ERROR(error, function_name, msg) \
   ERRORSTATE_SET_GL_ERROR(error_state_.get(), error, function_name, msg)
@@ -498,7 +502,6 @@ class RasterDecoderImpl final : public RasterDecoder,
   ServiceTransferCache* GetTransferCacheForTest() override;
   void SetUpForRasterCHROMIUMForTest() override;
   void SetOOMErrorForTest() override;
-  void DisableFlushWorkaroundForTest() override;
   cc::SharedImageProvider* GetSharedImageProviderForTest() const override;
   gles2::GLES2Util* GetGLES2Util() override { return &util_; }
 
@@ -654,32 +657,6 @@ class RasterDecoderImpl final : public RasterDecoder,
   // and CheckResetStatus() are implemented above.
   const GpuDriverBugWorkarounds& workarounds() const override;
   void DoFinish() override;
-
-  void FlushToWorkAroundMacCrashes() {
-    // The workaround is not needed for arm based macs (because they don't have
-    // the bug).
-#if BUILDFLAG(IS_MAC) && !defined(ARCH_CPU_ARM64)
-    // The workaround is also not needed for Graphite, which always uses Metal
-    // drivers (via Dawn).
-    if (!shared_context_state_->GrContextIsGL()) {
-      return;
-    }
-    // This function does aggressive flushes to work around crashes in the
-    // macOS OpenGL driver.
-    // https://crbug.com/906453
-    if (!flush_workaround_disabled_for_test_) {
-      TRACE_EVENT0("gpu", "RasterDecoderImpl::FlushToWorkAroundMacCrashes");
-      if (gr_context())
-        gr_context()->flushAndSubmit(GrSyncCpu::kNo);
-
-      gl::GLApi* const api = gl::g_current_gl_context;
-      api->glFlushFn();
-
-      // Flushes can be expensive, yield to allow interruption after each flush.
-      ExitCommandProcessingEarly();
-    }
-#endif
-  }
 
   const gl::GLVersionInfo& gl_version_info() {
     return feature_info()->gl_version_info();
@@ -923,9 +900,6 @@ class RasterDecoderImpl final : public RasterDecoder,
   // Tracing helpers.
   int raster_chromium_id_ = 0;
 
-  // Workaround for https://crbug.com/906453
-  bool flush_workaround_disabled_for_test_ = false;
-
   bool in_copy_sub_texture_ = false;
   bool reset_texture_state_ = false;
 
@@ -1154,6 +1128,14 @@ Capabilities RasterDecoderImpl::GetCapabilities() {
       feature_info()->feature_flags().oes_compressed_etc1_rgb8_texture;
   caps.image_ar30 = feature_info()->feature_flags().chromium_image_ar30;
   caps.image_ab30 = feature_info()->feature_flags().chromium_image_ab30;
+#if BUILDFLAG(IS_LINUX)
+  // XB30 video frames are CPU-written LINEAR dma-bufs sampled as
+  // GL_TEXTURE_2D. Media falls back to YV12 if the driver can't do that.
+  if (caps.image_ab30 &&
+      gles2::LinearDmaBufRequiresExternalSampler(DRM_FORMAT_ABGR2101010)) {
+    caps.image_ab30 = false;
+  }
+#endif  // BUILDFLAG(IS_LINUX)
   caps.render_buffer_format_bgra8888 =
       feature_info()->feature_flags().ext_render_buffer_format_bgra8888;
 
@@ -1174,9 +1156,9 @@ Capabilities RasterDecoderImpl::GetCapabilities() {
     caps.context_supports_distance_field_text =
         gr_context()->supportsDistanceFieldText();
     caps.texture_norm16 =
-        gr_context()->colorTypeSupportedAsImage(kA16_unorm_SkColorType);
+        gr_context()->colorTypeSupportedAsImage(kR16_unorm_SkColorType);
     caps.texture_half_float_linear =
-        gr_context()->colorTypeSupportedAsImage(kA16_float_SkColorType);
+        gr_context()->colorTypeSupportedAsImage(kR16_float_SkColorType);
   } else if (graphite_shared_context()) {
     caps.context_supports_distance_field_text = true;
     caps.texture_half_float_linear = true;
@@ -1543,11 +1525,6 @@ error::Error RasterDecoderImpl::DoCommandsImpl(unsigned int num_commands,
       process_pos += size;
       UNSAFE_TODO(cmd_data += size);
     }
-
-    // Workaround for https://crbug.com/906453: Flush after every command that
-    // is not between a BeginRaster and EndRaster.
-    if (!sk_surface_)
-      FlushToWorkAroundMacCrashes();
   }
 
   *entries_processed = process_pos;
@@ -1660,10 +1637,6 @@ void RasterDecoderImpl::SetUpForRasterCHROMIUMForTest() {
 void RasterDecoderImpl::SetOOMErrorForTest() {
   LOCAL_SET_GL_ERROR(GL_OUT_OF_MEMORY, "SetOOMErrorForTest",
                      "synthetic out of memory");
-}
-
-void RasterDecoderImpl::DisableFlushWorkaroundForTest() {
-  flush_workaround_disabled_for_test_ = true;
 }
 
 cc::SharedImageProvider* RasterDecoderImpl::GetSharedImageProviderForTest() const {
@@ -2406,8 +2379,20 @@ void RasterDecoderImpl::DoReadbackARGBImagePixelsINTERNAL(
     return;
   }
 
+  // Legitimate clients (RasterImplementation) always send
+  // SkImageInfo::minRowBytes(). A pitch of >= kMaxReadbackRowBytes is forwarded
+  // by Skia Ganesh-GL as GL_PACK_ROW_LENGTH for a client-memory glReadPixels,
+  // causing known GLES drivers (ARM Mali, Imagination) to overflow signed
+  // 32-bit bit-stride math or crash. Reject it here so both ANGLE and
+  // non-ANGLE configurations are protected.
+  if (row_bytes >= CopySharedImageHelper::kMaxReadbackRowBytes) {
+    LOCAL_SET_GL_ERROR(GL_INVALID_VALUE, "glReadbackImagePixels",
+                       "row_bytes is too large");
+    return;
+  }
+
   size_t byte_size = dst_info.computeByteSize(row_bytes);
-  if (byte_size > UINT32_MAX) {
+  if (SkImageInfo::ByteSizeOverflowed(byte_size) || byte_size > UINT32_MAX) {
     LOCAL_SET_GL_ERROR(
         GL_INVALID_VALUE, "glReadbackImagePixels",
         "Cannot request a memory chunk larger than UINT32_MAX bytes");
@@ -2708,9 +2693,6 @@ void RasterDecoderImpl::DoBeginRasterCHROMIUM(GLfloat r,
                                               GLfloat hdr_headroom,
                                               const volatile GLbyte* key) {
   TRACE_EVENT0("gpu", "RasterDecoderImpl::DoBeginRasterCHROMIUM");
-  // Workaround for https://crbug.com/906453: Flush before BeginRaster (the
-  // commands between BeginRaster and EndRaster will not flush).
-  FlushToWorkAroundMacCrashes();
 
   performed_raster_ = true;
 

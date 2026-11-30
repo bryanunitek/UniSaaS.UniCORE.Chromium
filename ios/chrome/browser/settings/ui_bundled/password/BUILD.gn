@@ -12,7 +12,6 @@ source_set("password") {
     "passwords_mediator.mm",
   ]
   deps = [
-    ":common",
     ":password_utils",
     ":ui",
     "//components/application_locale_storage",
@@ -36,7 +35,9 @@ source_set("password") {
     "//ios/chrome/browser/passwords/model",
     "//ios/chrome/browser/passwords/model:password_checkup_metrics",
     "//ios/chrome/browser/passwords/model:password_checkup_utils",
+    "//ios/chrome/browser/passwords/model:saved_passwords_presenter_observer",
     "//ios/chrome/browser/passwords/model/metrics",
+    "//ios/chrome/browser/settings/password/model:account_storage_utils",
     "//ios/chrome/browser/settings/password/public:features",
     "//ios/chrome/browser/settings/password/public:password_constants",
     "//ios/chrome/browser/settings/ui_bundled/cells",
@@ -68,21 +69,6 @@ source_set("password") {
   frameworks = [ "MobileCoreServices.framework" ]
 }
 
-source_set("common") {
-  sources = [
-    "account_storage_utils.cc",
-    "account_storage_utils.h",
-    "saved_passwords_presenter_observer.h",
-    "saved_passwords_presenter_observer.mm",
-  ]
-  deps = [
-    "//base",
-    "//components/password_manager/core/browser",
-    "//components/password_manager/core/browser/features:password_features",
-    "//components/password_manager/core/common",
-  ]
-}
-
 source_set("ui") {
   sources = [
     "password_filter_chips_header_item.h",
@@ -101,7 +87,6 @@ source_set("ui") {
       [ "//ios/chrome/browser/settings/password/public:password_constants" ]
   deps = [
     ":password_utils",
-    ":title_view",
     "//base",
     "//components/password_manager/core/browser",
     "//components/password_manager/core/browser/ui",
@@ -109,6 +94,7 @@ source_set("ui") {
     "//ios/chrome/app/strings",
     "//ios/chrome/browser/net/model:crurl",
     "//ios/chrome/browser/passwords/model:password_checkup_metrics",
+    "//ios/chrome/browser/passwords/ui:title_view",
     "//ios/chrome/browser/settings/ui_bundled:settings_root",
     "//ios/chrome/browser/settings/ui_bundled:settings_root_categories",
     "//ios/chrome/browser/settings/ui_bundled:settings_root_constants",
@@ -132,25 +118,6 @@ source_set("ui") {
     "//ios/chrome/common/ui/util",
     "//ui/base",
     "//url",
-  ]
-}
-
-source_set("title_view") {
-  sources = [
-    "create_password_manager_title_view.h",
-    "create_password_manager_title_view.mm",
-  ]
-  deps = [
-    "//ios/chrome/app/strings:ios_strings_grit",
-    "//ios/chrome/browser/shared/ui/symbols",
-    "//ios/chrome/common/ui/colors",
-    "//ios/chrome/common/ui/elements:branded_navigation_item_title_view",
-    "//ios/public/provider/chrome/browser/font:font_api",
-    "//ui/base",
-  ]
-  frameworks = [
-    "UIKit.framework",
-    "Foundation.framework",
   ]
 }
 

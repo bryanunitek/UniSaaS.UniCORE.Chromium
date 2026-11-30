@@ -5,7 +5,6 @@
 #include "chrome/browser/ui/autofill/autofill_popup_controller_impl.h"
 
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -36,8 +35,6 @@
 #include "components/autofill/core/browser/data_manager/personal_data_manager.h"
 #include "components/autofill/core/browser/filling/filling_product.h"
 #include "components/autofill/core/browser/foundations/autofill_manager.h"
-#include "components/autofill/core/browser/integrators/at_memory/at_memory_query_service.h"
-#include "components/autofill/core/browser/integrators/at_memory/memory_data_type_util.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics.h"
 #include "components/autofill/core/browser/metrics/autofill_metrics_util.h"
 #include "components/autofill/core/browser/suggestions/suggestion.h"
@@ -80,16 +77,16 @@ namespace {
 // enforces these paint checks.
 bool ShouldEnforcePaintChecks(AutofillSuggestionTriggerSource trigger_source) {
   switch (trigger_source) {
-    case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
-    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
-    case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
-    case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
     // Proactive Gmail OTP suggestions open asynchronously upon email arrival
     // without a direct click on the field, so the user's stationary cursor
     // frequently rests where the row first paints. Gmail OTP suggestions are
     // already restricted to sender-affiliated, PhishGuard-verified origins.
     case AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
       return false;
+    case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
+    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
+    case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
+    case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
     case AutofillSuggestionTriggerSource::kUnspecified:
     case AutofillSuggestionTriggerSource::kFormControlElementClicked:
     case AutofillSuggestionTriggerSource::kTextareaFocusedWithoutClick:
@@ -109,34 +106,13 @@ bool ShouldEnforcePaintChecks(AutofillSuggestionTriggerSource trigger_source) {
   }
 }
 
-// Returns the AtMemory search bar placeholders: the default one, followed by
-// the example queries in order.
-std::vector<std::u16string> GetAtMemoryPlaceholders() {
-  static constexpr auto kMessageIds = std::to_array<int>(
-      {IDS_AUTOFILL_AT_MEMORY_POPUP_SEARCH_BAR_PLACEHOLDER,
-       IDS_AUTOFILL_AT_MEMORY_ZERO_STATE_SUBTITLE_ORDER_NUMBER,
-       IDS_AUTOFILL_AT_MEMORY_ZERO_STATE_SUBTITLE_FLIGHT_CONFIRMATION_CODE,
-       IDS_AUTOFILL_AT_MEMORY_ZERO_STATE_SUBTITLE_TRACKING_NUMBER,
-       IDS_AUTOFILL_AT_MEMORY_ZERO_STATE_SUBTITLE_HOTEL_ADDRESS});
-  return base::ToVector(kMessageIds, &l10n_util::GetStringUTF16);
-}
-
 std::optional<AutofillPopupView::SearchBarConfig> GetSearchBarConfig(
-    AutofillSuggestionTriggerSource trigger_source,
-    const std::u16string& search_bar_initial_value) {
+    AutofillSuggestionTriggerSource trigger_source) {
   switch (trigger_source) {
-    case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
-    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
-    case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
-      return AutofillPopupView::SearchBarConfig{
-          .placeholders = GetAtMemoryPlaceholders(),
-          .initial_value = search_bar_initial_value,
-          .no_results_message = u""};
     case AutofillSuggestionTriggerSource::kManualFallbackPasswords:
       return AutofillPopupView::SearchBarConfig{
-          .placeholders = {l10n_util::GetStringUTF16(
-              IDS_AUTOFILL_POPUP_SEARCH_BAR_PASSWORDS_INPUT_PLACEHOLDER)},
-          .initial_value = {},
+          .placeholder = l10n_util::GetStringUTF16(
+              IDS_AUTOFILL_POPUP_SEARCH_BAR_PASSWORDS_INPUT_PLACEHOLDER),
           .no_results_message = l10n_util::GetStringUTF16(
               IDS_AUTOFILL_POPUP_SEARCH_BAR_PASSWORDS_NOT_FOUND)};
     case AutofillSuggestionTriggerSource::kFormControlElementClicked:
@@ -153,7 +129,10 @@ std::optional<AutofillPopupView::SearchBarConfig> GetSearchBarConfig(
     case AutofillSuggestionTriggerSource::kProactivePasswordRecovery:
     case AutofillSuggestionTriggerSource::kGmailOneTimePasswordAvailable:
     case AutofillSuggestionTriggerSource::kGlic:
+    case AutofillSuggestionTriggerSource::kAtMemoryContextMenu:
+    case AutofillSuggestionTriggerSource::kAtMemoryDoubleCtrl:
     case AutofillSuggestionTriggerSource::kAtMemoryInactivityNudge:
+    case AutofillSuggestionTriggerSource::kAtMemoryKeyboardShortcut:
     case AutofillSuggestionTriggerSource::kUnspecified:
       return std::nullopt;
   }
@@ -315,8 +294,7 @@ void AutofillPopupControllerImpl::Show(
     std::vector<Suggestion> suggestions,
     AutofillSuggestionTriggerSource trigger_source,
     AutoselectFirstSuggestion autoselect_first_suggestion,
-    AutofillSuggestionsIgnoreFocusLoss ignore_focus_loss,
-    std::u16string search_bar_initial_value) {
+    AutofillSuggestionsIgnoreFocusLoss ignore_focus_loss) {
   ui_session_id_ = ui_session_id;
   ignore_focus_loss_ = ignore_focus_loss;
   trigger_source_ = trigger_source;
@@ -388,9 +366,7 @@ void AutofillPopupControllerImpl::Show(
 
   should_ignore_mouse_observed_outside_item_bounds_check_ =
       !ShouldEnforcePaintChecks(trigger_source_);
-  if (ShouldResetIdleBarrier(trigger_source_)) {
-    barrier_for_accepting_.reset();
-  }
+  barrier_for_accepting_.reset();
 
   if (view_) {
     OnSuggestionsChanged();
@@ -406,14 +382,12 @@ void AutofillPopupControllerImpl::Show(
                       {TabbedPaneTabType::kPayLater,
                        l10n_util::GetStringUTF16(IDS_AUTOFILL_PAY_LATER)}})
             : std::nullopt;
-    view_ =
-        has_parent
-            ? parent_controller_->get()->CreateSubPopupView(GetWeakPtr())
-            : AutofillPopupView::Create(
-                  GetWeakPtr(),
-                  GetSearchBarConfig(trigger_source, search_bar_initial_value),
-                  std::move(tabbed_pane_config),
-                  GetSubPopupConfig(trigger_source));
+    view_ = has_parent
+                ? parent_controller_->get()->CreateSubPopupView(GetWeakPtr())
+                : AutofillPopupView::Create(GetWeakPtr(),
+                                            GetSearchBarConfig(trigger_source),
+                                            std::move(tabbed_pane_config),
+                                            GetSubPopupConfig(trigger_source));
 
     // It is possible to fail to create the popup, in this case
     // treat the popup as hiding right away.
@@ -495,12 +469,7 @@ const LocalFrameToken& AutofillPopupControllerImpl::GetAnchorFrameToken()
 
 bool AutofillPopupControllerImpl::IsViewVisibilityAcceptingThresholdEnabled()
     const {
-  return !disable_threshold_for_testing_ &&
-         ShouldResetIdleBarrier(trigger_source_);
-}
-
-bool AutofillPopupControllerImpl::IsSearching() const {
-  return delegate_ && delegate_->IsSearching();
+  return !disable_threshold_for_testing_;
 }
 
 void AutofillPopupControllerImpl::Hide(SuggestionHidingReason reason) {
@@ -772,8 +741,7 @@ AutofillPopupControllerImpl::GetSuggestionTriggerSource() const {
 
 bool AutofillPopupControllerImpl::HasEmptySuggestionContent() const {
   return std::ranges::none_of(GetSuggestions(), &IsStandaloneSuggestionType,
-                              &Suggestion::type) &&
-         !IsAtMemoryTriggerSource(trigger_source_);
+                              &Suggestion::type);
 }
 
 void AutofillPopupControllerImpl::SetSuggestions(
@@ -979,8 +947,7 @@ AutofillPopupControllerImpl::OpenSubPopup(
   sub_popup_controller_ = controller->weak_ptr_factory_.GetWeakPtr();
   controller->Show(ui_session_id_, std::move(suggestions), trigger_source_,
                    autoselect_first_suggestion,
-                   AutofillSuggestionsIgnoreFocusLoss(false),
-                   /*search_bar_initial_value=*/{});
+                   AutofillSuggestionsIgnoreFocusLoss(false));
   return sub_popup_controller_;
 }
 

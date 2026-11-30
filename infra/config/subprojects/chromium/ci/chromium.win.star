@@ -350,6 +350,9 @@ ci.builder(
             target_bits = 64,
             target_platform = builder_config.target_platform.WIN,
         ),
+        # Also enables the check on win-rel, which mirrors this builder.
+        # "ci/GPU Win x64 Builder" sets the same value for mirroring.
+        gn_check_generated = True,
     ),
     gn_args = gn_args.config(
         configs = [
@@ -435,6 +438,9 @@ ci.builder(
             ),
             "blink_wpt_tests": targets.mixin(
                 enable_rts_filtering = True,
+                swarming = targets.swarming(
+                    shards = 3,
+                ),
             ),
             "browser_tests": targets.mixin(
                 enable_rts_filtering = True,

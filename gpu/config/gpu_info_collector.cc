@@ -26,6 +26,7 @@
 #include "base/strings/string_util.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
+#include "gpu/config/gpu_driver_bug_workaround_type.h"
 #include "gpu/config/gpu_finch_features.h"
 #include "gpu/config/gpu_switches.h"
 #include "gpu/config/webgpu_blocklist_impl.h"
@@ -356,8 +357,12 @@ enum class WebGPUReachTier {
   kSoftwareWarpAvailable = 9,
   // No hardware or WARP adapter (e.g. GLES 2.0/3.0 only, or SwiftShader).
   kNone = 10,
+  // Windows only: the active adapter LUID couldn't be read. It comes from
+  // ANGLE's D3D11 device, so this happens when ANGLE isn't on D3D11. WebGPU
+  // needs the same LUID to pick an adapter, so it has none on these devices.
+  kActiveAdapterUnknown = 11,
 
-  kMaxValue = kNone,
+  kMaxValue = kActiveAdapterUnknown,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/gpu/enums.xml:WebGPUReachTier)
 
@@ -411,17 +416,41 @@ void ReportWebGPUAdapterMetrics(
     std::string adapter_string = adapter_type == wgpu::AdapterType::DiscreteGPU
                                      ? "Discrete"
                                      : "Integrated";
-    base::UmaHistogramMemoryLargeMB(
-        "GPU.WebGPU.MaxStorageBufferBindingSize." + adapter_string,
-        max_limits.maxStorageBufferBindingSize / (1024 * 1024));
     base::UmaHistogramCounts100000(
         "GPU.WebGPU.MaxTextureDimension2D." + adapter_string,
         max_limits.maxTextureDimension2D);
   }
 }
 
+// WebGPU on OpenGLES is only supported via ANGLE (see WebGPUDecoderImpl),
+// because Dawn's GL backend does not carry ANGLE's driver workarounds
+// (e.g. PowerVR surfaceless eglMakeCurrent crash, https://crbug.com/590145667).
+bool CanProbeDawnOpenGLES() {
+#if BUILDFLAG(DAWN_ENABLE_BACKEND_OPENGLES)
+  return gl::GetGLImplementation() == gl::kGLImplementationEGLANGLE;
+#else
+  return false;
+#endif
+}
+
+std::vector<dawn::native::Adapter> EnumerateAdapters(
+    dawn::native::Instance* instance,
+    const gpu::GpuFeatureInfo& gpu_feature_info,
+    const wgpu::RequestAdapterOptions& options) {
+  // BackendType::Undefined probes all backends (including Vulkan, the only Core
+  // backend on Linux/ChromeOS).
+  if ((options.backendType == wgpu::BackendType::Vulkan ||
+       options.backendType == wgpu::BackendType::Undefined) &&
+      gpu_feature_info.IsWorkaroundEnabled(
+          gpu::DISABLE_DAWN_VULKAN_ADAPTER_ENUMERATION)) {
+    return {};
+  }
+  return instance->EnumerateAdapters(&options);
+}
+
 void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
                                 const gpu::GpuPreferences& gpu_preferences,
+                                const gpu::GpuFeatureInfo& gpu_feature_info,
                                 const wgpu::ChainedStruct* chained_toggles) {
   static BASE_FEATURE(kCollectWebGPUSupportMetrics,
                       base::FEATURE_ENABLED_BY_DEFAULT);
@@ -461,7 +490,7 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
   dawn::native::d3d::RequestAdapterOptionsLUID adapter_options_luid = {};
   if (!gpu::GetActiveAdapterLuid(&adapter_options_luid.adapterLUID)) {
     UMA_HISTOGRAM_ENUMERATION("GPU.WebGPU.Support", WebGPUSupport::kNone);
-    RecordWebGPUReachTier(WebGPUReachTier::kNone);
+    RecordWebGPUReachTier(WebGPUReachTier::kActiveAdapterUnknown);
     ReportWebGPUAdapterMetrics({});
     return;
   }
@@ -479,7 +508,7 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
 #endif
   // Check core adapters.
   std::vector<dawn::native::Adapter> core_adapters =
-      instance->EnumerateAdapters(&adapter_options);
+      EnumerateAdapters(instance, gpu_feature_info, adapter_options);
   for (const dawn::native::Adapter& native_adapter : core_adapters) {
     wgpu::Adapter adapter(native_adapter.Get());
     wgpu::AdapterInfo info = {};
@@ -501,11 +530,11 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
   }
 
 #if BUILDFLAG(IS_WIN)
-  if (!has_core_usable_adapter) {
+  if (!has_core_adapter) {
     adapter_options.backendType = wgpu::BackendType::D3D11;
     adapter_options.featureLevel = wgpu::FeatureLevel::Compatibility;
     for (const dawn::native::Adapter& native_adapter :
-         instance->EnumerateAdapters(&adapter_options)) {
+         EnumerateAdapters(instance, gpu_feature_info, adapter_options)) {
       wgpu::Adapter adapter(native_adapter.Get());
       wgpu::AdapterInfo info = {};
       adapter.GetInfo(&info);
@@ -524,7 +553,7 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
 #elif BUILDFLAG(DAWN_ENABLE_BACKEND_OPENGLES)
   // Core backends always take precedence in WebGPUSupport, so only probe
   // OpenGLES compatibility mode when no usable Core adapter was found.
-  if (!has_core_usable_adapter) {
+  if (!has_core_usable_adapter && CanProbeDawnOpenGLES()) {
     adapter_options.backendType = wgpu::BackendType::OpenGLES;
     adapter_options.featureLevel = wgpu::FeatureLevel::Compatibility;
 
@@ -541,7 +570,7 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
     adapter_options.nextInChain = &adapter_options_get_gl_proc;
 
     for (const dawn::native::Adapter& native_adapter :
-         instance->EnumerateAdapters(&adapter_options)) {
+         EnumerateAdapters(instance, gpu_feature_info, adapter_options)) {
       wgpu::Adapter adapter(native_adapter.Get());
       wgpu::AdapterInfo info = {};
       adapter.GetInfo(&info);
@@ -626,11 +655,13 @@ void ReportWebGPUSupportMetrics(dawn::native::Instance* instance,
     } else {
       RecordWebGPUReachTier(WebGPUReachTier::kCompatHardwareSupported);
     }
-  } else if (has_d3d11_hw_adapter) {
-    RecordWebGPUReachTier(WebGPUReachTier::kD3D11HardwareAvailable);
   } else if (has_core_adapter) {
+    // Checked before D3D11: a non-blocklisted D3D12 adapter that lacks
+    // external texture support needs interop work, not a D3D11 backend.
     RecordWebGPUReachTier(
         WebGPUReachTier::kHardwareMissingExternalTextureSupport);
+  } else if (has_d3d11_hw_adapter) {
+    RecordWebGPUReachTier(WebGPUReachTier::kD3D11HardwareAvailable);
   } else if (has_core_blocklisted_adapter || has_compat_blocklisted_adapter ||
              has_d3d11_blocklisted_adapter) {
     RecordWebGPUReachTier(WebGPUReachTier::kHardwareBlocklisted);
@@ -1048,6 +1079,7 @@ bool CollectGpuExtraInfo(gfx::GpuExtraInfo* gpu_extra_info,
 
 // TODO(crbug.com/351564777): should be UNSAFE_BUFFER_USAGE
 void CollectDawnInfo(const gpu::GpuPreferences& gpu_preferences,
+                     const gpu::GpuFeatureInfo& gpu_feature_info,
                      bool collect_metrics,
                      std::vector<std::string>* dawn_info_list) {
   TRACE_EVENT("gpu,startup", "gpu_info_collector::CollectDawnInfo");
@@ -1134,7 +1166,8 @@ void CollectDawnInfo(const gpu::GpuPreferences& gpu_preferences,
 #endif
 
   if (collect_metrics) {
-    ReportWebGPUSupportMetrics(instance.get(), gpu_preferences, &dawn_toggles);
+    ReportWebGPUSupportMetrics(instance.get(), gpu_preferences,
+                               gpu_feature_info, &dawn_toggles);
     return;
   }
 
@@ -1160,24 +1193,29 @@ void CollectDawnInfo(const gpu::GpuPreferences& gpu_preferences,
     wgpu::FeatureLevel feature_level;
     wgpu::BackendType backend_type;
   };
-  const AdapterQuery kQueries[] = {
-      {wgpu::FeatureLevel::Core, wgpu::BackendType::Undefined},
-#if BUILDFLAG(DAWN_ENABLE_BACKEND_OPENGLES)
-      {wgpu::FeatureLevel::Compatibility, wgpu::BackendType::OpenGLES},
-#endif
+  std::vector<AdapterQuery> queries = {
 #if BUILDFLAG(IS_WIN)
+      {wgpu::FeatureLevel::Core, wgpu::BackendType::D3D12},
       {wgpu::FeatureLevel::Compatibility, wgpu::BackendType::D3D11},
 #endif
+#if BUILDFLAG(IS_APPLE)
+      {wgpu::FeatureLevel::Core, wgpu::BackendType::Metal},
+#endif
+      {wgpu::FeatureLevel::Core, wgpu::BackendType::Vulkan},
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_MAC)
       {wgpu::FeatureLevel::Compatibility, wgpu::BackendType::OpenGL},
 #endif
   };
+  if (CanProbeDawnOpenGLES()) {
+    queries.emplace_back(wgpu::FeatureLevel::Compatibility,
+                         wgpu::BackendType::OpenGLES);
+  }
 
-  for (const auto& query : kQueries) {
+  for (const auto& query : queries) {
     adapter_options.featureLevel = query.feature_level;
     adapter_options.backendType = query.backend_type;
-    std::vector<dawn::native::Adapter> adapters = instance->EnumerateAdapters(
-        reinterpret_cast<const WGPURequestAdapterOptions*>(&adapter_options));
+    std::vector<dawn::native::Adapter> adapters =
+        EnumerateAdapters(instance.get(), gpu_feature_info, adapter_options);
     for (dawn::native::Adapter& native_adapter : adapters) {
       wgpu::Adapter adapter(native_adapter.Get());
       wgpu::AdapterInfo info = {};

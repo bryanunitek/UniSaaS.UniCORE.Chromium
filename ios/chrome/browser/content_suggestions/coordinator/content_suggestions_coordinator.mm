@@ -155,6 +155,7 @@
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/lens_commands.h"
 #import "ios/chrome/browser/shared/public/commands/level_up_commands.h"
+#import "ios/chrome/browser/shared/public/commands/notifications_opt_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/omnibox_commands.h"
 #import "ios/chrome/browser/shared/public/commands/open_lens_input_selection_command.h"
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
@@ -889,7 +890,7 @@ using segmentation_platform::TipIdentifier;
       CHECK(!segmentation_platform::features::
                 IsMagicStackTipsNotificationTipIosActionableEnabled());
       [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                          BrowserCoordinatorCommands)
+                          NotificationsOptInCommands)
           showNotificationsOptInFromAccessPoint:NotificationOptInAccessPoint::
                                                     kTips
                              baseViewController:self.magicStackCollectionView];
@@ -1381,7 +1382,7 @@ using segmentation_platform::TipIdentifier;
       break;
     case SetUpListItemType::kNotifications:
       [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                          BrowserCoordinatorCommands)
+                          NotificationsOptInCommands)
           showNotificationsOptInFromAccessPoint:NotificationOptInAccessPoint::
                                                     kSetUpList
                              baseViewController:self.magicStackCollectionView];
@@ -1534,6 +1535,7 @@ using segmentation_platform::TipIdentifier;
                     didFinishWithAccept:(BOOL)didAccept {
   [_tipsNTPCustomizationCoordinator stop];
   _tipsNTPCustomizationCoordinator = nil;
+  [self notifyTipInteracted:TipIdentifier::kNTPCustomization];
   base::UmaHistogramEnumeration(
       kTipsNTPCustomizationPromoActionHistogram,
       didAccept ? IOSTipsNTPCustomizationPromoAction::kAccepted
@@ -1612,7 +1614,8 @@ using segmentation_platform::TipIdentifier;
 }
 
 // Records the common Tips card interaction metrics and notifies the card
-// registry at most once per card impression.
+// registry at most once per card impression. The registry notification is
+// deferred for the actionable NTP customization tip.
 - (void)recordTipInteractionIfNeeded:(segmentation_platform::TipIdentifier)tip {
   if (_hasRecordedTipInteraction) {
     return;
@@ -1621,14 +1624,27 @@ using segmentation_platform::TipIdentifier;
   base::UmaHistogramEnumeration(kTipsMagicStackModuleTappedTypeHistogram, tip);
   [self.NTPActionsDelegate tipsOpened];
 
-  std::optional<std::string_view> name = OutputLabelForTipIdentifier(tip);
-  if (name.has_value()) {
-    segmentation_platform::home_modules::HomeModulesCardRegistry* registry =
-        segmentation_platform::SegmentationPlatformServiceFactory::
-            GetHomeCardRegistryForProfile(self.profile);
-    CHECK(registry);
-    registry->NotifyCardInteracted(std::string(name.value()).c_str());
+  // The actionable NTP customization tip is marked as interacted when its promo
+  // finishes, so that it is shown again if the app is terminated before then.
+  if (tip == TipIdentifier::kNTPCustomization &&
+      segmentation_platform::features::
+          IsMagicStackNTPCustomizationTipIosActionableEnabled()) {
+    return;
   }
+  [self notifyTipInteracted:tip];
+}
+
+// Marks `tip` as interacted, so that it is no longer shown in the Magic Stack.
+- (void)notifyTipInteracted:(TipIdentifier)tip {
+  std::optional<std::string_view> name = OutputLabelForTipIdentifier(tip);
+  if (!name.has_value()) {
+    return;
+  }
+  segmentation_platform::home_modules::HomeModulesCardRegistry* registry =
+      segmentation_platform::SegmentationPlatformServiceFactory::
+          GetHomeCardRegistryForProfile(self.profile);
+  CHECK(registry);
+  registry->NotifyCardInteracted(name.value());
 }
 
 @end

@@ -9,10 +9,10 @@ import {assert} from '//resources/js/assert.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
 import {html} from '//resources/lit/v3_0/lit.rollup.js';
 
-import type {OrganizerAction, OrganizerListSectionClient, OrganizerListSectionDelegate} from '../organizer_list_section_delegate.js';
+import type {OrganizerListSectionClient, OrganizerListSectionDelegate} from '../organizer_list_section_delegate.js';
 import type {OrganizerListSectionItem, OrganizerListSectionItemIcon} from '../organizer_list_section_item.js';
 import type {OrganizerListSectionItemDescriptionPart} from '../organizer_list_section_item_description.js';
-import {SectionId} from '../organizer_panel.mojom-webui.js';
+import {Action, SectionId} from '../organizer_panel.mojom-webui.js';
 import type {BrowserProxy, ProfileData, Tab, TabGroup, TabsRemovedInfo, TabUpdateInfo} from '../tab_search.mojom-webui.js';
 import {browserProxyFactory} from '../tab_search.mojom-webui.js';
 import {TabAlertState} from '../tabs.mojom-webui.js';
@@ -124,8 +124,8 @@ export class OpenTabsDelegate implements
     this.browserProxy_.handler.switchToTab({tabId});
   }
 
-  getItemClickAction(): OrganizerAction {
-    return 'SwitchTab';
+  getItemClickAction(): Action {
+    return Action.kSwitchTab;
   }
 
   onItemActionButtonClicked(item: OrganizerListSectionItem<OpenTabsItem>) {
@@ -140,8 +140,8 @@ export class OpenTabsDelegate implements
     }
   }
 
-  getActionButtonClickAction(): OrganizerAction {
-    return 'CloseTab';
+  getActionButtonClickAction(): Action {
+    return Action.kCloseTab;
   }
 
   private async updateTabs_() {
@@ -289,6 +289,7 @@ export class OpenTabsDelegate implements
 
   private toSectionItem_(item: OpenTabsItem):
       OrganizerListSectionItem<OpenTabsItem> {
+    let id: string;
     let title: string[];
     let ariaLabel: string[]|undefined;
     let closeAriaLabel: string;
@@ -296,6 +297,7 @@ export class OpenTabsDelegate implements
     let prefixIcon: OrganizerListSectionItemIcon|undefined;
 
     if (isSplitTab(item)) {
+      id = `${item.tabs[0].tabId}#${item.tabs[1].tabId}`;
       title = [loadTimeData.getString('splitView')];
       ariaLabel = [
         loadTimeData.getString('splitView'),
@@ -308,6 +310,7 @@ export class OpenTabsDelegate implements
       prefixIcon = getSplitViewPrefixIcon(
           [item.tabs[0].url, item.tabs[1].url], item.tabs[0].splitLayout);
     } else {
+      id = item.tab.tabId.toString();
       title = [item.tab.title];
       closeAriaLabel = loadTimeData.getStringF('closeTab', item.tab.title);
       extraSearchTerms = [getHostnameOrUrl(item.tab.url)];
@@ -342,6 +345,7 @@ export class OpenTabsDelegate implements
 
     const hasAudio = hasAudioAlert(item);
     return {
+      id,
       title,
       ariaLabel,
       description,

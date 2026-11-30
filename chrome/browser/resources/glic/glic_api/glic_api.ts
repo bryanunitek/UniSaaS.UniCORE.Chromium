@@ -31,6 +31,7 @@
 
 /// BEGIN_GENERATED - DO NOT MODIFY BELOW
 import * as generated from './glic_api_generated.js';
+export import ActionFirstSuggestions = generated.ActionFirstSuggestions;
 export import ActivateTabOptions = generated.ActivateTabOptions;
 export import AdditionalContext = generated.AdditionalContext;
 export import AnnotatedPageData = generated.AnnotatedPageData;
@@ -61,6 +62,8 @@ export import ExperimentalTriggeringUpdate =
 export import FormFillingRequest = generated.FormFillingRequest;
 export import FormFillingResponse = generated.FormFillingResponse;
 export import FrameMetadata = generated.FrameMetadata;
+export import GeicRolloutStage = generated.GeicRolloutStage;
+export import GeicRolloutStagesInfo = generated.GeicRolloutStagesInfo;
 export import GeminiEnterpriseSettings = generated.GeminiEnterpriseSettings;
 export import GetPinCandidatesOptions = generated.GetPinCandidatesOptions;
 export import GmailOtpConfirmationRequest =
@@ -92,6 +95,9 @@ export import SafeBrowsingVerdict = generated.SafeBrowsingVerdict;
 export import Screenshot = generated.Screenshot;
 export import ScreenshotCollectionOptions =
     generated.ScreenshotCollectionOptions;
+export import ScriptToolRejection = generated.ScriptToolRejection;
+export import ScriptToolRejectionDocument =
+    generated.ScriptToolRejectionDocument;
 export import ScrollToNodeSelector = generated.ScrollToNodeSelector;
 export import ScrollToParams = generated.ScrollToParams;
 export import ScrollToSelector = generated.ScrollToSelector;
@@ -104,6 +110,8 @@ export import SelectCredentialDialogRequest =
     generated.SelectCredentialDialogRequest;
 export import SelectCredentialDialogResponse =
     generated.SelectCredentialDialogResponse;
+export import SelectRolloutStageOptions = generated.SelectRolloutStageOptions;
+export import SelectRolloutStageResponse = generated.SelectRolloutStageResponse;
 export import SendTabToSelfDevice = generated.SendTabToSelfDevice;
 export import Skill = generated.Skill;
 export import SkillPreview = generated.SkillPreview;
@@ -171,7 +179,9 @@ export import ScreenshotCompressionQuality =
     generated.ScreenshotCompressionQuality;
 export import ScreenshotEncryptionScheme = generated.ScreenshotEncryptionScheme;
 export import ScreenshotImageFormat = generated.ScreenshotImageFormat;
+export import ScriptToolRejectionReason = generated.ScriptToolRejectionReason;
 export import ScrollToErrorReason = generated.ScrollToErrorReason;
+export import SelectRolloutStageResult = generated.SelectRolloutStageResult;
 export import SettingsPageField = generated.SettingsPageField;
 export import SkillSource = generated.SkillSource;
 export import SkillsWebClientEvent = generated.SkillsWebClientEvent;
@@ -860,6 +870,18 @@ export declare interface GlicBrowserHost {
   getPanelState?(): ObservableValue<PanelState>;
 
   /**
+   * Returns the observable actuation locality state for this Glic panel
+   * instance's registered conversation.
+   *
+   * Emits the current locality state immediately on subscribe (`NOT_LOCAL` when
+   * no conversation is registered or no matching local actuation tab is
+   * active), and updates whenever a matching actuation task starts, switches or
+   * closes its tab, stops, or when this Glic instance changes panel/tab
+   * adjacency.
+   */
+  getActuationLocalityState?(): ObservableValue<ActuationLocalityState>;
+
+  /**
    * Whether the glic panel is in the active state. In the inactive state,
    * microphone recording should stop, but any playing audio output can
    * continue.
@@ -1451,6 +1473,13 @@ export declare interface GlicBrowserHost {
       (tabId: string, verdict: CounterAbuseVerdict): void;
 
   /**
+   * Notifies the host that one or more WebMCP script tool sets declared by page
+   * documents were withheld for a query, along with the coarse rejection
+   * reason.
+   */
+  reportScriptToolRejections?(rejections: ScriptToolRejection[]): void;
+
+  /**
    * Returns an object providing synchronous persistent key-value storage for
    * the web client, backed by Chrome preferences.
    */
@@ -1485,6 +1514,18 @@ export declare interface GlicBrowserHost {
    */
   switchAssistant?
       (options: SwitchAssistantOptions): Promise<SwitchAssistantResponse>;
+
+  /**
+   * Returns an observable of pre-consent Action First FRE suggestions for the
+   * tab the panel targets. Chrome only evaluates tabs while this has
+   * subscribers. An undefined value means there are no suggestions for the
+   * current tab, because it is not evaluated yet or not eligible. Empty
+   * `chipIds` means the client should show generic chips.
+   *
+   * This method is undefined if the browser does not support it.
+   */
+  getActionFirstSuggestions?
+      (): ObservableValue<ActionFirstSuggestions|undefined>;
 }
 
 /**
@@ -1954,6 +1995,38 @@ export declare interface FocusedTabDataHasNoFocus {
   tabFocusCandidateData?: TabData;
   /** A human-readable message explaining why there is no focused tab. */
   noFocusReason: string;
+}
+
+/**
+ * Locality of an active browser actuation task relative to the current Glic
+ * panel instance.
+ */
+export enum ActuationLocality {
+  /**
+   * No active non-completed actuation task with a live tab exists for this
+   * instance's registered conversation in this profile.
+   */
+  NOT_LOCAL = 0,
+  /**
+   * The active actuation tab is adjacent to this Glic side panel instance.
+   */
+  ADJACENT_TAB = 1,
+  /**
+   * An active actuation tab exists in this profile, but this Glic instance is
+   * showing on another tab, in another window, or in floating mode.
+   */
+  OTHER_LOCAL_TAB = 2,
+}
+
+/**
+ * Current locality state for this instance's registered conversation's
+ * actuation task.
+ */
+export declare interface ActuationLocalityState {
+  /** Locality relative to this Glic instance. */
+  locality: ActuationLocality;
+  /** Unset when `locality` is NOT_LOCAL. */
+  actuationTabId?: string;
 }
 
 /**

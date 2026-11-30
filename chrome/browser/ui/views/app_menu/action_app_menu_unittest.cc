@@ -41,6 +41,7 @@
 #include "chrome/browser/ui/bookmarks/bookmark_stats.h"
 #include "chrome/browser/ui/bookmarks/bookmark_utils_desktop.h"
 #include "chrome/browser/ui/browser_actions.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -110,6 +111,7 @@
 #include "ui/base/ime/composition_text.h"
 #include "ui/base/ime/input_method.h"
 #include "ui/base/ime/text_input_client.h"
+#include "ui/base/interaction/element_tracker.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/compositor/layer_tree_owner.h"
@@ -1762,7 +1764,7 @@ TEST_F(ActionAppMenuTest, PopulatesFooterElementsWithManagedAction) {
   ASSERT_NE(footer_view->separator_for_testing(), nullptr);
   EXPECT_TRUE(footer_view->separator_for_testing()->GetVisible());
   EXPECT_EQ(footer_view->separator_for_testing()->GetColorId(),
-            ui::kColorMenuSeparator);
+            kColorAppMenuSeparator);
   const gfx::Insets* separator_margins =
       footer_view->separator_for_testing()->GetProperty(views::kMarginsKey);
   ASSERT_TRUE(separator_margins);
@@ -2496,6 +2498,31 @@ TEST_F(ActionAppMenuTest, SearchBarDisabledByDefault) {
   menu.CloseMenu();
 }
 
+TEST_F(ActionAppMenuTest, FindAndEditSubmenuAtTopLevelWithoutSearch) {
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  ASSERT_TRUE(root);
+  ASSERT_TRUE(root->HasSubmenu());
+
+  views::MenuItemView* find_and_edit =
+      root->GetMenuItemByID(kActionFindAndEditSubmenu);
+  ASSERT_NE(find_and_edit, nullptr);
+  EXPECT_EQ(find_and_edit->GetParentMenuItem(), root);
+
+  views::MenuItemView* more_tools =
+      root->GetMenuItemByID(kActionDeveloperSubmenu);
+  ASSERT_NE(more_tools, nullptr);
+  EXPECT_EQ(more_tools->GetMenuItemByID(kActionFindAndEditSubmenu), nullptr);
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
 class ActionAppMenuWithSearchTest : public ActionAppMenuTest {
  public:
   ActionAppMenuWithSearchTest() {
@@ -2567,6 +2594,72 @@ class ActionAppMenuWithSearchTest : public ActionAppMenuTest {
   base::test::ScopedFeatureList feature_list_;
 };
 
+TEST_F(ActionAppMenuWithSearchTest, FindAndEditItemsInMoreToolsWithSearch) {
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  ASSERT_TRUE(root);
+  ASSERT_TRUE(root->HasSubmenu());
+
+  // "Find and edit" is no longer a submenu when kChroMenuSearch is enabled.
+  EXPECT_EQ(root->GetMenuItemByID(kActionFindAndEditSubmenu), nullptr);
+
+  views::MenuItemView* more_tools =
+      root->GetMenuItemByID(kActionDeveloperSubmenu);
+  ASSERT_NE(more_tools, nullptr);
+  ASSERT_TRUE(more_tools->HasSubmenu());
+  EXPECT_EQ(more_tools->title(),
+            l10n_util::GetStringUTF16(IDS_FIND_EDIT_AND_MORE_TOOLS_MENU));
+
+  // Verify order at the top of the submenu:
+  // Find, divider, Cut, Copy, Paste, divider, "More tools" header, then
+  // existing items.
+  views::SubmenuView* submenu = more_tools->GetSubmenu();
+  ASSERT_GE(submenu->children().size(), 8u);
+
+  auto* find_item =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[0]);
+  ASSERT_NE(find_item, nullptr);
+  EXPECT_EQ(find_item->GetCommand(), kActionFind);
+
+  EXPECT_NE(views::AsViewClass<views::MenuSeparator>(submenu->children()[1]),
+            nullptr);
+
+  auto* cut_item =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[2]);
+  ASSERT_NE(cut_item, nullptr);
+  EXPECT_EQ(cut_item->GetCommand(), actions::kActionCut);
+
+  auto* copy_item =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[3]);
+  ASSERT_NE(copy_item, nullptr);
+  EXPECT_EQ(copy_item->GetCommand(), actions::kActionCopy);
+
+  auto* paste_item =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[4]);
+  ASSERT_NE(paste_item, nullptr);
+  EXPECT_EQ(paste_item->GetCommand(), actions::kActionPaste);
+
+  EXPECT_NE(views::AsViewClass<views::MenuSeparator>(submenu->children()[5]),
+            nullptr);
+
+  auto* more_tools_header =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[6]);
+  ASSERT_NE(more_tools_header, nullptr);
+  EXPECT_EQ(more_tools_header->title(),
+            l10n_util::GetStringUTF16(IDS_APP_MENU_MORE_TOOLS_HEADER));
+
+  // Existing items follow the "More tools" header.
+  EXPECT_NE(more_tools->GetMenuItemByID(kActionDevTools), nullptr);
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
 TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
   ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
@@ -2606,7 +2699,7 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
   ASSERT_TRUE(separator);
   EXPECT_EQ(separator->GetOrientation(),
             views::Separator::Orientation::kHorizontal);
-  EXPECT_EQ(separator->GetColorId(), ui::kColorMenuSeparator);
+  EXPECT_EQ(separator->GetColorId(), kColorAppMenuSeparator);
   const gfx::Insets* separator_margins =
       separator->GetProperty(views::kMarginsKey);
   ASSERT_TRUE(separator_margins);
@@ -2684,6 +2777,70 @@ TEST_F(ActionAppMenuWithSearchTest, SearchBarEnabledWithFeatureFlag) {
 }
 
 TEST_F(ActionAppMenuWithSearchTest,
+       FullWidthDividersMatchTonalOutlineInLightAndDarkModes) {
+#if !BUILDFLAG(IS_CHROMEOS)
+  policy::ScopedManagementServiceOverrideForTesting profile_management(
+      policy::ManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::EnterpriseManagementAuthority::DOMAIN_LOCAL);
+#endif
+
+  for (const auto color_mode : {ui::ColorProviderKey::ColorMode::kLight,
+                                ui::ColorProviderKey::ColorMode::kDark}) {
+    SCOPED_TRACE(color_mode == ui::ColorProviderKey::ColorMode::kDark
+                     ? "dark"
+                     : "light");
+    widget_->SetColorModeOverride(color_mode);
+
+    base::MockCallback<base::RepeatingClosure> on_menu_closed;
+    ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+    menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+    ASSERT_TRUE(menu.IsShowing());
+
+    views::MenuItemView* root = menu.root_menu_item_for_testing();
+    ASSERT_TRUE(root);
+    views::SubmenuView* submenu = root->GetSubmenu();
+    ASSERT_TRUE(submenu);
+    const ui::ColorProvider* color_provider = submenu->GetColorProvider();
+    ASSERT_TRUE(color_provider);
+
+    const SkColor tonal_outline =
+        color_provider->GetColor(ui::kColorSysTonalOutline);
+    EXPECT_NE(tonal_outline, gfx::kPlaceholderColor);
+    EXPECT_EQ(color_provider->GetColor(kColorAppMenuBlockButtonBorder),
+              tonal_outline);
+
+    views::Separator* search_separator =
+        GetSeparator(menu.search_bar_for_testing());
+    ASSERT_TRUE(search_separator);
+    EXPECT_EQ(search_separator->GetColorId(), kColorAppMenuSeparator);
+    EXPECT_EQ(color_provider->GetColor(search_separator->GetColorId()),
+              tonal_outline);
+
+#if !BUILDFLAG(IS_CHROMEOS)
+    views::MenuItemView* footer_item =
+        submenu->GetMenuItemAt(submenu->GetMenuItems().size() - 1);
+    ASSERT_TRUE(footer_item);
+    auto* footer_view =
+        views::AsViewClass<AppMenuFooterView>(footer_item->children()[0]);
+    ASSERT_TRUE(footer_view);
+    views::Separator* footer_separator = footer_view->separator_for_testing();
+    ASSERT_TRUE(footer_separator);
+    EXPECT_EQ(footer_separator->GetColorId(), kColorAppMenuSeparator);
+    EXPECT_EQ(color_provider->GetColor(footer_separator->GetColorId()),
+              tonal_outline);
+#endif
+
+    if (color_mode == ui::ColorProviderKey::ColorMode::kDark) {
+      EXPECT_NE(color_provider->GetColor(search_separator->GetColorId()),
+                color_provider->GetColor(ui::kColorMenuSeparator));
+    }
+
+    EXPECT_CALL(on_menu_closed, Run()).Times(1);
+    menu.CloseMenu();
+  }
+}
+
+TEST_F(ActionAppMenuWithSearchTest,
        ClearItemsBelowSearchBarPreservesSearchBar) {
   base::MockCallback<base::RepeatingClosure> on_menu_closed;
   ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
@@ -2756,6 +2913,58 @@ TEST_F(ActionAppMenuWithSearchTest, ClearItemsBelowSearchBarKeepsNotification) {
   EXPECT_NE(menu.GetLabelFontList(kActionUpgradeDialog), nullptr);
   EXPECT_EQ(submenu->GetMenuItems().back(),
             menu.search_bar_for_testing()->parent());
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
+TEST_F(ActionAppMenuWithSearchTest, SearchBarSpacingUniformBelowNotification) {
+  if (!browser_defaults::kShowUpgradeMenuItem) {
+    GTEST_SKIP() << "Upgrade menu item is not supported on this platform.";
+  }
+
+  actions::ActionItem* upgrade_action =
+      actions::ActionManager::Get().FindAction(
+          kActionUpgradeDialog, browser_actions_->root_action_item());
+  ASSERT_NE(upgrade_action, nullptr);
+  upgrade_action->SetVisible(true);
+
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  ASSERT_TRUE(root);
+  views::MenuItemView* upgrade_item =
+      root->GetMenuItemByID(kActionUpgradeDialog);
+  ASSERT_NE(upgrade_item, nullptr);
+
+  AppMenuSearchBarView* search_bar = menu.search_bar_for_testing();
+  ASSERT_NE(search_bar, nullptr);
+  views::Textfield* search_field = GetSearchField(search_bar);
+  ASSERT_NE(search_field, nullptr);
+  views::Separator* separator = GetSeparator(search_bar);
+  ASSERT_NE(separator, nullptr);
+
+  const gfx::Insets* search_bar_margins =
+      search_bar->GetProperty(views::kMarginsKey);
+  ASSERT_NE(search_bar_margins, nullptr);
+  const gfx::Insets* search_field_margins =
+      search_field->GetProperty(views::kMarginsKey);
+  ASSERT_NE(search_field_margins, nullptr);
+
+  // The search bar's top margin compensates for its internal top margin so
+  // that the gap between the notification row and the search field matches the
+  // gap between the search field and the divider below it.
+  EXPECT_EQ(search_bar_margins->top(),
+            search_field_margins->bottom() - search_field_margins->top());
+  const int gap_above_search_field = search_field->GetBoundsInScreen().y() -
+                                     upgrade_item->GetBoundsInScreen().bottom();
+  const int gap_below_search_field = separator->GetBoundsInScreen().y() -
+                                     search_field->GetBoundsInScreen().bottom();
+  EXPECT_EQ(gap_above_search_field, gap_below_search_field);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -2845,13 +3054,15 @@ TEST_F(ActionAppMenuWithSearchTest, SearchQueryShowsOnlyResults) {
 
   // The matched text is highlighted and not treated as a mnemonic.
   EXPECT_EQ(result->title(), u"Downloads");
-  EXPECT_EQ(result->highlight_range(), gfx::Range(0, 9));
+  EXPECT_THAT(result->highlight_ranges(),
+              testing::ElementsAre(gfx::Range(0, 9)));
   EXPECT_FALSE(result->may_have_mnemonics());
 
   // The title and highlight overrides are kept when the bound action changes.
   downloads_action->SetText(u"Changed");
   EXPECT_EQ(result->title(), u"Downloads");
-  EXPECT_EQ(result->highlight_range(), gfx::Range(0, 9));
+  EXPECT_THAT(result->highlight_ranges(),
+              testing::ElementsAre(gfx::Range(0, 9)));
 
   // Clicking a result runs its action.
   EXPECT_CALL(mock_action_invoked_,
@@ -3174,16 +3385,26 @@ TEST_F(ActionAppMenuWithSearchTest,
 
   search_bar->SetText(u"qzxjqzxj");
 
-  // A single "No results" row is the only scrollable row.
+  // A "No results" row, followed by a divider and the "Search in settings" row,
+  // are the only scrollable rows.
   EXPECT_EQ(search_row->parent(), search_row_parent);
   EXPECT_EQ(search_row_parent->GetIndexOf(search_row), search_row_index);
-  ASSERT_EQ(submenu->children().size(), 1u);
+  ASSERT_EQ(submenu->children().size(), 3u);
   auto* const no_results_item =
       views::AsViewClass<views::MenuItemView>(submenu->children()[0]);
   ASSERT_NE(no_results_item, nullptr);
   EXPECT_EQ(no_results_item->title(),
             l10n_util::GetStringUTF16(IDS_SEARCH_NO_RESULTS));
   EXPECT_FALSE(no_results_item->GetEnabled());
+  EXPECT_NE(views::AsViewClass<views::MenuSeparator>(submenu->children()[1]),
+            nullptr);
+  auto* const settings_search_item =
+      views::AsViewClass<views::MenuItemView>(submenu->children()[2]);
+  ASSERT_NE(settings_search_item, nullptr);
+  EXPECT_EQ(
+      settings_search_item->title(),
+      l10n_util::GetStringFUTF16(IDS_APP_MENU_SEARCH_IN_SETTINGS, u"qzxjqzxj"));
+  EXPECT_TRUE(settings_search_item->GetEnabled());
   EXPECT_TRUE(GetSearchIcon(search_bar)->GetVisible());
 
   const views::Separator* separator = GetSeparator(search_bar);
@@ -3363,6 +3584,82 @@ TEST_F(ActionAppMenuWithSearchTest, ClearButtonRestoresNormalMenu) {
   EXPECT_EQ(block_view->GetBoundsInScreen().y() -
                 separator->GetBoundsInScreen().bottom(),
             16);
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
+// Regression test for crbug.com/582788980: canceling search rebuilds the menu
+// while it is open, so disabled items must keep their disabled icon color.
+TEST_F(ActionAppMenuWithSearchTest,
+       CancelSearchPreservesDisabledItemIconColor) {
+  actions::ActionItem* translate_action =
+      actions::ActionManager::Get().FindAction(
+          kActionShowTranslate, browser_actions_->root_action_item());
+  ASSERT_NE(translate_action, nullptr);
+  translate_action->SetImage(
+      ui::ImageModel::FromVectorIcon(kRocketLaunchIcon, ui::kColorIcon));
+  translate_action->SetEnabled(false);
+
+  actions::ActionItem* print_action = actions::ActionManager::Get().FindAction(
+      kActionPrint, browser_actions_->root_action_item());
+  ASSERT_NE(print_action, nullptr);
+  print_action->SetImage(
+      ui::ImageModel::FromVectorIcon(kRocketLaunchIcon, ui::kColorIcon));
+
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  views::MenuItemView* root = menu.root_menu_item_for_testing();
+  ASSERT_NE(root, nullptr);
+  const ui::ColorProvider* color_provider =
+      root->GetSubmenu()->GetColorProvider();
+  ASSERT_NE(color_provider, nullptr);
+  const SkColor disabled_icon_color =
+      color_provider->GetColor(ui::kColorMenuIconDisabled);
+  const SkColor enabled_section_color =
+      color_provider->GetColor(kColorAppMenuToolsAndActionsForeground);
+  ASSERT_NE(disabled_icon_color, enabled_section_color);
+
+  views::MenuItemView* translate_item =
+      root->GetMenuItemByID(kActionShowTranslate);
+  ASSERT_NE(translate_item, nullptr);
+  ASSERT_FALSE(translate_item->GetEnabled());
+  ASSERT_TRUE(translate_item->GetIcon().IsVectorIcon());
+  EXPECT_EQ(translate_item->GetIcon().GetVectorIcon().color().ResolveToSkColor(
+                color_provider),
+            disabled_icon_color);
+
+  AppMenuSearchBarView* search_bar = menu.search_bar_for_testing();
+  ASSERT_NE(search_bar, nullptr);
+  views::Textfield* search_field = GetSearchField(search_bar);
+  ASSERT_NE(search_field, nullptr);
+  search_field->RequestFocus();
+  search_bar->SetText(u"Print");
+  ASSERT_EQ(root->GetMenuItemByID(kActionShowTranslate), nullptr);
+  ASSERT_NE(root->GetMenuItemByID(kActionPrint), nullptr);
+
+  views::test::ButtonTestApi(GetClearButton(search_bar))
+      .NotifyDefaultMouseClick();
+
+  translate_item = root->GetMenuItemByID(kActionShowTranslate);
+  ASSERT_NE(translate_item, nullptr);
+  EXPECT_FALSE(translate_item->GetEnabled());
+  EXPECT_EQ(menu.GetLabelColor(translate_item->GetCommand()), std::nullopt);
+  ASSERT_TRUE(translate_item->GetIcon().IsVectorIcon());
+  EXPECT_EQ(translate_item->GetIcon().GetVectorIcon().color().ResolveToSkColor(
+                color_provider),
+            disabled_icon_color);
+
+  views::MenuItemView* print_item = root->GetMenuItemByID(kActionPrint);
+  ASSERT_NE(print_item, nullptr);
+  EXPECT_TRUE(print_item->GetEnabled());
+  ASSERT_TRUE(print_item->GetIcon().IsVectorIcon());
+  EXPECT_EQ(print_item->GetIcon().GetVectorIcon().color(),
+            ui::ColorVariant(kColorAppMenuToolsAndActionsForeground));
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();
@@ -3565,7 +3862,8 @@ TEST_F(ActionAppMenuWithSearchTest, SearchResultsKeepMenuWidth) {
 
   // Results narrower than the normal rows don't shrink the menu.
   search_bar->SetText(u"qzxjqzxj");
-  ASSERT_EQ(submenu->children().size(), 1u);
+  // "No results", a divider and the "Search in settings" row.
+  ASSERT_EQ(submenu->children().size(), 3u);
   EXPECT_EQ(container->width(), menu_width);
   EXPECT_EQ(submenu->width(), submenu_width);
 
@@ -3748,6 +4046,196 @@ TEST_F(ActionAppMenuWithSearchTest, FlatHeadersKeepDefaultMargin) {
   ASSERT_GE(card_titles.size(), 2u);
   EXPECT_EQ(card_titles[0]->GetTopMargin(), header_margin);
   EXPECT_EQ(card_titles[1]->GetTopMargin(), header_margin * 2);
+
+  EXPECT_CALL(on_menu_closed, Run()).Times(1);
+  menu.CloseMenu();
+}
+
+TEST_F(ActionAppMenuWithSearchTest, DynamicSearchResultClickLogsMetrics) {
+  RecentTabsDynamicMenu recent_tabs_menu(&mock_window_interface_,
+                                         &mock_drag_and_drop_host_);
+
+  auto run_search_and_click =
+      [&](actions::ActionId submenu_id,
+          base::FunctionRef<void(actions::BaseAction*)> populate_submenu,
+          const std::u16string& query) {
+        base::MockCallback<base::RepeatingClosure> on_menu_closed;
+        ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+        actions::BaseAction* submenu = FindBaseAction(root_action_, submenu_id);
+        if (!submenu) {
+          submenu = AddChildBeforeFooter(
+              root_action_,
+              AppMenuActionItem::CreateIndirect(
+                  submenu_id, browser_actions_->root_action_item()));
+        }
+        ASSERT_NE(submenu, nullptr);
+        populate_submenu(submenu);
+
+        menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+        ASSERT_TRUE(menu.IsShowing());
+
+        AppMenuSearchBarView* search_bar = menu.search_bar_for_testing();
+        ASSERT_NE(search_bar, nullptr);
+        search_bar->SetText(query);
+
+        views::MenuItemView* root = menu.root_menu_item_for_testing();
+        ASSERT_NE(root, nullptr);
+        views::MenuItemView* match = nullptr;
+        for (views::MenuItemView* item : root->GetSubmenu()->GetMenuItems()) {
+          if (item->title() == query) {
+            match = item;
+            break;
+          }
+        }
+        ASSERT_NE(match, nullptr) << "Missing search result for: " << query;
+
+        menu.ExecuteCommand(match->GetCommand(), /*mouse_event_flags=*/0);
+
+        EXPECT_CALL(on_menu_closed, Run()).Times(1);
+        menu.CloseMenu();
+      };
+
+  // Nested bookmark inside a folder under kActionBookmarksSubmenu.
+  {
+    base::HistogramTester histogram_tester;
+    run_search_and_click(
+        kActionBookmarksSubmenu,
+        [](actions::BaseAction* submenu) {
+          auto folder = actions::ActionItem::Builder().SetText(u"Work").Build();
+          folder->AddChild(actions::ActionItem::Builder()
+                               .SetText(u"Quarterly Roadmap")
+                               .Build());
+          submenu->AddChild(std::move(folder));
+        },
+        u"Quarterly Roadmap");
+    histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                       MENU_ACTION_BOOKMARK_OPEN, 1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction.OpenBookmark",
+                                      1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction", 1);
+  }
+
+  // Local recent tab under kActionRecentTabsSubmenu.
+  {
+    base::HistogramTester histogram_tester;
+    run_search_and_click(
+        kActionRecentTabsSubmenu,
+        [&recent_tabs_menu](actions::BaseAction* submenu) {
+          RecentTabItem tab(RecentTabItem::Type::kTab, u"Closed Article");
+          tab.set_is_local(true);
+          tab.set_session_id(SessionID::FromSerializedValue(1));
+          tab.set_url(GURL("https://example.com/article"));
+          recent_tabs_menu.CreateRecentTabsActionForTesting(submenu,
+                                                            {std::move(tab)});
+        },
+        u"Closed Article");
+    histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                       MENU_ACTION_RECENT_TAB, 1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction.OpenRecentTab",
+                                      1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction", 1);
+  }
+
+  // Synced tab from another device under kActionOtherDeviceTabsSubmenu.
+  {
+    base::HistogramTester histogram_tester;
+    run_search_and_click(
+        kActionOtherDeviceTabsSubmenu,
+        [&recent_tabs_menu](actions::BaseAction* submenu) {
+          RecentTabItem tab(RecentTabItem::Type::kTab, u"Phone Browser Tab");
+          tab.set_is_local(false);
+          tab.set_session_tag("phone_session");
+          tab.set_session_id(SessionID::FromSerializedValue(2));
+          tab.set_url(GURL("https://example.com/phone"));
+          recent_tabs_menu.CreateRecentTabsActionForTesting(submenu,
+                                                            {std::move(tab)});
+        },
+        u"Phone Browser Tab");
+    histogram_tester.ExpectBucketCount("WrenchMenu.MenuAction",
+                                       MENU_ACTION_OTHER_DEVICE_TAB, 1);
+    histogram_tester.ExpectTotalCount(
+        "WrenchMenu.TimeToAction.OpenOtherDeviceTab", 1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction", 1);
+  }
+
+  // Other profile under kActionProfileSubmenu.
+  {
+    base::HistogramTester histogram_tester;
+    run_search_and_click(
+        kActionProfileSubmenu,
+        [](actions::BaseAction* submenu) {
+          submenu->AddChild(
+              actions::ActionItem::Builder().SetText(u"Work Profile").Build());
+        },
+        u"Work Profile");
+    histogram_tester.ExpectBucketCount(
+        "WrenchMenu.MenuAction", MENU_ACTION_SWITCH_TO_ANOTHER_PROFILE, 1);
+    histogram_tester.ExpectTotalCount(
+        "WrenchMenu.TimeToAction.SwitchToAnotherProfile", 1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction", 1);
+  }
+
+  // Saved tab group under kActionSavedTabGroupsSubmenu.
+  {
+    base::HistogramTester histogram_tester;
+    base::UserActionTester user_action_tester;
+    run_search_and_click(
+        kActionSavedTabGroupsSubmenu,
+        [](actions::BaseAction* submenu) {
+          submenu->AddChild(
+              actions::ActionItem::Builder().SetText(u"Trip Planning").Build());
+        },
+        u"Trip Planning");
+    EXPECT_EQ(user_action_tester.GetActionCount(
+                  "TabGroups_SavedTabGroups_OpenedFromAppMenu"),
+              1);
+    histogram_tester.ExpectTotalCount("WrenchMenu.TimeToAction", 1);
+  }
+}
+
+TEST_F(ActionAppMenuWithSearchTest,
+       EmitsSearchQueryEnteredOnceAndResultClickedOnSearchResult) {
+  base::MockCallback<base::RepeatingClosure> on_menu_closed;
+  ActionAppMenu menu(&mock_window_interface_, on_menu_closed.Get());
+
+  int query_entered_count = 0;
+  int result_clicked_count = 0;
+  auto* const tracker = ui::ElementTracker::GetElementTracker();
+  auto query_sub = tracker->AddCustomEventInAnyContextCallback(
+      kAppMenuSearchQueryEnteredEventId,
+      base::BindLambdaForTesting(
+          [&](ui::TrackedElement*) { ++query_entered_count; }));
+  auto result_sub = tracker->AddCustomEventInAnyContextCallback(
+      kAppMenuSearchResultClickedEventId,
+      base::BindLambdaForTesting(
+          [&](ui::TrackedElement*) { ++result_clicked_count; }));
+
+  menu.RunMenu(button_->button_controller(), views::MenuRunner::NO_FLAGS);
+  ASSERT_TRUE(menu.IsShowing());
+
+  EXPECT_CALL(mock_action_invoked_, Call(kActionShowDownloadsPage, _, _))
+      .Times(2);
+  // Normal menu execution does not emit result clicked.
+  menu.ExecuteCommand(kActionShowDownloadsPage, ui::EF_NONE);
+  EXPECT_EQ(result_clicked_count, 0);
+
+  AppMenuSearchBarView* search_bar = menu.search_bar_for_testing();
+  ASSERT_NE(search_bar, nullptr);
+
+  // Queries below minimum length do not emit; further edits in the same open
+  // emit only once.
+  search_bar->SetText(u"d");
+  EXPECT_EQ(query_entered_count, 0);
+  search_bar->SetText(u"do");
+  EXPECT_EQ(query_entered_count, 1);
+  search_bar->SetText(u"dow");
+  search_bar->SetText(u"");
+  search_bar->SetText(u"downloads");
+  EXPECT_EQ(query_entered_count, 1);
+
+  menu.ExecuteCommand(kActionShowDownloadsPage, ui::EF_NONE);
+  EXPECT_EQ(result_clicked_count, 1);
 
   EXPECT_CALL(on_menu_closed, Run()).Times(1);
   menu.CloseMenu();

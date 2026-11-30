@@ -155,7 +155,6 @@ ExistingTabGroupSubMenuModel::GetMenuItemsFromModel(
         current_model->group_model()->GetTabGroup(group);
     const std::u16string group_title = tab_group->visual_data()->title();
     // TODO(dljames): Add method to tab_group.cc to return displayed_title.
-    // TODO(dljames): Add unit tests for all of tab_group.h
     const std::u16string displayed_title =
         group_title.empty() ? tab_groups::GetGroupContentString(tab_group)
                             : group_title;
@@ -333,15 +332,8 @@ void ExistingTabGroupSubMenuModel::AddSelectedTabsToOpenGroup(
     return;
   }
 
-  // Unpin the tabs before moving from end
-  for (int i = static_cast<int>(tabs.size()) - 1; i >= 0; --i) {
-    tabs::TabInterface* tab = tabs[i].Get();
-    if (tab && tab->IsPinned()) {
-      model()->SetTabPinned(model()->GetIndexOfTab(tab), false);
-    }
-  }
-  // Unpinning can move tabs; populate `selected_indices` for
-  // MoveToExistingWindow.
+  // `MoveToExistingWindow` clears pinned state when inserting into `group`, so
+  // avoid unpinning in place on the source model.
   std::vector<int> selected_indices;
   for (tabs::TabHandle tab : tabs) {
     tabs::TabInterface* tab_ptr = tab.Get();
@@ -350,7 +342,7 @@ void ExistingTabGroupSubMenuModel::AddSelectedTabsToOpenGroup(
     }
   }
   model()->delegate()->MoveToExistingWindow(selected_indices,
-                                            browser_index.value());
+                                            browser_index.value(), group);
 
   TabStripModel* const found_model =
       browsers[browser_index.value()]->GetTabStripModel();

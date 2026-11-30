@@ -21,14 +21,16 @@ import type {Url} from '//resources/mojo/url/mojom/url.mojom-webui.js';
 
 import type {PageMetadata as PageMetadataMojo} from '../ai_page_content_metadata.mojom-webui.js';
 import {enumFromClient, enumToClient} from '../enum_conversions.js';
-import type {                                                    //
-             AdditionalContext as AdditionalContextMojo,         //
-             AdditionalContextPart as AdditionalContextPartMojo, //
-             AnnotatedPageData as AnnotatedPageDataMojo,         //
-             CaptureRegionResult as CaptureRegionResultMojo,     //
-             ConversationInfo as ConversationInfoMojo,           //
-             CounterAbuseVerdict as CounterAbuseVerdictMojo,     //
-             CreateTabOptions as CreateTabOptionsMojo,           //
+import type {                                                      //
+             ActionFirstSuggestions as ActionFirstSuggestionsMojo, //
+             ActuationLocalityState as ActuationLocalityStateMojo, //
+             AdditionalContext as AdditionalContextMojo,           //
+             AdditionalContextPart as AdditionalContextPartMojo,   //
+             AnnotatedPageData as AnnotatedPageDataMojo,           //
+             CaptureRegionResult as CaptureRegionResultMojo,       //
+             ConversationInfo as ConversationInfoMojo,             //
+             CounterAbuseVerdict as CounterAbuseVerdictMojo,       //
+             CreateTabOptions as CreateTabOptionsMojo,             //
              DataTransferActionsBlockedNotice as DataTransferActionsBlockedNoticeMojo, //
              DriveFileSelection as DriveFileSelectionMojo,                   //
              DrivePickerOptions as DrivePickerOptionsMojo,                   //
@@ -68,6 +70,8 @@ import {                                                             //
   WebClientMode as WebClientModeMojo,                                //
 } from '../glic.mojom-webui.js';
 import type {                                                   //
+             ActionFirstSuggestions,                            //
+             ActuationLocalityState,                            //
              AdditionalContext,                                 //
              AdditionalContextPart,                             //
              AnnotatedPageData,                                 //
@@ -109,6 +113,7 @@ import type {                                                   //
              ZssConfig,                                         //
 } from '../glic_api/glic_api.js';
 import {                           //
+  ActuationLocality,               //
   DEFAULT_INNER_TEXT_BYTES_LIMIT,  //
   DEFAULT_PDF_SIZE_LIMIT,          //
   MicrophoneStatus,                //
@@ -897,4 +902,30 @@ export function drivePickerOptionsFromClient(
   return {
     accountId: options?.accountId ?? '',
   };
+}
+
+export function actionFirstSuggestionsToClient(
+    suggestions: ActionFirstSuggestionsMojo|null): ActionFirstSuggestions|
+    undefined {
+  if (!suggestions) {
+    return undefined;
+  }
+  return replaceProperties(suggestions, {
+    tabId: idToClient(suggestions.tabId),
+  });
+}
+
+export function actuationLocalityStateToClient(
+    state: ActuationLocalityStateMojo): ActuationLocalityState {
+  if (state.localTab) {
+    return {
+      locality: state.localTab.isAdjacent ? ActuationLocality.ADJACENT_TAB :
+                                            ActuationLocality.OTHER_LOCAL_TAB,
+      actuationTabId: idToClient(state.localTab.tabId),
+    };
+  }
+  if (!state.notLocal) {
+    console.error('Invalid ActuationLocalityStateMojo');
+  }
+  return {locality: ActuationLocality.NOT_LOCAL};
 }

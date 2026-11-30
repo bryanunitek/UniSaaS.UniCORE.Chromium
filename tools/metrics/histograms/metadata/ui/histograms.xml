@@ -38,6 +38,8 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.IfChange(CreationSource) -->
 
+<!-- Note: kUnknown and kTest are not recorded as histogram variants. -->
+
 <variants name="CreationSource">
   <variant name=".AllSources" summary="Aggregated across all sources"/>
   <variant name=".DragToNewWindow"
@@ -352,6 +354,22 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="DefaultBrowser.ChangeDetectedNotification.TimeUntilDefaultWithoutClick"
+    units="ms" expires_after="2027-08-06">
+  <owner>alsan@chromium.org</owner>
+  <owner>atharvmaan@chromium.org</owner>
+  <owner>koretadaniel@chromium.org</owner>
+  <owner>chrome-desktop-ui-waterloo@google.com</owner>
+  <summary>
+    Duration between displaying the default-browser-changed OS notification and
+    Chrome becoming the default browser again without the user clicking or
+    dismissing the notification (at which point Chrome closes the notification).
+    Recorded once per closed notification if it is still displayed when the
+    return to default is detected.
+  </summary>
+</histogram>
+
 <histogram name="DefaultBrowser.InfoBar.TimesShownBeforeAccept" units="count"
     expires_after="2027-04-11">
   <owner>agale@chromium.org</owner>
@@ -647,8 +665,35 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram
+    name="InitialWebUI.NewWindow{CreationSource}.{ExistingWindow}.BrowserWindow.FirstPaint.FromTrigger3"
+    units="ms" expires_after="2027-05-23">
+  <owner>mych@chromium.org</owner>
+  <owner>chrome-webium-product-eng@google.com</owner>
+  <summary>
+    Records the time from the user input that opened a new browser window to the
+    window's first paint. It is recorded only when Chrome knows when that input
+    happened. Today that means the Ctrl+N and Ctrl+Shift+N shortcuts on Windows,
+    Linux, and ChromeOS, and dragging a tab out of the tab strip into a new
+    window, timed from the move that pulls the tab out rather than from the
+    start of the drag. Windows opened any other way, such as from the app menu,
+    with Cmd+N on macOS, or from a link, are not recorded yet, and
+    session-restore windows never are. Those windows still record
+    FromConstructor3, so comparing the two counts for one source shows how many
+    windows this histogram covers. On Windows and Linux Wayland, the input time
+    is when Chrome receives the event, so time the event waits in the OS is not
+    included. Other platforms take it at other points, so compare this histogram
+    within one platform. {CreationSource} {ExistingWindow}.
+
+    This is only recorded for desktop platforms when the InitialWebUIMetrics is
+    enabled.
+  </summary>
+  <token key="CreationSource" variants="CreationSource"/>
+  <token key="ExistingWindow" variants="ExistingWindow"/>
+</histogram>
+
+<histogram
     name="InitialWebUI.NewWindow{CreationSource}.{ExistingWindow}.BrowserWindow.FirstPaint.{StartPoint}{Version}"
-    units="ms" expires_after="2027-03-14">
+    units="ms" expires_after="2027-05-23">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -710,7 +755,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.NewWindow{CreationSource}.{ExistingWindow}.ReloadButton.{PaintType}.{StartPoint}{Version}"
-    units="ms" expires_after="2027-03-14">
+    units="ms" expires_after="2027-05-23">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -755,7 +800,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InitialWebUI.ReloadButton.InputCount"
-    enum="ReloadButtonInputType" expires_after="2027-03-21">
+    enum="ReloadButtonInputType" expires_after="2027-05-23">
   <owner>mych@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1024,7 +1069,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="InitialWebUI.Toolbar.ProcessAlreadyExistsForTheSameProfileOnCreation"
-    enum="Boolean" expires_after="2027-03-21">
+    enum="Boolean" expires_after="2027-05-23">
   <owner>leimy@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1063,7 +1108,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InitialWebUI.Toolbar.RenderProcessGone"
-    enum="TerminationStatus" expires_after="2026-07-05">
+    enum="TerminationStatus" expires_after="2027-11-25">
   <owner>leimy@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
@@ -1073,16 +1118,22 @@ chromium-metrics-reviews@google.com.
     `PrimaryMainFrameRenderProcessGone()` signal including the normal
     termination (i.e. `TERMINATION_STATUS_NORMAL_TERMINATION` and
     `TERMINATION_STATUS_STILL_RUNNING`).
+
+    Warning: this histogram was expired from 2026-07-05 to 2026-11-25; data may
+    be missing.
   </summary>
 </histogram>
 
 <histogram name="InitialWebUI.Toolbar.RenderProcessGoneExceedingRecoveryLimit"
-    enum="Boolean" expires_after="2026-07-05">
+    enum="Boolean" expires_after="2027-11-25">
   <owner>leimy@chromium.org</owner>
   <owner>chrome-webium-product-eng@google.com</owner>
   <summary>
     Record the number of times that the Web UI Toolbar render process is
     terminated abnormmaly and it exceeds the recovery limit.
+
+    Warning: this histogram was expired from 2026-07-05 to 2026-11-25; data may
+    be missing.
   </summary>
 </histogram>
 
@@ -1100,7 +1151,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="RenderTextHarfBuzz.GetFallbackFontsTime" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>dayeung@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <summary>
@@ -1111,7 +1162,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="RenderTextHarfBuzz.GetFallbackFontTime" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>dayeung@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <summary>
@@ -1129,7 +1180,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="RenderTextHarfBuzz.ShapeRunsFallback" enum="ShapeRunFallback"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>dayeung@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <summary>
@@ -1139,7 +1190,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="RenderTextHarfBuzz.ShapeRunsWithFallbackFontsTime" units="ms"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>dayeung@chromium.org</owner>
   <owner>etienneb@chromium.org</owner>
   <summary>
@@ -1200,7 +1251,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Snackbar.QueueDepthAtInsertion" units="Snackbars"
-    expires_after="2026-12-31">
+    expires_after="2027-11-23">
   <owner>vpasupathy@google.com</owner>
   <owner>chrome-ui-security-bugs@google.com</owner>
   <summary>
@@ -1221,7 +1272,7 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Snackbar.TimerDrift" units="ms" expires_after="2026-12-31">
+<histogram name="Snackbar.TimerDrift" units="ms" expires_after="2027-11-23">
   <owner>vpasupathy@google.com</owner>
   <owner>chrome-ui-security-bugs@google.com</owner>
   <summary>
@@ -1460,7 +1511,7 @@ features through Chrome Labs. -->
 </histogram>
 
 <histogram name="WebUI.Settings.PathVisited" enum="WebUISettingsPathHashes"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>dschuyler@chromium.org</owner>
   <owner>tbuckley@chromium.org</owner>
   <owner>bettes@chromium.org</owner>
@@ -1501,8 +1552,9 @@ features through Chrome Labs. -->
     chrome://webui-toolbar.top-chrome). Not recorded directly: when the
     WebiumMetricsMapping feature is enabled, SubprocessMetricsProvider renames
     those samples to this histogram as it merges histograms from top-chrome
-    WebUI renderers, per the Finch-provided MetricsNameMappingConfiguration.
-    Those samples then no longer count toward
+    WebUI renderers, per Chrome's built-in top-chrome mapping rule, which
+    overrides the Finch-provided MetricsNameMappingConfiguration. Those samples
+    then no longer count toward
     Graphics.Smoothness.PercentDroppedFrames3.AllSequences, which separates jank
     in top-chrome WebUI from jank in web content.
   </summary>
@@ -1581,7 +1633,7 @@ features through Chrome Labs. -->
 </histogram>
 
 <histogram name="WrenchMenu.MenuAction" enum="WrenchMenuAction"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>ainslie@chromium.org</owner>
   <owner>edwardjung@chromium.org</owner>
   <summary>Number of times that each menu item is clicked.</summary>
@@ -1678,6 +1730,7 @@ features through Chrome Labs. -->
     <variant name=".SavedTabGroupPin"/>
     <variant name=".SavePage"/>
     <variant name=".ScheduledRestartDialog"/>
+    <variant name=".SearchInSettings"/>
     <variant name=".SeeDeviceTabs"/>
     <variant name=".SendToDevices"/>
     <variant name=".SetBrowserAsDefault"/>

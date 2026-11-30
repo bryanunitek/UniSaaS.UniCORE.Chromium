@@ -73,6 +73,7 @@ source_set("impl") {
     "//chrome/browser/context_hub",
     "//chrome/browser/devtools",
     "//chrome/browser/engagement",
+    "//chrome/browser/enterprise",
     "//chrome/browser/external_protocol",
     "//chrome/browser/first_run",
     "//chrome/browser/gcm",
@@ -82,7 +83,6 @@ source_set("impl") {
     "//chrome/browser/gpu",
     "//chrome/browser/hid",
     "//chrome/browser/lifetime",
-    "//chrome/browser/login_detection",
     "//chrome/browser/media",
     "//chrome/browser/media/prefs",
     "//chrome/browser/media/router:media_router_feature",
@@ -161,6 +161,7 @@ source_set("impl") {
     "//components/language/core/browser",
     "//components/lens:buildflags",
     "//components/lens:enterprise_policy",
+    "//components/login_detection",
     "//components/lookalikes/core",
     "//components/media_device_salt",
     "//components/metrics/demographics",
@@ -587,6 +588,7 @@ source_set("unit_tests") {
     "//chrome/common:non_code_constants",
     "//chrome/test:test_support",
     "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//components/enterprise/isolated_mode:test_support",
     "//components/language/core/browser",
     "//components/os_crypt/async/browser",
     "//components/os_crypt/async/browser:test_support",
@@ -625,6 +627,10 @@ source_set("unit_tests") {
     deps += [ "//chrome/browser/flags:flags_android" ]
   } else {
     sources += [ "persistent_renderer_prefs_unittest.cc" ]
+  }
+
+  if (is_chromeos) {
+    deps += [ "//ash/constants" ]
   }
 
   # TODO(crbug.com/40031409): Fix code that adds exit-time destructors and

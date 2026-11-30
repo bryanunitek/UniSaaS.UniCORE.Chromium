@@ -62,7 +62,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Platform.BootMode.FirmwareWriteProtect.{FirmwareType}"
-    enum="Platform.BootMode.FirmwareWriteProtect" expires_after="2026-11-29">
+    enum="Platform.BootMode.FirmwareWriteProtect" expires_after="2027-11-20">
   <owner>enlightened@chromium.org</owner>
   <owner>chromeos-hardening@google.com</owner>
   <summary>
@@ -617,16 +617,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Platform.DiskUsage.UsersOnDevice" units="units"
-    expires_after="M85">
-  <owner>achuith@chromium.org</owner>
-  <owner>omrilio@chromium.org</owner>
-  <summary>
-    Number of user home dirs on device. Logged once a day, if disk usage is
-    high.
-  </summary>
-</histogram>
-
 <histogram name="Platform.DiskUsageChronos" units="KB"
     expires_after="2027-04-11">
   <owner>sarthakkukreti@google.com</owner>
@@ -998,7 +988,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Platform.Fwupd.ActivateStatus" enum="FwupdReturnValue"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>rishbhagr@google.com</owner>
   <owner>chromeos-fwupd@google.com</owner>
   <summary>
@@ -1008,7 +998,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Platform.Fwupd.UpdateDuration" units="seconds"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>rishabhagr@google.com</owner>
   <owner>chromeos-fwupd@google.com</owner>
   <summary>
@@ -1018,7 +1008,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Platform.Fwupd.UpdateStatus" enum="FwupdReturnValue"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>rishabhagr@google.com</owner>
   <owner>chromeos-fwupd@google.com</owner>
   <summary>
@@ -2491,22 +2481,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Platform.Ti50.ARVCount{CountType}" units="GSC resets"
-    expires_after="2025-07-06">
-  <owner>jettrink@google.com</owner>
-  <owner>cros-hwsec+uma@google.com</owner>
-  <summary>
-    The count of potential GSC resets for AP RO Verification due to system
-    event.
-  </summary>
-  <token key="CountType">
-    <variant name="Combined"/>
-    <variant name="ExternalWp"/>
-    <variant name="InternalWp"/>
-    <variant name="SettingsChange"/>
-  </token>
-</histogram>
-
 <histogram name="Platform.TPM.ApRoVerificationTime" units="ms"
     expires_after="2028-01-31">
   <owner>granaghan@google.com</owner>
@@ -2706,7 +2680,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Platform.TPM.VersionFingerprint" enum="TPMVersionFingerprint"
-    expires_after="2027-03-21">
+    expires_after="2027-05-23">
   <owner>apronin@chromium.org</owner>
   <owner>cros-hwsec+uma@google.com</owner>
   <summary>

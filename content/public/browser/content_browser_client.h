@@ -854,13 +854,10 @@ class CONTENT_EXPORT ContentBrowserClient {
   // by features like the WebUI reload button.
   virtual bool IsInitialWebUIURL(const GURL& url);
 
-  // Returns true if the given `url` hosts a Top Chrome WebUI.
-  // This allows the embedder to identify WebUIs that are part of the browser
-  // chrome, e.g., Tab Search, Side Panel, Initial WebUI etc., so that content/
-  // can apply specific process-sharing or metric-gathering logic.
-  //
-  // This function is defined on all platforms, but is expected to always return
-  // false on platforms that do not support Top Chrome WebUIs, e.g., Android.
+  // Returns true if `url` is a Top Chrome WebUI, i.e. a WebUI that is part of
+  // the embedder's browser UI rather than web content (e.g. Tab Search in
+  // Chrome). A renderer process created for such a WebUI is treated specially;
+  // see `RenderProcessHost::IsForTopChromeWebUI()`. Returns false by default.
   virtual bool IsTopChromeWebUIURL(const GURL& url);
 
   // Returns true if the given `render_frame_host` is allowed to use MojoJS
@@ -1215,19 +1212,6 @@ class CONTENT_EXPORT ContentBrowserClient {
   // Called from the GeneratedCodeCache thread.
   virtual std::string GetWebUIHostnameForCodeCacheMetrics(
       const GURL& webui_url) const;
-
-  // Returns true if WebUI bundled code caching is supported for `site_url`.
-  // This is evaluated once per renderer process, using the site URL the
-  // process was locked with. WebUIs that share a process lock (see
-  // `WebUIConfig::process_lock_host()`) must therefore return the same value.
-  virtual bool IsWebUIBundledCodeCachingEnabled(const GURL& site_url) const;
-
-  // Gets a mapping from the WebUI resource URL to its corresponding bundled
-  // bytecode cache resource ID. These mappings are used at load-time in
-  // renderers to get the appropriate bytecode cache during WebUI resource
-  // fetch. This mapping is propagated once to renderers once shortly after
-  // process-lock to ensure it's available for all subsequent resource fetches.
-  virtual base::flat_map<GURL, int> GetWebUIResourceUrlToCodeCacheMap() const;
 
   // Informs the embedder that a certificate error has occurred. If
   // |overridable| is true and if |strict_enforcement| is false, the user

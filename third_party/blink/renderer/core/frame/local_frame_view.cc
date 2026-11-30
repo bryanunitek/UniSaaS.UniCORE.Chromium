@@ -2728,6 +2728,23 @@ void LocalFrameView::UpdateLifecyclePhasesInternal(
 
   auto old_force_commit_criteria = ForceCommitCriteria();
 
+  // Runs `func` on every non-throttled local frame view, with script allowed.
+  // Returns true if `func` returned true for any of them, meaning the
+  // lifecycle needs to be repeated.
+  auto run_with_script_allowed = [this](auto func) -> bool {
+    ScriptForbiddenScope::AllowUserAgentScript allow_script;
+    base::AutoReset<DocumentLifecycle::LifecycleState> saved_target_state(
+        &target_state_, DocumentLifecycle::kUninitialized);
+    bool result = false;
+    ForAllNonThrottledLocalFrameViews(
+        [&func, &result](LocalFrameView& frame_view) {
+          if (func(frame_view)) {
+            result = true;
+          }
+        });
+    return result;
+  };
+
   // Run style, layout, compositing, and prepaint lifecycle phases, followed by
   // post-layout steps (such as post-layout intersection observations, resize
   // observations, container query list notifications, and view transitions).
@@ -2830,20 +2847,27 @@ void LocalFrameView::UpdateLifecyclePhasesInternal(
     if (needs_to_repeat_lifecycle)
       continue;
 
-    {
-      ScriptForbiddenScope::AllowUserAgentScript allow_script;
-      base::AutoReset<DocumentLifecycle::LifecycleState> saved_target_state(
-          &target_state_, DocumentLifecycle::kUninitialized);
-
-      ForAllNonThrottledLocalFrameViews(
-          [&needs_to_repeat_lifecycle,
-           &target_state](LocalFrameView& frame_view) {
-            bool result = frame_view.RunResizeObserverSteps(target_state);
-            needs_to_repeat_lifecycle = needs_to_repeat_lifecycle || result;
-          });
+    // Clear the suggested (autofill preview) values of form controls that
+    // entered a canvas subtree. That rebuilds their user-agent shadow trees,
+    // which can move focus and run script, so it can't be done where they
+    // enter the canvas subtree (e.g. during slot assignment recalc). It must
+    // happen before paint, so that the suggested values are never painted
+    // into a canvas. See
+    // HTMLFormControlElementWithState::ScheduleClearSuggestedValueForCanvas().
+    if (run_with_script_allowed([](LocalFrameView& frame_view) {
+          return frame_view.frame_->GetDocument()
+              ->ClearScheduledSuggestedValuesForCanvas();
+        })) {
+      if (RuntimeEnabledFeatures::RunSnapshotPostLayoutStateStepsEnabled()) {
+        should_run_post_layout_snapshot_client_steps = true;
+      }
+      continue;
     }
+
     // Only run the rest of the steps here if resize observer is done.
-    if (needs_to_repeat_lifecycle) {
+    if (run_with_script_allowed([target_state](LocalFrameView& frame_view) {
+          return frame_view.RunResizeObserverSteps(target_state);
+        })) {
       if (RuntimeEnabledFeatures::RunSnapshotPostLayoutStateStepsEnabled()) {
         should_run_post_layout_snapshot_client_steps = true;
       }
@@ -2859,20 +2883,14 @@ void LocalFrameView::UpdateLifecyclePhasesInternal(
     if (should_run_container_query_list_steps &&
         RuntimeEnabledFeatures::ElementMatchContainerEnabled()) {
       should_run_container_query_list_steps = false;
-      ScriptForbiddenScope::AllowUserAgentScript allow_script;
-      base::AutoReset<DocumentLifecycle::LifecycleState> saved_target_state(
-          &target_state_, DocumentLifecycle::kUninitialized);
-      ForAllNonThrottledLocalFrameViews(
-          [&needs_to_repeat_lifecycle](LocalFrameView& frame_view) {
-            bool result = frame_view.RunContainerQueryListSteps();
-            needs_to_repeat_lifecycle = needs_to_repeat_lifecycle || result;
-          });
-    }
-    if (needs_to_repeat_lifecycle) {
-      if (RuntimeEnabledFeatures::RunSnapshotPostLayoutStateStepsEnabled()) {
-        should_run_post_layout_snapshot_client_steps = true;
+      if (run_with_script_allowed([](LocalFrameView& frame_view) {
+            return frame_view.RunContainerQueryListSteps();
+          })) {
+        if (RuntimeEnabledFeatures::RunSnapshotPostLayoutStateStepsEnabled()) {
+          should_run_post_layout_snapshot_client_steps = true;
+        }
+        continue;
       }
-      continue;
     }
 
     // ViewTransition mutates the tree and mirrors post layout transform for
@@ -5122,11 +5140,8 @@ void LocalFrameView::CrossOriginToParentFrameChanged() {
       }
       view.ScheduleVisualUpdateForPaintInvalidationIfNeeded();
     }
-    view.ForAllChildLocalFrameViews([&self](LocalFrameView& child_view) {
-      if (HasSameOriginLocalParentFrame(child_view.GetFrame())) {
-        self(self, child_view);
-      }
-    });
+    view.ForAllChildLocalFrameViews(
+        [&self](LocalFrameView& child_view) { self(self, child_view); });
   };
   invalidate_subtree(invalidate_subtree, *this);
 }
@@ -5374,6 +5389,13 @@ void LocalFrameView::UpdateRenderThrottlingStatus(bool hidden_for_throttling,
 
   if (was_throttled != CanThrottleRendering())
     RenderThrottlingStatusChanged();
+
+  if (was_display_locked != IsDisplayLockThrottled()) {
+    auto lifecycle_observers = lifecycle_observers_;
+    for (const auto& observer : lifecycle_observers) {
+      observer.key->DisplayLockedStateChanged(*this);
+    }
+  }
 
   if (was_hidden != IsHiddenForThrottling() ||
       was_subtree_throttled != IsSubtreeThrottled() ||
@@ -5931,28 +5953,52 @@ bool LocalFrameView::RemovePendingOpacityUpdate(const LayoutObject& object) {
 
 bool LocalFrameView::ExecuteAllPendingUpdates() {
   DCHECK(GetFrame().IsLocalRoot() || !IsAttached());
+  // Copy to a local weak set before iterating, since executing an update may
+  // detach layout objects and mutate the pending updates set.
+  auto take_as_weak_set = [](GCedHeapHashSet<Member<LayoutObject>>& updates) {
+    HeapHashSet<WeakMember<LayoutObject>> result;
+    result.ReserveCapacityForSize(updates.size());
+    for (LayoutObject* object : updates) {
+      result.insert(object);
+    }
+    updates.clear();
+    return result;
+  };
   bool updated = false;
-  ForAllNonThrottledLocalFrameViews([&updated](LocalFrameView& frame_view) {
+  ForAllNonThrottledLocalFrameViews([&updated, &take_as_weak_set](
+                                        LocalFrameView& frame_view) {
     if (frame_view.pending_opacity_updates_ &&
         !frame_view.pending_opacity_updates_->empty()) {
-      for (LayoutObject* object : *frame_view.pending_opacity_updates_) {
+      for (const WeakMember<LayoutObject>& weak_object :
+           take_as_weak_set(*frame_view.pending_opacity_updates_)) {
+        LayoutObject* object = LayoutObject::GetWeak(weak_object);
+        if (!object ||
+            !PaintPropertyTreeBuilder::CanDoDeferredOpacityNodeUpdate(
+                *object)) {
+          continue;
+        }
         DCHECK(
             !DisplayLockUtilities::LockedAncestorPreventingPrePaint(*object));
         PaintPropertyTreeBuilder::DirectlyUpdateOpacityValue(*object);
+        updated = true;
       }
-      updated = true;
-      frame_view.pending_opacity_updates_->clear();
     }
     if (frame_view.pending_transform_updates_ &&
         !frame_view.pending_transform_updates_->empty()) {
-      for (LayoutObject* object : *frame_view.pending_transform_updates_) {
+      for (const WeakMember<LayoutObject>& weak_object :
+           take_as_weak_set(*frame_view.pending_transform_updates_)) {
+        LayoutObject* object = LayoutObject::GetWeak(weak_object);
+        if (!object ||
+            !PaintPropertyTreeBuilder::CanDoDeferredTransformNodeUpdate(
+                *object)) {
+          continue;
+        }
         DCHECK(
             !DisplayLockUtilities::LockedAncestorPreventingPrePaint(*object));
         PaintPropertyTreeBuilder::DirectlyUpdateTransformMatrix(*object);
+        frame_view.SetIntersectionObservationState(kDesired);
+        updated = true;
       }
-      updated = true;
-      frame_view.SetIntersectionObservationState(kDesired);
-      frame_view.pending_transform_updates_->clear();
     }
   });
   return updated;
@@ -5997,15 +6043,22 @@ bool LocalFrameView::HasPendingStickyUpdate(
 }
 
 void LocalFrameView::ExecutePendingStickyUpdates() {
-  if (pending_sticky_updates_) {
+  if (pending_sticky_updates_ && !pending_sticky_updates_->empty()) {
     UseCounter::Count(frame_->GetDocument(), WebFeature::kPositionSticky);
+
+    // Move to a local set before iterating, since updating sticky constraints
+    // may detach layout objects and mutate `pending_sticky_updates_`.
+    HeapHashSet<Member<PaintLayerScrollableArea>> sticky_updates;
+    pending_sticky_updates_->swap(sticky_updates);
 
     // Iteration order of the scrollable-areas doesn't matter as
     // sticky-positioned objects are contained within each scrollable-area.
-    for (PaintLayerScrollableArea* scrollable_area : *pending_sticky_updates_) {
+    for (PaintLayerScrollableArea* scrollable_area : sticky_updates) {
+      if (!scrollable_area->GetLayoutBox()) {
+        continue;
+      }
       scrollable_area->UpdateAllStickyConstraints();
     }
-    pending_sticky_updates_->clear();
   }
 }
 
@@ -6097,13 +6150,21 @@ void LocalFrameView::RemovePendingScrollMarkerSelectionUpdate(
 }
 
 void LocalFrameView::ExecutePendingScrollMarkerSelectionUpdates() {
-  if (pending_scroll_marker_selection_updates_) {
-    for (const auto& update : *pending_scroll_marker_selection_updates_) {
+  if (pending_scroll_marker_selection_updates_ &&
+      !pending_scroll_marker_selection_updates_->empty()) {
+    // Move to a local map before iterating, since scrolling a marker into view
+    // may detach layout objects and mutate
+    // `pending_scroll_marker_selection_updates_`.
+    HeapHashMap<Member<ScrollMarkerGroupPseudoElement>, bool> selection_updates;
+    pending_scroll_marker_selection_updates_->swap(selection_updates);
+    for (const auto& update : selection_updates) {
       ScrollMarkerGroupPseudoElement* scroll_marker_group = update.key;
+      if (!scroll_marker_group->GetLayoutBox()) {
+        continue;
+      }
       scroll_marker_group->ScrollSelectedIntoView(
           /*apply_snap_alignment*/ update.value);
     }
-    pending_scroll_marker_selection_updates_->clear();
   }
 }
 

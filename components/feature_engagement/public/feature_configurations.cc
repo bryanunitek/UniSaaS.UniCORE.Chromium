@@ -1755,7 +1755,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per week.
     // * Up to 3 times per year.
     // * And only as long as the user has never initiated price tracking from
-    // the menu.
+    // the menu or the toolbar button.
     FeatureConfig config;
     config.valid = true;
     config.availability = kAlwaysAvailable;
@@ -1766,6 +1766,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.event_configs.insert(
         EventConfig("shopping_list_menu_item_iph_triggered",
                     Comparator(LESS_THAN, 3), /*window=*/360, /*storage=*/360));
+    config.event_configs.insert(
+        EventConfig("shopping_list_track_price_from_toolbar",
+                    Comparator(EQUAL, 0), /*window=*/360, /*storage=*/360));
     config.used =
         EventConfig("shopping_list_track_price_from_menu", Comparator(EQUAL, 0),
                     /*window=*/360, /*storage=*/360);
@@ -2349,36 +2352,6 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     return config;
   }
 
-  if (kIPHAutofillAtMemoryFeature.name == feature->name) {
-    // A config that allows the Autofill At Memory IPH to be shown when:
-    // * it has been shown less than 3 times in the last 90 days;
-    // * the feature has not been used yet.
-    // The IPH will not be shown if any other IPH has been shown in the same
-    // session.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = kAlwaysAvailable;
-    config.session_rate = Comparator(EQUAL, 0);
-    config.trigger =
-        EventConfig("autofill_at_memory_iph_trigger", Comparator(LESS_THAN, 3),
-                    /*window=*/90, /*storage=*/360);
-    config.used =
-        EventConfig("autofill_at_memory_iph_used", Comparator(EQUAL, 0),
-                    /*window=*/90, /*storage=*/360);
-
-    // This promo blocks specific promos in the same session.
-    config.session_rate_impact.type = SessionRateImpact::Type::EXPLICIT;
-    config.session_rate_impact.affected_features.emplace();
-    config.session_rate_impact.affected_features->push_back(
-        "IPH_AutofillVirtualCardSuggestion");
-    config.session_rate_impact.affected_features->push_back(
-        "IPH_AutofillVirtualCardCVCSuggestion");
-    config.session_rate_impact.affected_features->push_back(
-        "IPH_AutofillCardInfoRetrievalSuggestion");
-
-    return config;
-  }
-
   if (kIPHAutofillCardInfoRetrievalSuggestionFeature.name == feature->name) {
     // A config that allows the card info retrieval suggestion IPH to be shown
     // when it has been shown less than three times in last 90 days and only
@@ -2543,9 +2516,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   }
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  // This is enabled on both Desktop and Desktop Android. However, this feature
-  // is auto-configured dynamically by the Feature Engagement service on Desktop
-  // (see
+  // These are enabled on both Desktop and Desktop Android. However, these
+  // features are auto-configured dynamically by the Feature Engagement service
+  // on Desktop (see
   // components/feature_engagement/browser/user_data/feature_engagement_tracker.h).
   // Manual configuration is explicitly bypassed on Desktop (and only done here
   // on Android) to prevent test failures in
@@ -2563,6 +2536,26 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.used =
         EventConfig("extensions_pinned_by_default_used", Comparator(EQUAL, 0),
                     /*window=*/360, /*storage=*/360);
+    return config;
+  }
+
+  if (kIPHExtensionsManageSiteAccessTutorial.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    // Installing an extension on Desktop Android can show a post-install IPH
+    // (e.g. `kIPHExtensionsManageToolbarFeature` or
+    // `kIPHExtensionsPinnedByDefaultFeature`) in the same session; allow `< 2`
+    // so this promo can still trigger when the user navigates to a site to try
+    // the extension.
+    config.session_rate = Comparator(LESS_THAN, 2);
+    config.trigger =
+        EventConfig("extensions_manage_site_access_tutorial_trigger",
+                    Comparator(LESS_THAN, 1), /*window=*/k10YearsInDays,
+                    /*storage=*/k10YearsInDays);
+    config.used = EventConfig(events::kExtensionsManageSiteAccessUsed,
+                              Comparator(EQUAL, 0), /*window=*/k10YearsInDays,
+                              /*storage=*/k10YearsInDays);
     return config;
   }
 #endif
@@ -3578,8 +3571,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
                     Comparator(LESS_THAN, 5), /*window=*/kMaxWindowPeriod,
                     /*storage=*/kMaxStoragePeriod);
     config.used =
-        EventConfig(events::kIOSGeminiWhatCanGeminiDoTapped, kAlwaysTrue,
-                    kMaxStoragePeriod, kMaxStoragePeriod);
+        EventConfig(events::kIOSGeminiWhatCanGeminiDoTapped,
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
