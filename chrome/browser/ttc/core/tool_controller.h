@@ -18,19 +18,31 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
+#include "components/actor/core/actor_surface_handle.h"
+#include "components/actor/public/mojom/actor_types.mojom-forward.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/ttc/app/public/tool_types.h"
+#include "url/gurl.h"
 
 class Profile;
 
 namespace actor {
+struct PointerSnapshot;
 class ToolRequest;
 }  // namespace actor
 
+namespace base {
+class ElapsedTimer;
+}  // namespace base
+
+namespace lookalikes {
+struct DomainInfo;
+}  // namespace lookalikes
+
 namespace ttc {
 
-class GetPointerTool;
+struct OpenUrlPolicyDecision;
+enum class OpenUrlPolicyReason;
 class SessionControllerImpl;
 
 // Executes the session's tool calls in an actor task.
@@ -83,12 +95,35 @@ class ToolController {
   void CreateNewWindow(ToolResponseCallback callback);
   void FindAndHighlight(const base::DictValue& arguments,
                         ToolResponseCallback callback);
+  // Only called if the get_pointer tool is enabled.
+  void GetPointer(ToolResponseCallback callback);
+  // Answers a get_pointer call from `snapshots`, the ones made as the user
+  // spoke, or if there are none, from where the pointer is. `timer` was started
+  // when the call was.
+  void OnPointerSnapshotsReady(base::ElapsedTimer timer,
+                               ToolResponseCallback callback,
+                               std::vector<actor::PointerSnapshot> snapshots);
+  // Answers a get_pointer call with `response`. `timer` was started when the
+  // call was.
+  void OnGetPointerDone(base::ElapsedTimer timer,
+                        ToolResponseCallback callback,
+                        ToolResponse response);
   void GetScreenshot(ToolResponseCallback callback);
   void GoBack(ToolResponseCallback callback);
   void GoForward(ToolResponseCallback callback);
   void OpenKnownPage(const base::DictValue& arguments,
                      ToolResponseCallback callback);
   void OpenUrl(const base::DictValue& arguments, ToolResponseCallback callback);
+  void ContinueOpenUrlAfterLookalikeCheck(
+      GURL parsed_url,
+      bool new_tab,
+      OpenUrlPolicyDecision decision,
+      ToolResponseCallback callback,
+      const std::vector<lookalikes::DomainInfo>& engaged_sites);
+  void RejectOpenUrl(OpenUrlPolicyReason reason,
+                     actor::mojom::ActionResultCode code,
+                     std::string message,
+                     ToolResponseCallback callback);
   void PauseVideo(ToolResponseCallback callback);
   void PerformSearch(const base::DictValue& arguments,
                      ToolResponseCallback callback);
@@ -110,6 +145,7 @@ class ToolController {
                  ToolResponseCallback callback);
   void TranslatePage(const base::DictValue& arguments,
                      ToolResponseCallback callback);
+  void UndoCloseTab(ToolResponseCallback callback);
 
   // Runs the tool request returned by `create_action` against the contents
   // tracked by the session (see
@@ -140,9 +176,6 @@ class ToolController {
   // non-empty and no call is in flight, the front call is about to run from a
   // posted task.
   base::circular_deque<PendingToolCall> pending_tool_calls_;
-
-  // Null unless the get_pointer tool is enabled.
-  std::unique_ptr<GetPointerTool> get_pointer_tool_;
 
   base::WeakPtrFactory<ToolController> weak_factory_{this};
 };

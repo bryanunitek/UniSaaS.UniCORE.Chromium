@@ -184,6 +184,10 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
     // TODO(crbug.com/583449770): Use the definition from AndroidX once it is ready.
     public static final String EXTRA_TABBED_CCT_ACCOUNT_ID =
             "androidx.browser.customtabs.extra.EXTRA_TABBED_CCT_ACCOUNT_ID";
+    public static final String EXTRA_TABBED_CCT_OPEN_TAB_SWITCHER =
+            "androidx.browser.customtabs.extra.EXTRA_TABBED_CCT_OPEN_TAB_SWITCHER";
+    public static final String EXTRA_DISABLE_APP_TAB_RETENTION =
+            "androidx.browser.customtabs.extra.EXTRA_DISABLE_APP_TAB_RETENTION";
 
     /** Extra that defines the initial background color (RGB color stored as an integer). */
     public static final String EXTRA_INITIAL_BACKGROUND_COLOR =
@@ -264,18 +268,6 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
             "org.chromium.chrome.browser.customtabs.EXPERIMENTS_ENABLE";
     public static final String EXPERIMENTS_DISABLE =
             "org.chromium.chrome.browser.customtabs.EXPERIMENTS_DISABLE";
-
-    /** Extra that contains the verified FileHandlingData bundle. */
-    public static final String EXTRA_VERIFIED_FILE_HANDLING_DATA =
-            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_FILE_HANDLING_DATA";
-
-    /** Extra that contains the boolean array indicating write permissions for verified files. */
-    public static final String EXTRA_VERIFIED_FILE_CAN_WRITE =
-            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_FILE_CAN_WRITE";
-
-    /** Extra that contains the verified ShareData bundle. */
-    public static final String EXTRA_VERIFIED_SHARE_DATA =
-            "org.chromium.chrome.browser.customtabs.EXTRA_VERIFIED_SHARE_DATA";
 
     /**
      * Extra that, if set, makes the Custom Tab Activity's height to be x pixels, the Custom Tab
@@ -731,6 +723,12 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
                             intent, EXTRA_TABBED_CCT_ENABLED_BY_EMBEDDER, false));
             builder.setTabbedCctAccountId(
                     IntentUtils.safeGetStringExtra(intent, EXTRA_TABBED_CCT_ACCOUNT_ID));
+            builder.setTabbedCctOpenTabSwitcher(
+                    IntentUtils.safeGetBooleanExtra(
+                            intent, EXTRA_TABBED_CCT_OPEN_TAB_SWITCHER, false));
+            builder.setDisableAppTabRetention(
+                    IntentUtils.safeGetBooleanExtra(
+                            intent, EXTRA_DISABLE_APP_TAB_RETENTION, false));
             // The default behavior is that the PCCT's height is resizable.
             @ActivityHeightResizeBehavior
             int activityHeightResizeBehavior =
@@ -2164,25 +2162,83 @@ public class CustomTabIntentDataProvider extends BrowserServicesIntentDataProvid
         if (isOffTheRecord()
                 || getActivityType() != ActivityType.CUSTOM_TAB
                 || isAuthTab()
+                || isPartialCustomTab()
+                || mDataHolder.mDisableAppTabRetention
                 || (TextUtils.isEmpty(getClientPackageName())
                         && TextUtils.isEmpty(getClientPackageNameIdentitySharing()))) {
             return false;
         }
 
+        return isTabbedCctFeatureEnabled(
+                mDataHolder.mTabbedCctEnabledByEmbedder, mDataHolder.mTabbedCctAllowedByEmbedder);
+    }
+
+    private static boolean isTabbedCctFeatureEnabled(
+            boolean enabledByEmbedder, boolean allowedByEmbedder) {
         boolean isEnabledForEmbedderExperiment =
-                sTabbedCctIfEnabledByEmbedder.isEnabled()
-                        && mDataHolder.mTabbedCctEnabledByEmbedder;
-
+                sTabbedCctIfEnabledByEmbedder.isEnabled() && enabledByEmbedder;
         boolean isEnabledForChromeExperiment =
-                sTabbedCctIfAllowedByEmbedder.isEnabled()
-                        && mDataHolder.mTabbedCctAllowedByEmbedder;
-
+                sTabbedCctIfAllowedByEmbedder.isEnabled() && allowedByEmbedder;
         return isEnabledForEmbedderExperiment || isEnabledForChromeExperiment;
+    }
+
+    /**
+     * Returns whether {@code intent} will launch Tabbed CCT directly into the tab switcher, using
+     * the same feature and eligibility checks as {@link #shouldOpenTabSwitcherOnLaunch()}.
+     */
+    static boolean shouldOpenTabSwitcherOnLaunch(Intent intent, @Nullable SessionHolder session) {
+        if (!IntentUtils.safeGetBooleanExtra(intent, EXTRA_TABBED_CCT_OPEN_TAB_SWITCHER, false)) {
+            return false;
+        }
+        if (!isTabbedCctFeatureEnabled(
+                IntentUtils.safeGetBooleanExtra(
+                        intent, EXTRA_TABBED_CCT_ENABLED_BY_EMBEDDER, false),
+                IntentUtils.safeGetBooleanExtra(
+                        intent, EXTRA_TABBED_CCT_ALLOWED_BY_EMBEDDER, false))) {
+            return false;
+        }
+        if (IntentHandler.willLaunchIncognitoCustomTab(intent)
+                || AuthTabIntentDataProvider.isAuthTabIntent(intent)
+                || (session != null
+                        && IntentUtils.safeGetBooleanExtra(
+                                intent,
+                                TrustedWebUtils.EXTRA_LAUNCH_AS_TRUSTED_WEB_ACTIVITY,
+                                false))
+                || IntentUtils.safeGetBooleanExtra(
+                        intent, EXTRA_DISABLE_APP_TAB_RETENTION, false)) {
+            return false;
+        }
+
+        String packageName = getClientPackageNameFromSessionOrCallingActivity(intent, session);
+        String identitySharingPackage =
+                IntentUtils.safeGetStringExtra(intent, IntentHandler.EXTRA_LAUNCHED_FROM_PACKAGE);
+        if (TextUtils.isEmpty(packageName) && TextUtils.isEmpty(identitySharingPackage)) {
+            return false;
+        }
+
+        if (!DeviceInfo.isAutomotive()) {
+            int rawHeight = getInitialActivityHeightFromIntent(intent);
+            int rawWidth = getInitialActivityWidthFromIntent(intent);
+            if (rawHeight > 0 || rawWidth > 0) {
+                boolean isTrustedIntent = isTrustedCustomTab(intent, session);
+                if (getInitialActivityHeight(isTrustedIntent, rawHeight, packageName) > 0
+                        || getInitialActivityWidth(isTrustedIntent, rawWidth, packageName) > 0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     @Override
     public @Nullable String getTabbedCctAccountId() {
         return mDataHolder.mTabbedCctAccountId;
+    }
+
+    @Override
+    public boolean shouldOpenTabSwitcherOnLaunch() {
+        return isTabbedCctEnabled() && mDataHolder.mTabbedCctOpenTabSwitcher;
     }
 
     @Override

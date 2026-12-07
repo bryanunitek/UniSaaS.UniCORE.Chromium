@@ -57,6 +57,7 @@
 #include "ui/ozone/common/bitmap_cursor.h"
 #include "ui/ozone/common/features.h"
 #include "ui/ozone/platform/wayland/common/wayland_overlay_config.h"
+#include "ui/ozone/platform/wayland/common/wayland_switches.h"
 #include "ui/ozone/platform/wayland/common/wayland_util.h"
 #include "ui/ozone/platform/wayland/host/wayland_async_cursor.h"
 #include "ui/ozone/platform/wayland/host/wayland_buffer_handle.h"
@@ -84,7 +85,6 @@
 #include "ui/ozone/platform/wayland/test/test_wayland_server_thread.h"
 #include "ui/ozone/platform/wayland/test/wayland_connection_test_api.h"
 #include "ui/ozone/platform/wayland/test/wayland_test.h"
-#include "ui/ozone/public/ozone_switches.h"
 #include "ui/platform_window/platform_window.h"
 #include "ui/platform_window/platform_window_delegate.h"
 #include "ui/platform_window/platform_window_init_properties.h"
@@ -513,6 +513,58 @@ TEST_P(WaylandWindowTest, DeleteWindowFromOnStateUpdateDuringSurfaceConfigure) {
   EXPECT_FALSE(window_);
 }
 
+// Regression test for https://crbug.com/578051265.
+TEST_P(WaylandWindowTest, DeleteWindowFromReentrantStateUpdate) {
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(testing::AnyNumber());
+  int calls = 0;
+  delegate_.set_on_state_update_callback(base::BindLambdaForTesting([&]() {
+    if (++calls == 1) {
+      window_->SetBoundsInDIP(gfx::Rect(234, 345));
+      return true;
+    }
+    window_.reset();
+    return false;
+  }));
+
+  window_->SetBoundsInDIP(gfx::Rect(123, 234));
+
+  EXPECT_EQ(2, calls);
+  EXPECT_FALSE(window_);
+}
+
+// Regression test for https://crbug.com/578051265.
+TEST_P(WaylandWindowTest, DeleteWindowFromStateUpdateDuringSequencePoint) {
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(testing::AnyNumber());
+
+  // Keep the maximum number of applied requests in flight so the next
+  // configure is throttled.
+  const int64_t first_viz_seq = delegate_.viz_seq() + 1;
+  window_->SetBoundsInDIP(gfx::Rect(500, 300));
+  window_->SetBoundsInDIP(gfx::Rect(510, 310));
+  window_->SetBoundsInDIP(gfx::Rect(520, 320));
+  ASSERT_EQ(first_viz_seq + 2, delegate_.viz_seq());
+
+  int calls = 0;
+  delegate_.set_on_state_update_callback(base::BindLambdaForTesting([&]() {
+    ++calls;
+    window_.reset();
+    return false;
+  }));
+  SendConfigureEvent(surface_id_, {700, 500},
+                     InitializeWlArrayWithActivatedState());
+  WaylandTestBase::SyncDisplay();
+  ASSERT_EQ(0, calls);
+  ASSERT_TRUE(window_);
+
+  // Latching the first request applies the throttled configure, which deletes
+  // the window.
+  WaylandWindow* window = window_.get();
+  window->OnSequencePoint(first_viz_seq);
+
+  EXPECT_EQ(1, calls);
+  EXPECT_FALSE(window_);
+}
+
 TEST_P(WaylandWindowTest, SetTitle) {
   window_->SetTitle(u"hello");
   PostToServerAndWait([id = surface_id_](wl::TestWaylandServerThread* server) {
@@ -795,7 +847,7 @@ TEST_P(WaylandWindowTest, GeometrySentOnTilingStateChange) {
 // otherwise only fill part of it.
 TEST_P(WaylandWindowTest, ClientResizeKeepsCompositorSize) {
   constexpr gfx::Size kTileSize{796, 896};
-  constexpr gfx::Rect kRequestedBounds{600, 500};
+  constexpr gfx::Rect kRequestedBounds{10, 20, 600, 500};
 
   EXPECT_CALL(delegate_, OnWindowTiledStateChanged(_))
       .Times(testing::AnyNumber());
@@ -842,7 +894,8 @@ TEST_P(WaylandWindowTest, ClientResizeKeepsCompositorSize) {
     });
     window_->SetBoundsInDIP(kRequestedBounds);
     AdvanceFrameToCurrent(window_.get(), delegate_);
-    EXPECT_EQ(test_case.expected_size, window_->GetBoundsInDIP().size());
+    EXPECT_EQ(gfx::Rect(kRequestedBounds.origin(), test_case.expected_size),
+              window_->GetBoundsInDIP());
     VerifyAndClearExpectations();
   }
 }
@@ -4241,6 +4294,69 @@ TEST_P(WaylandWindowTest, WaylandPopupInitialBufferUsesParentScale) {
         server->GetObject<wl::TestOutput>(secondary_output_id);
     wl_surface_send_leave(surface->resource(), output->resource());
   });
+}
+
+// Tests that the delegate is notified of an origin change when the window moves
+// to another output, even if the outputs have the same scale. This is needed
+// for clients to update display-dependent state like window.screen.
+TEST_P(WaylandWindowTest, NotifiesOriginChangedOnPreferredOutputChange) {
+  VerifyAndClearExpectations();
+
+  PostToServerAndWait([](wl::TestWaylandServerThread* server) {
+    wl::TestOutput* output1 = server->output();
+    output1->SetPhysicalAndLogicalBounds({1920, 1080});
+    output1->Flush();
+    server->CreateAndInitializeOutput(
+        wl::TestOutputMetrics({1920, 0, 1920, 1080}));
+  });
+  WaitForAllDisplaysReady();
+
+  ASSERT_EQ(2u, screen_->GetAllDisplays().size());
+  const uint32_t output1_id =
+      screen_->GetOutputIdForDisplayId(screen_->GetAllDisplays().at(0).id());
+  const uint32_t output2_id =
+      screen_->GetOutputIdForDisplayId(screen_->GetAllDisplays().at(1).id());
+  const uint32_t wl_output1_id = GetObjIdForOutput(output1_id);
+  const uint32_t wl_output2_id = GetObjIdForOutput(output2_id);
+
+  auto send_enter = [&](uint32_t wl_output_id) {
+    PostToServerAndWait(
+        [id = surface_id_, wl_output_id](wl::TestWaylandServerThread* server) {
+          wl_surface_send_enter(
+              server->GetObject<wl::MockSurface>(id)->resource(),
+              server->GetObject<wl::TestOutput>(wl_output_id)->resource());
+        });
+  };
+  auto send_leave = [&](uint32_t wl_output_id) {
+    PostToServerAndWait(
+        [id = surface_id_, wl_output_id](wl::TestWaylandServerThread* server) {
+          wl_surface_send_leave(
+              server->GetObject<wl::MockSurface>(id)->resource(),
+              server->GetObject<wl::TestOutput>(wl_output_id)->resource());
+        });
+  };
+  auto expect_origin_changed = [&]() {
+    EXPECT_CALL(delegate_, OnBoundsChanged(_))
+        .WillOnce([](const PlatformWindowDelegate::BoundsChange& change) {
+          EXPECT_TRUE(change.origin_changed);
+        });
+  };
+
+  expect_origin_changed();
+  send_enter(wl_output1_id);
+  VerifyAndClearExpectations();
+
+  // Entering a second output with the same scale doesn't change the preferred
+  // output.
+  EXPECT_CALL(delegate_, OnBoundsChanged(_)).Times(0);
+  send_enter(wl_output2_id);
+  VerifyAndClearExpectations();
+
+  // Leaving the first output moves the window to the second one.
+  expect_origin_changed();
+  send_leave(wl_output1_id);
+  VerifyAndClearExpectations();
+  EXPECT_EQ(window_->GetPreferredEnteredOutputId(), output2_id);
 }
 
 // Tests that a WaylandWindow uses the entered output with largest scale

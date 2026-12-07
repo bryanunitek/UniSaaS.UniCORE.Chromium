@@ -2376,7 +2376,7 @@ CompositorKeyframeValue* StyleResolver::CreateCompositorKeyframeValueSnapshot(
     cascade.MutableMatchResult().AddMatchedProperties(
         set, /*mixin_parameter_bindings=*/nullptr,
         {.origin = CascadeOrigin::kAuthor});
-    cascade.Apply();
+    cascade.Apply(element.GetCascadeFilter());
   }
   const ComputedStyle* style = state.TakeStyle();
   return CompositorKeyframeValueFactory::Create(property, *style, offset);
@@ -3647,19 +3647,20 @@ bool StyleResolver::IsForcedColorsModeEnabled() const {
   return GetDocument().InForcedColorsMode();
 }
 
-// Expand inherited visited properties at visited-link boundaries.
+// Expand inherited visited properties at link boundaries.
 //
 // This expansion normally happens cascade-time (see ExpandCascade),
-// but for performance reasons we only do this when we're inside
-// a visited link. This causes problems when inheriting colors (or
-// other affected properties) into a visited link, since (once inside
-// that visited link), we'll start using the visited color field
-// for rendering, which wasn't expanded higher up in the ancestor chain.
+// but for performance reasons we only do this when we're inside a link.
+// This causes problems when inheriting colors (or other affected properties)
+// into a link, since the visited color fields weren't expanded higher up in
+// the ancestor chain. We must expand for both visited and unvisited links so
+// that computed visited slots do not depend on :visited state (e.g. for CSS
+// transition equality).
 void StyleResolver::ExpandInheritedVisitedProperties(
     StyleResolverState& state) {
   if (state.ParentStyle() &&
       state.ParentStyle()->InsideLink() == EInsideLink::kNotInsideLink &&
-      state.InsideLink() == EInsideLink::kInsideVisitedLink) {
+      state.InsideLink() != EInsideLink::kNotInsideLink) {
     state.StyleBuilder().SetInternalVisitedColor(state.StyleBuilder().Color());
     state.StyleBuilder().SetInternalVisitedCaretColor(
         state.StyleBuilder().CaretColor());
@@ -4078,6 +4079,7 @@ const ComputedStyle& StyleResolver::StyleForInitialLetterText(
   builder.SetVerticalAlign(EVerticalAlign::kBaseline);
   builder.SetBaseTextDecorationData(
       initial_letter_box_style.AppliedTextDecorationData());
+  builder.SetStyleType(initial_letter_box_style.StyleType());
   return *builder.TakeStyle();
 }
 

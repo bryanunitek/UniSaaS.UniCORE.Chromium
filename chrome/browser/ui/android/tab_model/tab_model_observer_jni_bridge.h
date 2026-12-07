@@ -14,6 +14,7 @@
 #include "base/observer_list.h"
 #include "chrome/browser/tab_list/tab_list_interface_observer.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_observer.h"
+#include "components/tab_groups/tab_group_id.h"
 
 class TabAndroid;
 class TabModel;
@@ -86,11 +87,11 @@ class TabModelObserverJniBridge {
 
   void TabRemoved(TabAndroid* tab);
 
-  void OnTabGroupCreated(base::Token group_id);
+  void OnTabGroupCreated(tab_groups::TabGroupId group_id);
 
   void OnTabGroupRemoving(base::Token group_id);
 
-  void OnTabGroupMoved(base::Token group_id);
+  void OnTabGroupMoved(tab_groups::TabGroupId group_id);
 
   void OnTabGroupVisualsChanged(base::Token group_id);
 
@@ -100,6 +101,11 @@ class TabModelObserverJniBridge {
 
   void OnSplitTabRemoved(const split_tabs::SplitTabId& split_id,
                          const std::vector<tabs::TabInterface*>& tabs);
+
+  void OnSplitTabVisualsChanged(
+      const split_tabs::SplitTabId& split_id,
+      const split_tabs::SplitTabVisualData& old_visual_data,
+      const split_tabs::SplitTabVisualData& new_visual_data);
 
   void OnWillActiveStateChange(TabModel* tab_model, bool active);
   void OnDidActiveStateChange(TabModel* tab_model, bool active);

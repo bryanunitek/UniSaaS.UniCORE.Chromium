@@ -10,9 +10,9 @@
 #include <variant>
 
 #include "base/time/time.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/tools/tool.h"
 #include "chrome/browser/actor/tools/tool_callbacks.h"
+#include "components/actor/core/actor_surface_handle.h"
 
 namespace actor {
 
@@ -42,7 +42,7 @@ class MediaControlTool : public Tool {
 
   // Tool:
   void Validate(DeprecatedToolCallback callback) override;
-  void Invoke(DeprecatedToolCallback callback) override;
+  void Invoke(ToolResultCallback callback) override;
   std::string DebugString() const override;
   std::string JournalEvent() const override;
   std::unique_ptr<ObservationDelayController> GetObservationDelayer(

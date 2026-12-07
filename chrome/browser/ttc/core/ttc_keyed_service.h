@@ -27,7 +27,7 @@ class EnterprisePolicyChecker;
 namespace content {
 class BrowserContext;
 class WebContents;
-}
+}  // namespace content
 
 namespace ttc {
 
@@ -120,6 +120,13 @@ class TtcKeyedService : public KeyedService, public base::SupportsUserData {
   // The party currently speaking in the active session. kIdle if there's no
   // session.
   Speaker GetSpeaker() const;
+
+  // Whether the active session records an in-memory debug trace that can be
+  // saved. False if there's no session.
+  bool CanSaveActiveSessionDebugTrace() const;
+  // Prompts the user for a destination file and saves the active session's
+  // in-memory debug trace. No-op if it can't be saved.
+  void SaveActiveSessionDebugTrace();
 
   // The ActorUiStateManagerInterface implementation used by actor tasks created
   // for TTC sessions.

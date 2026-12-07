@@ -27,6 +27,7 @@
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/strings/safe_sprintf.h"
 #include "base/strings/string_number_conversions.h"
@@ -34,18 +35,23 @@
 #include "base/synchronization/lock.h"
 #include "base/system/sys_info.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
+#include "base/thread_annotations.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "components/download/public/common/download_file_factory.h"
 #include "components/download/public/common/download_file_impl.h"
 #include "components/download/public/common/download_task_runner.h"
 #include "content/browser/devtools/devtools_agent_host_impl.h"
+#include "content/browser/devtools/devtools_io_context.h"
 #include "content/browser/devtools/devtools_session.h"
+#include "content/browser/devtools/devtools_stream_file.h"
 #include "content/browser/devtools/protocol/browser_handler.h"
 #include "content/browser/devtools/protocol/devtools_download_manager_delegate.h"
 #include "content/browser/devtools/protocol/devtools_protocol_test_support.h"
@@ -66,16 +72,22 @@
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/common/features.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/devtools_agent_host_client.h"
+#include "content/public/browser/devtools_external_agent_proxy.h"
+#include "content/public/browser/devtools_external_agent_proxy_delegate.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/site_instance.h"
 #include "content/public/browser/ssl_status.h"
+#include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/tracing_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
@@ -90,6 +102,8 @@
 #include "content/public/test/prerender_test_util.h"
 #include "content/public/test/slow_download_http_response.h"
 #include "content/public/test/test_navigation_observer.h"
+#include "content/public/test/test_navigation_throttle.h"
+#include "content/public/test/test_navigation_throttle_inserter.h"
 #include "content/public/test/test_utils.h"
 #include "content/public/test/web_transport_simple_test_server.h"
 #include "content/shell/browser/shell.h"
@@ -104,6 +118,7 @@
 #include "net/dns/mock_host_resolver.h"
 #include "net/dns/public/secure_dns_mode.h"
 #include "net/dns/public/util.h"
+#include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/install_default_websocket_handlers.h"
 #include "net/test/ssl_test_util.h"
@@ -123,6 +138,9 @@
 #include "third_party/inspector_protocol/crdtp/cbor.h"
 #include "third_party/inspector_protocol/crdtp/dispatch.h"
 #include "third_party/inspector_protocol/crdtp/json.h"
+#include "third_party/perfetto/include/perfetto/tracing/data_source.h"
+#include "third_party/perfetto/protos/perfetto/trace/test_event.pbzero.h"
+#include "third_party/perfetto/protos/perfetto/trace/trace_packet.pbzero.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "third_party/zlib/google/compression_utils.h"
@@ -1062,13 +1080,13 @@ class CaptureScreenshotTest : public DevToolsProtocolTest {
         }
         const std::string* name = dict->FindString("name");
         const std::string* cat = dict->FindString("cat");
-        if (!name || *name != "Screenshot" || !cat) {
+        if (!name || !cat) {
           continue;
         }
-        if (video_events &&
+        if (video_events && *name == "VideoScreenshot" &&
             *cat == "disabled-by-default-devtools.video_screenshot") {
           video_events->push_back(dict->Clone());
-        } else if (bitmap_events &&
+        } else if (bitmap_events && *name == "Screenshot" &&
                    *cat == "disabled-by-default-devtools.screenshot") {
           bitmap_events->push_back(dict->Clone());
         }
@@ -2222,6 +2240,121 @@ IN_PROC_BROWSER_TEST_F(SitePerProcessDevToolsProtocolTest,
     params = WaitForNotification("Target.targetCrashed", true);
   }
   EXPECT_EQ(frame_target_id, *params.FindString("targetId"));
+}
+
+class SitePerProcessWaitForDebuggerCancelledNavigationTest
+    : public SitePerProcessDevToolsProtocolTest {
+ protected:
+  // Auto-attaches with `waitForDebuggerOnStart` and starts a cross-site iframe
+  // navigation that is paused for the debugger. A throttle that runs after the
+  // DevTools throttle cancels the navigation synchronously once it is resumed,
+  // which destroys the iframe target and its sessions. Returns the session id
+  // of the iframe target.
+  std::string StartPausedIframeNavigationThatIsCancelledOnResume(
+      bool flatten = true) {
+    EXPECT_TRUE(embedded_test_server()->Start());
+    EXPECT_TRUE(NavigateToURL(
+        shell(), embedded_test_server()->GetURL("a.test", "/title1.html")));
+    Attach();
+
+    base::DictValue auto_attach_params;
+    auto_attach_params.Set("autoAttach", true);
+    auto_attach_params.Set("waitForDebuggerOnStart", true);
+    auto_attach_params.Set("flatten", flatten);
+    SendCommandSync("Target.setAutoAttach", std::move(auto_attach_params));
+
+    throttle_inserter_ = std::make_unique<TestNavigationThrottleInserter>(
+        shell()->web_contents(),
+        base::BindRepeating([](NavigationThrottleRegistry& registry) {
+          if (registry.GetNavigationHandle().IsInMainFrame()) {
+            return;
+          }
+          auto throttle = std::make_unique<TestNavigationThrottle>(registry);
+          throttle->SetResponse(TestNavigationThrottle::WILL_PROCESS_RESPONSE,
+                                TestNavigationThrottle::SYNCHRONOUS,
+                                NavigationThrottle::CANCEL_AND_IGNORE);
+          registry.AddThrottle(std::move(throttle));
+        }));
+
+    const GURL frame_url =
+        embedded_test_server()->GetURL("b.test", "/title1.html");
+    EXPECT_TRUE(ExecJs(shell(), JsReplace(R"(
+      const iframe = document.createElement('iframe');
+      iframe.src = $1;
+      document.body.appendChild(iframe);
+    )",
+                                          frame_url)));
+
+    base::DictValue attached =
+        WaitForNotification("Target.attachedToTarget", true);
+    EXPECT_THAT(attached.FindStrByDottedPath("targetInfo.type"),
+                testing::Optional(std::string_view("iframe")));
+    EXPECT_THAT(attached.FindBool("waitingForDebugger"),
+                testing::Optional(true));
+    EXPECT_TRUE(child()->navigation_request());
+    return std::string(attached.FindStr("sessionId").value_or(""));
+  }
+
+  FrameTreeNode* child() {
+    return static_cast<WebContentsImpl*>(shell()->web_contents())
+        ->GetPrimaryFrameTree()
+        .root()
+        ->child_at(0);
+  }
+
+  void WaitForDetachedFromTarget(const std::string& session_id) {
+    WaitForMatchingNotification(
+        "Target.detachedFromTarget",
+        base::BindRepeating(
+            [](const std::string& session_id, const base::DictValue& params) {
+              return params.FindStr("sessionId") == session_id;
+            },
+            session_id));
+  }
+
+ private:
+  std::unique_ptr<TestNavigationThrottleInserter> throttle_inserter_;
+};
+
+// Regression test for https://crbug.com/590197238.
+IN_PROC_BROWSER_TEST_F(SitePerProcessWaitForDebuggerCancelledNavigationTest,
+                       DetachFromTarget) {
+  const std::string session_id =
+      StartPausedIframeNavigationThatIsCancelledOnResume();
+
+  base::DictValue detach_params;
+  detach_params.Set("sessionId", session_id);
+  EXPECT_TRUE(
+      SendCommandSync("Target.detachFromTarget", std::move(detach_params)));
+  EXPECT_FALSE(child()->navigation_request());
+  EXPECT_FALSE(child()->current_frame_host()->IsCrossProcessSubframe());
+}
+
+IN_PROC_BROWSER_TEST_F(SitePerProcessWaitForDebuggerCancelledNavigationTest,
+                       RunIfWaitingForDebugger) {
+  const std::string session_id =
+      StartPausedIframeNavigationThatIsCancelledOnResume();
+
+  SendSessionCommand("Runtime.runIfWaitingForDebugger", base::DictValue(),
+                     session_id, /*wait=*/false);
+  WaitForDetachedFromTarget(session_id);
+  EXPECT_FALSE(child()->navigation_request());
+  EXPECT_FALSE(child()->current_frame_host()->IsCrossProcessSubframe());
+}
+
+IN_PROC_BROWSER_TEST_F(SitePerProcessWaitForDebuggerCancelledNavigationTest,
+                       RunIfWaitingForDebuggerNotFlattened) {
+  const std::string session_id =
+      StartPausedIframeNavigationThatIsCancelledOnResume(/*flatten=*/false);
+
+  base::DictValue params;
+  params.Set("sessionId", session_id);
+  params.Set("message",
+             R"({"id": 1, "method": "Runtime.runIfWaitingForDebugger"})");
+  EXPECT_TRUE(SendCommandSync("Target.sendMessageToTarget", std::move(params)));
+  WaitForDetachedFromTarget(session_id);
+  EXPECT_FALSE(child()->navigation_request());
+  EXPECT_FALSE(child()->current_frame_host()->IsCrossProcessSubframe());
 }
 
 class FlattenedDevToolsProtocolTest
@@ -6115,6 +6248,263 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, TracingWithPerfettoConfig) {
   WaitForNotification("Tracing.tracingComplete", true);
 }
 
+namespace {
+
+constexpr char kFlushTestDataSourceName[] = "org.chromium.devtools_flush_test";
+constexpr char kFlushTestMarker[] = "devtools_flush_test_marker";
+
+// A data source that only writes data when it is flushed, like the native heap
+// profiler data source.
+class FlushTestDataSource : public perfetto::DataSource<FlushTestDataSource> {
+ public:
+  struct State {
+    base::Lock lock;
+    int flush_count GUARDED_BY(lock) = 0;
+    bool stopped GUARDED_BY(lock) = false;
+    base::OnceClosure on_start GUARDED_BY(lock);
+  };
+
+  static State& state() {
+    static base::NoDestructor<State> state;
+    return *state;
+  }
+
+  void OnStart(const StartArgs&) override {
+    base::OnceClosure on_start;
+    {
+      base::AutoLock lock(state().lock);
+      on_start = std::move(state().on_start);
+    }
+    if (on_start) {
+      std::move(on_start).Run();
+    }
+  }
+
+  void OnFlush(const FlushArgs&) override {
+    {
+      base::AutoLock lock(state().lock);
+      ++state().flush_count;
+    }
+    Trace([](TraceContext ctx) {
+      ctx.NewTracePacket()->set_for_testing()->set_str(kFlushTestMarker);
+      ctx.Flush();
+    });
+  }
+
+  void OnStop(const StopArgs&) override {
+    base::AutoLock lock(state().lock);
+    state().stopped = true;
+  }
+};
+
+}  // namespace
+
+class DevToolsTracingFlushTest : public DevToolsProtocolTest {
+ protected:
+  void SetUpOnMainThread() override {
+    DevToolsProtocolTest::SetUpOnMainThread();
+    // Each browser test runs in its own process, so this registers the data
+    // source exactly once per process.
+    perfetto::DataSourceDescriptor dsd;
+    dsd.set_name(kFlushTestDataSourceName);
+    ASSERT_TRUE(FlushTestDataSource::Register(dsd));
+  }
+
+  // Returns a config that traces the flush test data source.
+  static perfetto::TraceConfig GetTraceConfig() {
+    perfetto::TraceConfig perfetto_config;
+    perfetto_config.add_buffers()->set_size_kb(1024);
+    perfetto_config.add_data_sources()->mutable_config()->set_name(
+        kFlushTestDataSourceName);
+    // Also enable track_event, which the tracing service uses to determine the
+    // processes it waits for before acking the start of tracing.
+    perfetto_config.add_data_sources()->mutable_config()->set_name(
+        "track_event");
+    return perfetto_config;
+  }
+
+  // Starts tracing over CDP and waits for the flush test data source to start.
+  void StartTracing(
+      const perfetto::TraceConfig& perfetto_config = GetTraceConfig()) {
+    base::DictValue params;
+    params.Set("perfettoConfig",
+               base::Base64Encode(perfetto_config.SerializeAsString()));
+    params.Set("transferMode", "ReturnAsStream");
+
+    base::RunLoop wait_for_start;
+    {
+      base::AutoLock lock(FlushTestDataSource::state().lock);
+      FlushTestDataSource::state().on_start = wait_for_start.QuitClosure();
+    }
+    ASSERT_TRUE(SendCommandSync("Tracing.start", std::move(params)));
+    wait_for_start.Run();
+  }
+
+  // Ends tracing over CDP and returns the (proto) trace data.
+  std::string EndTracingAndReadTrace() {
+    EXPECT_TRUE(SendCommandSync("Tracing.end"));
+    base::DictValue complete =
+        WaitForNotification("Tracing.tracingComplete", true);
+    std::optional<std::string_view> stream_handle = complete.FindStr("stream");
+    if (!stream_handle) {
+      ADD_FAILURE() << "Missing stream handle in Tracing.tracingComplete";
+      return std::string();
+    }
+    return ReadStream(*stream_handle);
+  }
+
+  // Reads the IO stream with the given handle until EOF.
+  std::string ReadStream(std::string_view stream_handle) {
+    std::string trace;
+    bool eof = false;
+    while (!eof) {
+      base::DictValue read_params;
+      read_params.Set("handle", stream_handle);
+      const base::DictValue* response =
+          SendCommandSync("IO.read", std::move(read_params));
+      if (!response) {
+        ADD_FAILURE() << "IO.read failed";
+        break;
+      }
+      if (std::optional<std::string_view> data = response->FindStr("data")) {
+        if (response->FindBool("base64Encoded").value_or(false)) {
+          std::string decoded;
+          EXPECT_TRUE(base::Base64Decode(*data, &decoded));
+          trace += decoded;
+        } else {
+          trace += *data;
+        }
+      }
+      eof = response->FindBool("eof").value_or(false);
+    }
+    return trace;
+  }
+
+  static size_t CountFlushTestMarkers(std::string_view trace) {
+    size_t count = 0;
+    for (size_t pos = trace.find(kFlushTestMarker);
+         pos != std::string_view::npos;
+         pos = trace.find(kFlushTestMarker, pos + 1)) {
+      ++count;
+    }
+    return count;
+  }
+
+  // Clones the active tracing session over CDP and returns the (proto) trace
+  // data of the clone.
+  std::string CloneAndReadTrace() {
+    const base::DictValue* result = SendCommandSync("Tracing.clone");
+    if (!result) {
+      ADD_FAILURE() << "Tracing.clone failed";
+      return std::string();
+    }
+    std::optional<std::string_view> stream_handle = result->FindStr("stream");
+    if (!stream_handle) {
+      ADD_FAILURE() << "Missing stream handle in Tracing.clone result";
+      return std::string();
+    }
+    // Copy the handle, as reading the stream replaces |result|.
+    return ReadStream(std::string(*stream_handle));
+  }
+
+  static int GetFlushCount() {
+    base::AutoLock lock(FlushTestDataSource::state().lock);
+    return FlushTestDataSource::state().flush_count;
+  }
+
+  static bool WasStopped() {
+    base::AutoLock lock(FlushTestDataSource::state().lock);
+    return FlushTestDataSource::state().stopped;
+  }
+};
+
+// Tracing.clone returns a snapshot of the active session, which includes data
+// emitted by data sources when they're flushed for the clone, without stopping
+// the session.
+IN_PROC_BROWSER_TEST_F(DevToolsTracingFlushTest,
+                       TracingCloneSnapshotsWithoutStopping) {
+  NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
+  Attach();
+
+  StartTracing();
+
+  std::string first_clone = CloneAndReadTrace();
+  EXPECT_EQ(1, GetFlushCount());
+  EXPECT_EQ(1u, CountFlushTestMarkers(first_clone));
+  EXPECT_FALSE(WasStopped());
+
+  // The data flushed for the first clone remains in the session's buffer.
+  std::string second_clone = CloneAndReadTrace();
+  EXPECT_EQ(2, GetFlushCount());
+  EXPECT_EQ(2u, CountFlushTestMarkers(second_clone));
+  EXPECT_FALSE(WasStopped());
+
+  std::string trace = EndTracingAndReadTrace();
+  EXPECT_EQ(2, GetFlushCount());
+  EXPECT_EQ(2u, CountFlushTestMarkers(trace));
+}
+
+// Tracing.clone works when the config specifies an empty unique session name.
+IN_PROC_BROWSER_TEST_F(DevToolsTracingFlushTest,
+                       TracingCloneWithEmptyUniqueSessionName) {
+  NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
+  Attach();
+
+  perfetto::TraceConfig perfetto_config = GetTraceConfig();
+  perfetto_config.set_unique_session_name("");
+  StartTracing(perfetto_config);
+
+  std::string clone = CloneAndReadTrace();
+  EXPECT_EQ(1u, CountFlushTestMarkers(clone));
+
+  EndTracingAndReadTrace();
+}
+
+// Tracing.flush flushes data sources into the active session's buffer, so that
+// multiple snapshots end up in one trace.
+IN_PROC_BROWSER_TEST_F(DevToolsTracingFlushTest,
+                       TracingFlushIntoActiveSession) {
+  NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
+  Attach();
+
+  StartTracing();
+
+  for (int i = 1; i <= 3; ++i) {
+    const base::DictValue* result = SendCommandSync("Tracing.flush");
+    ASSERT_TRUE(result);
+    EXPECT_THAT(result->FindBool("success"), testing::Optional(true));
+    EXPECT_EQ(i, GetFlushCount());
+  }
+  EXPECT_FALSE(WasStopped());
+
+  std::string trace = EndTracingAndReadTrace();
+  EXPECT_EQ(3, GetFlushCount());
+  EXPECT_EQ(3u, CountFlushTestMarkers(trace));
+}
+
+IN_PROC_BROWSER_TEST_F(DevToolsTracingFlushTest,
+                       TracingCloneAndFlushRequireActiveSession) {
+  NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
+  Attach();
+
+  EXPECT_FALSE(SendCommandSync("Tracing.clone"));
+  EXPECT_THAT(error()->FindStr("message"),
+              testing::Optional(std::string_view("Tracing is not started")));
+  EXPECT_FALSE(SendCommandSync("Tracing.flush"));
+  EXPECT_THAT(error()->FindStr("message"),
+              testing::Optional(std::string_view("Tracing is not started")));
+
+  StartTracing();
+  EXPECT_TRUE(SendCommandSync("Tracing.end"));
+  // Tracing is being stopped until Tracing.tracingComplete.
+  EXPECT_FALSE(SendCommandSync("Tracing.flush"));
+  EXPECT_FALSE(SendCommandSync("Tracing.clone"));
+  EXPECT_FALSE(SendCommandSync("Tracing.end"));
+  WaitForNotification("Tracing.tracingComplete", true);
+  // Neither the rejected commands nor Tracing.end flushed.
+  EXPECT_EQ(0, GetFlushCount());
+}
+
 IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
                        TracingMemoryDumpRequiresTrustedClient) {
   NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
@@ -7764,6 +8154,176 @@ IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, DetachWithCrashedHiddenTargets) {
   Detach();
 }
 
+// Regression test for crbug.com/575201348: Target.exposeDevToolsProtocol must
+// mark the target's RenderProcessHost as used so unrelated sites cannot be
+// co-scheduled into the window.cdp process at the renderer process limit.
+IN_PROC_BROWSER_TEST_F(SitePerProcessDevToolsProtocolTest,
+                       ExposeDevToolsProtocolMarksProcessUsed) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  // Navigate the initial shell away from about:blank onto a dedicated site so
+  // its process is locked to a.test and cdp_rph is the only unlocked candidate
+  // when SetMaxRendererProcessCount(1) is active below.
+  const GURL shell_url =
+      embedded_test_server()->GetURL("a.test", "/title1.html");
+  EXPECT_TRUE(NavigateToURL(shell(), shell_url));
+  RenderProcessHost* shell_rph =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(shell_rph);
+  EXPECT_FALSE(shell_rph->IsUnused());
+
+  set_agent_host_can_close();
+  AttachToBrowserTarget();
+
+  base::DictValue create_params;
+  create_params.Set("url", "about:blank");
+  const base::DictValue* create_result =
+      SendCommandSync("Target.createTarget", std::move(create_params));
+  ASSERT_TRUE(create_result);
+  const std::string* target_id_ptr = create_result->FindString("targetId");
+  ASSERT_TRUE(target_id_ptr);
+  std::string cdp_target_id = *target_id_ptr;
+
+  scoped_refptr<DevToolsAgentHost> cdp_agent_host =
+      DevToolsAgentHost::GetForId(cdp_target_id);
+  ASSERT_TRUE(cdp_agent_host);
+  WebContents* cdp_web_contents = cdp_agent_host->GetWebContents();
+  ASSERT_TRUE(cdp_web_contents);
+  EXPECT_TRUE(WaitForLoadStop(cdp_web_contents));
+
+  RenderProcessHost* cdp_rph =
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(cdp_rph);
+  EXPECT_NE(cdp_rph->GetID(), shell_rph->GetID());
+  EXPECT_TRUE(cdp_rph->IsUnused());
+
+  base::DictValue expose_params;
+  expose_params.Set("targetId", cdp_target_id);
+  expose_params.Set("bindingName", "cdp");
+  ASSERT_TRUE(SendCommandSync("Target.exposeDevToolsProtocol",
+                              std::move(expose_params)));
+
+  EXPECT_FALSE(cdp_rph->IsUnused());
+
+  RenderProcessHost::SetMaxRendererProcessCount(1);
+  base::ScopedClosureRunner restore_process_limit(base::BindOnce(
+      []() { RenderProcessHost::SetMaxRendererProcessCount(0); }));
+
+  const GURL site_url =
+      embedded_test_server()->GetURL("b.test", "/title1.html");
+  base::DictValue other_params;
+  other_params.Set("url", site_url.spec());
+  const base::DictValue* other_result =
+      SendCommandSync("Target.createTarget", std::move(other_params));
+  ASSERT_TRUE(other_result);
+  const std::string* other_target_id_ptr = other_result->FindString("targetId");
+  ASSERT_TRUE(other_target_id_ptr);
+
+  scoped_refptr<DevToolsAgentHost> other_agent_host =
+      DevToolsAgentHost::GetForId(*other_target_id_ptr);
+  ASSERT_TRUE(other_agent_host);
+  WebContents* other_web_contents = other_agent_host->GetWebContents();
+  ASSERT_TRUE(other_web_contents);
+  EXPECT_TRUE(WaitForLoadStop(other_web_contents));
+
+  RenderProcessHost* other_rph =
+      other_web_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(other_rph);
+  EXPECT_NE(cdp_rph->GetID(), other_rph->GetID());
+  EXPECT_NE(shell_rph->GetID(), other_rph->GetID());
+
+  Detach();
+}
+
+// Regression test for crbug.com/575201348: BrowserToPageConnector must keep
+// marking the primary main frame's RenderProcessHost as used across process
+// swaps into a new siteless about:blank process, and allow subsequent
+// navigations to sites requiring a dedicated process.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       ExposeDevToolsProtocolMarksProcessUsedAfterProcessSwap) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  set_agent_host_can_close();
+  AttachToBrowserTarget();
+
+  base::DictValue create_params;
+  create_params.Set("url", "about:blank");
+  const base::DictValue* create_result =
+      SendCommandSync("Target.createTarget", std::move(create_params));
+  ASSERT_TRUE(create_result);
+  const std::string* target_id_ptr = create_result->FindString("targetId");
+  ASSERT_TRUE(target_id_ptr);
+  std::string cdp_target_id = *target_id_ptr;
+
+  scoped_refptr<DevToolsAgentHost> cdp_agent_host =
+      DevToolsAgentHost::GetForId(cdp_target_id);
+  ASSERT_TRUE(cdp_agent_host);
+  WebContents* cdp_web_contents = cdp_agent_host->GetWebContents();
+  ASSERT_TRUE(cdp_web_contents);
+  EXPECT_TRUE(WaitForLoadStop(cdp_web_contents));
+
+  base::DictValue expose_params;
+  expose_params.Set("targetId", cdp_target_id);
+  expose_params.Set("bindingName", "cdp");
+  ASSERT_TRUE(SendCommandSync("Target.exposeDevToolsProtocol",
+                              std::move(expose_params)));
+
+  RenderProcessHost* original_rph =
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(original_rph);
+  ChildProcessId original_process_id = original_rph->GetID();
+  EXPECT_FALSE(original_rph->IsUnused());
+
+  // Navigate to an error page so the frame swaps into an error-page process
+  // that cannot host about:blank, then navigate back to siteless about:blank so
+  // a brand-new RenderProcessHost is spawned while BrowserToPageConnector is
+  // alive.
+  const GURL error_url = embedded_test_server()->GetURL("/close-socket");
+  EXPECT_FALSE(NavigateToURL(cdp_web_contents, error_url));
+  ChildProcessId error_process_id =
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess()->GetID();
+  EXPECT_NE(error_process_id, original_process_id);
+
+  EXPECT_TRUE(NavigateToURL(cdp_web_contents, GURL("about:blank")));
+  RenderProcessHost* new_rph =
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(new_rph);
+  EXPECT_NE(new_rph->GetID(), original_process_id);
+  EXPECT_NE(new_rph->GetID(), error_process_id);
+  EXPECT_FALSE(new_rph->IsUnused());
+
+  // Kill the renderer process and recover back to siteless about:blank; the
+  // recovered process must also be marked used and retain the window.cdp
+  // binding.
+  base::ProcessId crashed_pid = new_rph->GetProcess().Pid();
+  ASSERT_NE(crashed_pid, base::kNullProcessId);
+  {
+    ScopedAllowRendererCrashes scoped_allow_renderer_crashes(new_rph);
+    RenderProcessHostWatcher watcher(
+        new_rph, RenderProcessHostWatcher::WATCH_FOR_PROCESS_EXIT);
+    new_rph->Shutdown(RESULT_CODE_KILLED);
+    watcher.Wait();
+  }
+  ASSERT_FALSE(cdp_web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+
+  EXPECT_TRUE(NavigateToURL(cdp_web_contents, GURL("about:blank")));
+  RenderProcessHost* recovered_rph =
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess();
+  ASSERT_TRUE(recovered_rph);
+  ASSERT_TRUE(cdp_web_contents->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_NE(recovered_rph->GetProcess().Pid(), crashed_pid);
+  EXPECT_FALSE(recovered_rph->IsUnused());
+  EXPECT_EQ("object", EvalJs(cdp_web_contents, "typeof window.cdp"));
+
+  // Navigating the exposed target to a site requiring a dedicated process must
+  // swap cleanly into a dedicated process and preserve the window.cdp binding.
+  const GURL site_url = embedded_test_server()->GetURL("/title1.html");
+  EXPECT_TRUE(NavigateToURL(cdp_web_contents, site_url));
+  EXPECT_FALSE(
+      cdp_web_contents->GetPrimaryMainFrame()->GetProcess()->IsUnused());
+  EXPECT_EQ("object", EvalJs(cdp_web_contents, "typeof window.cdp"));
+
+  Detach();
+}
+
 IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest, PageGetSubApps) {
   NavigateToURLBlockUntilNavigationsComplete(shell(), GURL("about:blank"), 1);
   Attach();
@@ -8256,7 +8816,9 @@ class WebTransportDevToolsProtocolTest : public DevToolsProtocolTest {
  protected:
   int port() const { return server_.server_address().port(); }
 
-  void SetWebTransportOfflineRule(bool offline) {
+  void SetWebTransportOfflineRule(
+      bool offline,
+      const std::string& session_id = std::string()) {
     base::ListValue rules;
     if (offline) {
       base::DictValue rule;
@@ -8269,8 +8831,13 @@ class WebTransportDevToolsProtocolTest : public DevToolsProtocolTest {
     }
     base::DictValue params;
     params.Set("matchedNetworkConditions", std::move(rules));
-    SendCommandSync("Network.emulateNetworkConditionsByRule",
-                    std::move(params));
+    if (session_id.empty()) {
+      SendCommandSync("Network.emulateNetworkConditionsByRule",
+                      std::move(params));
+    } else {
+      SendSessionCommand("Network.emulateNetworkConditionsByRule",
+                         std::move(params), session_id, true);
+    }
   }
 
  private:
@@ -8313,40 +8880,516 @@ IN_PROC_BROWSER_TEST_F(WebTransportDevToolsProtocolTest,
   EXPECT_TRUE(NavigateToURL(shell(), url));
   Attach();
 
-  SetWebTransportOfflineRule(/*offline=*/true);
+  base::DictValue auto_attach_params;
+  auto_attach_params.Set("autoAttach", true);
+  auto_attach_params.Set("waitForDebuggerOnStart", true);
+  auto_attach_params.Set("flatten", true);
+  SendCommandSync("Target.setAutoAttach", std::move(auto_attach_params));
 
-  const std::string worker_connect_script = JsReplace(
-      R"(
-        new Promise((resolve) => {
-          const code = `
-            self.onmessage = async (e) => {
-              try {
-                const wt = new WebTransport(
-                    'https://localhost:' + e.data + '/echo');
-                await wt.ready;
-                wt.close();
-                self.postMessage('connected');
-              } catch (err) {
-                self.postMessage(err.name);
-              }
-            };
-          `;
-          const blobUrl = URL.createObjectURL(
-              new Blob([code], {type: 'application/javascript'}));
-          const worker = new Worker(blobUrl);
-          worker.onmessage = (e) => {
-            worker.terminate();
-            URL.revokeObjectURL(blobUrl);
-            resolve(e.data);
-          };
-          worker.postMessage($1);
-        })
-      )",
-      port());
+  ASSERT_TRUE(ExecJs(shell(), R"(
+    const code = `
+      self.onmessage = async (e) => {
+        try {
+          const wt = new WebTransport('https://localhost:' + e.data + '/echo');
+          await wt.ready;
+          wt.close();
+          self.postMessage('connected');
+        } catch (err) {
+          self.postMessage(err.name);
+        }
+      };
+    `;
+    const blobUrl = URL.createObjectURL(
+        new Blob([code], {type: 'application/javascript'}));
+    window.worker = new Worker(blobUrl);
+    window.connectInWorker = (port) => new Promise((resolve) => {
+      window.worker.onmessage = (e) => resolve(e.data);
+      window.worker.postMessage(port);
+    });
+  )"));
+
+  std::string worker_session_id;
+  while (true) {
+    base::DictValue notification =
+        WaitForNotification("Target.attachedToTarget", true);
+    if (*notification.FindStringByDottedPath("targetInfo.type") == "worker") {
+      worker_session_id = *notification.FindString("sessionId");
+      break;
+    }
+  }
+
+  SetWebTransportOfflineRule(/*offline=*/true, worker_session_id);
+  SendSessionCommand("Runtime.runIfWaitingForDebugger", base::DictValue(),
+                     worker_session_id, true);
+
+  const std::string worker_connect_script =
+      JsReplace("connectInWorker($1)", port());
   EXPECT_EQ("WebTransportError", EvalJs(shell(), worker_connect_script));
 
-  SetWebTransportOfflineRule(/*offline=*/false);
+  SetWebTransportOfflineRule(/*offline=*/false, worker_session_id);
   EXPECT_EQ("connected", EvalJs(shell(), worker_connect_script));
+
+  // A page-session rule must not affect the dedicated worker.
+  SetWebTransportOfflineRule(/*offline=*/true);
+  EXPECT_EQ("connected", EvalJs(shell(), worker_connect_script));
+}
+
+// C++ browsertests are used for the `StoragePartition` and
+// `MayAttachToWorker` cases below because JavaScript `inspector-protocol` tests
+// cannot construct isolated `StoragePartition`s or custom
+// `DevToolsAgentHostClient` subclasses.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       ServiceWorkerAutoAttachScopedToStoragePartition) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL page_url = embedded_test_server()->GetURL("/devtools/navigation.html");
+  ASSERT_TRUE(NavigateToURL(shell(), page_url));
+  Attach();
+
+  base::DictValue auto_attach_params;
+  auto_attach_params.Set("autoAttach", true);
+  auto_attach_params.Set("waitForDebuggerOnStart", false);
+  auto_attach_params.Set("flatten", true);
+  SendCommandSync("Target.setAutoAttach", std::move(auto_attach_params));
+
+  BrowserContext* browser_context =
+      shell()->web_contents()->GetBrowserContext();
+  StoragePartitionConfig isolated_config = StoragePartitionConfig::Create(
+      browser_context, "isolated_domain", "isolated_partition",
+      /*in_memory=*/true);
+  WebContents::CreateParams isolated_params(
+      browser_context, SiteInstance::CreateForFixedStoragePartition(
+                           browser_context, page_url, isolated_config));
+  std::unique_ptr<WebContents> isolated_contents =
+      WebContents::Create(isolated_params);
+  ASSERT_TRUE(NavigateToURL(isolated_contents.get(), page_url));
+
+  // Register a service worker for the same origin inside the isolated
+  // `StoragePartition`. It must not auto-attach to `shell()`'s frame session.
+  ASSERT_EQ("ok", EvalJs(isolated_contents.get(), R"(
+    navigator.serviceWorker.register('/devtools/service_worker.js')
+        .then(() => navigator.serviceWorker.ready)
+        .then(() => 'ok')
+  )"));
+
+  scoped_refptr<DevToolsAgentHost> isolated_sw_host;
+  for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == DevToolsAgentHost::kTypeServiceWorker &&
+        host->GetStoragePartition() != shell()
+                                           ->web_contents()
+                                           ->GetPrimaryMainFrame()
+                                           ->GetStoragePartition()) {
+      isolated_sw_host = host;
+      break;
+    }
+  }
+  ASSERT_TRUE(isolated_sw_host);
+  EXPECT_FALSE(isolated_sw_host->IsAttached());
+
+  // Now register the same service worker in `shell()`'s default
+  // `StoragePartition` and verify that it is the first and only target
+  // auto-attached to `shell()`'s session.
+  ASSERT_TRUE(ExecJs(
+      shell()->web_contents(),
+      "navigator.serviceWorker.register('/devtools/service_worker.js');"));
+  base::DictValue attached =
+      WaitForNotification("Target.attachedToTarget", true);
+  const std::string* attached_target_id =
+      attached.FindStringByDottedPath("targetInfo.targetId");
+  ASSERT_TRUE(attached_target_id);
+  EXPECT_NE(isolated_sw_host->GetId(), *attached_target_id);
+  EXPECT_FALSE(isolated_sw_host->IsAttached());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    DevToolsProtocolTest,
+    SharedWorkerTerminatedHostReuseScopedToStoragePartition) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL page_url = embedded_test_server()->GetURL("/devtools/navigation.html");
+  ASSERT_TRUE(NavigateToURL(shell(), page_url));
+
+  BrowserContext* browser_context =
+      shell()->web_contents()->GetBrowserContext();
+  StoragePartition* default_partition =
+      shell()->web_contents()->GetPrimaryMainFrame()->GetStoragePartition();
+  StoragePartitionConfig isolated_config = StoragePartitionConfig::Create(
+      browser_context, "isolated_domain", "isolated_partition",
+      /*in_memory=*/true);
+  WebContents::CreateParams isolated_params(
+      browser_context, SiteInstance::CreateForFixedStoragePartition(
+                           browser_context, page_url, isolated_config));
+  std::unique_ptr<WebContents> isolated_contents =
+      WebContents::Create(isolated_params);
+  ASSERT_TRUE(NavigateToURL(isolated_contents.get(), page_url));
+
+  constexpr std::string_view kStartSharedWorkerJs = R"(
+    new Promise(resolve => {
+      const w = new SharedWorker('/workers/worker_common.js', 'shared');
+      w.port.onmessage = e => resolve(e.data);
+      w.port.postMessage('ping');
+    })
+  )";
+
+  ASSERT_EQ("pong", EvalJs(shell()->web_contents(), kStartSharedWorkerJs));
+
+  scoped_refptr<DevToolsAgentHost> default_sw_host;
+  for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == DevToolsAgentHost::kTypeSharedWorker &&
+        host->GetStoragePartition() == default_partition) {
+      default_sw_host = host;
+      break;
+    }
+  }
+  ASSERT_TRUE(default_sw_host);
+
+  agent_host_ = default_sw_host;
+  ASSERT_TRUE(agent_host_->AttachClient(this));
+  ASSERT_TRUE(default_sw_host->IsAttached());
+  // Wait for worker-thread `AttachDevToolsSessionImpl` to complete before
+  // terminating the worker so `Close()` does not dispose the worker task runner
+  // mid-attach.
+  ASSERT_TRUE(SendCommandSync("Runtime.enable"));
+
+  // Terminate the shared worker in the default `StoragePartition` while keeping
+  // `this` attached so `default_sw_host` stays in `terminated_hosts_`.
+  ASSERT_TRUE(default_sw_host->Close());
+  EXPECT_EQ(nullptr, default_sw_host->GetProcessHost());
+
+  // Starting an identical `SharedWorker` in `isolated_contents` must not reuse
+  // `default_sw_host` across `StoragePartition` boundaries.
+  ASSERT_EQ("pong", EvalJs(isolated_contents.get(), kStartSharedWorkerJs));
+
+  scoped_refptr<DevToolsAgentHost> isolated_sw_host;
+  for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == DevToolsAgentHost::kTypeSharedWorker &&
+        host->GetStoragePartition() != default_partition) {
+      isolated_sw_host = host;
+      break;
+    }
+  }
+  ASSERT_TRUE(isolated_sw_host);
+  EXPECT_NE(default_sw_host->GetId(), isolated_sw_host->GetId());
+  EXPECT_FALSE(isolated_sw_host->IsAttached());
+  EXPECT_EQ(nullptr, default_sw_host->GetProcessHost());
+
+  DetachProtocolClient();
+}
+
+namespace {
+
+class WorkerAccessControllingClient : public DevToolsAgentHostClient {
+ public:
+  void set_allow_attach(bool allow_attach) { allow_attach_ = allow_attach; }
+  bool agent_host_closed() const { return agent_host_closed_; }
+
+  void WaitUntilClosed() {
+    if (!agent_host_closed_) {
+      closed_loop_.Run();
+    }
+  }
+
+  void DispatchProtocolMessage(DevToolsAgentHost* agent_host,
+                               base::span<const uint8_t> message) override {}
+  void AgentHostClosed(DevToolsAgentHost* agent_host) override {
+    agent_host_closed_ = true;
+    closed_loop_.Quit();
+  }
+  bool MayAttachToWorker(DevToolsAgentHost* agent_host) override {
+    return allow_attach_;
+  }
+
+ private:
+  bool allow_attach_ = false;
+  bool agent_host_closed_ = false;
+  base::RunLoop closed_loop_;
+};
+
+}  // namespace
+
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       MayAttachToWorkerBlocksAttachAndEvictsSessionOnStart) {
+  net::test_server::ControllableHttpResponse slow_sw_response(
+      embedded_test_server(), "/slow_worker_start.js");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  GURL page_url = embedded_test_server()->GetURL("/devtools/navigation.html");
+  ASSERT_TRUE(NavigateToURL(shell(), page_url));
+
+  // Verify `MayAttachToWorker` blocks `SharedWorker` attachment when false.
+  ASSERT_EQ("pong", EvalJs(shell()->web_contents(), R"(
+    new Promise(resolve => {
+      const w = new SharedWorker('/workers/worker_common.js', 'shared');
+      w.port.onmessage = e => resolve(e.data);
+      w.port.postMessage('ping');
+    })
+  )"));
+  scoped_refptr<DevToolsAgentHost> shared_worker_host;
+  for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == DevToolsAgentHost::kTypeSharedWorker) {
+      shared_worker_host = host;
+      break;
+    }
+  }
+  ASSERT_TRUE(shared_worker_host);
+
+  WorkerAccessControllingClient denied_client;
+  denied_client.set_allow_attach(false);
+  EXPECT_FALSE(shared_worker_host->AttachClient(&denied_client));
+  EXPECT_FALSE(shared_worker_host->IsAttached());
+
+  // Pause a service worker during main-script fetch (`GetProcessHost() ==
+  // nullptr`), reject when `MayAttachToWorker` is false, attach while true, and
+  // verify `WorkerStarted` force-detaches the session once `MayAttachToWorker`
+  // becomes false.
+  ASSERT_TRUE(ExecJs(shell()->web_contents(),
+                     "window.swDone = navigator.serviceWorker"
+                     ".register('/slow_worker_start.js')"
+                     ".then(() => navigator.serviceWorker.ready)"
+                     ".then(() => 'ok');",
+                     EXECUTE_SCRIPT_NO_RESOLVE_PROMISES));
+  slow_sw_response.WaitForRequest();
+
+  scoped_refptr<DevToolsAgentHost> sw_host;
+  for (const auto& host : DevToolsAgentHost::GetOrCreateAll()) {
+    if (host->GetType() == DevToolsAgentHost::kTypeServiceWorker &&
+        host->GetURL().spec().contains("slow_worker_start.js")) {
+      sw_host = host;
+      break;
+    }
+  }
+  ASSERT_TRUE(sw_host);
+  EXPECT_EQ(nullptr, sw_host->GetProcessHost());
+
+  EXPECT_FALSE(sw_host->AttachClient(&denied_client));
+  EXPECT_FALSE(sw_host->IsAttached());
+
+  WorkerAccessControllingClient revocable_client;
+  revocable_client.set_allow_attach(true);
+  ASSERT_TRUE(sw_host->AttachClient(&revocable_client));
+  EXPECT_TRUE(sw_host->IsAttached());
+
+  revocable_client.set_allow_attach(false);
+  slow_sw_response.Send(
+      "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\n\r\n// sw\n");
+  slow_sw_response.Done();
+  EXPECT_EQ("ok", EvalJs(shell()->web_contents(), "window.swDone"));
+
+  revocable_client.WaitUntilClosed();
+  EXPECT_TRUE(revocable_client.agent_host_closed());
+  EXPECT_FALSE(sw_host->IsAttached());
+}
+
+namespace {
+
+// Stands in for a remote "tab" target discovered by chrome://inspect, which
+// is exposed locally as a ForwardingAgentHost.
+class FakeRemoteTabDelegate : public DevToolsExternalAgentProxyDelegate {
+ public:
+  explicit FakeRemoteTabDelegate(int* attach_count)
+      : attach_count_(attach_count) {}
+
+  void Attach(DevToolsExternalAgentProxy* proxy) override { ++*attach_count_; }
+  void Detach(DevToolsExternalAgentProxy* proxy) override {}
+  std::string GetType() override { return DevToolsAgentHost::kTypeTab; }
+  std::string GetTitle() override { return "remote"; }
+  std::string GetDescription() override { return std::string(); }
+  GURL GetURL() override { return GURL("data:text/html,remote"); }
+  GURL GetFaviconURL() override { return GURL(); }
+  std::string GetFrontendURL() override { return std::string(); }
+  bool Activate() override { return false; }
+  void Reload() override {}
+  bool Close() override { return false; }
+  base::TimeTicks GetLastActivityTime() override { return base::TimeTicks(); }
+  void SendMessageToBackend(DevToolsExternalAgentProxy* proxy,
+                            base::span<const uint8_t> message) override {}
+
+ private:
+  raw_ptr<int> attach_count_;
+};
+
+}  // namespace
+
+// Regression test for crbug.com/585244202: flattened auto-attach must not
+// attach forwarding (external proxy) hosts as child sessions.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       BrowserAutoAttachSkipsForwardingAgentHosts) {
+  int remote_attach_count = 0;
+  scoped_refptr<DevToolsAgentHost> remote_host = DevToolsAgentHost::Forward(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      std::make_unique<FakeRemoteTabDelegate>(&remote_attach_count));
+  ASSERT_EQ(DevToolsAgentHost::kTypeTab, remote_host->GetType());
+  scoped_refptr<DevToolsAgentHost> local_tab_host =
+      DevToolsAgentHost::GetOrCreateForTab(shell()->web_contents());
+
+  AttachToBrowserTarget();
+  base::DictValue params;
+  params.Set("autoAttach", true);
+  params.Set("waitForDebuggerOnStart", false);
+  params.Set("flatten", true);
+  // Same filter as the issue report: everything but "page" (pages are reached
+  // through tabs).
+  params.Set("filter",
+             base::ListValue()
+                 .Append(base::DictValue()
+                             .Set("type", DevToolsAgentHost::kTypePage)
+                             .Set("exclude", true))
+                 .Append(base::DictValue()));
+  SendCommandSync("Target.setAutoAttach", std::move(params));
+  ASSERT_FALSE(error());
+
+  // The local tab is still auto-attached.
+  base::DictValue local_tab = WaitForMatchingNotification(
+      "Target.attachedToTarget",
+      base::BindRepeating([](const base::DictValue& notification_params) {
+        std::optional<std::string_view> type =
+            notification_params.FindStrByDottedPath("targetInfo.type");
+        return type == DevToolsAgentHost::kTypeTab;
+      }));
+  EXPECT_EQ(local_tab_host->GetId(),
+            local_tab.FindStrByDottedPath("targetInfo.targetId"));
+
+  // The forwarding host is not.
+  EXPECT_EQ(0, remote_attach_count);
+  EXPECT_FALSE(
+      HasExistingNotificationMatching([&](const base::DictValue& notification) {
+        std::optional<std::string_view> id =
+            notification.FindStrByDottedPath("params.targetInfo.targetId");
+        return id == remote_host->GetId();
+      }));
+}
+
+// Flattened sessions cannot be attached to forwarding hosts explicitly either,
+// while the legacy non-flattened attach keeps working.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       AttachToTargetRejectsFlattenedForwardingAgentHosts) {
+  int remote_attach_count = 0;
+  scoped_refptr<DevToolsAgentHost> remote_host = DevToolsAgentHost::Forward(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      std::make_unique<FakeRemoteTabDelegate>(&remote_attach_count));
+
+  AttachToBrowserTarget();
+  SendCommandSync("Target.attachToTarget",
+                  base::DictValue()
+                      .Set("targetId", remote_host->GetId())
+                      .Set("flatten", true));
+  EXPECT_TRUE(error());
+  EXPECT_EQ(0, remote_attach_count);
+  EXPECT_FALSE(remote_host->IsAttached());
+
+  SendCommandSync("Target.attachToTarget",
+                  base::DictValue()
+                      .Set("targetId", remote_host->GetId())
+                      .Set("flatten", false));
+  EXPECT_FALSE(error());
+  EXPECT_EQ(1, remote_attach_count);
+}
+
+// Regression test for crbug.com/592399673: TracingHandler::
+// OnTraceToStreamComplete resets `session_` (which can drop the final
+// reference to `DevToolsStreamFile` after IO.close and post deletion to
+// ThreadPool) before reading `stream_handle` to emit Tracing.tracingComplete.
+IN_PROC_BROWSER_TEST_F(DevToolsProtocolTest,
+                       TracingCompleteAfterStreamCloseNoUseAfterFree) {
+  class StubFrontendChannel : public protocol::FrontendChannel {
+   public:
+    void SendProtocolResponse(
+        int call_id,
+        std::unique_ptr<protocol::Serializable> message) override {}
+    void SendProtocolNotification(
+        std::unique_ptr<protocol::Serializable> message) override {
+      std::vector<uint8_t> cbor = message->Serialize();
+      std::string json;
+      ASSERT_TRUE(
+          crdtp::json::ConvertCBORToJSON(crdtp::SpanFrom(cbor), &json).ok());
+      std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(
+          json, base::JSON_PARSE_CHROMIUM_EXTENSIONS);
+      ASSERT_TRUE(parsed);
+      const std::string* method = parsed->FindString("method");
+      if (method && *method == "Tracing.tracingComplete") {
+        const std::string* stream =
+            parsed->FindStringByDottedPath("params.stream");
+        if (stream) {
+          completed_stream_handle_ = *stream;
+        }
+      }
+    }
+    void FlushProtocolNotifications() override {}
+
+    const std::string& completed_stream_handle() const {
+      return completed_stream_handle_;
+    }
+
+   private:
+    std::string completed_stream_handle_;
+  };
+
+  class FlushingStartCallback
+      : public protocol::Tracing::Backend::StartCallback {
+   public:
+    explicit FlushingStartCallback(bool* flushed) : flushed_(flushed) {}
+    ~FlushingStartCallback() override {
+      // PerfettoTracingSession declares `start_callback_` before `endpoint_`,
+      // so `~PerfettoTracingSession` drops `endpoint_` (posting
+      // `DevToolsStreamFile` deletion to ThreadPool) before destroying this
+      // callback. Flushing ThreadPool deterministically triggers the deletion
+      // before `OnTraceToStreamComplete` reads `stream_handle`.
+      base::ThreadPoolInstance::Get()->FlushForTesting();
+      *flushed_ = true;
+    }
+    void sendSuccess() override {}
+    void sendFailure(const protocol::DispatchResponse&) override {}
+    void fallThrough() override {}
+
+   private:
+    raw_ptr<bool> flushed_;
+  };
+
+  DevToolsIOContext io_context;
+  StubFrontendChannel channel;
+  protocol::UberDispatcher dispatcher(&channel);
+  protocol::TracingHandler handler(nullptr, &io_context, nullptr,
+                                   /*is_trusted=*/true);
+  protocol::DevToolsDomainHandler* domain_handler = &handler;
+  protocol::Tracing::Backend* tracing_backend = &handler;
+  domain_handler->Wire(&dispatcher);
+
+  // Determine the next handle allocated by DevToolsIOContext::Stream::Register.
+  auto probe = DevToolsStreamFile::Create(&io_context, /*binary=*/false);
+  unsigned probe_id = 0;
+  ASSERT_TRUE(base::StringToUint(probe->handle(), &probe_id));
+  ASSERT_TRUE(io_context.Close(probe->handle()));
+  probe.reset();
+  const std::string expected_handle = base::NumberToString(probe_id + 1);
+
+  bool flushed = false;
+  tracing_backend->Start(
+      /*categories=*/std::nullopt, /*options=*/std::nullopt,
+      /*buffer_usage_reporting_interval=*/std::nullopt,
+      protocol::Tracing::Start::TransferModeEnum::ReturnAsStream,
+      /*transfer_format=*/std::nullopt, /*transfer_compression=*/std::nullopt,
+      /*config=*/nullptr, /*perfetto_config=*/std::nullopt,
+      /*tracing_backend=*/std::nullopt, /*screenshot_max_size=*/std::nullopt,
+      /*screenshot_max_count=*/std::nullopt,
+      std::make_unique<FlushingStartCallback>(&flushed));
+  ASSERT_FALSE(flushed);
+
+  // Do not spin the UI message loop yet so `start_callback_` stays owned by
+  // `PerfettoTracingSession` when `OnTraceToStreamComplete` resets `session_`.
+  ASSERT_TRUE(tracing_backend->End().IsSuccess());
+
+  scoped_refptr<DevToolsIOContext::Stream> stream =
+      io_context.GetByHandle(expected_handle);
+  ASSERT_TRUE(stream);
+  const std::string& handle_ref =
+      static_cast<DevToolsStreamFile*>(stream.get())->handle();
+  stream.reset();
+
+  // Simulate `IO.close` removing `io_context`'s reference so `endpoint_` holds
+  // the sole remaining reference to `DevToolsStreamFile`.
+  ASSERT_TRUE(io_context.Close(expected_handle));
+
+  // Mirror `DevToolsStreamEndpoint::ReceivedTraceFinalContents()`.
+  handler.OnTraceToStreamComplete(handle_ref);
+  EXPECT_TRUE(flushed);
+  EXPECT_EQ(expected_handle, channel.completed_stream_handle());
 }
 
 }  // namespace content

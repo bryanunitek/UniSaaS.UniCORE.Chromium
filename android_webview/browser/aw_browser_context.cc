@@ -1052,15 +1052,17 @@ std::vector<std::string> AwBrowserContext::GetCrossOriginIsolatedAllowList(
   return cross_origin_allow_list_matcher_->Serialize();
 }
 
-std::vector<std::string> AwBrowserContext::ConfigureIsolatedSites(
+std::vector<std::string> AwBrowserContext::ConfigureSiteIsolationPolicy(
     JNIEnv* env,
-    const std::vector<std::string>& sites) {
+    bool enable_partial_site_isolation,
+    const std::vector<std::string>& isolated_sites) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  CHECK(!sites.empty());
+  CHECK(CanConfigureSiteIsolationPolicy(env));
+
   std::vector<net::SchemefulSite> schemeful_sites;
-  schemeful_sites.reserve(sites.size());
+  schemeful_sites.reserve(isolated_sites.size());
   std::vector<std::string> invalid_sites;
-  for (const std::string& site_str : sites) {
+  for (const std::string& site_str : isolated_sites) {
     GURL gurl(site_str);
     if (!gurl.is_valid()) {
       invalid_sites.push_back(site_str);
@@ -1081,18 +1083,39 @@ std::vector<std::string> AwBrowserContext::ConfigureIsolatedSites(
       invalid_sites.push_back(site_str);
       continue;
     }
+    // A trailing dot is equivalent to the same site without it for the
+    // purposes of site isolation (see SiteInfo::GetShardForUrlInfo()), so only
+    // the form without the trailing dot is accepted.
+    if (gurl.host().ends_with('.')) {
+      invalid_sites.push_back(site_str);
+      continue;
+    }
     schemeful_sites.push_back(std::move(site));
   }
-  if (invalid_sites.empty()) {
+  if (!invalid_sites.empty()) {
+    return invalid_sites;
+  }
+
+  // TODO(crbug.com/580955938): Call BrowserContext::EnableSiteIsolation()
+  // once //content support lands. Java currently rejects
+  // `enable_partial_site_isolation` before JNI, and the public API isn't
+  // exposed yet.
+  CHECK(!enable_partial_site_isolation);
+
+  if (!schemeful_sites.empty()) {
     SetSitesForEmbedderShard(
         base::flat_set<net::SchemefulSite>(std::move(schemeful_sites)));
   }
-  return invalid_sites;
+  site_isolation_configured_ = true;
+  return {};
 }
 
-bool AwBrowserContext::CanConfigureIsolatedSites(JNIEnv* env) const {
+bool AwBrowserContext::CanConfigureSiteIsolationPolicy(JNIEnv* env) const {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
-  return CanSetSitesForEmbedderShard();
+  // TODO(crbug.com/580955938): Also check
+  // BrowserContext::CanEnableSiteIsolation() once //content per-BrowserContext
+  // partial site isolation lands.
+  return !site_isolation_configured_ && CanSetSitesForEmbedderShard();
 }
 
 bool AwBrowserContext::AllowCrossOriginIsolatedApis(

@@ -375,21 +375,37 @@ public class TabItemPickerCoordinator {
                 tabs,
                 /* tabGroupSyncIds= */ Collections.emptyList(),
                 /* recyclerViewPosition= */ position);
-        if (mShouldShowSelectTabsIph && !tabs.isEmpty()) {
+        boolean hasPreselectedTabs = selectPreselectedTabs(controller, mTabModelSelector);
+        if (mShouldShowSelectTabsIph && !tabs.isEmpty() && !hasPreselectedTabs) {
             mTabListEditorCoordinator.maybeShowSelectTabsIph();
         }
-        if (mPreselectedTabIds.isEmpty()) return;
-        Set<TabListEditorItemSelectionId> selectionSet = new HashSet<>();
+    }
+
+    /**
+     * Preselects any tabs from {@link #mPreselectedTabIds} that are still present in {@code
+     * tabModelSelector}, ignoring stale or closed tab IDs, and records them in {@link
+     * #mInitialSelectedTabIds}.
+     *
+     * @return Whether at least one tab was preselected.
+     */
+    private boolean selectPreselectedTabs(
+            TabListEditorController controller, TabModelSelector tabModelSelector) {
+        if (mPreselectedTabIds.isEmpty()) return false;
         for (Integer id : mPreselectedTabIds) {
             if (id == null) continue;
-            @Nullable Tab tab = mTabModelSelector.getTabById(id);
+            Tab tab = tabModelSelector.getTabById(id);
             if (tab != null) {
-                var selectionId = TabListEditorItemSelectionId.createTabId(tab.getId());
-                selectionSet.add(selectionId);
-                mInitialSelectedTabIds.add(selectionId);
+                mInitialSelectedTabIds.add(TabListEditorItemSelectionId.createTabId(tab.getId()));
             }
         }
-        controller.selectTabs(selectionSet);
+        controller.selectTabs(new HashSet<>(mInitialSelectedTabIds));
+        return !mInitialSelectedTabIds.isEmpty();
+    }
+
+    private void notifyIphNewTabsSelected() {
+        if (mTabListEditorCoordinator != null) {
+            mTabListEditorCoordinator.notifyIphNewTabsSelected();
+        }
     }
 
     /** Cancels the item picker activity. */
@@ -449,6 +465,7 @@ public class TabItemPickerCoordinator {
         private final Set<Integer> mCachedTabIds;
         private final Set<TabListEditorItemSelectionId> mInitialSelectedTabIds;
         private final Runnable mCancelRunnable;
+        private final Runnable mNotifyIphNewTabsSelectedRunnable;
         private final Map<Tab, Long> mLoadingTabsToStartTimes = new HashMap<>();
         private final TabItemPickerOffscreenRenderer mOffscreenRenderer;
         private final LoadIfNeededCallback mLoadIfNeededCallback = this::onTabLoadFinished;
@@ -466,7 +483,8 @@ public class TabItemPickerCoordinator {
                 TabContentManager tabContentManager,
                 Set<Integer> cachedTabIds,
                 Set<TabListEditorItemSelectionId> initialSelectedTabIds,
-                Runnable cancelRunnable) {
+                Runnable cancelRunnable,
+                Runnable notifyIphNewTabsSelectedRunnable) {
             mActivity = activity;
             mControllerSupplier = controllerSupplier;
             mTabModelSelector = tabModelSelector;
@@ -474,6 +492,7 @@ public class TabItemPickerCoordinator {
             mCachedTabIds = cachedTabIds;
             mInitialSelectedTabIds = initialSelectedTabIds;
             mCancelRunnable = cancelRunnable;
+            mNotifyIphNewTabsSelectedRunnable = notifyIphNewTabsSelectedRunnable;
             mSelectedItemsCount = initialSelectedTabIds.size();
             mOffscreenRenderer = new TabItemPickerOffscreenRenderer(activity);
         }
@@ -781,6 +800,9 @@ public class TabItemPickerCoordinator {
                 RecordHistogram.recordBooleanHistogram(
                         "Android.TabItemPicker.CancelledTabReselected", mHasReselectedCancelledTab);
             }
+            if (!mInitialSelectedTabIds.containsAll(selectedItems)) {
+                mNotifyIphNewTabsSelectedRunnable.run();
+            }
             var controller = mControllerSupplier.get();
             assert controller != null;
             controller.hideByAction();
@@ -898,7 +920,8 @@ public class TabItemPickerCoordinator {
                         tabContentManager,
                         mCachedTabIdsSet,
                         mInitialSelectedTabIds,
-                        this::cancelPicker);
+                        this::cancelPicker,
+                        this::notifyIphNewTabsSelected);
 
         mDataProvider = createDataProvider(tabModelSupplier);
 

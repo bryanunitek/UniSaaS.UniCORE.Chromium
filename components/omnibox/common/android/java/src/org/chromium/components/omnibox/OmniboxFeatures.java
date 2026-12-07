@@ -95,6 +95,15 @@ public class OmniboxFeatures {
                     OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_ENTER_KEY_DOWN,
                     FeatureState.ENABLED_IN_TEST);
 
+    /**
+     * Starts a search prefetch when the soft keyboard signals a touch-down on its Search/Go action
+     * key, ahead of the key release that triggers {@link #sOmniboxSearchPrefetchOnEnterKeyDown}.
+     */
+    public static final CachedFlag sOmniboxSearchPrefetchOnImeActionKeyDown =
+            newFlag(
+                    OmniboxFeatureList.OMNIBOX_SEARCH_PREFETCH_ON_IME_ACTION_KEY_DOWN,
+                    FeatureState.DISABLED_IN_PROD);
+
     public static final CachedFlag sZeroSuggestPrefetchOnPageLoadAndTabSwitch =
             newFlag(
                     OmniboxFeatureList.ZERO_SUGGEST_PREFETCH_ON_PAGE_LOAD_AND_TAB_SWITCH,
@@ -175,21 +184,6 @@ public class OmniboxFeatures {
     public static final CachedFlag sFuseboxUserEdModelSubtitles =
             newFlag(
                     OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_MODEL_SUBTITLES,
-                    FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sFuseboxUserEdPlusButtonIph =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_PLUS_BUTTON_IPH,
-                    FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sFuseboxUserEdTabPickerIph =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_TAB_PICKER_IPH,
-                    FeatureState.DISABLED_IN_PROD);
-
-    public static final CachedFlag sFuseboxUserEdFakeboxAnimation =
-            newFlag(
-                    OmniboxFeatureList.OMNIBOX_FUSEBOX_USER_ED_FAKEBOX_ANIMATION,
                     FeatureState.DISABLED_IN_PROD);
 
     public static final CachedFlag sFuseboxUserEdGuidedTour =

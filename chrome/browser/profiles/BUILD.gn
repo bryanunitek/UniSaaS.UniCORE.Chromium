@@ -12,6 +12,7 @@ import("//components/on_device_translation/buildflags/features.gni")
 import("//components/signin/features.gni")
 import("//components/spellcheck/spellcheck_build_features.gni")
 import("//extensions/buildflags/buildflags.gni")
+import("//services/screen_ai/buildflags/features.gni")
 import("//third_party/blink/public/public_features.gni")
 
 # This target should be the default place for adding public interface things
@@ -156,7 +157,6 @@ source_set("misc") {
     "//components/webui/flags",
     "//components/zoom",
     "//content/public/browser",
-    "//media/mojo/services",
     "//net",
     "//sql",
     "//ui/base",
@@ -807,7 +807,6 @@ source_set("profiles_extra_parts_impl") {
     "//chrome/browser/language_detection",
     "//chrome/browser/launchpad",
     "//chrome/browser/loader",
-    "//chrome/browser/login_detection",
     "//chrome/browser/lookalikes",
     "//chrome/browser/manta",
     "//chrome/browser/manta:impl",
@@ -933,6 +932,7 @@ source_set("profiles_extra_parts_impl") {
     "//components/sync/base:features",
     "//media",
     "//services/network/public/cpp",
+    "//services/screen_ai/buildflags",
     "//third_party/blink/public:buildflags",
     "//ui/webui:buildflags",
   ]
@@ -961,6 +961,7 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/apps/app_service",
       "//chrome/browser/autofill",
       "//chrome/browser/badging",
+      "//chrome/browser/context_hub/record_replay:side_panel_coordinator",
       "//chrome/browser/device_api",
       "//chrome/browser/devtools",
       "//chrome/browser/dictation",
@@ -971,7 +972,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/profile_resetter",
       "//chrome/browser/record_replay",
       "//chrome/browser/record_replay:impl",
-      "//chrome/browser/screen_ai:screen_ai_service_router_factory",
       "//chrome/browser/search",
       "//chrome/browser/search_engine_choice",
       "//chrome/browser/sharing_hub",
@@ -1019,7 +1019,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ash/scanner",
       "//chrome/browser/chromeos/enterprise/cloud_storage",
       "//chrome/browser/chromeos/extensions/telemetry/api:keyed_service_factory",
-      "//chrome/browser/chromeos/policy/dlp",
       "//chrome/browser/media_galleries",
       "//chrome/browser/nearby_sharing",
       "//chrome/browser/policy:onc",
@@ -1028,6 +1027,13 @@ source_set("profiles_extra_parts_impl") {
 
   if (enable_smart_card) {
     deps += [ "//chrome/browser/smart_card" ]
+  }
+
+  if (enable_screen_ai_service) {
+    deps += [
+      "//chrome/browser/screen_ai:main_content_extraction_service_handler",
+      "//chrome/browser/screen_ai:ocr_service_handler",
+    ]
   }
 
   if (!is_chromeos) {
@@ -1066,6 +1072,7 @@ source_set("profiles_extra_parts_impl") {
 
   if (enable_extensions_core) {
     deps += [
+      "//chrome/browser/agents",
       "//chrome/browser/extensions/keyed_services:keyed_service_factories",
       "//chrome/browser/ui/webui/omnibox_internals/aim_eligibility_extension",
       "//extensions/browser",
@@ -1125,7 +1132,6 @@ source_set("profiles_extra_parts_impl") {
     deps += [
       "//chrome/browser/password_manager/factories:startup_import_factory",
       "//chrome/browser/password_manager/remote_actor",
-      "//components/commerce/core:coupon_db_content_proto",
     ]
   }
 

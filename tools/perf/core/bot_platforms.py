@@ -433,7 +433,7 @@ def _load_library_perf_tests(
 
 @_register('performance_browser_tests')
 def _performance_browser_tests(
-  estimated_runtime: int = 67, flags: tuple[str, ...] = ()
+  estimated_runtime: int = 40, flags: tuple[str, ...] = ()
 ):
   return ExecutableConfig(
     'performance_browser_tests',
@@ -708,6 +708,36 @@ def _browser_startup_crossbench(
     'browser-startup',
     estimated_runtime=estimated_runtime,
     flags=(f'--enable-features={INITIAL_WEBUI_FEATURES}', *flags),
+    repeat=10,
+  )
+
+
+# TODO(crbug.com/458578081): Remove once StartupOptimizationsStudy launches or
+# folds into default browser startup.
+@_register('browser_startup_optimization.crossbench')
+def _browser_startup_optimization_crossbench(
+  estimated_runtime: int = 60, flags: tuple[str, ...] = ()
+):
+  """Browser startup benchmark with StartupOptimizationsStudy flags enabled."""
+  # NOTE: Keep in sync with the Desktop StartupOptimizationsStudy Finch study.
+  # When updating this list, also update the matching
+  # browser_startup_optimization.crossbench entries in
+  # tools/perf/core/shard_maps/{linux-r350,mac-m1-pro,win-10}-perf_map.json;
+  # tools/perf/generate_perf_sharding.py validate enforces parity.
+  STARTUP_OPTIMIZATION_FEATURES = (
+    "DeferBackgroundTabLoadsWhileVisiblePageLoads,"
+    "GtkCacheNavButtonIcons,"
+    "GtkPrefetchNavButtonIcons,"
+    "InitialWebUIChromeOptimizations,"
+    "OptimizeVariationsIpc,"
+    "PrioritizeWebUINavigationURLLoader,"
+    "WebUISyncDataPipeWrite"
+  )
+  return CrossbenchConfig(
+    'browser_startup_optimization.crossbench',
+    'browser-startup',
+    estimated_runtime=estimated_runtime,
+    flags=(f'--enable-features={STARTUP_OPTIMIZATION_FEATURES}', *flags),
     repeat=10,
   )
 
@@ -1024,6 +1054,24 @@ def _crossbench_p90_embedder(
   return CrossbenchConfig(
     'p90.embedder.crossbench',
     'embedder',
+    estimated_runtime=estimated_runtime,
+    flags=flags,
+    auto_enable_field_trials=False,
+  )
+
+
+# Intentionally omit the 'web-power'/'web_power' prefix:
+# crossbench_result_converter.convert() dispatches on the display name, so a
+# 'web_power*' display name would route to _web_power() and fail on the missing
+# web_power_cpu_time.csv instead of using the generic TraceProcessor CSV /
+# chrome_histograms converter path.
+@_register('scrolling.crossbench')
+def _crossbench_scrolling(
+  estimated_runtime: int = 400, flags: tuple[str, ...] = ()
+):
+  return CrossbenchConfig(
+    'scrolling.crossbench',
+    'web-power-scroll',
     estimated_runtime=estimated_runtime,
     flags=flags,
     auto_enable_field_trials=False,

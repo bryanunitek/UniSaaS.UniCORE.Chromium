@@ -82,7 +82,6 @@
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_mode_holder.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_grid_mode_observing.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/toolbars/tab_grid_toolbars_configuration.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_action_type.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_item.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_snapshot_and_favicon_configurator.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_utils.h"
@@ -95,6 +94,7 @@
 #import "ios/web/public/web_state_observer_bridge.h"
 #import "net/base/apple/url_conversions.h"
 #import "ui/gfx/image/image.h"
+#import "url/gurl.h"
 
 using PinnedState = WebStateSearchCriteria::PinnedState;
 
@@ -1239,40 +1239,8 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
   }
 }
 
-- (void)deleteTabGroup:(base::WeakPtr<const TabGroup>)group
-            sourceView:(UIView*)sourceView {
-  [self.tabGroupsHandler
-      showTabGroupConfirmationForAction:TabGroupActionType::kDeleteTabGroup
-                                  group:group
-                             sourceView:sourceView];
-}
-
-- (void)leaveSharedTabGroup:(base::WeakPtr<const TabGroup>)group
-                 sourceView:(UIView*)sourceView {
-  [self.tabGroupsHandler
-      startLeaveOrDeleteSharedGroup:group
-                          forAction:TabGroupActionType::kLeaveSharedTabGroup
-                         sourceView:sourceView];
-}
-
-- (void)deleteSharedTabGroup:(base::WeakPtr<const TabGroup>)group
-                  sourceView:(UIView*)sourceView {
-  [self.tabGroupsHandler
-      startLeaveOrDeleteSharedGroup:group
-                          forAction:TabGroupActionType::kDeleteSharedTabGroup
-                         sourceView:sourceView];
-}
-
 - (void)closeTabGroup:(base::WeakPtr<const TabGroup>)group {
   [self closeTabGroup:group.get() andDeleteGroup:NO];
-}
-
-- (void)ungroupTabGroup:(base::WeakPtr<const TabGroup>)group
-             sourceView:(UIView*)sourceView {
-  [self.tabGroupsHandler
-      showTabGroupConfirmationForAction:TabGroupActionType::kUngroupTabGroup
-                                  group:group
-                             sourceView:sourceView];
 }
 
 - (void)closeAllItems {
@@ -1558,16 +1526,16 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
     return;
   }
 
-  [self recordExternalURLDropped];
-
   __weak BaseGridMediator* weakSelf = self;
   auto loadHandler = ^(__kindof id<NSItemProviderReading> providedItem,
                        NSError* error) {
+    // `loadObjectOfClass:completionHandler:` executes on an arbitrary queue;
+    // dispatch back to the main queue to update placeholders and model state.
     dispatch_async(dispatch_get_main_queue(), ^{
       [placeholderContext deletePlaceholder];
-      NSURL* droppedURL = static_cast<NSURL*>(providedItem);
-      [weakSelf insertNewWebStateAtGridIndex:destinationIndex
-                                     withURL:net::GURLWithNSURL(droppedURL)];
+      [weakSelf handleDroppedItem:providedItem
+                            error:error
+                          toIndex:destinationIndex];
     });
   };
   [itemProvider loadObjectOfClass:[NSURL class] completionHandler:loadHandler];
@@ -1580,6 +1548,23 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
 }
 
 #pragma mark - Private
+
+// Validates `providedItem` from an external drop and inserts a new tab at
+// `destinationIndex` if it is a valid HTTP/HTTPS URL.
+- (void)handleDroppedItem:(id<NSItemProviderReading>)providedItem
+                    error:(NSError*)error
+                  toIndex:(NSUInteger)destinationIndex {
+  if (error || !self.browser) {
+    return;
+  }
+  NSURL* droppedURL = base::apple::ObjCCast<NSURL>(providedItem);
+  GURL URL = net::GURLWithNSURL(droppedURL);
+  if (!IsAllowedDropURL(URL, /*is_chrome_drag_item=*/false)) {
+    return;
+  }
+  [self recordExternalURLDropped];
+  [self insertNewWebStateAtGridIndex:destinationIndex withURL:URL];
+}
 
 // Returns a id<SnapshotStorage> for the current browser.
 - (id<SnapshotStorage>)snapshotStorage {

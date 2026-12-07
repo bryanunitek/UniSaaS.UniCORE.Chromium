@@ -707,6 +707,7 @@ if (enable_dice_support) {
     sources = [ "account_switching_bubble_views.cc" ]
     deps = [
       "//base",
+      "//chrome/app:branded_strings",
       "//chrome/app:generated_resources",
       "//chrome/browser/signin",
       "//chrome/browser/ui/signin",
@@ -1422,6 +1423,7 @@ source_set("browser_tests") {
       "//chrome/browser/lifetime",
       "//chrome/browser/new_tab_page/chrome_colors:selected_colors_info",
       "//chrome/browser/policy:test_support",
+      "//chrome/browser/prefs",
       "//chrome/browser/sync:factories",
       "//chrome/browser/ui:browser_window_header",
       "//chrome/browser/ui/browser_active_state_manager",
@@ -1437,6 +1439,7 @@ source_set("browser_tests") {
       "//chrome/test/base:testing_browser_process",
       "//chrome/test/user_education",
       "//components/constrained_window",
+      "//components/policy/core/common:common_constants",
       "//components/web_modal",
       "//ui/base",
       "//ui/base:ozone_buildflags",
@@ -1472,6 +1475,7 @@ source_set("browser_tests") {
       ":profile_menu_coordinator",
       ":profile_picker_glic_flow_controller",
       ":profile_picker_reauth_provider",
+      "//chrome/app:branded_strings",
       "//ui/events:test_support",
     ]
     if (is_win || is_linux) {

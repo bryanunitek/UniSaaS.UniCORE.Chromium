@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <set>
 #include <string>
@@ -1922,6 +1923,33 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarPrewarmSandboxBrowserTest,
                             "querySelector('#reload').touchUi"));
 }
 
+// Waits for a navigation to `target_url` and records whether it was an Initial
+// WebUI navigation.
+class InitialWebUINavigationObserver : public content::TestNavigationObserver {
+ public:
+  explicit InitialWebUINavigationObserver(const GURL& target_url)
+      : TestNavigationObserver(target_url) {}
+  InitialWebUINavigationObserver(content::WebContents* web_contents,
+                                 const GURL& target_url)
+      : TestNavigationObserver(target_url) {
+    RegisterAsObserver(web_contents);
+  }
+
+  std::optional<bool> is_initial_webui_navigation() const {
+    return is_initial_webui_navigation_;
+  }
+
+ protected:
+  void NavigationOfInterestDidFinish(
+      content::NavigationHandle* navigation_handle) override {
+    is_initial_webui_navigation_ =
+        navigation_handle->IsInitialWebUINavigation();
+  }
+
+ private:
+  std::optional<bool> is_initial_webui_navigation_;
+};
+
 class WebUIToolbarLifecyclePrewarmedBrowserTest
     : public WebUIToolbarLifecycleBrowserTest {
  public:
@@ -1992,7 +2020,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarLifecyclePrewarmedBrowserTest,
                        StandardLoad) {
   LifecycleTestSetup setup(browser());
 
-  content::TestNavigationObserver observer(
+  InitialWebUINavigationObserver observer(
       (GURL(chrome::kChromeUIWebUIToolbarURL)));
   observer.StartWatchingNewWebContents();
 
@@ -2013,6 +2041,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarLifecyclePrewarmedBrowserTest,
   widget->GetContentsView()->AddChildView(std::move(toolbar_view));
 
   observer.Wait();
+  EXPECT_EQ(true, observer.is_initial_webui_navigation());
 
   WaitForButtonControlsAndVerify(webui_toolbar);
 
@@ -2134,12 +2163,13 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarLifecycleNonPrewarmedBrowserTest,
 
   WebUIToolbarWebView* webui_toolbar = toolbar_view.get();
 
-  content::TestNavigationObserver non_prewarm_observer(
-      webui_toolbar->web_contents());
+  InitialWebUINavigationObserver non_prewarm_observer(
+      webui_toolbar->web_contents(), GURL(chrome::kChromeUIWebUIToolbarURL));
 
   widget->GetContentsView()->AddChildView(std::move(toolbar_view));
 
   non_prewarm_observer.Wait();
+  EXPECT_EQ(true, non_prewarm_observer.is_initial_webui_navigation());
 
   WaitForButtonControlsAndVerify(webui_toolbar);
 
@@ -3523,100 +3553,12 @@ class WebUIToolbarLocationBarBrowserTest
              features::kWebUILocationBar,
              features::kSkipIPCChannelPausingForNonGuests,
              features::kWebUIInProcessResourceLoadingV2},
-            {features::kOmniboxResizingPrioritization}) {
-    ToolbarControllerUtil::SetPreventOverflowForTesting(false);
-  }
-};
-
-class WebUIToolbarLocationBarPriorityBrowserTest
-    : public WebUIToolbarWebViewBrowserTest {
- public:
-  WebUIToolbarLocationBarPriorityBrowserTest()
-      : WebUIToolbarWebViewBrowserTest(
-            {features::kInitialWebUI, features::kWebUIReloadButton,
-             features::kWebUISplitTabsButton, features::kWebUIBackForwardButton,
-             features::kWebUIHomeButton, features::kWebUIExtensionsContainer,
-             features::kWebUILocationBar,
-             features::kOmniboxResizingPrioritization,
-             features::kSkipIPCChannelPausingForNonGuests,
-             features::kWebUIInProcessResourceLoadingV2},
             {}) {
     ToolbarControllerUtil::SetPreventOverflowForTesting(false);
   }
 };
 
 IN_PROC_BROWSER_TEST_F(WebUIToolbarLocationBarBrowserTest,
-                       FlexSpecificationBoundaryButtonsPriority) {
-  WebUIToolbarWebView* webui_toolbar = GetWebUIToolbarWebView(browser());
-  ASSERT_TRUE(webui_toolbar);
-
-  // Enable home and forward buttons so we have multiple controls that can
-  // overflow.
-  PinButton(browser(), webui_toolbar->GetWebViewForTesting(),
-            prefs::kShowForwardButton);
-  PinButton(browser(), webui_toolbar->GetWebViewForTesting(),
-            prefs::kShowHomeButton);
-
-  const views::FlexSpecification* spec_ptr =
-      webui_toolbar->GetProperty(views::kFlexBehaviorKey);
-  ASSERT_TRUE(spec_ptr);
-  views::FlexSpecification spec = *spec_ptr;
-
-  // Get the navigation buttons' and location bar's priorities. The former is
-  // the higher priority (lower order), and should be used when there's not
-  // enough space for both buttons, and the latter should have a lower priority,
-  // and should be used when there's plenty of space for the navigation buttons.
-  const int navigation_buttons_order =
-      spec.GetRuleAndOrderForBounds(views::SizeBounds(0, 50)).second;
-  const int location_bar_order =
-      spec.GetRuleAndOrderForBounds(views::SizeBounds(10000, 50)).second;
-  EXPECT_LT(navigation_buttons_order, location_bar_order);
-
-  auto* flex_layout = static_cast<views::FlexLayout*>(
-      webui_toolbar->parent()->GetLayoutManager());
-  ASSERT_TRUE(flex_layout);
-
-  // WebUI toolbar threshold width at which the home and forward buttons and a
-  // min-sized location bar exactly fit. Reducing the width by 1 would force the
-  // home button to be hidden.
-  const int location_preferred_width =
-      webui_toolbar->GetLocationBar()->PreferredSize().width();
-  const int location_min_width =
-      webui_toolbar->GetLocationBar()->MinimumSize().width();
-  const int webui_threshold_width =
-      webui_toolbar->CalculatePreferredSize(views::SizeBounds()).width() -
-      (location_preferred_width - location_min_width);
-
-  // Use CalculateMainAxisSpaceAvailableToView() to calculate combined width of
-  // the Views toolbar controls, when assuming higher order buttons get their
-  // min size, and lower order buttons get their preferred size.
-  const int kBigWidth = 10000;
-  const int other_controls_width =
-      kBigWidth -
-      flex_layout->CalculateMainAxisSpaceAvailableToView(
-          webui_toolbar, location_bar_order, views::SizeBounds(kBigWidth, 50));
-  // The width of the entire toolbar at which we expect the order of the WebUI
-  // toolbar view to be decreased.
-  const int toolbar_threshold_width =
-      webui_threshold_width + other_controls_width;
-
-  // At `toolbar_threshold_width`, buttons fit without overflow, so use higher
-  // (lower priority) order.
-  EXPECT_EQ(spec.GetRuleAndOrderForBounds(
-                    views::SizeBounds(toolbar_threshold_width, 50))
-                .second,
-            location_bar_order);
-
-  // At `toolbar_threshold_width` - 1, the home button would overflow at higher
-  // order, so use lower (higher priority) order. The home button may or may not
-  // overflow at that order, depending on intermediate buttons.
-  EXPECT_EQ(spec.GetRuleAndOrderForBounds(
-                    views::SizeBounds(toolbar_threshold_width - 1, 50))
-                .second,
-            navigation_buttons_order);
-}
-
-IN_PROC_BROWSER_TEST_F(WebUIToolbarLocationBarPriorityBrowserTest,
                        FlexSpecificationBoundaryLocationBarPriority) {
   WebUIToolbarWebView* webui_toolbar = GetWebUIToolbarWebView(browser());
   ASSERT_TRUE(webui_toolbar);
@@ -3749,7 +3691,7 @@ IN_PROC_BROWSER_TEST_F(WebUIReloadButtonBrowserTest, ClickReloadButton) {
                  base::StrCat({GetButtonAppJS(kReloadButtonSelector),
                                ".showStopIcon === false && ",
                                GetButtonAppJS(kReloadButtonSelector),
-                               ".isDisabled === false"}))
+                               ".disabled === false"}))
           .ExtractBool();
     }));
 
@@ -4023,6 +3965,7 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewSplitTabsBrowserTest,
   // Initially NOT split. aria-haspopup should be 'false'.
   const std::string kGetAriaHasPopup =
       base::StrCat({GetButtonIconJS(kSplitTabsSelector),
+                    "?.shadowRoot?.querySelector('#button')"
                     "?.getAttribute('aria-haspopup') || 'false'"});
   EXPECT_EQ("false", content::EvalJs(web_contents, kGetAriaHasPopup));
   EXPECT_TRUE(content::ExecJs(web_contents,
@@ -4092,7 +4035,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewSplitTabsBrowserTest,
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return content::EvalJs(web_view->GetWebContents(),
                            base::StrCat({GetButtonIconJS(kSplitTabsSelector),
-                                         "?.getAttribute('iron-icon') || ''"}))
+                                         "?.querySelector('cr-icon')?.icon || "
+                                         "''"}))
                .ExtractString() == "webui-toolbar:split_scene_right";
   }));
 
@@ -4104,7 +4048,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarWebViewSplitTabsBrowserTest,
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return content::EvalJs(web_view->GetWebContents(),
                            base::StrCat({GetButtonIconJS(kSplitTabsSelector),
-                                         "?.getAttribute('iron-icon') || ''"}))
+                                         "?.querySelector('cr-icon')?.icon || "
+                                         "''"}))
                .ExtractString() == "webui-toolbar:split_scene_left";
   }));
 }
@@ -6962,7 +6907,6 @@ class WebUIToolbarFullyEnabledBrowserTest
                 features::kWebUIToolbar,
                 features::kSkipIPCChannelPausingForNonGuests,
                 features::kWebUIInProcessResourceLoadingV2,
-                features::kOmniboxResizingPrioritization,
             },
             {}) {
   }
@@ -7319,10 +7263,8 @@ class WebUIToolbarFullyEnabledBrowserTest
 // caption when the vertical tab strip is shown, while the action itself is not.
 // Uses the extensions menu button, which is never moved to the overflow menu,
 // so this doesn't depend on the window width.
-// TODO(crbug.com/582480011): Deflake and re-enable.
-IN_PROC_BROWSER_TEST_F(
-    WebUIToolbarFullyEnabledBrowserTest,
-    DISABLED_IsPositionInWindowCaptionInExtensionsContainer) {
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledBrowserTest,
+                       IsPositionInWindowCaptionInExtensionsContainer) {
   WebUIToolbarWebView* webui_toolbar_view = GetWebUIToolbarWebView(browser());
   ASSERT_TRUE(webui_toolbar_view);
   views::WebView* web_view = webui_toolbar_view->GetWebViewForTesting();
@@ -7337,58 +7279,44 @@ IN_PROC_BROWSER_TEST_F(
   // Draggable regions are only collected while the vertical tab strip is shown.
   tabs::VerticalTabStripStateController::From(browser())
       ->SetVerticalTabsEnabled(true);
+  // Showing the vertical tab strip moves the toolbar next to the caption
+  // buttons, which changes its width and shifts the extensions container.
+  views::test::RunScheduledLayout(
+      BrowserView::GetBrowserViewForBrowser(browser()));
 
-  // Returns the bounds of the extensions menu button, followed by the edges of
-  // the gap between it and the divider. Returns null until both are shown and
-  // done animating.
+  // Returns the width of toolbar-app, the bounds of the extensions menu button,
+  // and the edges of the gap between the button and the divider. Until both
+  // are shown and done animating, returns a string describing what is missing
+  // instead.
   static constexpr char kGetMenuButtonAndGapScript[] = R"(
-    (() => {
-      const container = document.querySelector('toolbar-app')
-          ?.shadowRoot?.querySelector('#extensions');
-      if (!container || container.shadowRoot.getAnimations().length) {
-        return null;
-      }
+    (async () => {
+      // Wait for an animation frame, so that running this script repeatedly
+      // doesn't starve the renderer of the frames that lay out the toolbar and
+      // report its draggable region.
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const app = document.querySelector('toolbar-app');
+      const container = app?.shadowRoot?.querySelector('#extensions');
+      if (!container) return 'no extensions container';
+      if (container.shadowRoot.getAnimations().length) return 'animating';
       const menu = Array.from(
           container.shadowRoot.querySelectorAll('webui-toolbar-extension'))
-          .find(el => el.state?.id === '');
+          .find(el => !!el.state?.id?.extensionsMenuButton);
       const button = menu?.shadowRoot?.querySelector('toolbar-chip-button');
+      if (!button) return 'no extensions menu button';
       const divider = container.shadowRoot.querySelector('toolbar-divider');
-      if (!button || !divider) return null;
+      if (!divider) return 'no divider';
       const m = button.getBoundingClientRect();
       const d = divider.getBoundingClientRect();
-      if (m.width === 0 || d.width === 0) return null;
+      if (m.width === 0 || d.width === 0) return 'menu button or divider empty';
       const gap = m.right <= d.left ? [m.right, d.left] : [d.right, m.left];
-      return [m.left, m.top, m.right, m.bottom, gap[0], gap[1]];
+      if (gap[1] <= gap[0]) return 'no gap between menu button and divider';
+      return [app.getBoundingClientRect().width, m.left, m.top, m.right,
+              m.bottom, gap[0], gap[1]];
     })())";
-  base::ListValue rects;
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    content::EvalJsResult result =
-        content::EvalJs(web_contents, kGetMenuButtonAndGapScript);
-    if (!result.is_list()) {
-      return false;
-    }
-    rects = result.ExtractList().Clone();
-    return true;
-  }));
-  ASSERT_EQ(6u, rects.size());
-  const double menu_left = rects[0].GetDouble();
-  const double menu_top = rects[1].GetDouble();
-  const double menu_right = rects[2].GetDouble();
-  const double menu_bottom = rects[3].GetDouble();
-  const double gap_start = rects[4].GetDouble();
-  const double gap_end = rects[5].GetDouble();
-  ASSERT_GT(gap_end, gap_start);
 
   // Convert from CSS pixels to DIPs in the WebView's coordinates.
   const double zoom = blink::ZoomLevelToZoomFactor(
       zoom::ZoomController::GetZoomLevelForWebContents(web_contents));
-  const int center_y = base::ClampFloor((menu_top + menu_bottom) / 2 * zoom);
-  const gfx::Point menu_center(
-      base::ClampFloor((menu_left + menu_right) / 2 * zoom), center_y);
-  // Controls are excluded from the draggable region by their enclosed integer
-  // bounds, so the middle of the gap is always draggable.
-  const gfx::Point gap(base::ClampFloor((gap_start + gap_end) / 2 * zoom),
-                       center_y);
 
   ToolbarView* toolbar = GetToolbarView();
   auto in_toolbar = [&](const gfx::Point& point_in_web_view) {
@@ -7396,10 +7324,71 @@ IN_PROC_BROWSER_TEST_F(
                                              point_in_web_view);
   };
 
-  // The draggable region is reported by the renderer asynchronously.
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return toolbar->IsPositionInWindowCaption(in_toolbar(gap)); }));
-  EXPECT_FALSE(toolbar->IsPositionInWindowCaption(in_toolbar(menu_center)));
+  // The bounds come from the renderer's current layout, which script forces
+  // synchronously, while the draggable region is reported asynchronously after
+  // a later frame. So the region can lag behind the bounds, e.g. while the
+  // toolbar is still being resized or the extensions container is updating.
+  // Re-read the bounds on every attempt and wait until the region matches.
+  std::optional<gfx::Point> menu_center;
+  std::optional<gfx::Point> gap;
+  std::string last_state;
+  const bool region_matches_bounds = base::test::RunUntil([&]() {
+    content::EvalJsResult result =
+        content::EvalJs(web_contents, kGetMenuButtonAndGapScript);
+    if (result.is_string()) {
+      last_state = result.ExtractString();
+      return false;
+    }
+    if (!result.is_list()) {
+      last_state = "unexpected script result";
+      return false;
+    }
+    const base::ListValue& values = result.ExtractList();
+    CHECK_EQ(7u, values.size());
+    const double app_width = values[0].GetDouble();
+    const double menu_left = values[1].GetDouble();
+    const double menu_top = values[2].GetDouble();
+    const double menu_right = values[3].GetDouble();
+    const double menu_bottom = values[4].GetDouble();
+    const double gap_start = values[5].GetDouble();
+    const double gap_end = values[6].GetDouble();
+
+    // toolbar-app is laid out to fill the WebView in an animation frame after
+    // the WebView's new size reaches the renderer. Until then, the bounds don't
+    // reflect the final layout.
+    if (std::abs(app_width * zoom - web_view->width()) > 1) {
+      last_state = base::StringPrintf("toolbar-app width %.2f, WebView %d",
+                                      app_width * zoom, web_view->width());
+      return false;
+    }
+
+    const int center_y = base::ClampFloor((menu_top + menu_bottom) / 2 * zoom);
+    menu_center.emplace(base::ClampFloor((menu_left + menu_right) / 2 * zoom),
+                        center_y);
+    // Controls are excluded from the draggable region by their enclosed
+    // integer bounds, so the middle of the gap is always draggable.
+    gap.emplace(base::ClampFloor((gap_start + gap_end) / 2 * zoom), center_y);
+
+    // ToolbarView treats any point outside the WebUI toolbar as window caption,
+    // so make sure both points are within the WebView.
+    const gfx::Rect web_view_bounds = web_view->GetLocalBounds();
+    if (!web_view_bounds.Contains(*gap) ||
+        !web_view_bounds.Contains(*menu_center)) {
+      last_state = "points outside the WebView";
+      return false;
+    }
+
+    last_state = "draggable region doesn't match the bounds";
+    return toolbar->IsPositionInWindowCaption(in_toolbar(*gap)) &&
+           !toolbar->IsPositionInWindowCaption(in_toolbar(*menu_center));
+  });
+  EXPECT_TRUE(region_matches_bounds) << last_state;
+
+  // On timeout, report which of the expectations didn't hold.
+  ASSERT_TRUE(menu_center.has_value()) << last_state;
+  ASSERT_TRUE(gap.has_value()) << last_state;
+  EXPECT_TRUE(toolbar->IsPositionInWindowCaption(in_toolbar(*gap)));
+  EXPECT_FALSE(toolbar->IsPositionInWindowCaption(in_toolbar(*menu_center)));
 }
 
 // When all currently supported WebUI controls are enabled, check that Views
@@ -8140,161 +8129,6 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledBrowserTest,
   AssertNoJsErrors();
 }
 
-// Test fixture that enables all WebUI toolbar controls, but disables
-// OmniboxResizingPrioritization so that navigation buttons have higher
-// layout priority than the location bar.
-class WebUIToolbarNoOmniboxPrioritizationBrowserTest
-    : public WebUIToolbarFullyEnabledBrowserTest {
- public:
-  WebUIToolbarNoOmniboxPrioritizationBrowserTest() {
-    feature_list_.InitAndDisableFeature(
-        features::kOmniboxResizingPrioritization);
-  }
-
- private:
-  base::test::ScopedFeatureList feature_list_;
-};
-
-// Tests that when features::kOmniboxResizingPrioritization is disabled,
-// responsive navigation controls shrink in reverse priority order (with the
-// location bar having lowest priority, shrinking first, followed by buttons
-// in reverse order).
-IN_PROC_BROWSER_TEST_F(WebUIToolbarNoOmniboxPrioritizationBrowserTest,
-                       ResponsiveNavigationControlsShrinkToolbar) {
-  // Pin home and split tab buttons to ensure they are displayed initially.
-  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
-  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
-                                                  true);
-
-  // Wait for home, forward, avatar, and split tabs buttons to be visible.
-  ASSERT_TRUE(WaitUntilResponsiveControlsAreVisible({
-#if !BUILDFLAG(IS_CHROMEOS)
-      // ChromeOS should not show the avatar button.
-      kAvatarSelector,
-#endif
-      kSplitTabsSelector, kForwardSelector, kHomeSelector}));
-
-  InstallErrorListener();
-
-  // Create spacer so that any padding it will add is taken into account by
-  // the MeasureResponsiveControls() call.
-  int spacer_width = 0;
-  ASSERT_EQ(SetSpacerWidth(spacer_width), true);
-
-  AllResponsiveControlsInfo all_controls_info;
-  ASSERT_NO_FATAL_FAILURE(MeasureResponsiveControls(all_controls_info));
-
-  TestShrinkingResponsiveControls({
-#if !BUILDFLAG(IS_CHROMEOS)
-      // ChromeOS should not show the avatar button.
-      "avatar",
-#endif
-      "split-tabs", "forward", "home", "location-bar"});
-
-  AssertNoJsErrors();
-}
-
-// Tests expanding responsive navigation controls when available toolbar space
-// increases and features::kOmniboxResizingPrioritization is disabled.
-//
-// Controls expand in priority order (navigation buttons first, and the location
-// bar last as lowest priority).
-IN_PROC_BROWSER_TEST_F(WebUIToolbarNoOmniboxPrioritizationBrowserTest,
-                       ResponsiveNavigationControlsGrowToolbar) {
-  // Pin home and split tab buttons to ensure they are displayed initially.
-  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kShowHomeButton, true);
-  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kPinSplitTabButton,
-                                                  true);
-
-  ASSERT_TRUE(WaitUntilResponsiveControlsAreVisible({
-#if !BUILDFLAG(IS_CHROMEOS)
-      // ChromeOS should not show the avatar button.
-      kAvatarSelector,
-#endif
-      kSplitTabsSelector, kForwardSelector, kHomeSelector}));
-
-  InstallErrorListener();
-
-  // Create spacer so that any padding it will add is taken into account by
-  // the MeasureResponsiveControls() call.
-  int spacer_width = 0;
-  ASSERT_EQ(SetSpacerWidth(spacer_width), true);
-
-  AllResponsiveControlsInfo all_controls_info;
-  ASSERT_NO_FATAL_FAILURE(MeasureResponsiveControls(all_controls_info));
-
-  CheckResponsiveControlOrder(
-      all_controls_info, {
-#if !BUILDFLAG(IS_CHROMEOS)
-                             // ChromeOS should not show the avatar button.
-                             "avatar",
-#endif
-                             "split-tabs", "forward", "home", "location-bar"});
-
-  // Calculate spacer width needed to force all controls to their minimum size.
-  // Skip adding the home button's delta since showing the overflow button takes
-  // up space, which we assume is the same effective width as the home button,
-  // so adding deltas for location-bar, split-tabs, and forward is sufficient to
-  // overflow the home button, as well as shrink all those controls to their
-  // minimum sizes.
-  spacer_width += all_controls_info.location_bar_extra_width;
-  base::DictValue expected_sizes;
-  for (const ResponsiveControlInfo& info : all_controls_info.controls) {
-    if (info.id != "home") {
-      spacer_width += info.effective_width_delta;
-    }
-    expected_sizes.Set(info.id, info.min_width);
-  }
-  // The overflow button should be shown.
-  expected_sizes.Set("overflow", all_controls_info.overflow_button_width);
-  ASSERT_EQ(SetSpacerWidth(spacer_width), true);
-  CheckControlSizes(expected_sizes);
-
-  // From highest to lowest priority order, for each control, shrink the spacer
-  // by the control's preferred size, plus 4px, and then check the size of all
-  // controls. Those extra 4 pixels should go to the location bar.
-  int expected_additional_location_bar_length = 0;
-  const ResponsiveControlInfo& location_bar_info =
-      all_controls_info.controls.back();
-  for (size_t i = 0; i < all_controls_info.controls.size(); ++i) {
-    SCOPED_TRACE(i);
-    const ResponsiveControlInfo& control_info = all_controls_info.controls[i];
-    spacer_width -= (control_info.effective_width_delta + 4);
-    expected_additional_location_bar_length += 4;
-    ASSERT_EQ(SetSpacerWidth(spacer_width), true);
-
-    // The last, lowest priority control is the location bar. Until we've hit
-    // it, its width should be its `min_width` plus
-    // `expected_additional_location_bar_length`.
-    if (i != all_controls_info.controls.size() - 1) {
-      // Current control should be its preferred width.
-      expected_sizes.Set(control_info.id, control_info.preferred_width);
-      // Location bar's base width should be `min_width`.
-      expected_sizes.Set(location_bar_info.id,
-                         location_bar_info.min_width +
-                             expected_additional_location_bar_length);
-      // If this is the third to last control, there is only one overflowable
-      // control after it, so showing it will also result in showing the next
-      // control and hiding the overflow button, so we need to update
-      // expectations for those as well, and then skip over the next loop
-      // iteration, since that control will already be visible.
-      if (i == all_controls_info.controls.size() - 3) {
-        i++;
-        expected_sizes.Set(all_controls_info.controls[i].id,
-                           all_controls_info.controls[i].preferred_width);
-        expected_sizes.Remove("overflow");
-      }
-    } else {
-      expected_sizes.Set(location_bar_info.id,
-                         location_bar_info.preferred_width +
-                             expected_additional_location_bar_length);
-    }
-    CheckControlSizes(expected_sizes);
-  }
-
-  AssertNoJsErrors();
-}
-
 // Verifies that poppedOut pinned toolbar actions (such as when the Customize
 // Chrome side panel is open) remain visible when the toolbar overflows, while
 // all other responsive controls overflow into the menu.
@@ -8426,15 +8260,14 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledBrowserTest,
                                   .ExtractInt();
 
   // Use up all space not needed by the avatar button and higher-priority
-  // controls, shrinking the location bar to its minimum width, if it has lower
-  // priority. Space for one lower-priority button is retained, since
-  // overflowing the others shows the overflow button, which takes up as much
-  // space as one button.
+  // controls (shrinking the location bar down to its preferred width). Space
+  // for one lower-priority button is retained, since overflowing the others
+  // shows the overflow button, which takes up as much space as one button.
   spacer_width += all_controls_info.location_bar_extra_width;
   bool skipped_button = false;
   for (auto it = avatar_info + 1; it != all_controls_info.controls.end();
        ++it) {
-    if (it->id != "location-bar" && !skipped_button) {
+    if (!skipped_button) {
       skipped_button = true;
       continue;
     }

@@ -1162,6 +1162,8 @@ chromium-metrics-reviews@google.com.
   <int value="108" label="Site Token Provider"/>
   <int value="109" label="Device Authorization Request"/>
   <int value="110" label="CMTG Device Key Provider"/>
+  <int value="111" label="User Cloud Management Status Fetcher"/>
+  <int value="112" label="Glic Web Context Upload"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/signin/public/base/oauth_consumer_id.h:OAuthConsumerId) -->
@@ -1428,6 +1430,7 @@ chromium-metrics-reviews@google.com.
   <int value="116" label="Other device tabs menu (Desktop only)"/>
   <int value="117" label="Account switching promo"/>
   <int value="118" label="Profile menu switch account (Desktop only)"/>
+  <int value="119" label="Gemini Magic Stack tip (iOS only)"/>
 </enum>
 
 <enum name="SigninAccountReconcilorState">

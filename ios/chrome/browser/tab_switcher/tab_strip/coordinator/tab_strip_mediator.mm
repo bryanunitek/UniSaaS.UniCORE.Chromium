@@ -54,7 +54,6 @@
 #import "ios/chrome/browser/tab_switcher/tab_strip/ui/tab_strip_tab_item.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_collection_drag_drop_metrics.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_group_sync_service_observer_bridge.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_action_type.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_item.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_snapshot_and_favicon_configurator.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_utils.h"
@@ -66,6 +65,7 @@
 #import "ios/web/public/web_state_observer_bridge.h"
 #import "net/base/apple/url_conversions.h"
 #import "ui/gfx/image/image.h"
+#import "url/gurl.h"
 
 using ScopedTabGroupSyncObservation =
     base::ScopedObservation<tab_groups::TabGroupSyncService,
@@ -421,8 +421,8 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
 
   const web::WebState* const webState =
       afterMoveWebStateList->GetWebStateAt(afterMoveIndex);
-  const std::u16string title = webState->GetTitle();
-  const GURL url = webState->GetVisibleURL();
+  const auto [URL, title] =
+      tab_groups::utils::GetSavedTabGroupURLAndTitle(webState);
 
   {
     // As this is a "undo" the usual mechanisms should be paused as the tab
@@ -441,7 +441,7 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
         localGroupID, savedGroup->saved_tabs()[0].saved_tab_guid(),
         tabID.identifier());
 
-    _tabGroupSyncService->NavigateTab(localGroupID, tabID.identifier(), url,
+    _tabGroupSyncService->NavigateTab(localGroupID, tabID.identifier(), URL,
                                       title);
   }
 }
@@ -974,25 +974,6 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
   [self insertAndActivateNewWebStateInGroup:tabGroupItem.tabGroup];
 }
 
-- (void)ungroupGroup:(TabGroupItem*)tabGroupItem
-          sourceView:(UIView*)sourceView {
-  // Show the confirmation dialog only when the tab group sync feature is
-  // enabled.
-  [_tabStripHandler
-      showTabGroupConfirmationForAction:TabGroupActionType::kUngroupTabGroup
-                              groupItem:tabGroupItem
-                             sourceView:sourceView];
-}
-
-- (void)deleteGroup:(TabGroupItem*)tabGroupItem sourceView:(UIView*)sourceView {
-  // Show the confirmation dialog only when the tab group sync feature is
-  // enabled.
-  [_tabStripHandler
-      showTabGroupConfirmationForAction:TabGroupActionType::kDeleteTabGroup
-                              groupItem:tabGroupItem
-                             sourceView:sourceView];
-}
-
 - (void)closeGroup:(TabGroupItem*)tabGroupItem {
   if (!self.webStateList || !tabGroupItem.tabGroup) {
     return;
@@ -1304,17 +1285,18 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
     [placeholderContext deletePlaceholder];
     return;
   }
-  base::UmaHistogramEnumeration(kUmaTabStripViewDragOrigin,
-                                DragItemOrigin::kOther);
 
   __weak __typeof(self) weakSelf = self;
   auto loadHandler =
       ^(__kindof id<NSItemProviderReading> providedItem, NSError* error) {
+        // `loadObjectOfClass:completionHandler:` executes on an arbitrary
+        // queue; dispatch back to the main queue to update placeholders and
+        // model state.
         dispatch_async(dispatch_get_main_queue(), ^{
           [placeholderContext deletePlaceholder];
-          NSURL* droppedURL = static_cast<NSURL*>(providedItem);
-          [weakSelf insertNewItemAtIndex:destinationIndex
-                                 withURL:net::GURLWithNSURL(droppedURL)];
+          [weakSelf handleDroppedItem:providedItem
+                                error:error
+                              toIndex:destinationIndex];
         });
       };
   [itemProvider loadObjectOfClass:[NSURL class] completionHandler:loadHandler];
@@ -1483,6 +1465,24 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
       [self insertionParamsForDestinationItemIndex:itemIndexAfterUpdate
                                              items:items];
   MoveTabToBrowser(sourceWebStateID, self.browser, insertionParams);
+}
+
+// Validates `providedItem` from an external drop and inserts a new tab at
+// `destinationIndex` if it is a valid HTTP/HTTPS URL.
+- (void)handleDroppedItem:(id<NSItemProviderReading>)providedItem
+                    error:(NSError*)error
+                  toIndex:(NSUInteger)destinationIndex {
+  if (error || !self.webStateList) {
+    return;
+  }
+  NSURL* droppedURL = base::apple::ObjCCast<NSURL>(providedItem);
+  GURL URL = net::GURLWithNSURL(droppedURL);
+  if (!IsAllowedDropURL(URL, /*is_chrome_drag_item=*/false)) {
+    return;
+  }
+  base::UmaHistogramEnumeration(kUmaTabStripViewDragOrigin,
+                                DragItemOrigin::kOther);
+  [self insertNewItemAtIndex:destinationIndex withURL:URL];
 }
 
 // Inserts a new item with the given`newTabURL` at `index`.

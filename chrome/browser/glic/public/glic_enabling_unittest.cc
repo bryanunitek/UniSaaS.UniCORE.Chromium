@@ -265,6 +265,15 @@ TEST_F(GlicEnablingTest, IneligibleProfileDoesNotLogIsConsentedMetrics) {
       "Glic.ProfileEnablement.IsConsented.SteadyState", 0);
 }
 
+TEST_F(GlicEnablingTest, ShouldShowGlicButtonFalseForNonRegularProfile) {
+  GlicEnabling::ProfileEnablement enablement;
+  enablement.feature_flag_enabled = true;
+  enablement.is_regular_profile = false;
+  enablement.anchor_entrypoint_override_active = true;
+
+  EXPECT_FALSE(enablement.ShouldShowGlicButton());
+}
+
 TEST_F(GlicEnablingTest, CountryFilteringNotEnabled) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(features::kGlicCountryFiltering);
@@ -1515,6 +1524,68 @@ TEST_F(GlicEnablingGeicAnchorEntryPointTest,
       GlicEnabling::EnablementForProfile(profile());
   EXPECT_FALSE(enablement.allowed_by_locale_filter);
   EXPECT_FALSE(enablement.anchor_entrypoint_override_active);
+  EXPECT_FALSE(enablement.ShouldShowGlicButton());
+}
+
+TEST_F(GlicEnablingGeicAnchorEntryPointTest,
+       OffTheRecordProfileNotAnchoredWhenLocaleDisabled) {
+  base::test::ScopedFeatureList features;
+  features.InitWithFeatures({features::kGlicAnchorEntryPointForOnboardedUsers,
+                             features::kGeicAnchorEntryPointForOnboardedUsers,
+                             features::kGlic, features::kGlicLocaleFiltering},
+                            {});
+  CompleteOnboarding();
+  DisableLocale();
+
+  Profile* otr_profile =
+      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  GlicEnabling::ProfileEnablement enablement =
+      GlicEnabling::EnablementForProfile(otr_profile);
+  EXPECT_FALSE(enablement.is_regular_profile);
+  EXPECT_FALSE(enablement.feature_enabled);
+  EXPECT_FALSE(enablement.fre_is_consented);
+  EXPECT_FALSE(enablement.anchor_entrypoint_override_active);
+  EXPECT_FALSE(enablement.IsEnabled());
+  EXPECT_FALSE(enablement.ShouldShowGlicButton());
+  EXPECT_EQ(GlicEnabling::GetProfileReadyState(otr_profile),
+            mojom::ProfileReadyState::kIneligible);
+}
+
+TEST_F(GlicEnablingGeicAnchorEntryPointTest,
+       NullProfileMarksNotRegularWhenLocaleDisabled) {
+  base::test::ScopedFeatureList features;
+  features.InitWithFeatures({features::kGlicAnchorEntryPointForOnboardedUsers,
+                             features::kGeicAnchorEntryPointForOnboardedUsers,
+                             features::kGlic, features::kGlicLocaleFiltering},
+                            {});
+  DisableLocale();
+
+  GlicEnabling::ProfileEnablement enablement =
+      GlicEnabling::EnablementForProfile(nullptr);
+  EXPECT_FALSE(enablement.is_regular_profile);
+  EXPECT_FALSE(enablement.feature_enabled);
+  EXPECT_FALSE(enablement.fre_is_consented);
+  EXPECT_FALSE(enablement.anchor_entrypoint_override_active);
+  EXPECT_FALSE(enablement.IsEnabled());
+  EXPECT_FALSE(enablement.ShouldShowGlicButton());
+  EXPECT_EQ(GlicEnabling::GetProfileReadyState(nullptr),
+            mojom::ProfileReadyState::kIneligible);
+}
+
+TEST_F(GlicEnablingGeicAnchorEntryPointTest,
+       OffTheRecordProfileSkipsConsentCheckWhenGlobalCriteriaMet) {
+  base::test::ScopedFeatureList features;
+  features.InitAndEnableFeature(features::kGlic);
+  CompleteOnboarding();
+
+  Profile* otr_profile =
+      profile()->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  GlicEnabling::ProfileEnablement enablement =
+      GlicEnabling::EnablementForProfile(otr_profile);
+  EXPECT_FALSE(enablement.is_regular_profile);
+  EXPECT_FALSE(enablement.fre_is_consented);
+  EXPECT_FALSE(enablement.anchor_entrypoint_override_active);
+  EXPECT_FALSE(enablement.IsEnabled());
   EXPECT_FALSE(enablement.ShouldShowGlicButton());
 }
 
@@ -3563,7 +3634,7 @@ class GlicEnablingWebActuationStickyToggleTest
     settings_toggle_feature_list_.InitWithFeaturesAndParameters(
         /*enabled_features=*/
         {{features::kGlicActor,
-          {{features::kGlicActorEligibleTiers.name, "1,2"}}},
+          {{features::kGlicActorEligibleTiers.name, "1,2,3"}}},
          {features::kGlicWebActuationSettingsToggle, {}}},
         /*disabled_features=*/{});
   }
@@ -4649,6 +4720,8 @@ TEST_F(GlicEnablingGeicPolicyTest,
 // profile, even with their features enabled.
 TEST_F(GlicEnablingGeicPolicyTest, ConsumerOnlyEntryPointsDisabledForGeic) {
   std::vector<base::test::FeatureRef> enabled_features = {
+      features::kGlicLiveMode,
+      features::kGlicShareImage,
       features::kAutoOpenGlicForPdf,
       features::kGlicSelectionPrompt,
       features::kGlicCaptureRegion,
@@ -4665,6 +4738,9 @@ TEST_F(GlicEnablingGeicPolicyTest, ConsumerOnlyEntryPointsDisabledForGeic) {
   geic::CompleteFre(profile());
   ASSERT_TRUE(GlicEnabling::HasConsentedForProfile(profile()));
 
+  EXPECT_FALSE(GlicEnabling::EnablementForProfile(profile()).EligibleForLive());
+  EXPECT_FALSE(GlicEnabling::IsLiveAndFloatyEnabledForProfile(profile()));
+  EXPECT_FALSE(GlicEnabling::IsShareImageEnabledForProfile(profile()));
   EXPECT_FALSE(GlicEnabling::IsPdfSummarizeEnabled(profile()));
   EXPECT_FALSE(GlicEnabling::IsAutoOpenForPdfEnabled(profile()));
   EXPECT_FALSE(GlicEnabling::IsInlineCueEnabledForProfile(profile()));
@@ -5244,6 +5320,45 @@ TEST_F(GlicEnablingGeicFreTest, StartupMetricsProviderSplit) {
   histogram_tester.ExpectTotalCount("Glic.WebContentContextMenu.Enabled", 1);
   histogram_tester.ExpectTotalCount(
       "Glic.Enterprise.WebContentContextMenu.Enabled", 1);
+}
+
+TEST_F(GlicEnablingProfileReadyStateTestBase,
+       EligibleForShareImageFollowsFeatureFlag) {
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(features::kGlicShareImage);
+    EXPECT_TRUE(
+        GlicEnabling::EnablementForProfile(profile()).EligibleForShareImage());
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(features::kGlicShareImage);
+    EXPECT_FALSE(
+        GlicEnabling::EnablementForProfile(profile()).EligibleForShareImage());
+  }
+}
+
+TEST_F(GlicEnablingProfileEligibilityTest,
+       BypassRespectsProviderSpecForShareImage) {
+  GlicEnabling::ScopedBypassEnablementChecksForTesting bypass;
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(features::kGlicShareImage);
+    EXPECT_TRUE(GlicEnabling::IsShareImageEnabledForProfile(profile()));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(features::kGlicShareImage);
+    EXPECT_FALSE(GlicEnabling::IsShareImageEnabledForProfile(profile()));
+  }
+}
+
+TEST_F(GlicEnablingGeicFreTest, BypassRespectsGeicProviderSpecForShareImage) {
+  GlicEnabling::ScopedBypassEnablementChecksForTesting bypass;
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kGlicShareImage);
+
+  EXPECT_FALSE(GlicEnabling::IsShareImageEnabledForProfile(profile()));
 }
 
 }  // namespace

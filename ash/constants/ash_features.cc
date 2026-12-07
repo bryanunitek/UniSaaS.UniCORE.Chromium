@@ -516,9 +516,6 @@ BASE_FEATURE(kEnableExternalKeyboardsInDiagnostics,
              "EnableExternalKeyboardsInDiagnosticsApp",
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Enables OAuth support when printing via the IPP protocol.
-BASE_FEATURE(kEnableOAuthIpp, base::FEATURE_DISABLED_BY_DEFAULT);
-
 // Enables RFC8925 (prefer IPv6-only on an IPv6-only-capable network).
 BASE_FEATURE(kEnableRFC8925, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -1019,8 +1016,7 @@ BASE_FEATURE(kLocalAuthenticationWithPin, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables client certificate authentication for browser-process network
 // requests on the login screen (e.g. behind an mTLS proxy).
-BASE_FEATURE(kLoginScreenProxyClientCertAuth,
-             base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kLoginScreenProxyClientCertAuth, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Feature to allow MAC address randomization to be enabled for WiFi networks.
 BASE_FEATURE(kMacAddressRandomization, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1586,10 +1582,6 @@ BASE_FEATURE(kDeviceActiveClientChurnObservationCheckMembership,
 BASE_FEATURE(kDeviceActiveClientChurnObservationNewDeviceMetadata,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Enables or disables certain OOBE config options, set before a powerwash that
-// happens as part of a device move to a new domain.
-BASE_FEATURE(kDeviceMoveConfigSave, base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables the OS migration wizard.
 BASE_FEATURE(kDeviceOsMigration, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1626,9 +1618,6 @@ BASE_FEATURE(kDataLeakPreventionFilesRestriction,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kFileTransferEnterpriseConnector,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kFileTransferEnterpriseConnectorUI,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables or disables the Happiness Tracking System for the General survey.
@@ -1943,10 +1932,6 @@ bool IsDeskTemplateSyncEnabled() {
   return base::FeatureList::IsEnabled(kDeskTemplateSync);
 }
 
-bool IsDeviceMoveConfigSaveEnabled() {
-  return base::FeatureList::IsEnabled(kDeviceMoveConfigSave);
-}
-
 bool IsDeviceOsMigrationEnabled() {
   return base::FeatureList::IsEnabled(kDeviceOsMigration);
 }
@@ -2249,10 +2234,6 @@ bool AreEphemeralNetworkPoliciesEnabled() {
 
 bool IsNotificationLimitEnabled() {
   return base::FeatureList::IsEnabled(kNotificationLimit);
-}
-
-bool IsOAuthIppEnabled() {
-  return base::FeatureList::IsEnabled(kEnableOAuthIpp);
 }
 
 bool IsNotificationsInContextMenuEnabled() {

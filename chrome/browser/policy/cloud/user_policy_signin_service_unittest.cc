@@ -42,6 +42,8 @@
 #include "components/policy/core/browser/browser_policy_connector.h"
 #include "components/policy/core/common/cloud/cloud_external_data_manager.h"
 #include "components/policy/core/common/cloud/cloud_policy_constants.h"
+#include "components/policy/core/common/cloud/cloud_policy_core.h"
+#include "components/policy/core/common/cloud/cloud_policy_refresh_scheduler.h"
 #include "components/policy/core/common/cloud/mock_device_management_service.h"
 #include "components/policy/core/common/cloud/mock_user_cloud_policy_store.h"
 #include "components/policy/core/common/cloud/test/policy_builder.h"
@@ -796,6 +798,47 @@ TEST_F(UserPolicySigninServiceSignedInTest, SignOutAfterInit) {
   EXPECT_FALSE(enterprise_groups_profile_handler_->IsObserving());
 }
 
+TEST_F(UserPolicySigninServiceSignedInTest,
+       RefreshSchedulerTracksProfilePrefAndIgnoresLocalState) {
+  CloudPolicyRefreshScheduler* scheduler =
+      manager_->core()->refresh_scheduler();
+  ASSERT_TRUE(scheduler);
+  EXPECT_EQ(scheduler->GetActualRefreshDelay(),
+            CloudPolicyRefreshScheduler::kDefaultRefreshDelayMs);
+
+  PrefService* profile_prefs = profile_->GetPrefs();
+  PrefService* local_state = TestingBrowserProcess::GetGlobal()->local_state();
+  ASSERT_TRUE(
+      profile_prefs->FindPreference(policy_prefs::kUserPolicyRefreshRate));
+  ASSERT_TRUE(
+      local_state->FindPreference(policy_prefs::kUserPolicyRefreshRate));
+
+  // Changes to `local_state` must be ignored.
+  constexpr int kLocalStateRefreshRateMs = 5400000;
+  local_state->SetInteger(policy_prefs::kUserPolicyRefreshRate,
+                          kLocalStateRefreshRateMs);
+  EXPECT_EQ(scheduler->GetActualRefreshDelay(),
+            CloudPolicyRefreshScheduler::kDefaultRefreshDelayMs);
+
+  // Changes to profile prefs must update the refresh scheduler.
+  constexpr int kProfileRefreshRateMs = 3600000;
+  profile_prefs->SetInteger(policy_prefs::kUserPolicyRefreshRate,
+                            kProfileRefreshRateMs);
+  EXPECT_EQ(scheduler->GetActualRefreshDelay(), kProfileRefreshRateMs);
+
+  // Subsequent `local_state` changes remain ignored while profile pref updates
+  // continue to propagate.
+  constexpr int kUpdatedLocalStateRefreshRateMs = 9000000;
+  local_state->SetInteger(policy_prefs::kUserPolicyRefreshRate,
+                          kUpdatedLocalStateRefreshRateMs);
+  EXPECT_EQ(scheduler->GetActualRefreshDelay(), kProfileRefreshRateMs);
+
+  constexpr int kUpdatedProfileRefreshRateMs = 7200000;
+  profile_prefs->SetInteger(policy_prefs::kUserPolicyRefreshRate,
+                            kUpdatedProfileRefreshRateMs);
+  EXPECT_EQ(scheduler->GetActualRefreshDelay(), kUpdatedProfileRefreshRateMs);
+}
+
 TEST_F(UserPolicySigninServiceTest, RegisterPolicyClientOAuthFailure) {
   UserPolicySigninService* signin_service =
       UserPolicySigninServiceFactory::GetForProfile(profile_.get());
@@ -1199,7 +1242,7 @@ TEST_F(UserPolicySigninServiceTest,
 }
 
 TEST_F(UserPolicySigninServiceTest,
-       OversizedPolicyCacheTriggersImmediateRegistration) {
+       CorruptPolicyCacheTriggersImmediateRegistration) {
   base::ScopedTempDir temp_dir;
   ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
 
@@ -1210,10 +1253,9 @@ TEST_F(UserPolicySigninServiceTest,
   base::FilePath policy_file = policy_dir.AppendASCII("Policy");
   base::FilePath key_file = policy_dir.AppendASCII("Key");
 
-  // Create an oversized policy cache file exceeding the max cache size limit
-  // (> 5 MB, so it triggers STATUS_LOAD_ERROR under both 1 MB and 5 MB limits).
-  std::string oversized_data(5 * 1024 * 1024 + 1024, 'x');
-  ASSERT_TRUE(base::WriteFile(policy_file, oversized_data));
+  // Create a policy cache file that can't be parsed, so that loading it fails
+  // with STATUS_LOAD_ERROR.
+  ASSERT_TRUE(base::WriteFile(policy_file, "bogus_data"));
 
   // Build a UserCloudPolicyStore backed by this policy file.
   auto real_store = std::make_unique<UserCloudPolicyStore>(

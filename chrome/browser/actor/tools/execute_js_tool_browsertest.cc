@@ -17,7 +17,6 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/actor/actor_surface_handle.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/tab_observation_strategy.h"
@@ -30,6 +29,7 @@
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/optimization_guide/content/browser/page_content_proto_provider.h"
@@ -2378,6 +2378,135 @@ IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsDialogInterceptionTest,
             JavaScriptDialogType::kAlert);
   EXPECT_EQ(action_result->javascript_dialogs[0].dialog_message,
             "Before crash");
+}
+
+// With `kActorExecuteJsIsolatedWorldCsp` disabled, the actor's world has no
+// policy of its own, so its scripts can still evaluate strings and make network
+// requests.
+class ActorToolsExecuteJsCspDisabledTest : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsCspDisabledTest() {
+    csp_feature_.InitAndDisableFeature(kActorExecuteJsIsolatedWorldCsp);
+  }
+
+ private:
+  base::test::ScopedFeatureList csp_feature_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspDisabledTest,
+                       EvalAndFetchAllowed) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool("eval('1 + 1')");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(GetResponse(*result), "2");
+
+  result = RunExecuteJsTool(
+      "fetch('/title2.html').then(() => 'allowed', e => e.name)");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(GetResponse(*result), "\"allowed\"");
+}
+
+class ActorToolsExecuteJsCspTest : public ActorToolsExecuteJsTest {
+ public:
+  ActorToolsExecuteJsCspTest() {
+    csp_feature_.InitAndEnableFeature(kActorExecuteJsIsolatedWorldCsp);
+  }
+
+ private:
+  base::test::ScopedFeatureList csp_feature_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, EvalBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "[() => eval('1'), () => new Function('return 1')()].map(f => {"
+      "  try {"
+      "    f();"
+      "    return 'allowed';"
+      "  } catch (e) {"
+      "    return e.name;"
+      "  }"
+      "})");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(GetResponse(*result), "[\"EvalError\",\"EvalError\"]");
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, FetchBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  constexpr char kFetchScript[] =
+      "fetch('/title2.html').then(() => 'allowed', e => e.name)";
+  ASSERT_EQ("allowed", content::EvalJs(web_contents(), kFetchScript));
+
+  // fetch() rejects with a TypeError when the request fails, which includes
+  // being blocked by CSP. The same request succeeds from the main world.
+  mojom::ActionResultPtr result = RunExecuteJsTool(kFetchScript);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(GetResponse(*result), "\"TypeError\"");
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, ImageBlocked) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  // Each world uses its own URL, so that the image isn't served from a cache.
+  constexpr char kLoadImageScript[] =
+      "new Promise(resolve => {"
+      "  const img = new Image();"
+      "  img.onload = () => resolve('loaded');"
+      "  img.onerror = () => resolve('blocked');"
+      "  img.src = $1;"
+      "})";
+  ASSERT_EQ("loaded",
+            content::EvalJs(web_contents(),
+                            content::JsReplace(kLoadImageScript,
+                                               "/load_image/image.png?main")));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      content::JsReplace(kLoadImageScript, "/load_image/image.png?actor"));
+  ASSERT_TRUE(result);
+  EXPECT_EQ(GetResponse(*result), "\"blocked\"");
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, InjectedScriptDoesNotRun) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool(
+      "const script = document.createElement('script');"
+      "script.id = 'injected-script';"
+      "script.textContent = 'window.injected = true;';"
+      "document.body.append(script);");
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, mojom::ActionResultCode::kOk);
+  EXPECT_EQ(false, content::EvalJs(web_contents(), "!!window.injected"));
+  // The policy only stops the script from running. The element is still
+  // added to the DOM, where the page can see it and its content.
+  EXPECT_EQ("window.injected = true;",
+            content::EvalJs(
+                web_contents(),
+                "document.getElementById('injected-script').textContent"));
+}
+
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, MainWorldUnaffected) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+  // Run a script in the actor's world first, so that the world and its policy
+  // are set up before checking that the main world can still use eval().
+  mojom::ActionResultPtr result = RunExecuteJsTool("1 + 1");
+  ASSERT_TRUE(result);
+  ASSERT_EQ(GetResponse(*result), "2");
+
+  EXPECT_EQ(2, content::EvalJs(web_contents(), "eval('1 + 1')"));
+}
+
+// The result normalizer runs in the actor's isolated world too.
+IN_PROC_BROWSER_TEST_F(ActorToolsExecuteJsCspTest, ResultNormalized) {
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GetTestPageUrl()));
+
+  mojom::ActionResultPtr result = RunExecuteJsTool("document.body");
+  ASSERT_TRUE(result);
+  ASSERT_EQ(result->code, mojom::ActionResultCode::kOk);
+  std::optional<base::Value> parsed = ParseJsonResponse(*result);
+  ASSERT_TRUE(parsed && parsed->is_dict());
+  EXPECT_THAT(parsed->GetDict().FindStr("tag"), Optional(Eq("body")));
 }
 
 }  // namespace actor

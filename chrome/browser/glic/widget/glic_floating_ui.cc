@@ -14,6 +14,7 @@
 #include "chrome/browser/glic/common/panel_focus_dependent_hotkey_manager.h"
 #include "chrome/browser/glic/common/panel_visibility_dependent_hotkey_manager.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
+#include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/service/glic_instance_helper.h"
 #include "chrome/browser/glic/service/metrics/glic_instance_metrics.h"
@@ -159,7 +160,9 @@ void GlicFloatingUi::CreateAndSetupWidget(gfx::Rect initial_bounds) {
   glic_view->ConfigureLoadingPlaceholder(
       GlicLoadingPlaceholderView::Mode::kFloating,
       base::BindRepeating(&GlicFloatingUi::ClosePanel,
-                          weak_ptr_factory_.GetWeakPtr()));
+                          weak_ptr_factory_.GetWeakPtr()),
+      base::BindRepeating(&Host::OnPanelUserInteraction,
+                          delegate_->host().GetWeakPtr()));
   glic_view->SetShowingLoadingPlaceholder(
       delegate_->host().IsShowingNativeLoading());
   glic_view->SetWebContents(delegate_->host().webui_contents());
@@ -461,7 +464,15 @@ void GlicFloatingUi::Focus() {
 
 void GlicFloatingUi::OnWidgetActivationChanged(views::Widget* widget,
                                                bool active) {
-  MaybeNotifyActivationChanged(active);
+  if (!active && delegate_->host().microphone_status() ==
+                     mojom::MicrophoneStatus::kListening) {
+    // Losing widget focus while listening keeps Floaty active without
+    // re-notifying `active=true`, which would otherwise steal
+    // `active_instance_` back from a newly activated surface while
+    // `StopMicrophone()` is still in flight.
+    return;
+  }
+  delegate_->OnEmbedderWindowActivationChanged(active);
 }
 
 void GlicFloatingUi::OnWidgetDestroyed(views::Widget* widget) {

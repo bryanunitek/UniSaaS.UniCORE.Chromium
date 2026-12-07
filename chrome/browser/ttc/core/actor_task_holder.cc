@@ -6,11 +6,15 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "base/check.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
+#include "chrome/browser/actor/actor_flow_delegate.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "chrome/browser/actor/actor_task_options.h"
 #include "chrome/browser/critical_actions/critical_action_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ttc/core/session_controller_impl.h"
@@ -64,6 +68,7 @@ actor::TaskId ActorTaskHolder::EnsureTaskCreated() {
 
   actor::ActorTaskOptions options;
   options.delegate = task_delegate_.GetWeakPtr();
+  options.flow_delegate = flow_delegate_.GetWeakPtr();
   options.allowed_schemes =
       actor::ActorKeyedService::AllowedSchemes::kRequireHttpsOrHttpOrNtp;
   options.retain_tabs_after_act = false;
@@ -85,6 +90,10 @@ actor::TaskId ActorTaskHolder::EnsureTaskCreated() {
   }
 
   if (is_replacement) {
+    // TODO(b/552544497): Remove once task replacement is removed.
+    // HotlValidator relies on the session's actor task not changing while
+    // pending.
+    CHECK(!session_controller_->hotl_manager().HasPendingConfirmation());
     session_controller_->GetJournal().SetTaskId(task_id_);
   }
 

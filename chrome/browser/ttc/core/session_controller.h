@@ -48,7 +48,7 @@ class SessionController {
     virtual void OnError(ErrorCode error) {}
     virtual void OnToolExecutionCompleted(const std::string& tool_name,
                                           const base::DictValue& arguments,
-                                          bool success) {}
+                                          const ToolResponse& response) {}
     virtual void OnInputTranscription(const std::string& text) {}
     virtual void OnOutputTranscription(const std::string& text) {}
     virtual void OnTranscriptionsUpdated(const std::string& user_transcript,

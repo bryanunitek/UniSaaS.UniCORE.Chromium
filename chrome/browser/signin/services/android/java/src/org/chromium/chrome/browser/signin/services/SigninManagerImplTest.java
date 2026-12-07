@@ -9,7 +9,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.anyBoolean;
 import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.eq;
@@ -19,7 +18,8 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+
+import android.content.Context;
 
 import androidx.test.filters.MediumTest;
 
@@ -39,6 +39,7 @@ import org.chromium.base.test.util.DoNotBatch;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.bookmarks.BookmarkModel;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
@@ -47,7 +48,6 @@ import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.profiles.FakeProfileAttributesStorage;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileAttributesStorage;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.test.transit.ChromeTransitTestRules;
 import org.chromium.chrome.test.transit.FreshCtaTransitTestRule;
 import org.chromium.chrome.test.util.BookmarkTestUtil;
@@ -55,6 +55,7 @@ import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.components.bookmarks.BookmarkId;
 import org.chromium.components.embedder_support.util.UrlConstants;
 import org.chromium.components.externalauth.ExternalAuthUtils;
+import org.chromium.components.externalauth.UserRecoverableErrorHandler;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.identitymanager.IdentityManager;
@@ -85,10 +86,11 @@ public class SigninManagerImplTest {
     public final FreshCtaTransitTestRule mActivityTestRule =
             ChromeTransitTestRules.freshChromeTabbedActivityRule();
 
-    @Mock private ExternalAuthUtils mExternalAuthUtils;
     @Mock private SigninManager.SignInStateObserver mSignInStateObserver;
     @Mock private SigninManagerImpl.Natives mNativeMock;
     @Mock private IdentityManager.Observer mIdentityManagerObserver;
+
+    private final FakeExternalAuthUtils mExternalAuthUtils = new FakeExternalAuthUtils();
 
     private SigninManager mSigninManager;
     private IdentityManagerImpl mIdentityManager;
@@ -98,11 +100,13 @@ public class SigninManagerImplTest {
     public void setUp() {
         mActivityTestRule.startOnBlankPage();
         NativeLibraryTestUtils.loadNativeLibraryAndInitBrowserProcess();
+        // Pretend Google Play services are available as it is required for the sign-in.
+        mExternalAuthUtils.setGooglePlayServicesMissing(false);
         ExternalAuthUtils.setInstanceForTesting(mExternalAuthUtils);
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    Profile profile = ProfileManager.getLastUsedRegularProfile();
+                    Profile profile = mActivityTestRule.getProfile(false);
                     mIdentityManager =
                             (IdentityManagerImpl)
                                     IdentityServicesProvider.get().getIdentityManager(profile);
@@ -114,9 +118,6 @@ public class SigninManagerImplTest {
 
                     mBookmarkModel = mActivityTestRule.getActivity().getBookmarkModelForTesting();
                 });
-
-        // Pretend Google Play services are available as it is required for the sign-in
-        when(mExternalAuthUtils.isGooglePlayServicesMissing(any())).thenReturn(false);
     }
 
     @After
@@ -399,7 +400,7 @@ public class SigninManagerImplTest {
     @Test
     @MediumTest
     public void testSignInIsSupportedWithGooglePlayServicesAvailable() {
-        when(mExternalAuthUtils.canUseGooglePlayServices()).thenReturn(true);
+        mExternalAuthUtils.setCanUseGooglePlayServices(true);
 
         assertTrue(mSigninManager.isSigninSupported(/* requireUpdatedPlayServices= */ true));
         assertTrue(mSigninManager.isSigninSupported(/* requireUpdatedPlayServices= */ false));
@@ -408,7 +409,7 @@ public class SigninManagerImplTest {
     @Test
     @MediumTest
     public void testSignInIsSupportedWithGooglePlayServicesNotAvailable() {
-        when(mExternalAuthUtils.canUseGooglePlayServices()).thenReturn(false);
+        mExternalAuthUtils.setCanUseGooglePlayServices(false);
 
         assertFalse(mSigninManager.isSigninSupported(/* requireUpdatedPlayServices= */ true));
         assertTrue(mSigninManager.isSigninSupported(/* requireUpdatedPlayServices= */ false));
@@ -417,7 +418,7 @@ public class SigninManagerImplTest {
     @Test
     @MediumTest
     public void testIsSwitchAccountAllowed_signinNotSupported() {
-        when(mExternalAuthUtils.isGooglePlayServicesMissing(any())).thenReturn(true);
+        mExternalAuthUtils.setGooglePlayServicesMissing(true);
 
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
@@ -432,6 +433,31 @@ public class SigninManagerImplTest {
 
         mSigninTestRule.setAccountFetchFailed();
         assertFalse(mSigninManager.didAccountsFetchSucceed());
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testCanAddAccount_addingAllowed() {
+        assertTrue(mSigninManager.canAddAccount());
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testCanAddAccount_addingBlocked_flagEnabled() {
+        mSigninTestRule.setAddingAccountsAllowed(false);
+
+        assertFalse(mSigninManager.canAddAccount());
+    }
+
+    @Test
+    @MediumTest
+    @DisableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testCanAddAccount_addingBlocked_flagDisabled() {
+        mSigninTestRule.setAddingAccountsAllowed(false);
+
+        assertTrue(mSigninManager.canAddAccount());
     }
 
     @Test
@@ -525,5 +551,34 @@ public class SigninManagerImplTest {
                 () ->
                         mBookmarkModel.addBookmark(
                                 mBookmarkModel.getMobileFolderId(), 0, title, url));
+    }
+
+    private static class FakeExternalAuthUtils extends ExternalAuthUtils {
+        private volatile boolean mCanUseGooglePlayServices;
+        private volatile boolean mIsGooglePlayServicesMissing;
+
+        void setCanUseGooglePlayServices(boolean canUse) {
+            mCanUseGooglePlayServices = canUse;
+        }
+
+        void setGooglePlayServicesMissing(boolean missing) {
+            mIsGooglePlayServicesMissing = missing;
+        }
+
+        @Override
+        public boolean isGooglePlayServicesMissing(Context context) {
+            return mIsGooglePlayServicesMissing;
+        }
+
+        @Override
+        public boolean canUseGooglePlayServices(UserRecoverableErrorHandler errorHandler) {
+            return mCanUseGooglePlayServices;
+        }
+
+        @Override
+        public boolean isGoogleSigned(@Nullable String packageName) {
+            // TODO(crbug.com/589280536): Return true to match prod behavior.
+            return false;
+        }
     }
 }

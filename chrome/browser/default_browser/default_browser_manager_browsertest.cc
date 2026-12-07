@@ -8,7 +8,9 @@
 #include <string>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "build/build_config.h"
@@ -16,10 +18,12 @@
 #include "chrome/browser/default_browser/default_browser_controller.h"
 #include "chrome/browser/default_browser/default_browser_features.h"
 #include "chrome/browser/default_browser/default_browser_notification_observer.h"
+#include "chrome/browser/default_browser/test_support/fake_default_browser_monitor.h"
 #include "chrome/browser/default_browser/test_support/fake_default_browser_setter.h"
 #include "chrome/browser/default_browser/test_support/fake_shell_delegate.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/notifications/notification_display_service_tester.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
@@ -29,6 +33,7 @@
 #include "chrome/test/base/testing_browser_process.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "ui/actions/actions.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 
@@ -473,11 +478,33 @@ IN_PROC_BROWSER_TEST_F(DefaultBrowserManagerWinBrowserTest,
 
 #endif  // BUILDFLAG(IS_WIN)
 
-using DefaultBrowserManagerBrowserTest = InProcessBrowserTest;
+// Runs fake setters instead of opening Windows Settings.
+class DefaultBrowserManagerBrowserTest : public InProcessBrowserTest {
+ protected:
+  void SetUpInProcessBrowserTestFixture() override {
+    InProcessBrowserTest::SetUpInProcessBrowserTestFixture();
+    global_feature_override_ =
+        GlobalFeatures::GetUserDataFactoryForTesting().AddOverrideForTesting(
+            base::BindLambdaForTesting([&](BrowserProcess& browser_process) {
+              return std::make_unique<DefaultBrowserManager>(
+                  &browser_process, std::make_unique<FakeShellDelegate>(),
+                  base::BindLambdaForTesting([&]() { return GetProfile(); }),
+                  std::make_unique<FakeDefaultBrowserMonitor>(),
+                  base::BindRepeating([](DefaultBrowserSetterType) {
+                    return std::unique_ptr<DefaultBrowserSetter>(
+                        std::make_unique<FakeDefaultBrowserSetter>());
+                  }));
+            }));
+  }
+
+ private:
+  ui::UserDataFactory::ScopedOverride global_feature_override_;
+};
 
 IN_PROC_BROWSER_TEST_F(DefaultBrowserManagerBrowserTest, OnAcceptedShowsToast) {
   DefaultBrowserController controller(
-      std::make_unique<FakeDefaultBrowserSetter>(),
+      *DefaultBrowserManager::From(g_browser_process),
+      DefaultBrowserSetterType::kShellIntegration,
       DefaultBrowserEntrypointType::kSettingsPage);
 
   base::test::TestFuture<DefaultBrowserState> future;
@@ -489,6 +516,22 @@ IN_PROC_BROWSER_TEST_F(DefaultBrowserManagerBrowserTest, OnAcceptedShowsToast) {
   EXPECT_TRUE(toast_controller->IsShowingToast());
   EXPECT_EQ(toast_controller->GetCurrentToastId(),
             ToastId::kDefaultBrowserUpdateSuccess);
+}
+
+IN_PROC_BROWSER_TEST_F(DefaultBrowserManagerBrowserTest,
+                       AppMenuItemRunsShellIntegration) {
+  base::HistogramTester histogram_tester;
+
+  actions::ActionItem* action = actions::ActionManager::Get().FindAction(
+      kActionSetBrowserAsDefault, /*scope=*/nullptr);
+  ASSERT_TRUE(action);
+  action->InvokeAction();
+
+  histogram_tester.ExpectUniqueSample(
+      "DefaultBrowser.AppMenu.ShellIntegration.Interaction",
+      DefaultBrowserInteractionType::kAccepted, 1);
+  histogram_tester.ExpectUniqueSample(
+      "DefaultBrowser.AppMenu.ShellIntegration.OutcomeV2", true, 1);
 }
 
 }  // namespace default_browser

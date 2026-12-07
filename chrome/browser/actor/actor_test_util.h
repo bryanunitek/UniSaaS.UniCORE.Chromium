@@ -240,10 +240,9 @@ std::unique_ptr<ToolRequest> MakeNavigateRequest(tabs::TabInterface& tab,
                                                  std::string_view target_url);
 std::unique_ptr<ToolRequest> MakePerformSearchRequest(tabs::TabInterface& tab,
                                                       std::string_view query);
-std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(
-    tabs::TabInterface& tab,
-    std::string_view query,
-    std::optional<std::string> document_identifier = std::nullopt);
+std::unique_ptr<ToolRequest> MakeSiteBasedSearchRequest(tabs::TabInterface& tab,
+                                                        const GURL& site_url,
+                                                        std::string_view query);
 std::unique_ptr<ToolRequest> MakeTypeRequest(content::RenderFrameHost& rfh,
                                              int content_node_id,
                                              std::string_view text,
@@ -327,8 +326,11 @@ std::vector<std::unique_ptr<ToolRequest>> ToRequestList(T&& first,
 }
 
 void ExpectOkResult(const mojom::ActionResult& result);
+void ExpectOkResult(const ToolResult& result);
 void ExpectOkResult(base::test::TestFuture<mojom::ActionResultPtr>& future);
 void ExpectOkResult(ActResultFuture& future);
+void ExpectErrorResult(const ToolResult& result,
+                       mojom::ActionResultCode expected_code);
 void ExpectErrorResult(ActResultFuture& future,
                        mojom::ActionResultCode expected_code);
 // Checks the standard disabled-target error and its reason-specific message.
@@ -469,6 +471,7 @@ class MockActorTaskDelegate : public ActorTaskDelegate {
               RequestToShowGmailOtpConfirmationDialog,
               (TaskId task_id,
                const std::string& verification_code,
+               const std::string& sender_address,
                GmailOtpConfirmationCallback callback),
               (override));
 

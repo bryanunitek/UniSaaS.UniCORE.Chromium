@@ -7,6 +7,7 @@
 #include <tuple>
 
 #include "base/memory/weak_ptr.h"
+#include "base/metrics/statistics_recorder.h"
 #include "base/run_loop.h"
 #include "base/strings/string_util.h"
 #include "base/test/bind.h"
@@ -18,6 +19,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
+#include "base/time/time.h"
 #include "base/types/expected.h"
 #include "build/build_config.h"
 #include "chrome/browser/ai/ai_test_utils.h"
@@ -219,8 +221,7 @@ class AISummarizerTest : public AITestUtils::AITestBase {
     AITestUtils::TestStreamingResponder responder;
     summarizer.Summarize(input, context, responder.BindRemote());
     EXPECT_TRUE(responder.WaitForCompletion());
-    // Return Summarizer's response without the final empty string chunk.
-    return responder.responses_without_last();
+    return responder.responses();
   }
 
   void EnsureModelIsReady() {
@@ -570,6 +571,21 @@ TEST_F(AISummarizerTest, MultipleSummarize) {
               ElementsAreArray(result2));
 }
 
+#if !BUILDFLAG(IS_ANDROID)
+TEST_F(AISummarizerTest, SummarizeReportsExecutionDuration) {
+  auto summarizer_remote = GetAISummarizerRemote();
+  fake_broker_->settings().set_append_delay(base::Milliseconds(45));
+  fake_broker_->settings().set_execute_delay(base::Milliseconds(123));
+
+  AITestUtils::TestStreamingResponder responder;
+  summarizer_remote->Summarize(kInputString, kContextString,
+                               responder.BindRemote());
+  task_environment()->FastForwardBy(base::Milliseconds(168));
+  EXPECT_TRUE(responder.WaitForCompletion());
+  EXPECT_EQ(responder.execution_duration(), base::Milliseconds(168));
+}
+#endif  // !BUILDFLAG(IS_ANDROID)
+
 TEST_F(AISummarizerTest, MeasureUsage) {
 #if BUILDFLAG(IS_ANDROID)
   // Use the simple test template so the token count covers just the supplied
@@ -861,6 +877,62 @@ TEST_F(AISummarizerTest, SpeculativeDecodingDisabledUsesDefaultSampling) {
   // (which differ from greedy sampling), so FakeService emits a "TopK: ..."
   // chunk.
   EXPECT_THAT(responses, testing::Contains(testing::HasSubstr("TopK:")));
+}
+
+TEST_F(AISummarizerTest, DestroyAIManagerCancelsPendingPrefill) {
+  SetSolutionConfig(CreateSolution(/*prefill_shared_context=*/true));
+  fake_broker_->settings().set_append_delay(base::Seconds(10));
+
+  base::HistogramTester histogram_tester;
+  base::StatisticsRecorder::HistogramWaiter prefill_started(
+      "OptimizationGuide.ModelExecution.OnDeviceAddContextResult.Summarize");
+
+  TestCreateSummarizerClient create_client;
+  auto options = GetDefaultOptions();
+  options->shared_context = kSharedContextString;
+  GetAIManagerRemote()->CreateSummarizer(
+      create_client.BindNewPipeAndPassRemote(), std::move(options),
+      /*monitor=*/mojo::NullRemote());
+
+  prefill_started.Wait();
+  EXPECT_EQ(GetAIManagerContextBoundObjectSetSize(), 1u);
+  EXPECT_FALSE(create_client.result().IsReady());
+
+  ai_manager_.reset();
+  task_environment()->FastForwardBy(base::Seconds(10));
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "OptimizationGuide.ModelExecution."
+                  "OnDeviceContextTokensProcessed."),
+              testing::IsEmpty());
+}
+
+TEST_F(AISummarizerTest, DisconnectCreateClientCancelsPendingPrefill) {
+  SetSolutionConfig(CreateSolution(/*prefill_shared_context=*/true));
+  fake_broker_->settings().set_append_delay(base::Seconds(10));
+
+  base::HistogramTester histogram_tester;
+  base::StatisticsRecorder::HistogramWaiter prefill_started(
+      "OptimizationGuide.ModelExecution.OnDeviceAddContextResult.Summarize");
+
+  auto create_client = std::make_unique<TestCreateSummarizerClient>();
+  auto options = GetDefaultOptions();
+  options->shared_context = kSharedContextString;
+  GetAIManagerRemote()->CreateSummarizer(
+      create_client->BindNewPipeAndPassRemote(), std::move(options),
+      /*monitor=*/mojo::NullRemote());
+
+  prefill_started.Wait();
+  EXPECT_EQ(GetAIManagerContextBoundObjectSetSize(), 1u);
+  EXPECT_FALSE(create_client->result().IsReady());
+
+  create_client.reset();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return GetAIManagerContextBoundObjectSetSize() == 0u; }));
+  task_environment()->FastForwardBy(base::Seconds(10));
+  EXPECT_THAT(histogram_tester.GetTotalCountsForPrefix(
+                  "OptimizationGuide.ModelExecution."
+                  "OnDeviceContextTokensProcessed."),
+              testing::IsEmpty());
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 

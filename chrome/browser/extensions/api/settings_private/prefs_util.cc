@@ -1408,6 +1408,8 @@ const PrefsUtil::TypedPrefMap& PrefsUtil::GetAllowlistedKeys() {
   (*s_allowlist)[prefs::kVoiceTypingHotkey] = settings_api::PrefType::kString;
   (*s_allowlist)[prefs::kVoiceTypingPressAndHoldHotkey] =
       settings_api::PrefType::kString;
+  (*s_allowlist)[prefs::kVoiceTypingOnDeviceEnabled] =
+      settings_api::PrefType::kBoolean;
 
   return *s_allowlist;
 }
@@ -1608,6 +1610,9 @@ settings_private::SetPrefResult PrefsUtil::SetPref(const std::string& pref_name,
     case base::Value::Type::BOOLEAN:
     case base::Value::Type::LIST:
     case base::Value::Type::DICT:
+      if (value->type() != pref->GetType()) {
+        return settings_private::SetPrefResult::PREF_TYPE_MISMATCH;
+      }
       pref_service->Set(pref_name, *value);
       break;
     case base::Value::Type::DOUBLE:

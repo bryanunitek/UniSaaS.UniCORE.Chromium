@@ -2803,14 +2803,6 @@ _CONFIG = [
     },
     {
         'paths': [
-            'third_party/blink/renderer/core/loader/frame_client_hints_preferences_context.cc',
-        ],
-        'allowed': [
-            'base::NoDestructor',
-        ],
-    },
-    {
-        'paths': [
             'third_party/blink/renderer/core/loader/frame_loader.cc',
         ],
         'allowed': [
@@ -3082,6 +3074,7 @@ _CONFIG = [
             'third_party/blink/public/common/permissions/',
             'third_party/blink/public/common/permissions_policy/',
             'third_party/blink/public/common/use_counter/',
+            'third_party/blink/public/platform/web_dedicated_worker_host_factory_client.h',
             'third_party/blink/public/web/',
         ],
         'allowed': [
@@ -3132,7 +3125,7 @@ _CONFIG = [
         ],
         'allowed': [
             'GURL',
-            'network::GetClientHintToPolicyFeatureMap',
+            'network::kClientHintToPolicyFeatureMap',
             'network::PermissionsPolicy',
         ],
     },
@@ -3163,6 +3156,7 @@ _CONFIG = [
         ],
         'allowed': [
             'GURL',
+            'base::CommandLine',
             'base::SplitStringPiece',
             'base::SPLIT_WANT_NONEMPTY',
             'base::TRIM_WHITESPACE',

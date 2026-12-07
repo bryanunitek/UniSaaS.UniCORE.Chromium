@@ -149,6 +149,7 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/child_process_host.h"
+#include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/gpu_client.h"
@@ -338,13 +339,6 @@ const void* const kSubframeProcessReuseOverLimitUmaLoggedKey =
 // https://crbug.com/4348963. Can be overridden in tests.
 uint64_t g_subframe_process_reuse_memory_threshold = 512 * 1024 * 1024u;
 
-#if BUILDFLAG(IS_WIN)
-// This is from extensions/common/switches.cc
-// Marks a renderer as extension process.
-// TODO(joel@microsoft.com): Replace this with a layer-respecting alternative.
-const char kExtensionProcess[] = "extension-process";
-#endif
-
 // the global list of all renderer processes
 base::IDMap<RenderProcessHost*, ChildProcessId>& GetAllHosts() {
   static base::NoDestructor<base::IDMap<RenderProcessHost*, ChildProcessId>>
@@ -477,10 +471,16 @@ class RenderProcessHostIsReadyObserver : public RenderProcessHostObserver {
 
   void CallTask() {
     CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
-    if (render_process_host_->IsReady())
-      std::move(task_).Run();
-
+    // Destroy `this` before running `task_` so that if `task_` synchronously
+    // triggers `RenderProcessHostDestroyed()`, this observer is already
+    // unregistered and won't be deleted a second time.
+    const bool is_ready = render_process_host_->IsReady();
+    base::OnceClosure task = std::move(task_);
     delete this;
+
+    if (is_ready) {
+      std::move(task).Run();
+    }
   }
 
   raw_ptr<RenderProcessHost> render_process_host_;
@@ -1666,9 +1666,6 @@ RenderProcessHost* RenderProcessHostImpl::CreateRenderProcessHost(
     }
     if (site_instance->IsPdf()) {
       flags |= RenderProcessFlags::kPdf;
-    }
-    if (site_instance->IsPrivileged()) {
-      flags |= RenderProcessFlags::kPrivileged;
     }
     if (site_instance->AreV8OptimizationsDisabled()) {
       flags |= RenderProcessFlags::kV8OptimizationsDisabled;
@@ -2896,9 +2893,11 @@ void RenderProcessHostImpl::CreatePeriodicSyncService(
 }
 
 void RenderProcessHostImpl::BindPushMessaging(
+    const blink::StorageKey& storage_key,
     mojo::PendingReceiver<blink::mojom::PushMessaging> receiver) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M152);
-  push_messaging_manager_->AddPushMessagingReceiver(std::move(receiver));
+  push_messaging_manager_->AddPushMessagingReceiver(std::move(receiver),
+                                                    storage_key);
 }
 
 #if BUILDFLAG(IS_P2P_ENABLED)
@@ -2920,6 +2919,9 @@ void RenderProcessHostImpl::CreateMediaLogRecordHost(
 #if BUILDFLAG(ENABLE_PLUGINS)
 void RenderProcessHostImpl::BindPluginRegistry(
     mojo::PendingReceiver<blink::mojom::PluginRegistry> receiver) {
+  if (!plugin_registry_) {
+    plugin_registry_ = std::make_unique<PluginRegistryImpl>(GetID());
+  }
   plugin_registry_->Bind(std::move(receiver));
 }
 #endif
@@ -3738,12 +3740,7 @@ bool RenderProcessHostImpl::IsForGuestsOnly() {
 }
 
 bool RenderProcessHostImpl::IsPrivileged() {
-  // The flag is set at process creation (before the process lock is applied),
-  // so that this returns true even before LockProcessIfNeeded() runs. The lock
-  // is also checked as a fallback for processes that become privileged without
-  // going through CreateRenderProcessHost() (e.g. in tests).
-  return !!(flags_ & RenderProcessFlags::kPrivileged) ||
-         GetProcessLock().is_privileged();
+  return GetProcessLock().is_privileged();
 }
 
 bool RenderProcessHostImpl::IsForTopChromeWebUI() const {
@@ -3852,13 +3849,8 @@ void RenderProcessHostImpl::AppendRendererCommandLine(
   }
 
 #if BUILDFLAG(IS_WIN)
-  if (command_line->HasSwitch(kExtensionProcess)) {
-    command_line->AppendArgNative(app_launch_prefetch::GetPrefetchSwitch(
-        app_launch_prefetch::SubprocessType::kExtension));
-  } else {
-    command_line->AppendArgNative(app_launch_prefetch::GetPrefetchSwitch(
-        app_launch_prefetch::SubprocessType::kRenderer));
-  }
+  command_line->AppendArgNative(app_launch_prefetch::GetPrefetchSwitch(
+      GetContentClient()->browser()->GetRendererSubprocessType(*command_line)));
 #endif  // BUILDFLAG(IS_WIN)
 
   // Now send any options from our own command line we want to propagate.
@@ -4062,6 +4054,9 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
       blink::switches::kShowContentfulPaintRects,
       blink::switches::kShowLayoutShiftRegions,
       blink::switches::kShowPaintRects,
+#if BUILDFLAG(IS_WIN)
+      blink::switches::kSuppressDebugUrlStackTraces,
+#endif
       blink::switches::kTouchTextSelectionStrategy,
       blink::switches::kJavaScriptFlags,
       // Please keep these in alphabetical order. Compositor switches here
@@ -4962,7 +4957,7 @@ RenderProcessHost::FilterURLResult RenderProcessHostImpl::FilterURL(
 
   ChildProcessSecurityPolicyImpl* policy =
       ChildProcessSecurityPolicyImpl::GetInstance();
-  if (!policy->CanRequestURL(rph->GetDeprecatedID(), *url)) {
+  if (!policy->CanRequestURL(rph->GetID(), *url)) {
     // If this renderer is not permitted to request this URL, we invalidate
     // the URL.  This prevents us from storing the blocked URL and becoming
     // confused later.
@@ -5024,15 +5019,6 @@ bool RenderProcessHostImpl::IsSuitableHost(
   // PDF and non-PDF content cannot share processes.
   if (host->IsPdf() != site_info.is_pdf())
     return false;
-
-  // Privileged and non-privileged content cannot share processes. This also
-  // ensures a privileged SiteInstance always gets a freshly created process
-  // (which carries the kPrivileged flag) rather than reusing a spare or
-  // existing process.
-  if (host->IsPrivileged() !=
-      site_info.embedder_isolation_info().is_privileged()) {
-    return false;
-  }
 
   ProcessLock process_lock = host->GetProcessLock();
 
@@ -5106,11 +5092,12 @@ bool RenderProcessHostImpl::IsSuitableHost(
     }
 
     // Hosts and destinations with different embedder-imposed isolation (e.g.
-    // PDF vs non-PDF, or differing unique-instance ids) cannot share a
-    // process. Note that the explicit `IsPdf()` check above is still needed
-    // to disallow spare processes from being used for PDF, because PDF
-    // processes (but not unique-instance processes) require a custom
-    // command-line flag that spare processes don't have.
+    // PDF vs non-PDF, privileged vs non-privileged or differing feature ids, or
+    // differing unique-instance ids) cannot share a process. Note that the
+    // explicit `IsPdf()` check above is still needed to disallow spare
+    // processes from being used for PDF, because PDF processes (but not
+    // unique-instance or privileged processes) require a custom command-line
+    // flag that spare processes don't have.
     if (process_lock.embedder_isolation_info() !=
         site_info.embedder_isolation_info()) {
       return false;

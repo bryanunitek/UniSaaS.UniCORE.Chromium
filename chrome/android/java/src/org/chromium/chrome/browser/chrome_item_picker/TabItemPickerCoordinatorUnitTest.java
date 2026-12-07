@@ -37,7 +37,6 @@ import org.robolectric.Robolectric;
 
 import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
-import org.chromium.base.Token;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
@@ -65,6 +64,7 @@ import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDat
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.chrome.browser.ui.native_page.NativePage;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
+import org.chromium.components.tab_groups.TabGroupId;
 import org.chromium.content_public.browser.RenderWidgetHostView;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.test.util.MockitoHelper;
@@ -332,7 +332,7 @@ public class TabItemPickerCoordinatorUnitTest {
         mProfileSupplierImpl.set(mProfile);
 
         // Tab 2 shares tab 1's group but has a non-http URL, so it isn't eligible.
-        Token groupId = new Token(1L, 2L);
+        TabGroupId groupId = TabGroupId.generateNew();
         Tab eligibleInGroup = mockTabActiveState(1, true);
         Tab ineligibleInGroup = mockTabActiveState(2, true);
         Tab eligibleStandalone = mockTabActiveState(3, true);
@@ -397,7 +397,10 @@ public class TabItemPickerCoordinatorUnitTest {
     }
 
     private List<Tab> showPickerAndGetShownTabs(
-            boolean includePdfTabs, boolean shouldShowSelectTabsIph, List<Tab> allTabs) {
+            boolean includePdfTabs,
+            boolean shouldShowSelectTabsIph,
+            ArrayList<Integer> preselectedTabIds,
+            List<Tab> allTabs) {
         TabItemPickerCoordinator coordinator =
                 Mockito.spy(
                         new TabItemPickerCoordinator(
@@ -407,7 +410,7 @@ public class TabItemPickerCoordinatorUnitTest {
                                 mSnackbarManager,
                                 mRootView,
                                 mContainerView,
-                                new ArrayList<Integer>(),
+                                preselectedTabIds,
                                 TabListEditorCoordinator.UNLIMITED_SELECTION,
                                 includePdfTabs,
                                 shouldShowSelectTabsIph));
@@ -457,6 +460,7 @@ public class TabItemPickerCoordinatorUnitTest {
                 showPickerAndGetShownTabs(
                         /* includePdfTabs= */ true,
                         /* shouldShowSelectTabsIph= */ false,
+                        /* preselectedTabIds= */ new ArrayList<>(),
                         Arrays.asList(webTab, localPdfTab, ntpTab, incognitoPdfTab));
 
         assertEquals(Arrays.asList(webTab, localPdfTab), shownTabs);
@@ -472,6 +476,7 @@ public class TabItemPickerCoordinatorUnitTest {
                 showPickerAndGetShownTabs(
                         /* includePdfTabs= */ false,
                         /* shouldShowSelectTabsIph= */ false,
+                        /* preselectedTabIds= */ new ArrayList<>(),
                         Arrays.asList(webTab, localPdfTab));
 
         assertEquals(Collections.singletonList(webTab), shownTabs);
@@ -544,6 +549,7 @@ public class TabItemPickerCoordinatorUnitTest {
         showPickerAndGetShownTabs(
                 /* includePdfTabs= */ false,
                 /* shouldShowSelectTabsIph= */ true,
+                /* preselectedTabIds= */ new ArrayList<>(),
                 List.of(mockTabActiveState(1, /* isActive= */ true)));
         verify(mTabListEditorCoordinator).maybeShowSelectTabsIph();
     }
@@ -553,6 +559,7 @@ public class TabItemPickerCoordinatorUnitTest {
         showPickerAndGetShownTabs(
                 /* includePdfTabs= */ false,
                 /* shouldShowSelectTabsIph= */ true,
+                /* preselectedTabIds= */ new ArrayList<>(),
                 Collections.emptyList());
         verify(mTabListEditorCoordinator, never()).maybeShowSelectTabsIph();
     }
@@ -562,7 +569,28 @@ public class TabItemPickerCoordinatorUnitTest {
         showPickerAndGetShownTabs(
                 /* includePdfTabs= */ false,
                 /* shouldShowSelectTabsIph= */ false,
+                /* preselectedTabIds= */ new ArrayList<>(),
                 List.of(mockTabActiveState(1, /* isActive= */ true)));
         verify(mTabListEditorCoordinator, never()).maybeShowSelectTabsIph();
+    }
+
+    @Test
+    public void testShowEditorUi_preselectedTabs_doesNotShowSelectTabsIph() {
+        showPickerAndGetShownTabs(
+                /* includePdfTabs= */ false,
+                /* shouldShowSelectTabsIph= */ true,
+                /* preselectedTabIds= */ new ArrayList<>(List.of(1)),
+                List.of(mockTabActiveState(1, /* isActive= */ true)));
+        verify(mTabListEditorCoordinator, never()).maybeShowSelectTabsIph();
+    }
+
+    @Test
+    public void testShowEditorUi_stalePreselectedTabs_showsSelectTabsIph() {
+        showPickerAndGetShownTabs(
+                /* includePdfTabs= */ false,
+                /* shouldShowSelectTabsIph= */ true,
+                /* preselectedTabIds= */ new ArrayList<>(List.of(999)),
+                List.of(mockTabActiveState(1, /* isActive= */ true)));
+        verify(mTabListEditorCoordinator).maybeShowSelectTabsIph();
     }
 }

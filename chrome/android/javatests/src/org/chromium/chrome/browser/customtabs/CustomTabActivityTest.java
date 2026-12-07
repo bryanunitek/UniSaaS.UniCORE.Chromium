@@ -34,7 +34,6 @@ import static org.chromium.chrome.test.util.ChromeTabUtils.getTabCountOnUiThread
 import static org.chromium.components.content_settings.PrefNames.COOKIE_CONTROLS_MODE;
 
 import android.app.Activity;
-import android.app.Instrumentation;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
@@ -172,7 +171,6 @@ import org.chromium.chrome.browser.toolbar.menu_button.MenuButton;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
-import org.chromium.chrome.test.ChromeActivityTestRule;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.OverrideContextWrapperTestRule;
 import org.chromium.chrome.test.transit.CctTransitTestRule;
@@ -691,22 +689,12 @@ public class CustomTabActivityTest {
         Assert.assertTrue(IntentHandler.wasIntentSenderChrome(intent));
 
         ArrayList<Bundle> toolbarItems = new ArrayList<>(2);
-        final PendingIntent pi1 =
-                PendingIntent.getBroadcast(
-                        ApplicationProvider.getApplicationContext(),
-                        0,
-                        new Intent(),
-                        IntentUtils.getPendingIntentMutabilityFlag(true));
+        final PendingIntent pi1 = CustomTabsIntentTestUtils.createMutableBroadcastPendingIntent(0);
         final OnFinishedForTest onFinished1 = new OnFinishedForTest(pi1);
         toolbarItems.add(
                 CustomTabsIntentTestUtils.makeToolbarItemBundle(
                         expectedIcon1, "Good test", pi1, sIdToIncrement++));
-        final PendingIntent pi2 =
-                PendingIntent.getBroadcast(
-                        ApplicationProvider.getApplicationContext(),
-                        1,
-                        new Intent(),
-                        IntentUtils.getPendingIntentMutabilityFlag(true));
+        final PendingIntent pi2 = CustomTabsIntentTestUtils.createMutableBroadcastPendingIntent(1);
         assertThat(pi2, not(equalTo(pi1)));
         final OnFinishedForTest onFinished2 = new OnFinishedForTest(pi2);
         toolbarItems.add(
@@ -778,9 +766,6 @@ public class CustomTabActivityTest {
      */
     @Test
     @SmallTest
-    @DisableIf.Build(
-            sdk_is_greater_than = Build.VERSION_CODES.TIRAMISU,
-            message = "crbug.com/350394860")
     public void testActionButtonBadRatio() {
         Bitmap expectedIcon = createTestBitmap(60, 20);
         Intent intent = createMinimalCustomTabIntent();
@@ -803,9 +788,6 @@ public class CustomTabActivityTest {
 
     @Test
     @SmallTest
-    @DisableIf.Build(
-            sdk_is_greater_than = Build.VERSION_CODES.TIRAMISU,
-            message = "crbug.com/350394860")
     public void testBottomBar() {
         final int numItems = 3;
         final Bitmap expectedIcon = createTestBitmap(48, 24);
@@ -898,9 +880,6 @@ public class CustomTabActivityTest {
     @Test
     @SmallTest
     @Feature({"UiCatalogue"})
-    @DisableIf.Build(
-            sdk_is_greater_than = Build.VERSION_CODES.TIRAMISU,
-            message = "crbug.com/350394860")
     public void testRemoteViews() {
         Intent intent = createMinimalCustomTabIntent();
 
@@ -920,12 +899,7 @@ public class CustomTabActivityTest {
         remoteViews.setImageViewResource(R.id.icon, R.drawable.ic_email_googblue_36dp);
         intent.putExtra(CustomTabsIntent.EXTRA_REMOTEVIEWS, remoteViews);
         intent.putExtra(CustomTabsIntent.EXTRA_REMOTEVIEWS_VIEW_IDS, new int[] {R.id.icon});
-        PendingIntent pi2 =
-                PendingIntent.getBroadcast(
-                        ApplicationProvider.getApplicationContext(),
-                        0,
-                        new Intent(),
-                        IntentUtils.getPendingIntentMutabilityFlag(true));
+        PendingIntent pi2 = CustomTabsIntentTestUtils.createMutableBroadcastPendingIntent(0);
         intent.putExtra(CustomTabsIntent.EXTRA_REMOTEVIEWS_PENDINGINTENT, pi2);
         mCustomTabActivityTestRule.startCustomTabActivityWithIntent(intent);
         mScreenShooter.shoot("Remote Views");
@@ -1063,7 +1037,6 @@ public class CustomTabActivityTest {
 
     @Test
     @SmallTest
-    @DisabledTest(message = "https://crbug.com/40828831")
     public void testLoadNewUrlWithSession() throws Exception {
         final Context context = ApplicationProvider.getApplicationContext();
         final Intent intent =
@@ -1085,26 +1058,10 @@ public class CustomTabActivityTest {
                             ChromeTabUtils.getUrlStringOnUiThread(getActivity().getActivityTab()),
                             is(mTestPage));
                 });
+        intent.setData(Uri.parse(mTestPage2));
         Assert.assertTrue(
                 "CustomTabContentHandler can't handle intent with same session",
-                ThreadUtils.runOnUiThreadBlocking(
-                        () -> {
-                            intent.setData(Uri.parse(mTestPage2));
-                            return SessionDataHolder.getInstance().handleIntent(intent);
-                        }));
-        final Tab tab = getActivity().getActivityTab();
-        final CallbackHelper pageLoadFinishedHelper = new CallbackHelper();
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    tab.addObserver(
-                            new TabObserver() {
-                                @Override
-                                public void onPageLoadFinished(Tab tab, GURL url) {
-                                    pageLoadFinishedHelper.notifyCalled();
-                                }
-                            });
-                });
-        pageLoadFinishedHelper.waitForCallback(0);
+                handleIntentAndWaitForPageLoad(getActivity().getActivityTab(), intent));
         CriteriaHelper.pollInstrumentationThread(
                 () -> {
                     Criteria.checkThat(
@@ -1615,11 +1572,10 @@ public class CustomTabActivityTest {
      * <p>About the restrictions and switches: No FRE and no document mode to get a
      * ChromeTabbedActivity, and no tablets to have the tab switcher button.
      *
-     * <p>Non-regression test for crbug.com/40441671. @SmallTest Disabled for flake:
-     * https://crbug.com/41301759.
+     * <p>Non-regression test for crbug.com/40441671.
      */
     @Test
-    @DisabledTest(message = "crbug.com/41301759")
+    @SmallTest
     @Restriction(DeviceFormFactor.PHONE)
     @CommandLineFlags.Add(ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE)
     @RequiresRestart("Testing CCT warmup and regular Chrome launch")
@@ -1630,18 +1586,27 @@ public class CustomTabActivityTest {
                         ApplicationProvider.getApplicationContext(), ChromeLauncherActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
-        Instrumentation.ActivityMonitor monitor =
-                getInstrumentation().addMonitor(ChromeTabbedActivity.class.getName(), null, false);
-        Activity activity = getInstrumentation().startActivitySync(intent);
-        Assert.assertNotNull("Main activity did not start", activity);
         ChromeTabbedActivity tabbedActivity =
-                (ChromeTabbedActivity)
-                        monitor.waitForActivityWithTimeout(
-                                ChromeActivityTestRule.getActivityStartTimeoutMs());
-        Assert.assertNotNull("ChromeTabbedActivity did not start", tabbedActivity);
-        Assert.assertNotNull(
-                "Should have a tab switcher button.",
-                tabbedActivity.findViewById(R.id.tab_switcher_button));
+                ActivityTestUtils.waitForActivityWithTimeout(
+                        getInstrumentation(),
+                        ChromeTabbedActivity.class,
+                        () -> {
+                            Activity activity = getInstrumentation().startActivitySync(intent);
+                            Assert.assertNotNull("Main activity did not start", activity);
+                            return null;
+                        },
+                        CriteriaHelper.DEFAULT_MAX_TIME_TO_POLL_LONG);
+        try {
+            CriteriaHelper.pollUiThread(
+                    () -> {
+                        Criteria.checkThat(
+                                "Should have a tab switcher button.",
+                                tabbedActivity.findViewById(R.id.tab_switcher_button),
+                                Matchers.notNullValue());
+                    });
+        } finally {
+            ApplicationTestUtils.finishActivity(tabbedActivity);
+        }
     }
 
     /**
@@ -1686,7 +1651,6 @@ public class CustomTabActivityTest {
     /** Same as above, hidden tab matching ignores the fragment, don't wait. */
     @Test
     @SmallTest
-    @DisabledTest(message = "https://crbug.com/40731347")
     public void testHiddenTabAndChangingFragmentDontWait() throws Exception {
         startHiddenTabAndChangeFragment(true, false);
     }
@@ -1793,8 +1757,8 @@ public class CustomTabActivityTest {
                 CriteriaHelper.pollInstrumentationThread(fragmentCriteria, 2000, 200);
             }
         } else {
-            CriteriaHelper.pollInstrumentationThread(
-                    new ElementContentCriteria(tab, "initial-fragment", fragment), 2000, 200);
+            waitForFragmentNavigation(
+                    tab, ignoreFragments, initialFragment, fragment, urlWithFragment);
         }
 
         Assert.assertFalse(tab.canGoForward());
@@ -1804,6 +1768,21 @@ public class CustomTabActivityTest {
         // Fragment misses will trigger two history entries
         // - url#speculated and url#actual are both inserted
         // This should ideally not be the case.
+    }
+
+    private static void waitForFragmentNavigation(
+            Tab tab, boolean ignoreFragments, String initialFragment, String fragment, String url) {
+        CriteriaHelper.pollInstrumentationThread(
+                () -> {
+                    Criteria.checkThat(ChromeTabUtils.getUrlStringOnUiThread(tab), is(url));
+                    String initial = getElementInnerHtml(tab, "initial-fragment");
+                    if (ignoreFragments && ("\"" + initialFragment + "\"").equals(initial)) {
+                        Criteria.checkThat(
+                                getElementInnerHtml(tab, "fragment"), is("\"" + fragment + "\""));
+                    } else {
+                        Criteria.checkThat(initial, is("\"" + fragment + "\""));
+                    }
+                });
     }
 
     /**
@@ -2825,6 +2804,28 @@ public class CustomTabActivityTest {
         return token;
     }
 
+    private boolean handleIntentAndWaitForPageLoad(Tab tab, Intent intent) throws TimeoutException {
+        CallbackHelper helper = new CallbackHelper();
+        TabObserver observer =
+                new TabObserver() {
+                    @Override
+                    public void onPageLoadFinished(Tab t, GURL url) {
+                        t.removeObserver(this);
+                        helper.notifyCalled();
+                    }
+                };
+        boolean handled =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            tab.addObserver(observer);
+                            if (SessionDataHolder.getInstance().handleIntent(intent)) return true;
+                            tab.removeObserver(observer);
+                            return false;
+                        });
+        if (handled) helper.waitForCallback(0);
+        return handled;
+    }
+
     private SessionHolder warmUpAndLaunchUrlWithSession() throws Exception {
         return warmUpAndLaunchUrlWithSession(
                 CustomTabsIntentTestUtils.createMinimalCustomTabIntent(
@@ -2838,33 +2839,40 @@ public class CustomTabActivityTest {
         return getInstrumentation().startActivitySync(emptyIntent);
     }
 
+    private static String getElementInnerHtml(Tab tab, String elementId) {
+        if (tab.getWebContents() == null) {
+            throw new CriteriaNotSatisfiedException("WebContents is null");
+        }
+        try {
+            String js =
+                    "(function () { return document.getElementById(\""
+                            + elementId
+                            + "\").innerHTML; })()";
+            String jsonText =
+                    JavaScriptUtils.executeJavaScriptAndWaitForResult(tab.getWebContents(), js);
+            return jsonText.equalsIgnoreCase("null") ? "" : jsonText;
+        } catch (TimeoutException e) {
+            throw new CriteriaNotSatisfiedException(e);
+        }
+    }
+
     private static class ElementContentCriteria implements Runnable {
         private final Tab mTab;
-        private final String mJsFunction;
+        private final String mElementId;
         private final String mExpected;
 
         public ElementContentCriteria(Tab tab, String elementId, String expected) {
             mTab = tab;
+            mElementId = elementId;
             mExpected = "\"" + expected + "\"";
-            mJsFunction =
-                    "(function () { return document.getElementById(\""
-                            + elementId
-                            + "\").innerHTML; })()";
         }
 
         @Override
         public void run() {
-            String value = null;
-            try {
-                String jsonText =
-                        JavaScriptUtils.executeJavaScriptAndWaitForResult(
-                                mTab.getWebContents(), mJsFunction);
-                if (jsonText.equalsIgnoreCase("null")) jsonText = "";
-                value = jsonText;
-            } catch (TimeoutException e) {
-                throw new CriteriaNotSatisfiedException(e);
-            }
-            Criteria.checkThat("Page element is not as expected.", value, is(mExpected));
+            Criteria.checkThat(
+                    "Page element is not as expected.",
+                    getElementInnerHtml(mTab, mElementId),
+                    is(mExpected));
         }
     }
 

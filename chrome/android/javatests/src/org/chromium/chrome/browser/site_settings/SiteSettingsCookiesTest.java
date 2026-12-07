@@ -287,8 +287,9 @@ public class SiteSettingsCookiesTest {
     }
 
     private CookieSettingsPreference getCookieToggle(SettingsActivity settingsActivity) {
-        SingleCategorySettings preferences =
-                (SingleCategorySettings) settingsActivity.getMainFragment();
+        if (!(settingsActivity.getMainFragment() instanceof SingleCategorySettings preferences)) {
+            return null;
+        }
         return preferences.findPreference(SingleCategorySettings.COOKIE_TOGGLE);
     }
 
@@ -298,6 +299,7 @@ public class SiteSettingsCookiesTest {
                 () -> {
                     CookieSettingsPreference preference = getCookieToggle(settingsActivity);
                     return preference != null
+                            && preference.getButton(CookieControlsMode.INCOGNITO_ONLY) != null
                             && preference.getButton(CookieControlsMode.BLOCK_THIRD_PARTY) != null;
                 },
                 "Cookie toggle button was never bound to the view.");
@@ -373,7 +375,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testCookiesSubpageIsLaunched() throws Exception {
         SettingsActivity settingsActivity =
                 SiteSettingsTestUtils.startSiteSettingsCategory(
@@ -384,6 +385,7 @@ public class SiteSettingsCookiesTest {
                 settingsActivity, CookieControlsMode.BLOCK_THIRD_PARTY);
         verifyCookieSubpageIsLaunchedWithParams(
                 settingsActivity, CookieControlsMode.INCOGNITO_ONLY);
+        settingsActivity.finish();
     }
 
     /** Blocks specific sites from setting cookies and ensures that no cookies can be set. */
@@ -426,7 +428,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisabledTest(message = "https://crbug.com/40709705")
     public void testClearCookies() throws Exception {
         final String url =
                 mActivityTestRule.getTestServer().getURL("/chrome/test/data/android/cookie.html");
@@ -444,7 +445,10 @@ public class SiteSettingsCookiesTest {
 
         SiteSettingsTestHelper.resetSite(WebsiteAddress.create(url));
 
-        // Load the page again and ensure the cookie is gone.
+        // Load about:blank first so ChromeTabUtils.waitForTabPageLoaded cannot satisfy
+        // PageUrlCondition/PageLoadStoppedCondition against the already-loaded URL on a same-URL
+        // reload and evaluate getCookie() before the new document is ready.
+        mActivityTestRule.loadUrl("about:blank");
         mActivityTestRule.loadUrl(url);
         Assert.assertEquals("\"\"", mActivityTestRule.runJavaScriptCodeInCurrentTab("getCookie()"));
         // Verify DeleteBrowsingDataAction metric is recorded.
@@ -455,6 +459,7 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
+    @DisabledTest(message = "https://crbug.com/591723859")
     @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testClearCookiesGroup() throws Exception {
         final String url1 =
@@ -549,7 +554,6 @@ public class SiteSettingsCookiesTest {
     @SmallTest
     @Feature({"Preferences"})
     @Policies.Add({@Policies.Item(key = "DefaultCookiesSetting", string = "1")})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testDefaultCookiesSettingManagedAllow() throws Exception {
         checkDefaultCookiesSettingManaged(true);
         checkThirdPartyCookieBlockingManaged(false);
@@ -580,7 +584,6 @@ public class SiteSettingsCookiesTest {
     @SmallTest
     @Feature({"Preferences"})
     @Policies.Add({@Policies.Item(key = "BlockThirdPartyCookies", string = "true")})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testBlockThirdPartyCookiesManagedTrue() throws Exception {
         checkDefaultCookiesSettingManaged(false);
         checkThirdPartyCookieBlockingManaged(true);
@@ -616,7 +619,6 @@ public class SiteSettingsCookiesTest {
     @SmallTest
     @Feature({"Preferences"})
     @Policies.Add({@Policies.Item(key = "BlockThirdPartyCookies", string = "false")})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP) // crbug.com/481297705
     public void testBlockThirdPartyCookiesManagedFalse() throws Exception {
         checkDefaultCookiesSettingManaged(false);
         checkThirdPartyCookieBlockingManaged(true);
@@ -648,7 +650,6 @@ public class SiteSettingsCookiesTest {
         @Policies.Item(key = "DefaultCookiesSetting", string = "1"),
         @Policies.Item(key = "BlockThirdPartyCookies", string = "false")
     })
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testAllCookieSettingsManaged() throws Exception {
         checkDefaultCookiesSettingManaged(true);
         checkThirdPartyCookieBlockingManaged(true);
@@ -673,7 +674,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testNoCookieSettingsManaged() throws Exception {
         checkDefaultCookiesSettingManaged(false);
         checkThirdPartyCookieBlockingManaged(false);
@@ -699,7 +699,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void blockAndAllowThirdPartyCookieOptionsShown() throws Exception {
         checkDefaultCookiesSettingManaged(false);
         checkThirdPartyCookieBlockingManaged(false);
@@ -963,7 +962,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // crbug.com/511287320
     public void testExpectedCookieButtonsChecked() {
         SettingsActivity settingsActivity =
                 SiteSettingsTestUtils.startSiteSettingsCategory(
