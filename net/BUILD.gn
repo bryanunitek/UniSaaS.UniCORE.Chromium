@@ -7,6 +7,7 @@ import("//build/config/cast.gni")
 import("//build/config/compiler/compiler.gni")
 import("//build/config/cronet/config.gni")
 import("//build/config/features.gni")
+import("//build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni")
 import("//build/rust/rust_static_library.gni")
 import("//crypto/features.gni")
 import("//net/features.gni")
@@ -117,7 +118,10 @@ if (is_linux || is_chromeos) {
 buildflag_header("cronet_buildflags") {
   header = "cronet_buildflags.h"
   header_dir = "net/base"
-  flags = [ "CRONET_BUILD=$is_cronet_build" ]
+  flags = [
+    "CRONET_BUILD=$is_cronet_build",
+    "CRONET_FOR_AOSP_BUILD=$is_cronet_for_aosp_build",
+  ]
 }
 
 buildflag_header("disk_cache_buildflags") {
@@ -205,6 +209,7 @@ rust_static_library("http_chunked_decoder_rust") {
   cxx_bindings = [ "http/http_chunked_decoder.rs" ]
   visibility = [ ":*" ]
   allow_unsafe = true
+  deps = [ "//base:safe_conversions" ]
 }
 
 if (!disable_brotli_filter) {
@@ -306,6 +311,22 @@ if (enable_websockets) {
       configs -= [ "//build/config/compiler:default_optimization" ]
       configs += [ "//build/config/compiler:optimize_max" ]
     }
+  }
+}
+
+if (is_android && is_cronet_for_aosp_build) {
+  # Placeholder target for AOSP's dnsproxyd address sorter client
+  # (`libresolv_address_sorter_srcs` and `libresolv_address_sorter_headers` from
+  # packages/modules/DnsResolver). Because the C++ sources live in AOSP rather
+  # than Chromium, `sources` is intentionally empty here; gn2bp wires the Soong
+  # filegroup and header_libs onto the generated `cc_library_static` while
+  # reusing the exact compile flags, defines, and vendored libc++ include dirs
+  # that GN emits on this target.
+  source_set("aosp_address_sorter") {
+    visibility = [ ":net" ]
+    sources = []
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [ "//build/config/compiler:no_chromium_code" ]
   }
 }
 
@@ -669,7 +690,6 @@ component("net") {
     "disk_cache/blockfile/eviction.cc",
     "disk_cache/blockfile/eviction.h",
     "disk_cache/blockfile/experiments.h",
-    "disk_cache/blockfile/file.cc",
     "disk_cache/blockfile/file.h",
     "disk_cache/blockfile/file_block.h",
     "disk_cache/blockfile/file_lock.cc",
@@ -1398,12 +1418,12 @@ component("net") {
   }
 
   deps = [
-    ":cronet_buildflags",
     ":http_chunked_decoder_rust",
     ":net_deps",
     "//components/network_time/time_tracker",
     "//components/unexportable_keys",
     "//net/http:transport_security_state_generated_files",
+    "//third_party/rust/libz_rs_sys",
     "//third_party/rust/sfv/v0_16/wrapper",
     "//third_party/simdutf",
   ]
@@ -1561,6 +1581,9 @@ component("net") {
       "ssl/ssl_platform_key_android.cc",
       "ssl/ssl_platform_key_android.h",
     ]
+    if (is_cronet_for_aosp_build) {
+      deps += [ ":aosp_address_sorter" ]
+    }
   }
 
   if (is_chromeos && use_nss_certs) {
@@ -1779,6 +1802,7 @@ component("net") {
 
   if (!is_win) {
     sources += [
+      "disk_cache/blockfile/file.cc",
       "http/http_auth_handler_ntlm_portable.cc",
       "http/http_auth_ntlm_mechanism.cc",
       "http/http_auth_ntlm_mechanism.h",
@@ -2179,7 +2203,6 @@ source_set("net_deps") {
   ]
 
   public_deps = [
-    ":cronet_buildflags",
     ":isolation_info_proto",
     ":net_features",
     ":preload_decoder",
@@ -2239,6 +2262,11 @@ source_set("net_deps") {
       public_deps += [ "//third_party/zstd:compress" ]
     }
   }
+
+  # Applied here (not //net) because //net:websocket_extension_parser uses
+  # rust_api_from_cpp when enable_websockets (!is_cronet_build) is true.
+  # See //build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni.
+  assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
 # Public dependencies for the //net component and for any build targets (e.g.
@@ -2261,6 +2289,7 @@ source_set("net_public_deps") {
 
   public_deps = [
     ":buildflags",
+    ":cronet_buildflags",
     ":net_nqe_proto",
     "//base",
     "//crypto",
@@ -2278,6 +2307,9 @@ source_set("net_public_deps") {
   if (chrome_root_store_supported) {
     public_deps += [ "//net/cert:root_store_proto_lite" ]
   }
+
+  # See //build/rust/crubit/assert_no_deps_on_rust_api_from_cpp.gni.
+  assert_no_deps = assert_no_deps_on_rust_api_from_cpp
 }
 
 grit("net_resources") {
@@ -3925,10 +3957,7 @@ target(_test_target_type, "net_unittests") {
     shard_timeout = 300
 
     if (enable_chrome_android_internal) {
-      data_deps += [
-        "//clank/build/bot/filters:net_unittests_filters",
-        "//internal/testing/filters:net_unittests_filters",
-      ]
+      data_deps += [ "//internal/testing/filters:net_unittests_filters" ]
     }
   }
 

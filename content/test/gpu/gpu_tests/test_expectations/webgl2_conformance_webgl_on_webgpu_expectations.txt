@@ -74,6 +74,7 @@
 #         mesa_ge_21.0
 #         mesa_ge_23.2
 #         mesa_ge_24.2
+#         mesa_ge_25.0
 #         nvidia_ge_31.0.15.4601 nvidia_lt_31.0.15.4601
 #         nvidia_ge_32.0.15.8180 nvidia_lt_32.0.15.8180
 #         nvidia_ge_32.0.16.1074 nvidia_lt_32.0.16.1074
@@ -591,9 +592,7 @@ crbug.com/413078308 conformance2/wasm/texsubimage2d-2gb-in-4gb-wasm-memory.html 
 crbug.com/413078308 conformance2/wasm/texsubimage2d-4gb-wasm-memory.html [ Skip ]
 crbug.com/413078308 deqp/data/gles3/shaders/constant_expressions.html [ Skip ]
 crbug.com/413078308 deqp/data/gles3/shaders/conversions_matrix_combine.html [ Skip ]
-crbug.com/413078308 deqp/data/gles3/shaders/keywords.html [ Skip ]
 crbug.com/413078308 deqp/data/gles3/shaders/linkage.html [ Skip ]
-crbug.com/413078308 deqp/data/gles3/shaders/preprocessor.html [ Skip ]
 crbug.com/413078308 deqp/data/gles3/shaders/scoping.html [ Skip ]
 crbug.com/413078308 deqp/functional/gles3/attriblocation.html [ Skip ]
 crbug.com/413078308 deqp/functional/gles3/booleanstatequery.html [ Skip ]
@@ -715,6 +714,8 @@ crbug.com/413078308 deqp/functional/gles3/uniformapi/* [ Skip ]
 crbug.com/413078308 deqp/functional/gles3/uniformbuffers/* [ Skip ]
 crbug.com/413078308 deqp/functional/gles3/vertexarrayobject.html [ Skip ]
 crbug.com/413078308 deqp/functional/gles3/vertexarrays/* [ Skip ]
+
+crbug.com/595561283 [ linux ] conformance/rendering/preservedrawingbuffer-leak.html [ RetryOnFailure ]
 
 #######################################################################
 # Automated Entries After This Point - Do Not Manually Add Below Here #

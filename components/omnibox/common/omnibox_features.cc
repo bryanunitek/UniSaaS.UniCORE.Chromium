@@ -11,6 +11,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/feature_map.h"
 #include "base/no_destructor.h"
+#include "components/omnibox/common/composebox_features.h"  // nogncheck
 #include "components/omnibox/common/jni_headers/OmniboxFeatureMap_jni.h"
 #endif
 
@@ -99,6 +100,18 @@ BASE_FEATURE(kZeroSuggestPrefetchDebouncing, DISABLED);
 
 // Enables prefetching of the zero prefix suggestions for composebox contexts.
 BASE_FEATURE(kZeroSuggestPrefetchingForComposebox, DISABLED);
+
+// Enables fetching NTP action chips as part of the NTP zero-prefix suggest
+// prefetch response instead of sending a separate action chips request.
+BASE_FEATURE(kZeroSuggestPrefetchActionChips, DISABLED);
+
+// If true, allows the NTP action chips request to trigger the combined
+// zero-prefix suggest prefetch early when chips are requested before the page
+// finishes loading.
+BASE_FEATURE_PARAM(bool,
+                   kZeroSuggestPrefetchActionChipsEarlyPrefetch,
+                   &kZeroSuggestPrefetchActionChips,
+                   true);
 
 // Enables prefetching of the zero prefix suggestions for eligible users on SRP.
 BASE_FEATURE(kZeroSuggestPrefetchingOnSRP, enable_if(!IS_ANDROID));
@@ -204,6 +217,8 @@ BASE_FEATURE(kOmniboxDisableTabsForCanvas, ENABLED);
 // in a new tab instead of navigating away from the current page.
 BASE_FEATURE(kOmniboxAimOpenInNewTab, DISABLED);
 
+BASE_FEATURE(kMobileContextualSuggestions, DISABLED);
+
 // Enables the AIM entrypoint for third party search engines.
 BASE_FEATURE(kAim3pEntrypoint, ENABLED);
 const base::FeatureParam<bool> kAim3pEntrypointDebug{
@@ -222,18 +237,22 @@ BASE_FEATURE(kOmniboxAimDeferShowUntilVisualStateReady, ENABLED);
 // adds latency. See `omnibox::ShouldDeferAimShowUntilVisualStateReady()`.
 BASE_FEATURE(kOmniboxAimDeferShowUntilVisualStateReadyWithFullWebUI, DISABLED);
 // When enabled, the AIM WebUI popup does not create its WebUI content (and so
-// its WebContents and renderer) while the browser window is built. It creates
-// it after the browser window's first presentation, or earlier if the popup is
+// its WebContents and renderer) while the browser window is built. Instead, it
+// prewarms after the browser window's first presentation (and optionally after
+// the active tab's first paint), or creates the content earlier if the popup is
 // shown or another caller needs the AIM WebContents. See
-// `OmniboxPopupAimPresenter` and `kOmniboxAimPopupCreateOnFirstPresentation`.
+// `OmniboxPopupAimPresenter`, `kOmniboxAimPopupCreateOnFirstPresentation`, and
+// `kOmniboxAimPopupDeferUntilFirstTabPaint`.
 // Enabled on ChromeOS, where session restore at login creates every restored
 // window at once.
 BASE_FEATURE(kOmniboxAimPopupDeferCreation, enable_if(IS_CHROMEOS));
 // When enabled, the WebUI omnibox popup that shows suggestions does not create
 // its WebUI content (and so its WebContents and renderer) while the browser
-// window is built. It creates it after the browser window's first
-// presentation, or earlier if the popup is shown. See `OmniboxPopupPresenter`
-// and `kOmniboxWebUIPopupCreateOnFocus`.
+// window is built. Instead, it prewarms after the browser window's first
+// presentation (and optionally after the active tab's first paint and/or
+// omnibox focus), or creates the content earlier if the popup is shown. See
+// `OmniboxPopupPresenter`, `kOmniboxWebUIPopupCreateOnFocus`, and
+// `kOmniboxWebUIPopupDeferUntilFirstTabPaint`.
 // Enabled on ChromeOS, like `kOmniboxAimPopupDeferCreation`.
 BASE_FEATURE(kOmniboxWebUIPopupDeferCreation, enable_if(IS_CHROMEOS));
 // When enabled, the Omnibox WebUI popup will defer showing until the WebUI has
@@ -370,10 +389,6 @@ BASE_FEATURE(kDefaultTypedNavigationsToHttps,
              "OmniboxDefaultTypedNavigationsToHttps",
              enable_if(IS_IOS));
 
-// Override the delay to create a spare renderer when the omnibox is focused
-// on Android.
-BASE_FEATURE(kOverrideAndroidOmniboxSpareRendererDelay, DISABLED);
-
 // Parameter name used to look up the delay before falling back to the HTTP URL
 // while trying an HTTPS URL. The parameter is treated as a TimeDelta, so the
 // unit must be included in the value as well (e.g. 3s for 3 seconds).
@@ -423,7 +438,7 @@ BASE_FEATURE(kOmniboxTouchDownTriggerForPrefetch, enable_if(IS_ANDROID));
 BASE_FEATURE(kOmniboxPrefetchSelectedSuggestionsOmtAndroid, DISABLED);
 
 // Enables simultaneous prefetch and navigation on Enter KeyDown in Omnibox.
-BASE_FEATURE(kOmniboxSearchPrefetchOnEnterKeyDown, DISABLED);
+BASE_FEATURE(kOmniboxSearchPrefetchOnEnterKeyDown, enable_if(IS_ANDROID));
 
 // Enables search prefetch when the soft keyboard (IME) signals a touch-down on
 // its Search/Go action key, ahead of the key release.
@@ -495,9 +510,6 @@ BASE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak, ENABLED);
 // suggesting TemplateURL's search URL.
 BASE_FEATURE(kOmniboxValidateDeletionUrl, ENABLED);
 
-// When the first suggestion is a url, the favicon is shown in the status view.
-BASE_FEATURE(kExactMatchFavicons, ENABLED);
-
 // The features below allow tuning number of suggestions offered to users in
 // specific contexts. These features are default enabled and are used to control
 // related fieldtrial parameters.
@@ -541,13 +553,15 @@ BASE_FEATURE(kComposeboxUsesChromeComposeClient, ENABLED);
 BASE_FEATURE(kComposeboxAttachmentsTypedState, DISABLED);
 
 // Whether to enable Google Drive context menu option in the composebox.
-BASE_FEATURE(kComposeboxDriveContextMenuOption, DISABLED);
+BASE_FEATURE(kComposeboxDriveContextMenuOption,
+             enable_if(!IS_ANDROID && !IS_IOS));
 const base::FeatureParam<bool> kComposeboxDriveIdentityFallback{
     &kComposeboxDriveContextMenuOption, "enable_identity_fallback", true};
 
 // Whether to enable Google Drive context menu option's disclaimer flow in the
 // composebox.
-BASE_FEATURE(kComposeboxDriveContextMenuOptionDisclaimer, DISABLED);
+BASE_FEATURE(kComposeboxDriveContextMenuOptionDisclaimer,
+             enable_if(!IS_ANDROID && !IS_IOS));
 
 // For Workspace AIM, the Flow ID is the ConsentKit frontend identifier
 // (CHOICEFLOW_PCONTEXT_WORKSPACE_AIM = 76).
@@ -706,6 +720,9 @@ BASE_FEATURE(kOmniboxSessionlessVoiceSearch, ENABLED);
 // Kill switch for suppressing status icon during HTTP/HTTPS navigation.
 BASE_FEATURE(kSuppressStatusIconDuringHttpNavigation, ENABLED);
 
+// Kill switch for displaying security-oriented URLs in Omnibox suggestions.
+BASE_FEATURE(kOmniboxSuggestSecureUrls, ENABLED);
+
 // Kill switch for computing and probing alternative navigation matches for
 // intranet redirects on Android.
 BASE_FEATURE(kOmniboxAndroidIntranetRedirect, ENABLED);
@@ -757,7 +774,6 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kAim3pEntrypoint,
       &kResetSuggestionsScroll,
       &kOmniboxPostFrameAutocompleteStart,
-      &kExactMatchFavicons,
       &kStarterPackExpansion,
       &kOmniboxSearchPrefetchOnEnterKeyDown,
       &kOmniboxSearchPrefetchOnImeActionKeyDown,
@@ -765,14 +781,18 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxDebounceKeyboardVisibility,
       &kOmniboxDisableTabsForCanvas,
       &kOmniboxAimOpenInNewTab,
+      &kMobileContextualSuggestions,
       &kOmniboxSessionlessVoiceSearch,
       &kSuppressStatusIconDuringHttpNavigation,
+      &kOmniboxSuggestSecureUrls,
       &kZeroSuggestPrefetchOnPageLoadAndTabSwitch,
       &kAndroidTabSearchCloseTabButton,
       &kOmniboxVoicePlateIntent,
       &kOmniboxNativeVectorIcons,
       &kOmniboxFuseboxNativeIcons,
-      &kOmniboxStatefulAiModeButton};
+      &kOmniboxStatefulAiModeButton,
+      &kDynamicAimFulfillment,
+      &kDynamicAimFulfillmentAndroidOmnibox};
   static base::NoDestructor<base::android::FeatureMap> kFeatureMap(
       kFeaturesExposedToJava);
   return reinterpret_cast<int64_t>(kFeatureMap.get());
@@ -789,6 +809,8 @@ BASE_FEATURE(kPlatformAgnosticXGeo, ENABLED);
 // matches for the same URL with different casing, so verbatim input casing is
 // preserved for URL paths, which may be case sensitive.
 BASE_FEATURE(kOmniboxPreserveVerbatimUrlCase, ENABLED);
+
+BASE_FEATURE(kShortcutsBackendFastStartup, DISABLED);
 
 // If enabled, Inline Location Signaling is enabled gating all development
 // and experimentation for the feature.

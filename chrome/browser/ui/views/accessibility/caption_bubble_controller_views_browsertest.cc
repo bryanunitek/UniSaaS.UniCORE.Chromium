@@ -15,6 +15,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_mock_time_message_loop_task_runner.h"
 #include "build/build_config.h"
@@ -37,6 +38,7 @@
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/views/controls/scroll_view.h"
@@ -50,12 +52,11 @@
 #include "components/soda/soda_installer.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/public/test/browser_test.h"
-#include "content/public/test/browser_test_utils.h"
-#include "content/public/test/no_renderer_crashes_assertion.h"
 #include "content/public/test/scoped_accessibility_mode_override.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "media/base/media_switches.h"
 #include "ui/accessibility/ax_mode.h"
+#include "ui/base/accelerators/accelerator.h"
 #include "ui/base/buildflags.h"
 #include "ui/base/hit_test.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -71,6 +72,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scrollbar/scroll_bar.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/test/ax_event_counter.h"
@@ -161,12 +163,12 @@ class CaptionBubbleControllerViewsTest
           "9";  // Same size as non-scrollable.
       scoped_feature_list_.InitWithFeaturesAndParameters(
           {{media::kFeatureManagementLiveTranslateCrOS, {}},
-           {kLiveCaptionScrollable, params}},
+           {media::kLiveCaptionScrollable, params}},
           {});
     } else {
       scoped_feature_list_.InitWithFeatures(
           {media::kFeatureManagementLiveTranslateCrOS},
-          {captions::kLiveCaptionScrollable});
+          {media::kLiveCaptionScrollable});
     }
   }
 
@@ -1526,17 +1528,8 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
   // app but the tests aren't working.
 }
 
-// TODO(https://crbug.com/592697326): Flaky on Mac.
-#if BUILDFLAG(IS_MAC)
-#define MAYBE_BackToTabButtonReloadsInactiveTab \
-  DISABLED_BackToTabButtonReloadsInactiveTab
-#else
-#define MAYBE_BackToTabButtonReloadsInactiveTab \
-  BackToTabButtonReloadsInactiveTab
-#endif
 IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
-                       MAYBE_BackToTabButtonReloadsInactiveTab) {
-  content::ScopedAllowRendererCrashes scoped_allow_renderer_crashes;
+                       BackToTabButtonReloadsInactiveTab) {
   ASSERT_TRUE(embedded_test_server()->Start());
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("/title1.html")));
@@ -1573,7 +1566,11 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
                                          ->GetPrimaryMainFrame()
                                          ->GetProcess());
 
-  content::CrashTab(first_tab);
+  // Shut down the background renderer cleanly (rather than crashing it) so
+  // `SadTabHelper` does not install a `SadTab` overlay that hides the `WebView`
+  // holder and cancels macOS's delayed occlusion visibility update.
+  ASSERT_TRUE(first_rfh->GetProcess()->FastShutdownIfPossible(
+      /*page_count=*/0, /*skip_unload_handlers=*/true));
   ASSERT_FALSE(first_tab->GetPrimaryMainFrame()->IsRenderFrameLive());
   first_tab->GetController().SetNeedsReload();
   ASSERT_TRUE(first_tab->GetController().NeedsReload());
@@ -1582,12 +1579,18 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
 
   content::TestNavigationObserver reload_observer(first_tab);
   ClickButton(GetBackToTabButton());
-  EXPECT_FALSE(weak_doc_context);
   EXPECT_EQ(0, browser()->GetTabStripModel()->active_index());
-  EXPECT_FALSE(IsWidgetVisible());
 
+  // The reload of the inactive tab is posted (and on Mac, may also be delayed
+  // by `WebContentsViewCocoa`'s 1s occlusion debounce). Depending on
+  // content::ShouldSkipEarlyCommitPendingForCrashedFrame(), the old document
+  // (and its DocumentCaptionContext) may stay around until the reload commits,
+  // so wait for the reload to complete before checking that the caption
+  // context is gone and the bubble is hidden.
   reload_observer.Wait();
   EXPECT_TRUE(first_tab->GetPrimaryMainFrame()->IsRenderFrameLive());
+  EXPECT_FALSE(weak_doc_context);
+  EXPECT_FALSE(IsWidgetVisible());
 }
 
 IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, LiveTranslateLabel) {
@@ -2520,6 +2523,64 @@ IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest, ScrollableBubble) {
   EXPECT_EQ(0, GetScrollView()->CurrentOffset().y());
   EXPECT_FALSE(GetJumpToBottomButton()->GetVisible());
   EXPECT_TRUE(GetCollapseButton()->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_P(CaptionBubbleControllerViewsTest,
+                       KeyboardScrollingViaWidgetWithoutFocus) {
+  if (!GetParam()) {
+    OnPartialTranscription("Short caption.");
+    views::test::RunScheduledLayout(GetBubble());
+    EXPECT_EQ(nullptr, GetScrollView());
+    for (ui::KeyboardCode code : {ui::VKEY_UP, ui::VKEY_DOWN, ui::VKEY_PRIOR,
+                                  ui::VKEY_NEXT, ui::VKEY_HOME, ui::VKEY_END}) {
+      EXPECT_FALSE(GetBubble()->GetFocusManager()->IsAcceleratorRegistered(
+          ui::Accelerator(code, ui::EF_NONE)));
+    }
+    GetCaptionWidget()->Activate();
+    views::test::WaitForWidgetActive(GetCaptionWidget(), true);
+    GetBubble()->GetFocusManager()->ClearFocus();
+    ui::KeyEvent up(ui::EventType::kKeyPressed, ui::VKEY_UP, ui::EF_NONE);
+    GetCaptionWidget()->OnKeyEvent(&up);
+    EXPECT_FALSE(up.handled());
+    return;
+  }
+
+  const int line_height = 24;
+  std::string line(497, 'a');
+  std::string text;
+  for (int i = 10; i < 21; ++i) {
+    text += base::NumberToString(i) + line + " ";
+  }
+  OnPartialTranscription(text);
+  ClickButton(GetExpandButton());
+  views::test::RunScheduledLayout(GetBubble());
+  ASSERT_EQ(3 * line_height, GetScrollView()->CurrentOffset().y());
+
+  // Activate widget with no focused child view and keyboard_accessible=false
+  // (matching Alt+Tab/Cmd+`, HTCAPTION body clicks, and macOS Full Keyboard
+  // Access off).
+  GetCaptionWidget()->Activate();
+  views::test::WaitForWidgetActive(GetCaptionWidget(), true);
+  auto* focus_manager = GetBubble()->GetFocusManager();
+  focus_manager->SetKeyboardAccessible(false);
+  focus_manager->ClearFocus();
+  ASSERT_EQ(nullptr, focus_manager->GetFocusedView());
+
+  auto dispatch_key = [&](ui::KeyboardCode code) {
+    ui::KeyEvent event(ui::EventType::kKeyPressed, code, ui::EF_NONE);
+    GetCaptionWidget()->OnKeyEvent(&event);
+    views::test::RunScheduledLayout(GetBubble());
+    return event.handled();
+  };
+
+  EXPECT_TRUE(dispatch_key(ui::VKEY_UP));
+  EXPECT_EQ(2 * line_height, GetScrollView()->CurrentOffset().y());
+  EXPECT_TRUE(GetJumpToBottomButton()->GetVisible());
+  EXPECT_EQ(nullptr, focus_manager->GetFocusedView());
+
+  OnError();
+  views::test::RunScheduledLayout(GetBubble());
+  EXPECT_FALSE(dispatch_key(ui::VKEY_UP));
 }
 
 INSTANTIATE_TEST_SUITE_P(CaptionBubbleControllerViewsSuite,

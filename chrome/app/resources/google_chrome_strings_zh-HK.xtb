@@ -33,6 +33,7 @@
 <translation id="1278833599417554002">重新啟動以更新 &amp;Chrome</translation>
 <translation id="1289911795790071537">開啟 Chrome 搜尋功能</translation>
 <translation id="1290883685122687410">設定錯誤：<ph name="METAINSTALLER_EXIT_CODE" />。<ph name="WINDOWS_ERROR" /></translation>
+<translation id="1294709357058979305">如要配合此設定檔「使用 Chrome 搜尋」，請開啟 Chrome 並登入</translation>
 <translation id="1330562121671411446">偵測語言</translation>
 <translation id="1333654552732143316">啟動 Chrome</translation>
 <translation id="1341711321000856656">您可切換查看其他 Chrome 個人檔案的密碼</translation>
@@ -229,6 +230,7 @@
 <translation id="3100998948628680988">為 Chrome 設定檔命名</translation>
 <translation id="310459126943037700">工作結束唔到。</translation>
 <translation id="3112458742631356345">由於此檔案不是常見的下載項目，可能含有危險內容，因此 Chrome 已禁止下載</translation>
+<translation id="3119234755690025886">顯示 Chrome 網站捷徑</translation>
 <translation id="3119573284443908657">此封存檔案包含可能隱藏惡意軟件的其他檔案，因此 Chrome 已禁止下載</translation>
 <translation id="3124332159330678621">自訂 Chrome 以便為瀏覽器套用新風格</translation>
 <translation id="3125851611828811913">即使 Chrome 最小化，你亦能隨時隨地搜尋和提問。允許 Chrome 在背景執行。</translation>
@@ -646,7 +648,6 @@ Google Chrome 無法復原您的設定。</translation>
 <translation id="7288567540154601580">分頁和擴充程式</translation>
 <translation id="7290997427370476749">透過工具列嘅 [「Google 搜尋」面板] 掣，重新打開「Google 搜尋」面板，就可以喺瀏覽嘅時候問問題</translation>
 <translation id="7299899569525778554">桌面搜尋</translation>
-<translation id="7302361266603927550">部分 Chrome 資料尚未儲存至 Google 帳戶。請等待幾分鐘後再嘗試登出。如果你現在登出，系統將刪除此資料。</translation>
 <translation id="7306401458628386911">立即開始瀏覽：Chrome 現在可於 Windows 啟動時開啟。</translation>
 <translation id="7352651011704765696">發生問題</translation>
 <translation id="7371412052245999753">保護 Chrome 的記憶體，免受電腦上的其他應用程式存取。</translation>

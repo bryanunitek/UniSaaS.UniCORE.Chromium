@@ -12,14 +12,14 @@
 #import "components/tab_groups/tab_group_id.h"
 #import "ios/chrome/browser/menu/ui_bundled/action_factory.h"
 #import "ios/chrome/browser/saved_tab_groups/ui/face_pile_providing.h"
+#import "ios/chrome/browser/saved_tab_groups/ui/tab_group_removal_type.h"
 #import "ios/chrome/browser/share_kit/model/sharing_state.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
 #import "ios/chrome/browser/shared/ui/util/color_palette/tab_group_color_palette.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_action_type.h"
 #import "ios/chrome/browser/toolbar/legacy/ui_bundled/public/toolbar_constants.h"
-#import "ios/chrome/browser/toolbar/tab_group/ui/tab_group_indicator_action_commands.h"
 #import "ios/chrome/browser/toolbar/tab_group/ui/tab_group_indicator_constants.h"
 #import "ios/chrome/browser/toolbar/tab_group/ui/tab_group_indicator_mutator.h"
+#import "ios/chrome/browser/toolbar/tab_group/ui/tab_group_indicator_removal_commands.h"
 #import "ios/chrome/browser/toolbar/ui/toolbar_height_delegate.h"
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
@@ -93,6 +93,10 @@ NSString* const kDestructiveActionsMenuIdentifier =
     [self addSubview:_separatorView];
 
     [self setContraints];
+
+    // Starts hidden, as there is no group title yet.
+    self.hidden = YES;
+    [self configureMenuButton];
   }
   return self;
 }
@@ -104,21 +108,13 @@ NSString* const kDestructiveActionsMenuIdentifier =
     return;
   }
   _tabGroupID = groupID;
-  [_menuButton.contextMenuInteraction dismissMenu];
-  [self configureMenuButton];
+  [self menuInputsDidChange];
 }
 
 - (void)setTabGroupTitle:(NSString*)groupTitle
     tabGroupColorPalette:(TabGroupColorPalette*)tabGroupColorPalette {
-  if (groupTitle == _groupTitle &&
-      tabGroupColorPalette == _tabGroupColorPalette) {
-    [self updateVisibility];
-    return;
-  }
-
   [self setGroupTitle:groupTitle];
   [self setTabGroupColor:tabGroupColorPalette];
-  [self updateVisibility];
 }
 
 - (void)setShareAvailable:(BOOL)shareAvailable {
@@ -126,16 +122,15 @@ NSString* const kDestructiveActionsMenuIdentifier =
     return;
   }
   _shareAvailable = shareAvailable;
-  [_menuButton.contextMenuInteraction dismissMenu];
-  [self configureMenuButton];
+  [self menuInputsDidChange];
 }
 
 - (void)setSharingState:(SharingState)state {
-  if (_sharingState != state) {
-    [_menuButton.contextMenuInteraction dismissMenu];
+  if (_sharingState == state) {
+    return;
   }
   _sharingState = state;
-  [self configureMenuButton];
+  [self menuInputsDidChange];
 }
 
 - (void)setFacePileProvider:(id<FacePileProviding>)facePileProvider {
@@ -159,8 +154,16 @@ NSString* const kDestructiveActionsMenuIdentifier =
 
 #pragma mark - Private
 
-// Updates the view's visibility.
-- (void)updateVisibility {
+// Dismisses any presented menu, as it may be stale, and rebuilds it from the
+// current inputs.
+- (void)menuInputsDidChange {
+  [_menuButton.contextMenuInteraction dismissMenu];
+  [self configureMenuButton];
+}
+
+// Updates `hidden` from the current inputs and notifies the delegates if it
+// changed.
+- (void)visibilityInputsDidChange {
   BOOL hidden = _groupTitle == nil || !_available;
   if (hidden == self.hidden) {
     return;
@@ -278,11 +281,11 @@ NSString* const kDestructiveActionsMenuIdentifier =
                  [weakSelf.mutator addNewTabInGroup];
                }]];
   if (_sharingState == SharingState::kNotShared) {
-    [editActions
-        addObject:[actionFactory actionToUngroupTabGroupWithBlock:^{
-          [weakSelf requestTabGroupAction:TabGroupActionType::kUngroupTabGroup
-                                  groupID:groupID];
-        }]];
+    [editActions addObject:[actionFactory actionToUngroupTabGroupWithBlock:^{
+                   [weakSelf
+                       requestTabGroupRemoval:TabGroupRemovalType::kUngroup
+                                      groupID:groupID];
+                 }]];
   }
   [menuElements addObject:[UIMenu menuWithTitle:@""
                                           image:nil
@@ -300,27 +303,25 @@ NSString* const kDestructiveActionsMenuIdentifier =
       case SharingState::kNotShared: {
         [destructiveActions
             addObject:[actionFactory actionToDeleteTabGroupWithBlock:^{
-              [weakSelf
-                  requestTabGroupAction:TabGroupActionType::kDeleteTabGroup
-                                groupID:groupID];
+              [weakSelf requestTabGroupRemoval:TabGroupRemovalType::kDelete
+                                       groupID:groupID];
             }]];
         break;
       }
       case SharingState::kShared: {
         [destructiveActions
             addObject:[actionFactory actionToLeaveSharedTabGroupWithBlock:^{
-              [weakSelf
-                  requestTabGroupAction:TabGroupActionType::kLeaveSharedTabGroup
-                                groupID:groupID];
+              [weakSelf requestTabGroupRemoval:TabGroupRemovalType::kLeaveShared
+                                       groupID:groupID];
             }]];
         break;
       }
       case SharingState::kSharedAndOwned: {
         [destructiveActions
             addObject:[actionFactory actionToDeleteSharedTabGroupWithBlock:^{
-              [weakSelf requestTabGroupAction:TabGroupActionType::
-                                                  kDeleteSharedTabGroup
-                                      groupID:groupID];
+              [weakSelf
+                  requestTabGroupRemoval:TabGroupRemovalType::kDeleteShared
+                                 groupID:groupID];
             }]];
         break;
       }
@@ -336,15 +337,15 @@ NSString* const kDestructiveActionsMenuIdentifier =
   _menuButton.menu = [UIMenu menuWithChildren:[menuElements copy]];
 }
 
-// Forwards `actionType` for `groupID` to `tabGroupIndicatorActionHandler` if
+// Forwards `removalType` for `groupID` to `tabGroupIndicatorRemovalHandler` if
 // `groupID` is set.
-- (void)requestTabGroupAction:(TabGroupActionType)actionType
-                      groupID:(std::optional<tab_groups::TabGroupId>)groupID {
+- (void)requestTabGroupRemoval:(TabGroupRemovalType)removalType
+                       groupID:(std::optional<tab_groups::TabGroupId>)groupID {
   if (!groupID) {
     return;
   }
-  [self.tabGroupIndicatorActionHandler requestTabGroupAction:actionType
-                                                     groupID:*groupID];
+  [self.tabGroupIndicatorRemovalHandler requestTabGroupRemoval:removalType
+                                                       groupID:*groupID];
 }
 
 // Sets the constraints of the view.
@@ -374,13 +375,27 @@ NSString* const kDestructiveActionsMenuIdentifier =
 #pragma mark - Setters
 
 - (void)setAvailable:(BOOL)available {
+  if (_available == available) {
+    return;
+  }
   _available = available;
-  [self updateVisibility];
+  [self visibilityInputsDidChange];
 }
 
 - (void)setIncognito:(BOOL)incognito {
+  if (_incognito == incognito) {
+    return;
+  }
   _incognito = incognito;
-  [self configureMenuButton];
+  [self menuInputsDidChange];
+}
+
+- (void)setDisplayedOnNTP:(BOOL)displayedOnNTP {
+  if (_displayedOnNTP == displayedOnNTP) {
+    return;
+  }
+  _displayedOnNTP = displayedOnNTP;
+  [self menuInputsDidChange];
 }
 
 - (void)setShowSeparator:(BOOL)showSeparator {
@@ -389,15 +404,22 @@ NSString* const kDestructiveActionsMenuIdentifier =
 }
 
 - (void)setGroupTitle:(NSString*)title {
+  if (title == _groupTitle || [title isEqualToString:_groupTitle]) {
+    return;
+  }
   _groupTitle = [title copy];
   _titleView.text = title;
 
   self.accessibilityLabel =
       l10n_util::GetNSStringF(IDS_IOS_TAB_GROUP_INDICATOR_ACCESSIBILITY_TITLE,
                               base::SysNSStringToUTF16(title));
+  [self visibilityInputsDidChange];
 }
 
 - (void)setTabGroupColor:(TabGroupColorPalette*)tabGroupColorPalette {
+  if (_tabGroupColorPalette == tabGroupColorPalette) {
+    return;
+  }
   _tabGroupColorPalette = tabGroupColorPalette;
   _coloredDotView.backgroundColor = tabGroupColorPalette.commonColor;
 }

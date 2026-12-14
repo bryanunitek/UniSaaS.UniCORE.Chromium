@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/check.h"
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -18,6 +19,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/stringprintf.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
@@ -465,6 +467,7 @@ class TargetHandler::Throttle : public NavigationThrottle {
  private:
   void CleanupPointers();
   raw_ptr<TargetAutoAttacher> auto_attacher_;
+  base::WeakPtr<Session> session_;
 };
 
 class TargetHandler::ResponseThrottle : public TargetHandler::Throttle {
@@ -603,15 +606,19 @@ class TargetHandler::Session : public DevToolsAgentHostClient {
     if (!host_closed) {
       agent_host_->DetachClient(this);
     }
-    handler_->auto_attached_sessions_.erase(agent_host_.get());
-    handler_->UpdateAgentHostObserver();
+    if (auto it = handler_->auto_attached_sessions_.find(agent_host_.get());
+        it != handler_->auto_attached_sessions_.end() && it->second == this) {
+      handler_->auto_attached_sessions_.erase(it);
+      handler_->UpdateAgentHostObserver();
+    }
     devtools_session_ = nullptr;
     agent_host_ = nullptr;
     // Resume throttles only after removing `this` from `attached_sessions_`,
     // because resuming a navigation can re-entrantly detach sessions.
     // `throttle` is owned by the navigation and stays valid until Clear();
-    // because `this` is already removed from `auto_attached_sessions_`,
-    // Throttle::CleanupPointers() will not touch this destroyed session.
+    // because `this` is already destroyed before `Clear()`, the throttle's
+    // `WeakPtr<Session>` is invalidated and `Throttle::CleanupPointers()` will
+    // not touch this destroyed session.
     Throttle* throttle = std::exchange(throttle_, nullptr);
     scoped_refptr<DevToolsThrottleHandle> worker_throttle =
         std::move(worker_throttle_);
@@ -633,7 +640,16 @@ class TargetHandler::Session : public DevToolsAgentHostClient {
   }
 
   bool HasThrottle() const { return throttle_ != nullptr; }
-  void SetThrottle(Throttle* throttle) { throttle_ = throttle; }
+  void SetThrottle(Throttle* throttle) {
+    CHECK(throttle);
+    CHECK(!throttle_);
+    throttle_ = throttle;
+  }
+  void ClearThrottle(Throttle* throttle) {
+    CHECK(!throttle_ || throttle_ == throttle);
+    throttle_ = nullptr;
+  }
+  base::WeakPtr<Session> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
   void SetWorkerThrottle(
       scoped_refptr<DevToolsThrottleHandle> worker_throttle) {
     worker_throttle_ = std::move(worker_throttle);
@@ -771,11 +787,9 @@ class TargetHandler::Session : public DevToolsAgentHostClient {
 };
 
 void TargetHandler::Throttle::CleanupPointers() {
-  if (target_handler_ && agent_host_) {
-    auto it = target_handler_->auto_attached_sessions_.find(agent_host_.get());
-    if (it != target_handler_->auto_attached_sessions_.end()) {
-      it->second->SetThrottle(nullptr);
-    }
+  if (session_) {
+    session_->ClearThrottle(this);
+    session_.reset();
   }
   if (target_handler_) {
     target_handler_->throttles_.erase(this);
@@ -785,10 +799,17 @@ void TargetHandler::Throttle::CleanupPointers() {
 
 void TargetHandler::Throttle::SetThrottledAgentHost(
     DevToolsAgentHost* agent_host) {
+  if (session_) {
+    session_->ClearThrottle(this);
+    session_.reset();
+  }
   agent_host_ = agent_host;
   if (agent_host_) {
-    target_handler_->auto_attached_sessions_[agent_host_.get()]->SetThrottle(
-        this);
+    auto it = target_handler_->auto_attached_sessions_.find(agent_host_.get());
+    CHECK(it != target_handler_->auto_attached_sessions_.end());
+    Session* session = it->second;
+    session_ = session->GetWeakPtr();
+    session->SetThrottle(this);
   }
 }
 
@@ -1113,11 +1134,10 @@ void TargetHandler::SetAttachedTargetsOfType(
   // collect strong references to the hosts that need to be detached while all
   // entries are still alive and valid.
   std::vector<scoped_refptr<DevToolsAgentHost>> hosts_to_detach;
-  for (const auto& entry : auto_attached_sessions_) {
-    scoped_refptr<DevToolsAgentHost> host(entry.first);
+  for (const auto& [agent_host, session] : auto_attached_sessions_) {
+    scoped_refptr<DevToolsAgentHost> host(agent_host.get());
     if (host->GetType() == type &&
-        entry.second->auto_attacher_id_ ==
-            reinterpret_cast<uintptr_t>(source) &&
+        session->auto_attacher_id_ == reinterpret_cast<uintptr_t>(source) &&
         !new_hosts.contains(host)) {
       hosts_to_detach.push_back(std::move(host));
     }
@@ -1311,8 +1331,8 @@ void TargetHandler::AutoAttachRelated(
   flatten_auto_attach_ = true;
   auto_attach_target_filter_ = TargetFilter::Create(std::move(filter));
   AutoAttach(auto_attacher_, host.get(), false);
-  auto inserted = auto_attach_related_targets_.insert(
-      std::make_pair(auto_attacher, wait_for_debugger_on_start));
+  auto inserted = auto_attach_related_targets_.emplace(
+      auto_attacher, wait_for_debugger_on_start);
   if (!inserted.second) {
     auto_attacher->UpdateWaitForDebuggerOnStart(
         this, wait_for_debugger_on_start,

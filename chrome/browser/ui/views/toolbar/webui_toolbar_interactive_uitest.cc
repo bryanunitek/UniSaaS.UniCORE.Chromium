@@ -58,6 +58,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
@@ -2877,8 +2878,7 @@ class WebUIToolbarFocusInteractiveUiTestBase
               return curr.getAttribute('data-native-id');
             }
             if (curr.id && curr.id !== 'container' &&
-                curr.id !== 'buttonWrapper' && curr.id !== 'textInput' &&
-                curr.id !== 'button') {
+                curr.id !== 'textInput' && curr.id !== 'button') {
               return curr.id;
             }
             let parent = curr.parentElement || curr.parentNode;
@@ -3150,6 +3150,9 @@ class WebUIToolbarFocusWithBubblesInteractiveUiTest
     : public WebUIToolbarFocusFullInteractiveUiTest {
  public:
   WebUIToolbarFocusWithBubblesInteractiveUiTest() { SetNeedsBubbles(); }
+
+ protected:
+  content::BrowserTestClipboardScope test_clipboard_scope_;
 };
 
 // Test that we don't end up throwing on arrow press after a button
@@ -3215,6 +3218,62 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
       // The omnibox is what should end up focused; on non-Mac it's one right of
       // the location icon. On Mac, it's the only thing that is focusable.
       ExpectFocusedWebUIElement("omnibox-text-input"));
+}
+
+// Make sure copying from Omnibox via app menu works; focus trouble has
+// broken that in the past. (crbug.com/584271641)
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusWithBubblesInteractiveUiTest,
+                       AppMenuCopy) {
+  test_clipboard_scope_.SetText("not a URL");
+
+  ui::ElementIdentifier submenu_with_copy =
+      base::FeatureList::IsEnabled(features::kChroMenuSearch)
+          ? AppMenuModel::kMoreToolsMenuItem
+          : AppMenuModel::kFindAndEditMenuItem;
+
+  RunTestSequence(
+      // 1. Wait for toolbar to load.
+      WaitForToolbarLoaded(),
+
+      // Wait for Lit rendering to complete (until Back button is rendered in
+      // shadow DOM).
+      WaitForElementVisible(WebUIToolbarId(),
+                            DeepQuery({"toolbar-app", "#back"})),
+
+      // Focus the location bar.
+      Do(base::BindLambdaForTesting([this]() {
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_LOCATION);
+      })),
+      ExpectFocusedWebUIElement("omnibox-text-input"),
+
+      // Open the app menu, and use the copy menu item.
+      MoveMouseTo(kToolbarAppMenuButtonElementId), ClickMouse(),
+
+      WaitForShow(submenu_with_copy), ScrollIntoView(submenu_with_copy),
+      SelectMenuItem(submenu_with_copy),
+
+      WaitForShow(AppMenuModel::kCopyMenuItem),
+      ScrollIntoView(AppMenuModel::kCopyMenuItem),
+      SelectMenuItem(AppMenuModel::kCopyMenuItem),
+
+      ObserveState(kClipboardText,
+                   []() { return ui::ClipboardMonitor::GetInstance(); }),
+      WaitForState(kClipboardText, u"about:blank"),
+      StopObservingState(kClipboardText),
+
+      // Middle-clicking the app menu shouldn't paste into the omnibox on
+      // X11/Wayland, which is conveniently also the expected behavior on
+      // platforms without middle-click paste.
+      //
+      // (We do it twice since the first paste will just overwrite the
+      //  selected about:blank with about:blank).
+      MoveMouseTo(kToolbarAppMenuButtonElementId),
+      ClickMouse(ui_controls::MIDDLE), ClickMouse(ui_controls::MIDDLE),
+
+      // Check the contents of the omnibox by navigation to it.
+      SendKeyPress(WebUIToolbarId(), ui::VKEY_RETURN),
+      WaitForWebContentsNavigation(TabId(), GURL("about:blank")));
 }
 
 IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusUptoPinnedInteractiveUiTest,
@@ -5188,6 +5247,96 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   overflow_menu->root_menu_item()->Cancel();
 }
 
+// Test that WebUIPinnedToolbarActions::GetBubbleAnchorAsync() resolves to an
+// anchor matching the overflow button's bounds when pinned toolbar actions are
+// overflowed, including when multiple actions are overflowed simultaneously.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowedPinnedActionBubbleAnchor) {
+  // Wait for the WebUI toolbar to finish initializing before forcing overflow.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarForwardButtonElementId}));
+
+  // Set the spacer width to the full width of the window and wait for the
+  // overflow button to appear (and the forward button to hide) so pinned
+  // toolbar actions will immediately overflow when pinned.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarForwardButtonElementId}));
+
+  // Pin two actions while the toolbar is too narrow to display them.
+  PinnedToolbarActionsModel* pinned_actions_model =
+      PinnedToolbarActionsModel::Get(browser()->GetProfile());
+  pinned_actions_model->UpdatePinnedState(kActionShowDownloads, true);
+  pinned_actions_model->UpdatePinnedState(kActionSidePanelShowBookmarks, true);
+
+  auto* pinned_actions = GetWebUIToolbar()->GetPinnedToolbarActions();
+  ASSERT_TRUE(pinned_actions);
+
+  // Request bubble anchors asynchronously for both overflowed actions. Neither
+  // should hang, and both should resolve to TrackedElements with the overflow
+  // button's screen bounds.
+  views::BubbleAnchor downloads_anchor;
+  views::BubbleAnchor bookmarks_anchor;
+  base::RunLoop downloads_run_loop;
+  base::RunLoop bookmarks_run_loop;
+
+  pinned_actions->GetBubbleAnchorAsync(
+      kActionShowDownloads,
+      base::BindLambdaForTesting([&](BubbleAnchorResult result) {
+        downloads_run_loop.Quit();
+        ASSERT_TRUE(result.has_value());
+        downloads_anchor = result.value();
+      }));
+  pinned_actions->GetBubbleAnchorAsync(
+      kActionSidePanelShowBookmarks,
+      base::BindLambdaForTesting([&](BubbleAnchorResult result) {
+        bookmarks_run_loop.Quit();
+        ASSERT_TRUE(result.has_value());
+        bookmarks_anchor = result.value();
+      }));
+
+  downloads_run_loop.Run();
+  bookmarks_run_loop.Run();
+
+  ui::TrackedElement* overflow_element =
+      GetTrackedElement(kToolbarOverflowButtonElementId);
+  ASSERT_TRUE(overflow_element);
+
+  ASSERT_TRUE(downloads_anchor.GetIfElement());
+  ASSERT_TRUE(bookmarks_anchor.GetIfElement());
+  EXPECT_EQ(downloads_anchor.GetIfElement()->GetScreenBounds(),
+            bookmarks_anchor.GetIfElement()->GetScreenBounds());
+
+  // Pinning actions unhides #pinnedToolbarActions (even when all of its
+  // children are overflowed), which shifts the overflow button by a flex gap.
+  // Wait for the overflow button's own TrackedElement to receive its debounced
+  // bounds update so it matches the newly registered overflow anchors.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return downloads_anchor.GetIfElement()->GetScreenBounds() ==
+           overflow_element->GetScreenBounds();
+  }));
+  EXPECT_EQ(bookmarks_anchor.GetIfElement()->GetScreenBounds(),
+            overflow_element->GetScreenBounds());
+
+  // Synchronous GetBubbleAnchor() should also return the overflow button's
+  // bounds.
+  views::BubbleAnchor sync_downloads_anchor =
+      pinned_actions->GetBubbleAnchor(kActionShowDownloads);
+  ASSERT_TRUE(sync_downloads_anchor.GetIfElement());
+  EXPECT_EQ(sync_downloads_anchor.GetIfElement()->GetScreenBounds(),
+            overflow_element->GetScreenBounds());
+
+  // Unpinning an overflowed action should unregister its tracked element.
+  const ui::ElementIdentifier bookmarks_element_id =
+      bookmarks_anchor.GetIfElement()->identifier();
+  // Release `bookmarks_anchor` before unpinning so its
+  // `raw_ptr<TrackedElement>` does not dangle when the tracked element is
+  // destroyed.
+  bookmarks_anchor = views::BubbleAnchor();
+  pinned_actions_model->UpdatePinnedState(kActionSidePanelShowBookmarks, false);
+  EXPECT_TRUE(WaitForTrackedElementHidden(bookmarks_element_id));
+}
+
 #if !BUILDFLAG(IS_CHROMEOS)
 // Test clicking the avatar button when it appears on the overflow menu.
 // ChromeOS doesn't show the avatar button for normal profiles, so it's covered
@@ -5583,8 +5732,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));
@@ -5606,8 +5755,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_TRUE(data->HasState(ax::mojom::State::kExpanded));
@@ -5628,8 +5777,8 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
   EXPECT_EQ(ax::mojom::Role::kPopUpButton, data->role);
   EXPECT_EQ(overflow_name,
             data->GetStringAttribute(ax::mojom::StringAttribute::kName));
-  EXPECT_EQ(overflow_name,
-            data->GetStringAttribute(ax::mojom::StringAttribute::kDescription));
+  EXPECT_TRUE(data->GetStringAttribute(ax::mojom::StringAttribute::kDescription)
+                  .empty());
   EXPECT_EQ(static_cast<int>(ax::mojom::HasPopup::kMenu),
             data->GetIntAttribute(ax::mojom::IntAttribute::kHasPopup));
   EXPECT_FALSE(data->HasState(ax::mojom::State::kExpanded));

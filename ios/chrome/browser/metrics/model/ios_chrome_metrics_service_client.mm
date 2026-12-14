@@ -428,7 +428,8 @@ void IOSChromeMetricsServiceClient::RegisterUKMProviders() {
   PrefService* local_state = GetApplicationContext()->GetLocalState();
 
   ukm_service_->RegisterMetricsProvider(
-      std::make_unique<metrics::InstallDateProvider>(local_state));
+      std::make_unique<metrics::InstallDateProvider>(
+          local_state, metrics::InstallDateProvider::Granularity::kDay));
 
   ukm_service_->RegisterMetricsProvider(
       std::make_unique<metrics::CPUMetricsProvider>());
@@ -815,6 +816,17 @@ std::string IOSChromeMetricsServiceClient::GetUploadSigningKey() {
 
 bool IOSChromeMetricsServiceClient::ShouldStartUpFast() const {
   return IsFirstRun();
+}
+
+bool IOSChromeMetricsServiceClient::ShouldResetClientIdsOnClonedInstall() {
+  return metrics_state_manager_->ShouldResetClientIdsOnClonedInstall();
+}
+
+base::CallbackListSubscription
+IOSChromeMetricsServiceClient::AddOnClonedInstallDetectedCallback(
+    base::OnceClosure callback) {
+  return metrics_state_manager_->AddOnClonedInstallDetectedCallback(
+      std::move(callback));
 }
 
 void IOSChromeMetricsServiceClient::StartObservingBrowserList(

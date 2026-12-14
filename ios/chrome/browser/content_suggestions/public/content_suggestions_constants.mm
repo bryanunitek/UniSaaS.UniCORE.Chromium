@@ -9,8 +9,6 @@
 NSString* const kContentSuggestionsCollectionIdentifier =
     @"ContentSuggestionsCollectionIdentifier";
 
-NSString* const kContentSuggestionsLearnMoreIdentifier = @"Learn more";
-
 NSString* const kContentSuggestionsMostVisitedAccessibilityIdentifierPrefix =
     @"contentSuggestionsMostVisitedAccessibilityIdentifierPrefix";
 
@@ -22,11 +20,6 @@ NSString* const kContentSuggestionsAIMModuleAccessibilityIdentifier =
 
 NSString* const kMagicStackScrollViewAccessibilityIdentifier =
     @"MagicStackScrollViewAccessibilityIdentifier";
-
-NSString* const kMagicStackEditHalfSheetDoneButtonAccessibilityIdentifier =
-    @"MagicStackEditHalfSheetDoneButtonAccessibilityIdentifier";
-
-NSString* const kMagicStackViewAccessibilityIdentifier = @"kMagicStack";
 
 NSString* const
     kMagicStackContentSuggestionsModuleTabResumptionAccessibilityIdentifier =

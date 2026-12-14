@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/callback_forward.h"
@@ -52,6 +53,30 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
     // animation progress to the end state.
     void StopAllAnimationsForTesting();
 
+    // Disables layout animations, target recalculations, z-order updates, and
+    // deferred child removal across all registered managers until
+    // EndFastRemoval() is called (or the managers are destroyed). Used during
+    // teardown and close-all sequences so removing many views stays linear.
+    void BeginFastRemoval();
+
+    // Restores normal layout, animation, and z-order behavior after
+    // BeginFastRemoval() and schedules a single layout and z-order refresh for
+    // any surviving views.
+    void EndFastRemoval();
+
+    bool fast_removal_enabled() const { return fast_removal_enabled_; }
+
+    using AnimationStateChangedCallback =
+        base::RepeatingCallback<void(bool is_animating)>;
+
+    // Registers a callback invoked with `is_animating` when the coordinator
+    // transitions between animating and idle states. `true` is dispatched
+    // immediately before `animation_.Show()` starts so reduced-motion
+    // transitions (which end synchronously inside `Show()`) emit `true` then
+    // `false` in order.
+    base::CallbackListSubscription RegisterOnAnimationStateChangedCallback(
+        AnimationStateChangedCallback callback);
+
     double current_offset() const { return current_offset_; }
     double starting_offset() const { return starting_offset_; }
     double GetCurrentProgress() const;
@@ -63,13 +88,20 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
 
    private:
     bool HasAnimatingManagers() const;
+    void NotifyAnimationStateChanged(bool is_animating);
 
     gfx::SlideAnimation animation_{this};
     std::vector<raw_ptr<TabCollectionAnimatingLayoutManager>> managers_;
+    base::RepeatingCallbackList<void(bool)>
+        on_animation_state_changed_callbacks_;
+    // Last animating state dispatched to callbacks, used to deduplicate
+    // mid-animation retargets.
+    bool last_notified_animating_state_ = false;
     // Where in the animation the last layout recalculation happened.
     double starting_offset_ = 0.0;
     // The current animation progress.
     double current_offset_ = 1.0;
+    bool fast_removal_enabled_ = false;
   };
 
   // Controls along which axis view bounds are animated during animate-in and
@@ -270,6 +302,10 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
   // between independent TabCollectionNodes. Invoked after the current
   // `animation_coordinator_` animation has ended.
   void ClearViewAnimationMetadata();
+
+  // Clears cached layouts and lookup maps so removed views cannot leave
+  // dangling pointers or incur repeated pruning during fast removal.
+  void ClearLayoutCaches();
 
   // Start, target, and current offsets of `host_view()` in its parent's space.
   struct HostAnimationOffsets {

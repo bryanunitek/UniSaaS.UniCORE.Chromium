@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/check_deref.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -35,8 +36,10 @@
 #include "chrome/browser/ttc/core/session_controller.h"
 #include "chrome/browser/ttc/core/session_controller_impl.h"
 #include "chrome/browser/ttc/core/states.h"
+#include "chrome/browser/ttc/core/test_utils.h"
 #include "chrome/browser/ttc/core/ttc_interactive_browser_test_base.h"
 #include "chrome/browser/ttc/core/ttc_keyed_service.h"
+#include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -45,13 +48,14 @@
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toasts/toast_view.h"
+#include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/views/ttc/ttc_confirmation_view.h"
+#include "chrome/browser/ui/views/ttc/ttc_overflow_menu_model.h"
 #include "chrome/browser/ui/views/ttc/ttc_voice_plate.h"
 #include "chrome/browser/ui/views/voice/waveform_mode.h"
 #include "chrome/browser/ui/views/voice/waveform_view.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/test/base/ui_test_utils.h"
-#include "components/actor/core/actor_features.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/ttc/app/public/error_codes.h"
 #include "content/public/browser/render_process_host.h"
@@ -136,7 +140,8 @@ class SessionViewImplBrowserTest : public TtcInteractiveBrowserTestBase {
         .NotifyPointerLocationsReported(points);
   }
 
-  // The marks of the points reported last.
+  // The marks of the points reported, less those that had faded out when
+  // points were last reported.
   const std::vector<std::unique_ptr<views::Widget>>& GetPointerMarks() {
     auto& controller =
         static_cast<SessionControllerImpl&>(session_controller());
@@ -163,6 +168,10 @@ class SessionViewImplBrowserTest : public TtcInteractiveBrowserTestBase {
                                  ->GetWindowBoundsInScreen();
     const int min_top = window.y() - views::BubbleBorder::kShadowBlur;
     return GetPlateBounds().y() >= min_top;
+  }
+
+  PinnedToolbarActionsModel& pinned_actions() {
+    return CHECK_DEREF(PinnedToolbarActionsModel::Get(profile()));
   }
 
   int chime_count_ = 0;
@@ -207,7 +216,8 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, EndSessionTearsDownUI) {
     StartSession(),
     WaitForShow(TtcVoicePlate::kViewElementId),
 
-    PressButton(TtcVoicePlate::kCloseButtonElementId),
+    PressButton(TtcVoicePlate::kMoreButtonElementId),
+    SelectMenuItem(TtcOverflowMenuModel::kCloseItemElementId),
 
     WaitForHide(TtcVoicePlate::kViewElementId),
     CheckHasSession(false)
@@ -398,29 +408,8 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, ClosingWindowKeepsUIState) {
   // clang-format on
 }
 
-// Where the get_pointer tool took the user to point is not marked on the page
-// unless that is turned on.
-IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, NoPointerMarksByDefault) {
-  RunTestSequence(StartSession(), WaitForShow(TtcVoicePlate::kViewElementId));
-
-  const gfx::Point points[] = {gfx::Point(30, 18)};
-  ReportPointerLocations(points);
-  EXPECT_TRUE(GetPointerMarks().empty());
-}
-
-class SessionViewImplPointerMarkBrowserTest
-    : public SessionViewImplBrowserTest {
- public:
-  SessionViewImplPointerMarkBrowserTest() {
-    scoped_feature_list_.InitAndEnableFeatureWithParameters(
-        actor::kActorGetPointerTool, {{"show_mark", "true"}});
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-IN_PROC_BROWSER_TEST_F(SessionViewImplPointerMarkBrowserTest,
+// Where the user is taken to be pointing is marked on the page.
+IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest,
                        MarksReportedPointerLocations) {
   RunTestSequence(StartSession(), WaitForShow(TtcVoicePlate::kViewElementId));
   EXPECT_TRUE(GetPointerMarks().empty());
@@ -436,6 +425,56 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplPointerMarkBrowserTest,
                     ->GetContainerBounds()
                     .origin() +
                 gfx::Vector2d(30, 18));
+}
+
+// The marks of a report add to those that are still showing, so that the user
+// who says "compare this to that" sees both.
+IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest,
+                       KeepsMarksThatAreStillShowing) {
+  RunTestSequence(StartSession(), WaitForShow(TtcVoicePlate::kViewElementId));
+  const gfx::Point origin = browser()
+                                ->tab_strip_model()
+                                ->GetActiveWebContents()
+                                ->GetContainerBounds()
+                                .origin();
+
+  const gfx::Point first[] = {gfx::Point(30, 18)};
+  ReportPointerLocations(first);
+  const gfx::Point second[] = {gfx::Point(60, 40)};
+  ReportPointerLocations(second);
+
+  ASSERT_EQ(GetPointerMarks().size(), 2u);
+  EXPECT_EQ(GetPointerMarks()[0]->GetWindowBoundsInScreen().CenterPoint(),
+            origin + gfx::Vector2d(30, 18));
+  EXPECT_EQ(GetPointerMarks()[1]->GetWindowBoundsInScreen().CenterPoint(),
+            origin + gfx::Vector2d(60, 40));
+
+  // A mark that has faded out goes when the next points are reported.
+  GetPointerMarks()[0]->Hide();
+  const gfx::Point third[] = {gfx::Point(90, 60)};
+  ReportPointerLocations(third);
+  ASSERT_EQ(GetPointerMarks().size(), 2u);
+  EXPECT_EQ(GetPointerMarks()[0]->GetWindowBoundsInScreen().CenterPoint(),
+            origin + gfx::Vector2d(60, 40));
+  EXPECT_EQ(GetPointerMarks()[1]->GetWindowBoundsInScreen().CenterPoint(),
+            origin + gfx::Vector2d(90, 60));
+}
+
+// The points are relative to the session's voice-focused contents. A session
+// without such contents gets no mark, even when the window that the views are
+// in has an active tab.
+IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest,
+                       NoMarksWithoutVoiceFocusedContents) {
+  FakeSessionViewDelegate delegate;
+  delegate.set_profile(browser()->GetProfile());
+  SessionViewImpl view(delegate);
+  ASSERT_TRUE(browser()->tab_strip_model()->GetActiveWebContents());
+
+  const gfx::Point points[] = {gfx::Point(30, 18)};
+  view.OnPointerLocationsReported(points);
+  EXPECT_TRUE(view.overlay_controller_for_testing()
+                  .pointer_marks_for_testing()
+                  .empty());
 }
 
 IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, ToastShowsOnError) {
@@ -468,6 +507,29 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, ToastShowsOnSystemMicMuted) {
   // clang-format on
 }
 
+IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, ToastShowsOnRestrictedPage) {
+  // clang-format off
+  RunTestSequence(
+      StartSession(),
+      EnsureNotPresent(toasts::ToastView::kToastViewId),
+      Do([this]() {
+        ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                                 GURL("chrome://version/")));
+      }),
+      EnsureNotPresent(toasts::ToastView::kToastViewId),
+      Do([this]() {
+        session_controller().OnSpeakerChanged(Speaker::kUser);
+      }),
+      AfterShow(toasts::ToastView::kToastViewId,
+                [this]() {
+                  EXPECT_EQ(
+                      ToastController::From(browser())->GetCurrentToastId(),
+                      ToastId::kTtcPageRestricted);
+                })
+  );
+  // clang-format on
+}
+
 // Stands in for the platform's output volume monitor, so the test can mute the
 // speaker.
 class SessionViewImplSpeakerVolumeBrowserTest
@@ -491,15 +553,18 @@ class SessionViewImplSpeakerVolumeBrowserTest
       callback_.Run(state_);
     }
 
+    void SetLevel(float level) {
+      state_.level = level;
+      callback_.Run(state_);
+    }
+
    private:
     const raw_ref<SessionViewImplSpeakerVolumeBrowserTest> test_;
     OutputVolumeState state_{.muted = false, .level = 0.5f};
     const StateChangedCallback callback_;
   };
 
-  SessionViewImplSpeakerVolumeBrowserTest() {
-    feature_list_.InitAndEnableFeature(kTtcSpeakerVolumeWarning);
-  }
+  SessionViewImplSpeakerVolumeBrowserTest() = default;
 
  protected:
   StepBuilder SetSpeakerMuted(bool muted) {
@@ -509,13 +574,19 @@ class SessionViewImplSpeakerVolumeBrowserTest
     });
   }
 
+  StepBuilder SetSpeakerLevel(float level) {
+    return Do([this, level]() {
+      ASSERT_TRUE(monitor_);
+      monitor_->SetLevel(level);
+    });
+  }
+
   std::unique_ptr<OutputVolumeMonitor> CreateMonitor(
       OutputVolumeMonitor::StateChangedCallback callback) {
     return std::make_unique<FakeOutputVolumeMonitor>(*this,
                                                      std::move(callback));
   }
 
-  base::test::ScopedFeatureList feature_list_;
   // The session's monitor, while there is a session.
   raw_ptr<FakeOutputVolumeMonitor> monitor_ = nullptr;
   OutputVolumeMonitor::ScopedFactoryForTesting factory_{base::BindRepeating(
@@ -538,6 +609,24 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplSpeakerVolumeBrowserTest,
             return ToastController::From(browser())->GetCurrentToastId();
           },
           std::optional<ToastId>(ToastId::kTtcSpeakerMuted))
+  );
+  // clang-format on
+}
+
+IN_PROC_BROWSER_TEST_F(SessionViewImplSpeakerVolumeBrowserTest,
+                       ToastShowsOnSpeakerVolumeLow) {
+  // clang-format off
+  RunTestSequence(
+      StartSession(),
+      SetSessionLifecycle(SessionLifecycle::kLive),
+      EnsureNotPresent(toasts::ToastView::kToastViewId),
+      SetSpeakerLevel(0.2f),
+      WaitForShow(toasts::ToastView::kToastViewId),
+      CheckResult(
+          [this]() {
+            return ToastController::From(browser())->GetCurrentToastId();
+          },
+          std::optional<ToastId>(ToastId::kTtcSpeakerVolumeLow))
   );
   // clang-format on
 }
@@ -825,6 +914,29 @@ IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, MuteButtonFollowsMicMuted) {
                       l10n_util::GetStringUTF16(IDS_TTC_VOICE_PLATE_MUTE)),
     CheckViewProperty(TtcVoicePlate::kWaveformElementId,
                       &voice::WaveformView::mode, voice::WaveformMode::kLive)
+  );
+  // clang-format on
+}
+
+IN_PROC_BROWSER_TEST_F(SessionViewImplBrowserTest, MenuPinsToolbarButton) {
+  // clang-format off
+  RunTestSequence(
+    Do([this]() {
+      pinned_actions().UpdatePinnedState(kActionTtcToolbar, false);
+    }),
+    StartSession(),
+    WaitForShow(TtcVoicePlate::kViewElementId),
+    PressButton(TtcVoicePlate::kMoreButtonElementId),
+
+    SelectMenuItem(TtcOverflowMenuModel::kPinItemElementId),
+    CheckResult([this]() {
+      return pinned_actions().Contains(kActionTtcToolbar);
+    }, true),
+
+    SelectMenuItem(TtcOverflowMenuModel::kPinItemElementId),
+    CheckResult([this]() {
+      return pinned_actions().Contains(kActionTtcToolbar);
+    }, false)
   );
   // clang-format on
 }

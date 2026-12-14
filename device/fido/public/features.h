@@ -44,6 +44,10 @@ BASE_DECLARE_FEATURE(kPasskeyUnlockICloudRecovery);
 // Controls whether on Windows, U2F/CTAP2 requests are forwarded to the
 // native WebAuthentication API, where available.
 COMPONENT_EXPORT(FIDO_PUBLIC) BASE_DECLARE_FEATURE(kWebAuthUseNativeWinApi);
+
+// Cache failures to load or bind the Windows WebAuthn API instead of retrying.
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnWinApiCacheBindingFailures);
 #endif  // BUILDFLAG(IS_WIN)
 
 COMPONENT_EXPORT(FIDO_PUBLIC)
@@ -135,28 +139,11 @@ BASE_DECLARE_FEATURE(kWebAuthnHybridUseFrameNetworkContext);
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnRemoteDesktopAllowedOriginsMachinePolicy);
 
-// Enables the fix of the logic for handling identity change (the new logic
-// might decide to not terminate the running state machine in some cases,
-// whereas the previous logic was always terminating the state machine).
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(
-    kWebAuthnDoNotAlwaysTerminateStateMachineDuringIdentityChange);
-
-// Prompt the user to set a new PIN when user verification is required to
-// fulfill a GPM passkey operation but no system UV or GPM PIN is available.
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(kWebAuthnCreatePinWhenSystemUvDisabled);
-
 #if BUILDFLAG(IS_WIN)
 // Enables support for PRF on create on Windows.
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnWinPrfOnCreate);
 #endif  // BUILDFLAG(IS_WIN)
-
-// Enables appending Google account session index (authuser=[index]) to the
-// GPM PIN reset URL.
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(kWebAuthnGpmPinResetUsesAccountIndex);
 
 // Enables the new embedded recovery URL for GPM keychain recovery.
 COMPONENT_EXPORT(FIDO_PUBLIC)
@@ -166,12 +153,6 @@ BASE_DECLARE_FEATURE(kWebAuthnGpmPasskeyEmbeddedRecoveryUrl);
 // during MakeCredential.
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnEnclaveUseAuthDataFromEnclave);
-
-// Displays provider-specific vector icons (Google Password Manager,
-// Apple Passwords, Windows Hello, etc.) for passkey credentials in modal
-// requests.
-COMPONENT_EXPORT(FIDO_PUBLIC)
-BASE_DECLARE_FEATURE(kWebAuthnModalProviderIcons);
 
 // Fall back to software keys when hardware unexportable keys (TPM / Secure
 // Enclave) are absent or do not support the required signing algorithm.
@@ -209,6 +190,12 @@ extern const base::FeatureParam<LocalGpmPasskeysMode>
 // lists.
 COMPONENT_EXPORT(FIDO_PUBLIC)
 BASE_DECLARE_FEATURE(kWebAuthnOmitExtensionsInSilentGetAssertion);
+
+// Uses in-process Rust (//components/compression) instead of out-of-process
+// DataDecoder::Deflate/Inflate for WebAuthn largeBlob compression and
+// decompression (https://crbug.com/465787215).
+COMPONENT_EXPORT(FIDO_PUBLIC)
+BASE_DECLARE_FEATURE(kWebAuthnLargeBlobRustCompression);
 }  // namespace device
 
 #endif  // DEVICE_FIDO_PUBLIC_FEATURES_H_

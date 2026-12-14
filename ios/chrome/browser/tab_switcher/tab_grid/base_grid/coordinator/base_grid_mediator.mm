@@ -32,6 +32,7 @@
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/drag_and_drop/model/drag_item_util.h"
 #import "ios/chrome/browser/favicon/model/ios_chrome_favicon_loader_factory.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
 #import "ios/chrome/browser/menu/ui_bundled/action_factory.h"
 #import "ios/chrome/browser/reading_list/model/reading_list_browser_agent.h"
 #import "ios/chrome/browser/saved_tab_groups/model/ios_tab_group_action_context.h"
@@ -51,6 +52,7 @@
 #import "ios/chrome/browser/shared/model/web_state_list/removing_indexes.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_group.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_group_utils.h"
+#import "ios/chrome/browser/shared/model/web_state_list/tab_utils.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_opener.h"
 #import "ios/chrome/browser/shared/public/commands/bookmarks_commands.h"
@@ -464,7 +466,7 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
   [self.consumer replaceItem:item withReplacementItem:item];
 }
 
-- (void)closeTabGroup:(const TabGroup*)group andDeleteGroup:(BOOL)deleteGroup {
+- (void)closeTabGroupLocally:(const TabGroup*)group {
   if (!group) {
     return;
   }
@@ -489,49 +491,21 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
                      selectedItemIdentifier:nil];
   }
 
-  if (!deleteGroup) {
-    [self showTabGroupSnackbarOrIPH:1];
-    tab_groups::TabGroupSyncService* syncService =
-        tab_groups::TabGroupSyncServiceFactory::GetForProfile(
-            self.browser->GetProfile());
-    tab_groups::utils::CloseTabGroupLocally(group, groupWebStateList,
-                                            syncService);
-  } else {
-    // Using `CloseAllWebStatesInGroup` will result in calling the web state
-    // list observers which will take care of updating the consumer.
-    CloseAllWebStatesInGroup(*groupWebStateList, group,
-                             WebStateList::ClosingReason::kUserAction);
-  }
+  [self showTabGroupSnackbarOrIPH:1];
+  tab_groups::TabGroupSyncService* syncService =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(
+          self.browser->GetProfile());
+  tab_groups::utils::CloseTabGroupLocally(group, groupWebStateList,
+                                          syncService);
 }
 
-- (void)ungroupTabGroup:(const TabGroup*)group {
-  if (!group) {
-    return;
-  }
+- (void)didConfirmTabGroupActionWithSearchItem:(GridItemIdentifier*)searchItem {
   [self.tabGridIdleStatusHandler
       tabGridDidPerformAction:TabGridActionType::kInPageAction];
-
-  WebStateList* groupWebStateList = [self groupWebStateList:group];
-  if (!groupWebStateList) {
-    // The group has already been removed.
-    return;
-  }
-
-  if (groupWebStateList != _webStateList) {
-    // `group` is not in the set of groups of the `_webStateList`, so `group`
-    // should be a search result from a different window. Since this item is not
-    // from the current browser, no UI updates will be sent to the current grid.
-    // Notify the current grid consumer about the change.
-    CHECK(_modeHolder.mode == TabGridMode::kSearch);
-    GridItemIdentifier* identifierToRemove =
-        [GridItemIdentifier groupIdentifier:group];
-    [self.consumer removeItemWithIdentifier:identifierToRemove
+  if (searchItem && _modeHolder.mode == TabGridMode::kSearch) {
+    [self.consumer removeItemWithIdentifier:searchItem
                      selectedItemIdentifier:nil];
   }
-
-  const WebStateList::ScopedBatchOperation batch =
-      groupWebStateList->StartBatchOperation();
-  groupWebStateList->DeleteGroup(group);
 }
 
 - (BOOL)canHandleTabGroupDrop:(TabGroupInfo*)tabGroupInfo {
@@ -1240,7 +1214,7 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
 }
 
 - (void)closeTabGroup:(base::WeakPtr<const TabGroup>)group {
-  [self closeTabGroup:group.get() andDeleteGroup:NO];
+  [self closeTabGroupLocally:group.get()];
 }
 
 - (void)closeAllItems {
@@ -2024,7 +1998,7 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
       break;
     case GridItemType::kGroup: {
       const TabGroup* group = identifier.tabGroupItem.tabGroup;
-      [self closeTabGroup:group andDeleteGroup:NO];
+      [self closeTabGroupLocally:group];
       break;
     }
     case GridItemType::kSuggestedActions:
@@ -2038,6 +2012,16 @@ web::WebState* WebStateWithSnapshotID(WebStateList& web_state_list,
 
 - (BOOL)isItemSelected:(GridItemIdentifier*)itemID {
   return [_selectedEditingItems containItem:itemID];
+}
+
+- (BOOL)isItemActuated:(GridItemIdentifier*)itemID {
+  if (itemID.type != GridItemType::kTab) {
+    return NO;
+  }
+  return ActorTabHelper::IsActorControlled(GetWebState(
+      self.webStateList, WebStateSearchCriteria{
+                             .identifier = itemID.tabSwitcherItem.identifier,
+                         }));
 }
 
 - (ActivityLabelData*)activityLabelDataForItem:(GridItemIdentifier*)itemID {

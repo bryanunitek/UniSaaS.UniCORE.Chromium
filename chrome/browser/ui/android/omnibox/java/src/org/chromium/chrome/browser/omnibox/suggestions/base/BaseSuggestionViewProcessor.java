@@ -29,6 +29,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.omnibox.MatchClassificationStyle;
 import org.chromium.chrome.browser.omnibox.OmniboxMetrics;
 import org.chromium.chrome.browser.omnibox.R;
+import org.chromium.chrome.browser.omnibox.UrlBarData;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxDrawableState;
 import org.chromium.chrome.browser.omnibox.styles.OmniboxImageSupplier;
 import org.chromium.chrome.browser.omnibox.suggestions.AutocompleteUIContext;
@@ -59,7 +60,6 @@ public abstract class BaseSuggestionViewProcessor implements SuggestionProcessor
     protected final SuggestionHost mSuggestionHost;
     private final ActionChipsProcessor mActionChipsProcessor;
     private final @Nullable OmniboxImageSupplier mImageSupplier;
-    private final int mDesiredFaviconWidthPx;
     private final int mDecorationImageSizePx;
     private final int mSuggestionSizePx;
     private final boolean mShouldShowRemoveButton;
@@ -73,8 +73,6 @@ public abstract class BaseSuggestionViewProcessor implements SuggestionProcessor
         mContext = uiContext.context;
         mSuggestionHost = uiContext.host;
         mImageSupplier = uiContext.imageSupplier;
-        mDesiredFaviconWidthPx =
-                uiContext.resourceProvider.getDimen(R.dimen.omnibox_suggestion_favicon_size);
         mDecorationImageSizePx =
                 uiContext.resourceProvider.getDimen(
                         R.dimen.omnibox_suggestion_decoration_image_size);
@@ -83,13 +81,6 @@ public abstract class BaseSuggestionViewProcessor implements SuggestionProcessor
         mActionChipsProcessor = new ActionChipsProcessor(uiContext.host, uiContext.actionDelegate);
 
         mShouldShowRemoveButton = OmniboxCapabilities.hasPrecisionPointerExperience(mContext);
-    }
-
-    /**
-     * @return The desired size of Omnibox suggestion favicon.
-     */
-    protected int getDesiredFaviconSize() {
-        return mDesiredFaviconWidthPx;
     }
 
     /**
@@ -457,6 +448,16 @@ public abstract class BaseSuggestionViewProcessor implements SuggestionProcessor
             }
         }
         return hasAtLeastOneMatch;
+    }
+
+    /**
+     * Returns the domain-end character index in {@code displayText} to scroll into view when {@link
+     * OmniboxFeatures#sOmniboxSuggestSecureUrls} is enabled, or 0 otherwise.
+     */
+    protected static int getSuggestionUrlDomainEndIndex(
+            AutocompleteMatch suggestion, @Nullable CharSequence displayText) {
+        if (!OmniboxFeatures.sOmniboxSuggestSecureUrls.isEnabled()) return 0;
+        return UrlBarData.getDomainEndIndex(suggestion.getUrl(), displayText);
     }
 
     /**

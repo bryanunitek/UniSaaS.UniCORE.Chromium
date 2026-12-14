@@ -9,22 +9,30 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
+#include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_test_util.h"
 #include "chrome/browser/actor/tools/file_picker_interceptor.h"
 #include "chrome/browser/actor/tools/file_upload_tool_request.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tools_test_util.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_features.h"
 #include "components/actor/core/actor_features.h"
 #include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/shared_types.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
+#include "components/enterprise/buildflags/buildflags.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -32,11 +40,18 @@
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/default_handlers.h"
+#include "net/test/embedded_test_server/http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/browser/enterprise/connectors/analysis/content_analysis_delegate.h"  // nogncheck
+#include "chrome/browser/enterprise/connectors/test/deep_scanning_test_utils.h"  // nogncheck
+#include "chrome/browser/enterprise/connectors/test/fake_content_analysis_delegate.h"  // nogncheck
+#endif
 
 namespace actor {
 namespace {
@@ -66,6 +81,26 @@ class NoopFileSelectListener : public content::FileSelectListener {
 
  private:
   ~NoopFileSelectListener() override = default;
+};
+
+// Records how a file chooser request was settled.
+class RecordingFileSelectListener : public content::FileSelectListener {
+ public:
+  void FileSelected(std::vector<blink::mojom::FileChooserFileInfoPtr> files,
+                    const base::FilePath& base_dir,
+                    blink::mojom::FileChooserParams::Mode mode) override {
+    selected_ = true;
+  }
+  void FileSelectionCanceled() override { canceled_ = true; }
+
+  bool selected() const { return selected_; }
+  bool canceled() const { return canceled_; }
+
+ private:
+  ~RecordingFileSelectListener() override = default;
+
+  bool selected_ = false;
+  bool canceled_ = false;
 };
 
 class ActorFileUploadToolBrowserTest : public ActorToolsTest {
@@ -350,8 +385,9 @@ IN_PROC_BROWSER_TEST_F(ActorFileUploadToolBrowserTest,
                    .ExtractInt());
 }
 
-// Choosers opened after the staged files have been consumed are not
-// intercepted a second time.
+// Choosers opened after the staged files have been consumed are not answered
+// with them a second time. Since the task still controls the tab, the chooser
+// is suppressed instead (see `kGlicActorBlockFilePicker`).
 IN_PROC_BROWSER_TEST_F(ActorFileUploadToolBrowserTest,
                        StagingIsConsumedOnlyOnce) {
   const GURL payload_url =
@@ -365,16 +401,19 @@ IN_PROC_BROWSER_TEST_F(ActorFileUploadToolBrowserTest,
   ExpectOkResult(result);
   ASSERT_FALSE(
       EvalJs(web_contents(), "files_selected").ExtractString().empty());
+  EXPECT_FALSE(FilePickerInterceptor::FromWebContents(web_contents()));
 
-  scoped_refptr<content::FileSelectListener> listener =
-      base::MakeRefCounted<NoopFileSelectListener>();
+  auto recording_listener = base::MakeRefCounted<RecordingFileSelectListener>();
+  scoped_refptr<content::FileSelectListener> listener = recording_listener;
   blink::mojom::FileChooserParams params;
   params.mode = blink::mojom::FileChooserParams::Mode::kOpen;
   // Defaults to true, which the interceptor always declines; clear it so that
   // only the consumed staging can cause the request to be declined.
   params.need_local_path = false;
-  EXPECT_FALSE(MaybeInterceptFileChooser(*main_frame(), listener, params));
-  EXPECT_TRUE(listener);
+  EXPECT_TRUE(MaybeInterceptFileChooser(*main_frame(), listener, params));
+  EXPECT_FALSE(listener);
+  EXPECT_FALSE(recording_listener->selected());
+  EXPECT_TRUE(recording_listener->canceled());
 }
 
 // Limits each downloaded file to the size of the payload.
@@ -609,6 +648,409 @@ IN_PROC_BROWSER_TEST_F(ActorFileUploadToolAnyHostBrowserTest,
 
   EXPECT_EQ("None", EvalJs(web_contents(), kFirstFileContents));
 }
+
+// Suppresses file choosers opened while the actor controls the tab
+// (`kGlicActorBlockFilePicker` is enabled by default).
+using ActorBlockFilePickerBrowserTest = ActorFileUploadToolBrowserTest;
+
+// Clicking a file input fails the click instead of showing the native file
+// picker, and the page sees the chooser as canceled.
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerBrowserTest,
+                       ClickOnFileInputFailsAndSuppressesPicker) {
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", kPageWithFileInput)));
+  std::optional<int> input_id =
+      content::GetDOMNodeId(*main_frame(), "input#fileinput");
+  ASSERT_TRUE(input_id);
+
+  std::unique_ptr<ToolRequest> click =
+      MakeClickRequest(*main_frame(), input_id.value());
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(click), result.GetCallback());
+  ExpectErrorResult(result, mojom::ActionResultCode::kFilePickerBlocked);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return EvalJs(web_contents(), "window.cancel_fired").ExtractBool();
+  }));
+  EXPECT_EQ(0, EvalJs(web_contents(),
+                      "document.getElementById('fileinput').files.length")
+                   .ExtractInt());
+}
+
+// The chooser opened by the file upload tool is still answered with the staged
+// files rather than being suppressed.
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerBrowserTest,
+                       FileUploadToolIsNotBlocked) {
+  const GURL payload_url =
+      embedded_https_test_server().GetURL(kCredentialedHost, kPayloadPath);
+  std::unique_ptr<ToolRequest> action =
+      NavigateAndMakeUploadRequest({payload_url});
+  ASSERT_TRUE(action);
+
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(action), result.GetCallback());
+  ExpectOkResult(result);
+
+  EXPECT_EQ(kPayloadContents, EvalJs(web_contents(), kFirstFileContents));
+}
+
+// A chooser opened once the actor no longer controls the tab is left to the
+// regular file picker path.
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerBrowserTest,
+                       DoesNotBlockWhenTaskIsNotActing) {
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", kPageWithFileInput)));
+
+  base::test::TestFuture<mojom::ActionResultPtr> add_tab_result;
+  actor_task().AddActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle()),
+      /*stop_task_on_detach=*/true, add_tab_result.GetCallback());
+  ASSERT_TRUE(IsOk(*add_tab_result.Get()));
+
+  blink::mojom::FileChooserParams params;
+  params.mode = blink::mojom::FileChooserParams::Mode::kOpen;
+
+  // Blocked while the task controls the tab.
+  auto acting_listener = base::MakeRefCounted<RecordingFileSelectListener>();
+  scoped_refptr<content::FileSelectListener> listener = acting_listener;
+  EXPECT_TRUE(MaybeInterceptFileChooser(*main_frame(), listener, params));
+  EXPECT_FALSE(listener);
+  EXPECT_TRUE(acting_listener->canceled());
+
+  // Unblocked once the user takes over (task paused).
+  actor_task().Pause(/*from_actor=*/false);
+  listener = base::MakeRefCounted<NoopFileSelectListener>();
+  EXPECT_FALSE(MaybeInterceptFileChooser(*main_frame(), listener, params));
+  EXPECT_TRUE(listener);
+}
+
+// When `FilePickerInterceptor::HandleFileChooser()` declines a chooser (e.g. a
+// `webkitdirectory` upload requiring a local path / unsupported mode),
+// `MaybeInterceptFileChooser()` falls through to `MaybeBlockFileChooser()`: the
+// chooser is canceled, the action fails with `kFilePickerBlocked`, and the
+// staged files are cleaned up.
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerBrowserTest,
+                       DeclinedStagingFallsThroughToBlock) {
+  const GURL payload_url =
+      embedded_https_test_server().GetURL(kCredentialedHost, kPayloadPath);
+  std::unique_ptr<ToolRequest> action =
+      NavigateAndMakeUploadRequest({payload_url});
+  ASSERT_TRUE(action);
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "document.getElementById('fileinput').webkitdirectory = true;"));
+
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(action), result.GetCallback());
+  ExpectErrorResult(result, mojom::ActionResultCode::kFilePickerBlocked);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return EvalJs(web_contents(), "window.cancel_fired").ExtractBool();
+  }));
+  EXPECT_FALSE(FilePickerInterceptor::FromWebContents(web_contents()));
+}
+
+// Verifies file picker blocking under the default feature configuration, where
+// `kGlicActorFileUploadTool` is disabled and `kGlicActorBlockFilePicker` is
+// enabled by default.
+class ActorBlockFilePickerWithoutUploadToolBrowserTest : public ActorToolsTest {
+ public:
+  ActorBlockFilePickerWithoutUploadToolBrowserTest() {
+    feature_list_.InitAndDisableFeature(kGlicActorFileUploadTool);
+  }
+  ~ActorBlockFilePickerWithoutUploadToolBrowserTest() override = default;
+
+  void SetUpOnMainThread() override {
+    ActorToolsTest::SetUpOnMainThread();
+    ASSERT_TRUE(embedded_https_test_server().Start());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerWithoutUploadToolBrowserTest,
+                       ClickOnFileInputFailsAndSuppressesPicker) {
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", kPageWithFileInput)));
+  std::optional<int> input_id =
+      content::GetDOMNodeId(*main_frame(), "input#fileinput");
+  ASSERT_TRUE(input_id);
+
+  std::unique_ptr<ToolRequest> click =
+      MakeClickRequest(*main_frame(), input_id.value());
+  ActResultFuture result;
+  actor_task().Act(ToRequestList(click), result.GetCallback());
+  ExpectErrorResult(result, mojom::ActionResultCode::kFilePickerBlocked);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return EvalJs(web_contents(), "window.cancel_fired").ExtractBool();
+  }));
+}
+
+// Verifies the kill switch: when `kGlicActorBlockFilePicker` is disabled,
+// choosers are not suppressed even while an actor task controls the tab.
+class ActorBlockFilePickerDisabledBrowserTest : public ActorToolsTest {
+ public:
+  ActorBlockFilePickerDisabledBrowserTest() {
+    feature_list_.InitAndDisableFeature(kGlicActorBlockFilePicker);
+  }
+  ~ActorBlockFilePickerDisabledBrowserTest() override = default;
+
+  void SetUpOnMainThread() override {
+    ActorToolsTest::SetUpOnMainThread();
+    ASSERT_TRUE(embedded_https_test_server().Start());
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(ActorBlockFilePickerDisabledBrowserTest,
+                       DoesNotBlockWhenFeatureDisabled) {
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", kPageWithFileInput)));
+
+  base::test::TestFuture<mojom::ActionResultPtr> add_tab_result;
+  actor_task().AddActorSurface(
+      ActorSurfaceHandle::From(active_tab()->GetHandle()),
+      /*stop_task_on_detach=*/true, add_tab_result.GetCallback());
+  ASSERT_TRUE(IsOk(*add_tab_result.Get()));
+
+  scoped_refptr<content::FileSelectListener> listener =
+      base::MakeRefCounted<NoopFileSelectListener>();
+  blink::mojom::FileChooserParams params;
+  params.mode = blink::mojom::FileChooserParams::Mode::kOpen;
+  EXPECT_FALSE(MaybeInterceptFileChooser(*main_frame(), listener, params));
+  EXPECT_TRUE(listener);
+}
+
+#if BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) && !BUILDFLAG(IS_CHROMEOS)
+class ActorFileUploadToolDlpBrowserTest
+    : public ActorFileUploadToolBrowserTest {
+ public:
+  void SetUpOnMainThread() override {
+    ActorToolsTest::SetUpOnMainThread();
+    net::test_server::RegisterDefaultHandlers(&embedded_https_test_server());
+    embedded_https_test_server().RegisterRequestHandler(base::BindRepeating(
+        [](const net::test_server::HttpRequest& request)
+            -> std::unique_ptr<net::test_server::HttpResponse> {
+          if (request.relative_url == "/blocked.txt") {
+            auto response =
+                std::make_unique<net::test_server::BasicHttpResponse>();
+            response->set_content_type("text/plain");
+            response->set_content("blocked_secret_payload");
+            return response;
+          }
+          if (request.relative_url == "/allowed.txt") {
+            auto response =
+                std::make_unique<net::test_server::BasicHttpResponse>();
+            response->set_content_type("text/plain");
+            response->set_content("approved_payload");
+            return response;
+          }
+          return nullptr;
+        }));
+    ASSERT_TRUE(embedded_https_test_server().Start());
+  }
+};
+
+// Enterprise FILE_ATTACHED content analysis inspects staged in-memory files,
+// blocks disallowed payloads from reaching the page, delivers approved
+// payloads, and cleans up temporary scan directories.
+IN_PROC_BROWSER_TEST_F(ActorFileUploadToolDlpBrowserTest,
+                       EnforcesEnterpriseFileAttachedContentAnalysis) {
+  constexpr char kBlockingFileAttachedPolicy[] = R"({
+    "service_provider": "google",
+    "enable": [
+      {
+        "url_list": ["*"],
+        "tags": ["dlp"]
+      }
+    ],
+    "block_until_verdict": 1
+  })";
+
+  constexpr char kReportOnlyFileAttachedPolicy[] = R"({
+    "service_provider": "google",
+    "enable": [
+      {
+        "url_list": ["*"],
+        "tags": ["dlp"]
+      }
+    ],
+    "block_until_verdict": 0
+  })";
+
+  enterprise_connectors::test::SetProfileDMToken(GetProfile(), "dm_token");
+  enterprise_connectors::test::SetAnalysisConnector(
+      GetProfile()->GetPrefs(), enterprise_connectors::FILE_ATTACHED,
+      kBlockingFileAttachedPolicy, /*machine_scope=*/false);
+
+  std::vector<base::FilePath> blocking_scanned_temp_dirs;
+  base::RepeatingCallback<void(std::string)> on_audit_file_read =
+      base::DoNothing();
+
+  enterprise_connectors::test::FakeContentAnalysisDelegate::SetResponseDelay(
+      base::Milliseconds(5));
+  enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
+      base::BindRepeating(
+          [](std::vector<base::FilePath>* scanned_temp_dirs,
+             base::RepeatingCallback<void(std::string)>* audit_cb,
+             content::WebContents* contents,
+             enterprise_connectors::ContentAnalysisDelegate::Data data,
+             enterprise_connectors::ContentAnalysisDelegate::CompletionCallback
+                 callback,
+             enterprise_connectors::DeepScanAccessPoint access_point)
+              -> std::unique_ptr<
+                  enterprise_connectors::ContentAnalysisDelegate> {
+            EXPECT_EQ(access_point,
+                      enterprise_connectors::DeepScanAccessPoint::ACTOR);
+            if (!data.paths.empty()) {
+              scanned_temp_dirs->push_back(data.paths[0].DirName().DirName());
+            }
+            auto status_cb = base::BindRepeating(
+                [](base::RepeatingCallback<void(std::string)>* audit_cb_inner,
+                   const std::string& /*contents*/,
+                   const base::FilePath& path) {
+                  std::string file_contents;
+                  {
+                    base::ScopedAllowBlockingForTesting allow_blocking;
+                    EXPECT_TRUE(base::ReadFileToString(path, &file_contents));
+                  }
+                  if (audit_cb_inner && *audit_cb_inner) {
+                    audit_cb_inner->Run(file_contents);
+                  }
+                  if (file_contents.find("blocked_secret") !=
+                      std::string::npos) {
+                    return enterprise_connectors::test::
+                        FakeContentAnalysisDelegate::DlpResponse(
+                            enterprise_connectors::ContentAnalysisResponse::
+                                Result::SUCCESS,
+                            "rule",
+                            enterprise_connectors::ContentAnalysisResponse::
+                                Result::TriggeredRule::BLOCK);
+                  }
+                  return enterprise_connectors::test::
+                      FakeContentAnalysisDelegate::SuccessfulResponse({"dlp"});
+                },
+                audit_cb);
+            return enterprise_connectors::test::FakeContentAnalysisDelegate::
+                Create(base::DoNothing(), std::move(status_cb), "dm_token",
+                       contents, std::move(data), std::move(callback),
+                       access_point);
+          },
+          &blocking_scanned_temp_dirs, &on_audit_file_read));
+  base::ScopedClosureRunner reset_ca_for_testing(base::BindOnce([]() {
+    enterprise_connectors::ContentAnalysisDelegate::SetFactoryForTesting(
+        enterprise_connectors::ContentAnalysisDelegate::Factory());
+    enterprise_connectors::test::FakeContentAnalysisDelegate::SetResponseDelay(
+        base::TimeDelta());
+  }));
+
+  // 1. Single blocked file fails the action with
+  // `kActionBlockedByEnterpriseContentScan` and never reaches `<input>`.
+  {
+    const GURL blocked_url =
+        embedded_https_test_server().GetURL(kCredentialedHost, "/blocked.txt");
+    std::unique_ptr<ToolRequest> blocked_action =
+        NavigateAndMakeUploadRequest({blocked_url});
+    ASSERT_TRUE(blocked_action);
+
+    ASSERT_TRUE(content::ExecJs(
+        web_contents(),
+        "window.chooser_done = new Promise(resolve => {"
+        "  const input = document.getElementById('fileinput');"
+        "  input.addEventListener('change', () => resolve('change'));"
+        "  input.addEventListener('cancel', () => resolve('cancel'));"
+        "}); void 0;"));
+
+    ActResultFuture result;
+    actor_task().Act(ToRequestList(blocked_action), result.GetCallback());
+    ExpectErrorResult(
+        result, mojom::ActionResultCode::kActionBlockedByEnterpriseContentScan);
+
+    EXPECT_EQ("cancel", EvalJs(web_contents(), "chooser_done").ExtractString());
+    EXPECT_EQ(0, EvalJs(web_contents(),
+                        "document.getElementById('fileinput').files.length")
+                     .ExtractInt());
+  }
+
+  // 2. Multi-file upload with one blocked and one allowed file delivers only
+  // the approved file.
+  {
+    const GURL blocked_url =
+        embedded_https_test_server().GetURL(kCredentialedHost, "/blocked.txt");
+    const GURL allowed_url =
+        embedded_https_test_server().GetURL(kCredentialedHost, "/allowed.txt");
+    std::unique_ptr<ToolRequest> mixed_action =
+        NavigateAndMakeUploadRequest({blocked_url, allowed_url});
+    ASSERT_TRUE(mixed_action);
+
+    ActResultFuture result;
+    actor_task().Act(ToRequestList(mixed_action), result.GetCallback());
+    ExpectOkResult(result);
+
+    EXPECT_EQ("allowed.txt|16|approved_payload",
+              EvalJs(web_contents(), "files_selected").ExtractString());
+    EXPECT_EQ(1, EvalJs(web_contents(),
+                        "document.getElementById('fileinput').files.length")
+                     .ExtractInt());
+  }
+
+  // Navigate away to dismiss any blocking dialog so `~ContentAnalysisDelegate`
+  // runs `cleanup_closure`.
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL("about:blank")));
+  ASSERT_FALSE(blocking_scanned_temp_dirs.empty());
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return std::ranges::none_of(blocking_scanned_temp_dirs,
+                                  &base::PathExists);
+    }));
+  }
+
+  // 3. Report-only (`block_until_verdict: 0`) scan delivers the file
+  // immediately while retaining the temporary scan file long enough for the
+  // background scan worker to read its contents, then cleans it up on delegate
+  // destruction.
+  blocking_scanned_temp_dirs.clear();
+  enterprise_connectors::test::SetAnalysisConnector(
+      GetProfile()->GetPrefs(), enterprise_connectors::FILE_ATTACHED,
+      kReportOnlyFileAttachedPolicy, /*machine_scope=*/false);
+  base::test::TestFuture<std::string> audit_read_future;
+  on_audit_file_read = audit_read_future.GetRepeatingCallback();
+
+  {
+    const GURL allowed_url =
+        embedded_https_test_server().GetURL(kCredentialedHost, "/allowed.txt");
+    std::unique_ptr<ToolRequest> audit_action =
+        NavigateAndMakeUploadRequest({allowed_url});
+    ASSERT_TRUE(audit_action);
+
+    ActResultFuture result;
+    actor_task().Act(ToRequestList(audit_action), result.GetCallback());
+    ExpectOkResult(result);
+    EXPECT_EQ("allowed.txt|16|approved_payload",
+              EvalJs(web_contents(), "files_selected").ExtractString());
+    EXPECT_EQ("approved_payload", audit_read_future.Get());
+  }
+
+  ASSERT_FALSE(blocking_scanned_temp_dirs.empty());
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_TRUE(base::test::RunUntil([&]() {
+      return std::ranges::none_of(blocking_scanned_temp_dirs,
+                                  &base::PathExists);
+    }));
+  }
+}
+#endif  // BUILDFLAG(ENTERPRISE_CLOUD_CONTENT_ANALYSIS) &&
+        // !BUILDFLAG(IS_CHROMEOS)
 
 }  // namespace
 }  // namespace actor

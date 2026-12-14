@@ -18,6 +18,7 @@ import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.eq;
@@ -54,7 +55,9 @@ import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
+import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.base.test.util.CriteriaNotSatisfiedException;
 import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Feature;
@@ -62,7 +65,6 @@ import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.settings.SettingsActivity;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.AutoResetCtaTransitTestRule;
@@ -71,6 +73,7 @@ import org.chromium.chrome.test.util.AdvancedProtectionTestRule;
 import org.chromium.components.browser_ui.settings.ChromeImageViewPreference;
 import org.chromium.components.browser_ui.settings.ExpandablePreferenceGroup;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
+import org.chromium.components.browser_ui.site_settings.ContentSettingException;
 import org.chromium.components.browser_ui.site_settings.CookieSettings;
 import org.chromium.components.browser_ui.site_settings.CookieSettingsPreference;
 import org.chromium.components.browser_ui.site_settings.GroupedWebsitesSettings;
@@ -86,6 +89,7 @@ import org.chromium.components.content_settings.ContentSettingsType;
 import org.chromium.components.content_settings.CookieControlsMode;
 import org.chromium.components.policy.test.annotations.Policies;
 import org.chromium.components.user_prefs.UserPrefs;
+import org.chromium.content_public.browser.BrowserContextHandle;
 import org.chromium.content_public.common.ContentSwitches;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.url.GURL;
@@ -179,7 +183,7 @@ public class SiteSettingsCookiesTest {
         }
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
-                    UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
+                    UserPrefs.get(mActivityTestRule.getProfile(/* incognito= */ false))
                             .setInteger(COOKIE_CONTROLS_MODE, CookieControlsMode.INCOGNITO_ONLY);
                 });
     }
@@ -212,7 +216,7 @@ public class SiteSettingsCookiesTest {
                     }
 
                     private boolean doesAcceptCookies() {
-                        return UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
+                        return UserPrefs.get(mActivityTestRule.getProfile(/* incognito= */ false))
                                         .getInteger(COOKIE_CONTROLS_MODE)
                                 == CookieControlsMode.INCOGNITO_ONLY;
                     }
@@ -274,7 +278,7 @@ public class SiteSettingsCookiesTest {
                             "Third Party Cookie Blocking should be "
                                     + (expected ? "managed" : "unmanaged"),
                             expected,
-                            UserPrefs.get(ProfileManager.getLastUsedRegularProfile())
+                            UserPrefs.get(mActivityTestRule.getProfile(/* incognito= */ false))
                                     .isManagedPreference(COOKIE_CONTROLS_MODE));
                 });
     }
@@ -445,7 +449,7 @@ public class SiteSettingsCookiesTest {
 
         SiteSettingsTestHelper.resetSite(WebsiteAddress.create(url));
 
-        // Load about:blank first so ChromeTabUtils.waitForTabPageLoaded cannot satisfy
+        // Load about:blank first so ChromeActivityTestRule#loadUrl cannot satisfy
         // PageUrlCondition/PageLoadStoppedCondition against the already-loaded URL on a same-URL
         // reload and evaluate getCookie() before the new document is ready.
         mActivityTestRule.loadUrl("about:blank");
@@ -523,7 +527,6 @@ public class SiteSettingsCookiesTest {
     @Test
     @SmallTest
     @Feature({"Preferences"})
-    @DisabledTest(message = "https://crbug.com/40842614")
     public void testClearDomainCookies() throws Exception {
         final String url =
                 mActivityTestRule
@@ -541,9 +544,22 @@ public class SiteSettingsCookiesTest {
 
         SiteSettingsTestHelper.resetSite(WebsiteAddress.create("test.example.com"));
 
-        // Load the page again and ensure the cookie is gone.
+        // Load about:blank before reloading url so ChromeActivityTestRule#loadUrl waits for a fresh
+        // load.
+        mActivityTestRule.loadUrl("about:blank");
         mActivityTestRule.loadUrl(url);
-        Assert.assertEquals("\"\"", mActivityTestRule.runJavaScriptCodeInCurrentTab("getCookie()"));
+        // clearCookieData() runs GetAllCookies -> DeleteCanonicalCookie asynchronously over Mojo
+        // without a completion callback; poll until deletion propagates to the NetworkService.
+        CriteriaHelper.pollInstrumentationThread(
+                () -> {
+                    try {
+                        Criteria.checkThat(
+                                mActivityTestRule.runJavaScriptCodeInCurrentTab("getCookie()"),
+                                is("\"\""));
+                    } catch (TimeoutException e) {
+                        throw new CriteriaNotSatisfiedException(e);
+                    }
+                });
     }
 
     /**
@@ -1049,5 +1065,64 @@ public class SiteSettingsCookiesTest {
         onView(withText(R.string.managed_by_your_organization))
                 .inRoot(withDecorView(allOf(withId(R.id.toast_text))))
                 .check(matches(isDisplayed()));
+    }
+
+    @Test
+    @SmallTest
+    @Feature({"Preferences"})
+    @Policies.Add({@Policies.Item(key = "BlockThirdPartyCookies", string = "false")})
+    public void testAddThirdPartyCookieExceptionWhenCookieControlsModeOff() {
+        SettingsActivity settingsActivity =
+                SiteSettingsTestUtils.startSiteSettingsCategory(
+                        SiteSettingsCategory.Type.THIRD_PARTY_COOKIES);
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    BrowserContextHandle browserContextHandle =
+                            SiteSettingsTestHelper.getBrowserContextHandle();
+                    Assert.assertEquals(
+                            CookieControlsMode.OFF,
+                            UserPrefs.get(browserContextHandle).getInteger(COOKIE_CONTROLS_MODE));
+                    WebsitePreferenceBridge bridge = new WebsitePreferenceBridge();
+                    for (ContentSettingException exception :
+                            bridge.getContentSettingsExceptions(
+                                    browserContextHandle, ContentSettingsType.COOKIES)) {
+                        String secondaryPattern = exception.getSecondaryPattern();
+                        Assert.assertFalse(
+                                WebsitePreferenceBridge.SITE_WILDCARD.equals(
+                                                exception.getPrimaryPattern())
+                                        && secondaryPattern != null
+                                        && secondaryPattern.contains("example.com"));
+                    }
+
+                    SingleCategorySettings singleCategorySettings =
+                            (SingleCategorySettings) settingsActivity.getMainFragment();
+                    singleCategorySettings.onAddSite(
+                            WebsitePreferenceBridge.SITE_WILDCARD, "example.com");
+
+                    Assert.assertEquals(
+                            ContentSetting.ALLOW,
+                            WebsitePreferenceBridge.getContentSetting(
+                                    browserContextHandle,
+                                    ContentSettingsType.COOKIES,
+                                    new GURL("https://thirdparty.com"),
+                                    new GURL("https://example.com")));
+
+                    ContentSettingException addedException = null;
+                    for (ContentSettingException exception :
+                            bridge.getContentSettingsExceptions(
+                                    browserContextHandle, ContentSettingsType.COOKIES)) {
+                        String secondaryPattern = exception.getSecondaryPattern();
+                        if (WebsitePreferenceBridge.SITE_WILDCARD.equals(
+                                        exception.getPrimaryPattern())
+                                && secondaryPattern != null
+                                && secondaryPattern.contains("example.com")) {
+                            addedException = exception;
+                            break;
+                        }
+                    }
+                    Assert.assertNotNull(addedException);
+                    Assert.assertEquals(ContentSetting.ALLOW, addedException.getContentSetting());
+                });
+        settingsActivity.finish();
     }
 }

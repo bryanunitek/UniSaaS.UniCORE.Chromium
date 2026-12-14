@@ -345,14 +345,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_ariaBanner() {
         performAriaTest("aria-banner.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_ariaBanner_newClass() {
         performAriaTest("aria-banner.html", "aria-banner-new-class-feature");
     }
@@ -461,14 +465,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_ariaContentinfo() {
         performAriaTest("aria-contentinfo.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_ariaContentinfo_newClass() {
         performAriaTest("aria-contentinfo.html", "aria-contentinfo-new-class-feature");
     }
@@ -572,14 +580,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_ariaFlowto() {
         performAriaTest("aria-flowto.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_ariaFlowto_newClass() {
         performAriaTest("aria-flowto.html", "aria-flowto-new-class-feature");
     }
@@ -1615,14 +1627,14 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_ariaApgPatternThirdPartyDisclosureCard() {
         performApgPatternThirdPartyTest("disclosure/examples/disclosure-card.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_ariaApgPatternThirdPartyDisclosureCard_newClass() {
         performApgPatternThirdPartyTest(
                 "disclosure/examples/disclosure-card.html", "disclosure-card-new-class-feature");
@@ -1648,14 +1660,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_ariaApgPatternThirdPartyDisclosureNavigationHybrid() {
         performApgPatternThirdPartyTest("disclosure/examples/disclosure-navigation-hybrid.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_ariaApgPatternThirdPartyDisclosureNavigationHybrid_newClass() {
         performApgPatternThirdPartyTest(
                 "disclosure/examples/disclosure-navigation-hybrid.html",
@@ -1755,14 +1771,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_ariaApgPatternThirdPartyMenubarNavigation() {
         performApgPatternThirdPartyTest("menubar/examples/menubar-navigation.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_ariaApgPatternThirdPartyMenubarNavigation_newClass() {
         performApgPatternThirdPartyTest(
                 "menubar/examples/menubar-navigation.html", "menubar-navigation-new-class-feature");
@@ -2106,6 +2126,7 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
+    @DisabledTest(message = "https://crbug.com/595570415")
     public void test_audio() {
         performHtmlTest("audio.html");
     }
@@ -2543,14 +2564,14 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_footerInsideOtherSection() {
         performHtmlTest("footer-inside-other-section.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_footerInsideOtherSection_newClass() {
         performHtmlTest(
                 "footer-inside-other-section.html",
@@ -2559,14 +2580,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_footer() {
         performHtmlTest("footer.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_footer_newClass() {
         performHtmlTest("footer.html", "footer-new-class-feature");
     }
@@ -2579,21 +2604,20 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisabledTest(message = "https://crbug.com/1286036")
     public void test_frameset() {
         performHtmlIframeTest("frameset.html");
     }
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_headerInsideOtherSection() {
         performHtmlTest("header-inside-other-section.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
     public void test_headerInsideOtherSection_newClass() {
         performHtmlTest(
                 "header-inside-other-section.html",
@@ -2602,14 +2626,18 @@ public class WebContentsAccessibilityTreeTest {
 
     @Test
     @SmallTest
-    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @DisableFeatures({
+        AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES,
+        AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS
+    })
     public void test_header() {
         performHtmlTest("header.html");
     }
 
     @Test
     @SmallTest
-    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_CLASS_NAMES)
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_MAP_TO_NEW_LANDMARK_CLASS_NAMES)
+    @DisableFeatures(AccessibilityFeatures.ACCESSIBILITY_DEPRECATE_LANDMARK_ROLE_DESCRIPTIONS)
     public void test_header_newClass() {
         performHtmlTest("header.html", "header-new-class-feature");
     }

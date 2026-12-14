@@ -43,6 +43,23 @@ std::string_view GetPromoActionHistogramSuffix(PromoAction promo_action) {
   }
 }
 
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+std::string_view WebSigninLoadingDurationResultToHistogramSuffix(
+    WebSigninLoadingDurationResult result) {
+  switch (result) {
+    case WebSigninLoadingDurationResult::kSuccess:
+      return "Success";
+    case WebSigninLoadingDurationResult::kAuthError:
+      return "AuthError";
+    case WebSigninLoadingDurationResult::kOtherError:
+      return "OtherError";
+    case WebSigninLoadingDurationResult::kAborted:
+      return "Aborted";
+  }
+  NOTREACHED();
+}
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+
 #if BUILDFLAG(IS_IOS)
 std::string_view ReauthFlowEventToHistogramSuffix(ReauthFlowEvent event) {
   switch (event) {
@@ -498,21 +515,6 @@ void RecordRefreshTokenRevokedFromSource(
 }
 
 #if BUILDFLAG(IS_IOS)
-void RecordSignoutConfirmationFromDataLossAlert(
-    SignoutDataLossAlertReason reason,
-    bool signout_confirmed) {
-  const char* histogram;
-  switch (reason) {
-    case SignoutDataLossAlertReason::kSignoutWithUnsyncedData:
-      histogram = "Sync.SignoutWithUnsyncedData";
-      break;
-    case SignoutDataLossAlertReason::kSignoutWithClearDataForManagedUser:
-      histogram = "Signin.SignoutAndClearDataFromManagedAccount";
-      break;
-  }
-  base::UmaHistogramBoolean(histogram, signout_confirmed);
-}
-
 void RecordReauthFlowEventInSigninFlow(signin_metrics::AccessPoint access_point,
                                        ReauthFlowEvent event) {
   base::UmaHistogramEnumeration(
@@ -1192,6 +1194,24 @@ void RecordConsistencyPromoUserAction(AccountConsistencyPromoAction action,
   }
 
   base::UmaHistogramEnumeration(histogram, access_point);
+}
+
+void RecordWebSigninLoadingDialogStatus(WebSigninLoadingDialogStatus status) {
+  base::UmaHistogramEnumeration(
+      "Signin.ProcessMirrorHeaders.LoadingDialog.Status", status);
+}
+
+void RecordWebSigninWaitOutcome(WebSigninWaitOutcome outcome) {
+  base::UmaHistogramEnumeration("Signin.ProcessMirrorHeaders.WaitOutcome",
+                                outcome);
+}
+
+void RecordWebSigninLoadingDuration(WebSigninLoadingDurationResult result,
+                                    base::TimeDelta duration) {
+  base::UmaHistogramTimes(
+      base::StrCat({"Signin.ProcessMirrorHeaders.LoadingDuration.",
+                    WebSigninLoadingDurationResultToHistogramSuffix(result)}),
+      duration);
 }
 #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 

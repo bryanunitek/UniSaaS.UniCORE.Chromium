@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/containers/flat_map.h"
@@ -74,6 +75,10 @@ BASE_DECLARE_FEATURE(kEnableNotifyZeroStateRenderedCapability);
 // If enabled, adds the Sec-CH-UA-Full-Version-List header to all network
 // requests initiated from within an embedded Co-Browse <webview>.
 BASE_DECLARE_FEATURE(kContextualTasksSendFullVersionListEnabled);
+
+// If enabled, strips the interceptor-injected Authorization header when a
+// request redirects to an ineligible URL or a cross-origin subresource.
+BASE_DECLARE_FEATURE(kContextualTasksStripAuthHeaderOnRedirect);
 
 // When contextual tasks is disabled and this flag is enabled, intecept the
 // contextual tasks URL and redirect to aim URL.
@@ -156,6 +161,11 @@ BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitecture);
 // a full tab ("Open in new tab"). Has no effect unless
 // `kContextualTasksSidePanelRearchitecture` is enabled.
 BASE_DECLARE_FEATURE(kContextualTasksSidePanelRearchitectureExpandToFullTab);
+
+// Killswitch for allowing `window.open()` to create windows natively from the
+// desktop rearchitected side panel. Has no effect unless
+// `kContextualTasksSidePanelRearchitecture` is enabled.
+BASE_DECLARE_FEATURE(kContextualTasksSidePanelAllowWindowOpen);
 
 // Enables sticky conversation UI that follows the user around.
 BASE_DECLARE_FEATURE(kContextualTasksEnableStickyConversation);
@@ -264,9 +274,6 @@ bool ShouldAllowABASearchJourneysIntermediateTabs();
 size_t GetABASearchJourneysMinWordsWithoutHint();
 
 BASE_DECLARE_FEATURE(kContextualTasksEnableSpatialModelToolbarLayout);
-
-BASE_DECLARE_FEATURE(kContextualSearchContextualCuesHandleEdu);
-BASE_DECLARE_FEATURE(kContextualSearchContextualCuesHandleShopping);
 
 enum class OverflowMenuItems {
   kAllItems,
@@ -597,18 +604,18 @@ extern std::optional<HostOverride> GetForcedEmbeddedPageHost();
 extern void SetForcedEmbeddedPageHostOverride(
     std::optional<HostOverride> host_override);
 
-// Returns the URL query parameters forced onto embedded pages in the Contextual
-// Tasks side panel. Runtime overrides take precedence over the
+// Returns true if `key` and `value` are valid as a forced embedded page URL
+// query parameter. Rejects empty keys, single quotes in keys (which GURL
+// canonicalizes to `%27`, preventing replacement by
+// `net::AppendOrReplaceQueryParameter()`), and ASCII control characters in keys
+// or values.
+extern bool IsValidForcedEmbeddedPageParam(std::string_view key,
+                                           std::string_view value);
+
+// Returns the URL query parameters configured via the
 // `contextual-tasks-forced-embedded-page-params` feature param.
 extern const base::flat_map<std::string, std::string>&
 GetForcedEmbeddedPageParams();
-
-// Allows overriding the forced embedded page URL query parameters at runtime
-// for debugging. Passing `std::nullopt` clears the runtime override and falls
-// back to the feature param; passing an empty map explicitly clears all forced
-// parameters. Entries with empty keys are ignored.
-extern void SetForcedEmbeddedPageParamsOverride(
-    std::optional<base::flat_map<std::string, std::string>> params);
 
 // Returns the domains for the sign in page.
 extern std::vector<std::string> GetContextualTasksSignInDomains();
@@ -757,6 +764,8 @@ extern bool IsContextualTasksRearchitectureEnabled();
 extern bool IsContextualTasksSidePanelRearchitectureEnabled();
 // Returns whether the rearchitected side panel may expand to a full tab.
 extern bool IsContextualTasksSidePanelRearchitectureExpandToFullTabEnabled();
+// Returns whether the rearchitected side panel allows native `window.open()`.
+extern bool IsContextualTasksSidePanelAllowWindowOpenEnabled();
 extern bool IsContextualTasksClobberActiveTabEnabled();
 extern bool IsContextualTasksTabBasedSuggestionsEnabled();
 extern bool IsContextualTasksUnboundedMenuEnabled();

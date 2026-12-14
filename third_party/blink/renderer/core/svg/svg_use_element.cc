@@ -219,22 +219,13 @@ void SVGUseElement::UpdateTargetReference() {
   const String& url_string = HrefString();
   // Resolve the URL using the originating document, which can be different if
   // this element was sourced from a resource document.
-  Document& document =
-      RuntimeEnabledFeatures::SvgUseNestedResourceDocumentsEnabled()
-          ? OriginatingTreeScope().GetDocument()
-          : GetDocument();
+  Document& document = OriginatingTreeScope().GetDocument();
   element_url_ = document.CompleteURL(url_string);
   element_url_is_local_ = url_string.starts_with('#');
   if (!IsStructurallyExternal() || !GetDocument().IsActive() ||
       !element_url_.IsValid()) {
     UpdateDocumentContent(nullptr);
     pending_event_.Cancel();
-    return;
-  }
-
-  if (!element_url_.HasFragmentIdentifier() &&
-      !RuntimeEnabledFeatures::
-          AllowSvgUseToReferenceExternalDocumentRootEnabled()) {
     return;
   }
 
@@ -636,8 +627,7 @@ void SVGUseElement::ResourceNotifyFinished(
   // Don't keep delaying the 'load' event if this is within an isolated
   // document, because we don't know when it will have its shadow trees
   // rebuilt, so this could block them from loading.
-  if (RuntimeEnabledFeatures::SvgUseNestedResourceDocumentsDelayLoadEnabled() &&
-      InActiveDocument() && !SVGImage::IsInSVGImage(this)) {
+  if (InActiveDocument() && !SVGImage::IsInSVGImage(this)) {
     attach_load_event_delayer_ = std::move(load_event_delayer);
   }
   InvalidateShadowTree();

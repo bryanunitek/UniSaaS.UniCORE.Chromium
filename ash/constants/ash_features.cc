@@ -351,6 +351,9 @@ BASE_FEATURE(kClipboardHistoryPolicy, base::FEATURE_ENABLED_BY_DEFAULT);
 // will cause the clipboard history menu to show. From there, the user can
 // select a clipboard history item to replace the initially pasted content.
 
+// Enables cloud Office file handling in Managed Guest Sessions (MGS).
+BASE_FEATURE(kCloudUploadForMgs, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Controls enabling/disabling conch.
 BASE_FEATURE(kConch, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -470,6 +473,10 @@ BASE_FEATURE(kDemoModeWallpaperUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 // sign in is enable. No-op if demo mode sign in is disabled.
 BASE_FEATURE(kDemoModeSignInFileCleanup, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, disables the built-in QuickOffice component extension on
+// ChromeOS.
+BASE_FEATURE(kDeprecateQuickOffice, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enable the do not disturb shortcut.
 BASE_FEATURE(kDoNotDisturbShortcut, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -551,6 +558,10 @@ BASE_FEATURE(kEphemeralNetworkPolicies,
 // Control whether the eSIM activation dialog supports submitting an empty code.
 BASE_FEATURE(kESimEmptyActivationCodeSupported,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Terminates the ChromeOS browser process immediately once ShutdownPhase::kDone
+// is reached, skipping exit-time destructors and AtExitManager.
+BASE_FEATURE(kExitAtShutdownDone, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enable or disable use of ordinal (unaccelerated) motion by Exo clients.
 BASE_FEATURE(kExoOrdinalMotion, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -927,6 +938,11 @@ BASE_FEATURE(kImeSystemEmojiPickerVariantGrouping,
 // Controls whether to show new management disclosure UI page instead of the
 // management warning bubble.
 BASE_FEATURE(kImprovedManagementDisclosure, base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Verifies that the OAuth2 ID token `sub` claim (when present) matches the
+// claimed Gaia ID during ChromeOS inline login before upserting the account.
+BASE_FEATURE(kInlineLoginVerifyIdTokenGaiaId,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables Instant Hotspot on Nearby. b/303121363.
 BASE_FEATURE(kInstantHotspotOnNearby, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -1877,6 +1893,10 @@ bool IsClipboardHistoryPolicyEnabled() {
   return base::FeatureList::IsEnabled(kClipboardHistoryPolicy);
 }
 
+bool IsCloudUploadForMgsEnabled() {
+  return base::FeatureList::IsEnabled(kCloudUploadForMgs);
+}
+
 bool IsCoralFeatureEnabled() {
   return base::FeatureList::IsEnabled(kCoralFeature) &&
          base::FeatureList::IsEnabled(kCoralFeatureAllowed);
@@ -1926,6 +1946,10 @@ bool IsDemoModeWallpaperUpdateEnabled() {
 
 bool IsDemoModeSignInFileCleanupEnabled() {
   return base::FeatureList::IsEnabled(kDemoModeSignInFileCleanup);
+}
+
+bool IsDeprecateQuickOfficeEnabled() {
+  return base::FeatureList::IsEnabled(kDeprecateQuickOffice);
 }
 
 bool IsDeskTemplateSyncEnabled() {

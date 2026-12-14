@@ -38,7 +38,6 @@
 #include "chrome/browser/ai/ai_semantic_embedder_service_launcher.h"
 #include "chrome/browser/ai/ai_summarizer.h"
 #include "chrome/browser/ai/ai_writer.h"
-#include "chrome/browser/ai/features.h"
 #include "chrome/browser/ai/semantic_embedder_spaces.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/optimization_guide/model_execution/optimization_guide_global_state.h"
@@ -189,6 +188,9 @@ ConvertModelNotSupportedReasonToModelAvailabilityCheckResult(
         kInsufficientDiskSpaceForCaches:
       return blink::mojom::ModelAvailabilityCheckResult::
           kUnavailableInsufficientDiskSpaceForCaches;
+    case optimization_guide::mojom::ModelNotSupportedDetailedReason::
+        kMeteredNetwork:
+      return blink::mojom::ModelAvailabilityCheckResult::kUnavailableUnknown;
     case optimization_guide::mojom::ModelNotSupportedDetailedReason::
         kModelAdaptationNotAvailable:
       return blink::mojom::ModelAvailabilityCheckResult::
@@ -381,9 +383,10 @@ void Insert(LanguageSet& set, const std::vector<AILanguageCodePtr>& languages) {
 template <typename FeatureConfigProto>
 std::optional<std::string> GetExperimentalUseCaseByModelVersion(
     const FeatureConfigProto& feature_config) {
-  if (base::FeatureList::IsEnabled(kAIApiFoundationalModel)) {
+  if (base::FeatureList::IsEnabled(
+          on_device_model::features::kAIApiFoundationalModel)) {
     std::string model_version = base::GetFieldTrialParamValueByFeature(
-        kAIApiFoundationalModel, kModelVersionParam);
+        on_device_model::features::kAIApiFoundationalModel, kModelVersionParam);
     auto it = feature_config.experimental_use_cases().find(model_version);
     if (it != feature_config.experimental_use_cases().end()) {
       return it->second;
@@ -933,8 +936,10 @@ void AIManager::CanCreateLanguageModel(
     }
     // Tool use capability is signaled by the presence of tool declarations.
     if (options->tools.has_value() && !options->tools->empty()) {
-      // Check if tool declarations are used without the feature flag.
-      if (!base::FeatureList::IsEnabled(blink::features::kAIPromptAPIToolUse)) {
+      // Check if tool declarations are used without the feature flag or fail
+      // validation.
+      if (!base::FeatureList::IsEnabled(blink::features::kAIPromptAPIToolUse) ||
+          AILanguageModel::GetInvalidToolsError(*options->tools).has_value()) {
         std::move(callback).Run(blink::mojom::ModelAvailabilityCheckResult::
                                     kUnavailableModelAdaptationNotAvailable);
         return;
@@ -1006,6 +1011,12 @@ void AIManager::CreateLanguageModel(
           AILanguageModel::GetInvalidToolRoleError(options->initial_prompts)) {
     receivers_.ReportBadMessage(*error);
     return;
+  }
+  if (options->tools.has_value()) {
+    if (auto error = AILanguageModel::GetInvalidToolsError(*options->tools)) {
+      receivers_.ReportBadMessage(*error);
+      return;
+    }
   }
 
   CheckAndLogEligibility(
@@ -1926,7 +1937,7 @@ void AIManager::OnGotInitialInputSizeInTokens(
     optimization_guide::MultimodalMessage initial_request,
     mojo::Remote<ClientRemoteInterface> client_remote,
     base::WeakPtr<PrefillingSession> prefilling_session,
-    std::optional<optimization_guide::InputSizeInTokens> initial_input_size) {
+    std::optional<uint32_t> initial_input_size) {
   if (!prefilling_session) {
     return;
   }
@@ -1940,16 +1951,14 @@ void AIManager::OnGotInitialInputSizeInTokens(
   // Both the input context (prefilled via SetInput() below) and any execution
   // input known now (but sent with each execution later) count toward the
   // context window.
-  const uint32_t initial_input_tokens = initial_input_size->total();
   const uint32_t context_window =
       GetInputContextLimit(options, prefilling_session->session());
-  if (initial_input_tokens > context_window) {
+  if (*initial_input_size > context_window) {
     prefilling_session->RemoveFromSet();
     on_device_ai::SendClientRemoteError(
         client_remote,
         blink::mojom::AIManagerCreateClientError::kInitialInputTooLarge,
-        blink::mojom::QuotaErrorInfo::New(initial_input_tokens,
-                                          context_window));
+        blink::mojom::QuotaErrorInfo::New(*initial_input_size, context_window));
     return;
   }
 

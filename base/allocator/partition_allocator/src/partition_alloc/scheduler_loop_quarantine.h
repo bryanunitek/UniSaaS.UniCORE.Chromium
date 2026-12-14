@@ -99,6 +99,10 @@ struct SchedulerLoopQuarantineConfig {
   bool enable_task_controlled_purge = false;
   bool pause_in_between_tasks = false;
   bool exclude_non_ipc_tasks = false;
+  // When true (supported on thread-bound branches; silently ignored otherwise),
+  // the branch starts disabled on creation until `Activate()` is called on the
+  // owning thread.
+  bool activate_lazily = false;
   // Accepts allocations up to this bucket size. If the given number does not
   // match bucket size, it is rounded up to next bucket size.
   size_t max_quarantine_size = BucketIndexLookup::kMaxBucketSize;
@@ -174,6 +178,16 @@ class SchedulerLoopQuarantineBranch {
   using Root = SchedulerLoopQuarantineRoot<Traits>;
   static constexpr size_t kNumExclusions = Traits::kNumExclusions;
 
+  // Maximum `slots_` backing capacity (in entries) retained across end-of-task
+  // full purges (`AllowScanlessPurge()` -> `PurgeAllInternal()`). Above this
+  // watermark (64 KiB on 64-bit, 32 KiB on 32-bit for
+  // `PartitionAllocQuarantineTraits`), a full purge releases the excess backing
+  // buffer back to `InternalAllocatorRoot()` so outlier spike tasks on
+  // capacity-unlimited thread-bound branches do not retain multi-MB metadata
+  // indefinitely. Steady-state tasks at or below this watermark keep their
+  // buffer without reallocating.
+  static constexpr size_t kMaxRetainedSlotsCapacity = 4096;
+
   explicit SchedulerLoopQuarantineBranch(
       Traits::Allocator* allocator_root,
       Traits::AllocatorThreadCache* tcache = nullptr);
@@ -206,6 +220,8 @@ class SchedulerLoopQuarantineBranch {
   // The stats of the root are updated lazily, see `UnpublishedStats`. This
   // forces an update.
   void PublishStatsForTesting() PA_LOCKS_EXCLUDED(lock_);
+
+  size_t GetSlotsCapacityForTesting() PA_LOCKS_EXCLUDED(lock_);
 
   // Fast inline predicate matching the early-exit check at the start of
   // `Quarantine()`. When false, `Quarantine()` delegates immediately to
@@ -299,6 +315,29 @@ class SchedulerLoopQuarantineBranch {
     }
   }
 
+  // Activates a lazily configured thread-bound branch on its owning thread.
+  // No-op if the branch was not configured with `activate_lazily = true` or has
+  // already been activated.
+  PA_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
+  PA_ALWAYS_INLINE void Activate()
+    requires kThreadBound
+  {
+#if !PA_BUILDFLAG(IS_POSIX)
+    PA_DCHECK(thread_id_ == base::PlatformThread::CurrentId());
+#endif  // !PA_BUILDFLAG(IS_POSIX)
+    if (pending_lazy_activation_) {
+      pending_lazy_activation_ = false;
+      enable_quarantine_ = true;
+    }
+  }
+
+  PA_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
+  PA_ALWAYS_INLINE bool IsPendingLazyActivationForTesting() const
+    requires kThreadBound
+  {
+    return pending_lazy_activation_;
+  }
+
   // Returns whether the next `OnTaskFinish()` call will purge this branch.
   PA_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
   PA_ALWAYS_INLINE bool WillPurgeOnTaskFinish()
@@ -306,7 +345,8 @@ class SchedulerLoopQuarantineBranch {
   {
     // Always thread-bound; no need to lock.
     FakeScopedGuard guard(lock_);
-    return (enable_task_controlled_purge_ || pause_in_between_tasks_ ||
+    return enable_quarantine_ &&
+           (enable_task_controlled_purge_ || pause_in_between_tasks_ ||
             exclude_non_ipc_tasks_) &&
            disallow_scanless_purge_ == 1;
   }
@@ -356,7 +396,7 @@ class SchedulerLoopQuarantineBranch {
 
     PA_CHECK(disallow_scanless_purge_ > 0);
     --disallow_scanless_purge_;
-    if (disallow_scanless_purge_ == 0) {
+    if (disallow_scanless_purge_ == 0 && enable_quarantine_) {
       // Now scanless purge is allowed. Purging at this timing is more
       // performance efficient.
       PurgeAllInternal();
@@ -390,19 +430,25 @@ class SchedulerLoopQuarantineBranch {
     requires kHasCapacityLimit
   PA_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
-  // Dequarantines all entries held by this branch.
+  // Dequarantines all entries held by this branch and releases `slots_`'s
+  // backing buffer if its capacity exceeds `kMaxRetainedSlotsCapacity`.
   void PurgeAllInternal() PA_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
   // Try to dequarantine entries to satisfy below:
   //   branch_size_in_bytes_ <= target_size_in_bytes
-  // When `kFullPurge` is true, `target_size_in_bytes` must be 0 and all entries
-  // are dequarantined.
+  // When `kFullPurge` is true, `target_size_in_bytes` must be 0, all entries
+  // are dequarantined, and `slots_`'s backing buffer is released if its
+  // capacity exceeds `kMaxRetainedSlotsCapacity`.
   template <bool kFullPurge>
   PA_ALWAYS_INLINE void PurgeInternal(size_t target_size_in_bytes)
       PA_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
   // Publishes `unpublished_stats_` to `root_`.
   void PublishStats() PA_EXCLUSIVE_LOCKS_REQUIRED(lock_);
+
+  // Releases `slots_`'s backing buffer back to `InternalAllocatorRoot()`.
+  // Kept out-of-line so the cold shrink path does not bloat `PurgeInternal()`.
+  PA_NOINLINE void ShrinkSlots() PA_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
   Traits::Allocator* const allocator_root_;
   Traits::AllocatorThreadCache* const tcache_;
@@ -420,6 +466,7 @@ class SchedulerLoopQuarantineBranch {
       random_ PA_GUARDED_BY(lock_);
 
   bool enable_quarantine_ = false;
+  bool pending_lazy_activation_ = false;
   bool leak_on_destruction_ = false;
   bool enable_task_controlled_purge_ = false;
   bool pause_in_between_tasks_ = false;

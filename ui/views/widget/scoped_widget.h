@@ -17,7 +17,13 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 
+namespace webui_dialog {
+class ChromeWebUIDialog;
+}  // namespace webui_dialog
+
 namespace views {
+
+class BubbleDialogDelegate;
 
 // Owns a `CLIENT_OWNS_WIDGET` `Widget`, and optionally its `WidgetDelegate`,
 // destroying both when the window closes.
@@ -34,14 +40,18 @@ namespace views {
 // without running `on_close`, and defer destruction to a subsequent task.
 // Destroying this handle closes and destroys the widget immediately without
 // running `on_close`.
+//
+// For widgets with no owner, use `ShowSelfOwned` or `OwnSelfUntilClosed`.
 class VIEWS_EXPORT ScopedWidget {
  public:
   using OnCloseCallback = Widget::ClosedCallback;
 
   class AdoptPassKey {
    private:
+    friend class BubbleDialogDelegate;
     friend class ScopedWidget;
     friend class ScopedWidgetTest;
+    friend class ::webui_dialog::ChromeWebUIDialog;
 
     AdoptPassKey() = default;
   };
@@ -90,6 +100,17 @@ class VIEWS_EXPORT ScopedWidget {
       AdoptPassKey,
       std::unique_ptr<Widget> widget,
       OnCloseCallback on_close = base::DoNothing());
+
+  // Creates, shows, and retains an ownerless widget until it closes.
+  static void ShowSelfOwned(Widget::InitParams params,
+                            std::unique_ptr<WidgetDelegate> delegate,
+                            OnCloseCallback on_close = base::DoNothing());
+
+  // Transfers ownership of `widget` to itself until it closes without calling
+  // `Show`. Use for ownerless widgets returned by a helper factory or that need
+  // setup before handing off ownership. Any close callback set at creation
+  // still runs when the widget closes.
+  static void OwnSelfUntilClosed(ScopedWidget widget);
 
   // Closes the widget with `reason`. When `call_callback` is true, posts a
   // non-nestable task to close the widget and run `on_close`. When false,

@@ -8,16 +8,15 @@
 #import <optional>
 #import <set>
 
-#import "base/apple/foundation_util.h"
 #import "base/memory/weak_ptr.h"
 #import "components/tab_groups/tab_group_color.h"
 #import "components/tab_groups/tab_group_id.h"
 #import "components/tab_groups/tab_group_visual_data.h"
+#import "ios/chrome/browser/saved_tab_groups/ui/tab_group_removal_type.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_group.h"
 #import "ios/chrome/browser/shared/public/commands/tab_groups_commands.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_group_action_commands.h"
+#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_group_removal_commands.h"
 #import "ios/chrome/browser/tab_switcher/ui_bundled/tab_grid/tab_groups/tab_groups_constants.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_action_type.h"
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/chrome/test/app/uikit_test_util.h"
 #import "ios/web/public/web_state_id.h"
@@ -88,14 +87,16 @@ using tab_groups::SharingState;
 
 @end
 
-// Fake TabGroupActionCommands handler recording the tab group action requests.
-@interface FakeTabGroupActionHandler : NSObject <TabGroupActionCommands>
+// Fake TabGroupRemovalCommands handler recording the tab group removal
+// requests.
+@interface FakeTabGroupRemovalHandler : NSObject <TabGroupRemovalCommands>
 
-// Number of times a tab group action has been requested.
-@property(nonatomic, readonly) int actionRequestCount;
+// Number of times a tab group removal has been requested.
+@property(nonatomic, readonly) int removalRequestCount;
 
 // Action type of the last request, if any.
-@property(nonatomic, readonly) std::optional<TabGroupActionType> lastActionType;
+@property(nonatomic, readonly) std::optional<TabGroupRemovalType>
+    lastRemovalType;
 
 // Source view of the last request.
 @property(nonatomic, readonly) UIView* lastSourceView;
@@ -105,7 +106,7 @@ using tab_groups::SharingState;
 
 @end
 
-@implementation FakeTabGroupActionHandler {
+@implementation FakeTabGroupRemovalHandler {
   base::WeakPtr<const TabGroup> _lastGroup;
 }
 
@@ -113,13 +114,13 @@ using tab_groups::SharingState;
   return _lastGroup.get();
 }
 
-#pragma mark - TabGroupActionCommands
+#pragma mark - TabGroupRemovalCommands
 
-- (void)requestTabGroupAction:(TabGroupActionType)actionType
-                        group:(base::WeakPtr<const TabGroup>)group
-                   sourceView:(UIView*)sourceView {
-  _actionRequestCount++;
-  _lastActionType = actionType;
+- (void)requestTabGroupRemoval:(TabGroupRemovalType)removalType
+                         group:(base::WeakPtr<const TabGroup>)group
+                    sourceView:(UIView*)sourceView {
+  _removalRequestCount++;
+  _lastRemovalType = removalType;
   _lastGroup = group;
   _lastSourceView = sourceView;
 }
@@ -127,24 +128,6 @@ using tab_groups::SharingState;
 @end
 
 namespace {
-
-// Returns the action titled `title` in `menu` or its submenus, or nil.
-UIAction* FindActionWithTitle(UIMenu* menu, NSString* title) {
-  for (UIMenuElement* element in menu.children) {
-    if (UIMenu* submenu = base::apple::ObjCCast<UIMenu>(element)) {
-      UIAction* match = FindActionWithTitle(submenu, title);
-      if (match) {
-        return match;
-      }
-      continue;
-    }
-    UIAction* action = base::apple::ObjCCast<UIAction>(element);
-    if ([action.title isEqualToString:title]) {
-      return action;
-    }
-  }
-  return nil;
-}
 
 class TabGroupViewControllerTest : public PlatformTest {
  protected:
@@ -175,25 +158,25 @@ class TabGroupViewControllerTest : public PlatformTest {
   void TriggerMenuAction(int message_id) {
     UIButton* menu_button = MenuButton();
     ASSERT_TRUE(menu_button);
-    UIAction* action = FindActionWithTitle(menu_button.menu,
-                                           l10n_util::GetNSString(message_id));
+    UIAction* action = chrome_test_util::FindActionWithTitle(
+        menu_button.menu, l10n_util::GetNSString(message_id));
     ASSERT_TRUE(action);
     [action performWithSender:nil target:nil];
   }
 
-  // Expects a single request for `action_type` on the displayed group, from
+  // Expects a single request for `removal_type` on the displayed group, from
   // the overflow menu button.
-  void ExpectSingleRequest(TabGroupActionType action_type) {
-    EXPECT_EQ(1, action_handler_.actionRequestCount);
-    EXPECT_EQ(action_type, action_handler_.lastActionType);
-    EXPECT_EQ(tab_group_.get(), action_handler_.lastGroup);
-    EXPECT_NSEQ(MenuButton(), action_handler_.lastSourceView);
+  void ExpectSingleRequest(TabGroupRemovalType removal_type) {
+    EXPECT_EQ(1, removal_handler_.removalRequestCount);
+    EXPECT_EQ(removal_type, removal_handler_.lastRemovalType);
+    EXPECT_EQ(tab_group_.get(), removal_handler_.lastGroup);
+    EXPECT_NSEQ(MenuButton(), removal_handler_.lastSourceView);
   }
 
   std::unique_ptr<TabGroup> tab_group_;
   FakeTabGroupEditionHandler* handler_;
-  FakeTabGroupActionHandler* action_handler_ =
-      [[FakeTabGroupActionHandler alloc] init];
+  FakeTabGroupRemovalHandler* removal_handler_ =
+      [[FakeTabGroupRemovalHandler alloc] init];
   TabGroupViewController* view_controller_;
 };
 
@@ -225,45 +208,45 @@ TEST_F(TabGroupViewControllerTest, TapTitleAfterGroupDestruction) {
 // Tests that the ungroup menu action requests the ungroup action from the group
 // action handler.
 TEST_F(TabGroupViewControllerTest, UngroupRequestsGroupAction) {
-  view_controller_.tabGroupActionHandler = action_handler_;
+  view_controller_.tabGroupRemovalHandler = removal_handler_;
 
   TriggerMenuAction(IDS_IOS_CONTENT_CONTEXT_UNGROUP);
 
-  ExpectSingleRequest(TabGroupActionType::kUngroupTabGroup);
+  ExpectSingleRequest(TabGroupRemovalType::kUngroup);
 }
 
 // Tests that the delete menu action requests the delete action from the group
 // action handler.
 TEST_F(TabGroupViewControllerTest, DeleteRequestsGroupAction) {
-  view_controller_.tabGroupActionHandler = action_handler_;
+  view_controller_.tabGroupRemovalHandler = removal_handler_;
 
   TriggerMenuAction(IDS_IOS_CONTENT_CONTEXT_DELETEGROUP);
 
-  ExpectSingleRequest(TabGroupActionType::kDeleteTabGroup);
+  ExpectSingleRequest(TabGroupRemovalType::kDelete);
 }
 
 // Tests that the leave menu action of a shared group requests the leave shared
 // action from the group action handler.
 TEST_F(TabGroupViewControllerTest, LeaveSharedRequestsGroupAction) {
-  view_controller_.tabGroupActionHandler = action_handler_;
+  view_controller_.tabGroupRemovalHandler = removal_handler_;
   [view_controller_ loadViewIfNeeded];
   [view_controller_ setSharingState:SharingState::kShared];
 
   TriggerMenuAction(IDS_IOS_CONTENT_CONTEXT_LEAVESHAREDGROUP);
 
-  ExpectSingleRequest(TabGroupActionType::kLeaveSharedTabGroup);
+  ExpectSingleRequest(TabGroupRemovalType::kLeaveShared);
 }
 
 // Tests that the delete menu action of an owned shared group requests the
 // delete shared action from the group action handler.
 TEST_F(TabGroupViewControllerTest, DeleteSharedRequestsGroupAction) {
-  view_controller_.tabGroupActionHandler = action_handler_;
+  view_controller_.tabGroupRemovalHandler = removal_handler_;
   [view_controller_ loadViewIfNeeded];
   [view_controller_ setSharingState:SharingState::kSharedAndOwned];
 
   TriggerMenuAction(IDS_IOS_CONTENT_CONTEXT_DELETESHAREDGROUP);
 
-  ExpectSingleRequest(TabGroupActionType::kDeleteSharedTabGroup);
+  ExpectSingleRequest(TabGroupRemovalType::kDeleteShared);
 }
 
 }  // namespace

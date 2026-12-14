@@ -654,6 +654,8 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
     void RequestDeferredNotification(
         InvalidateTypes changed_flags = INVALIDATE_TYPE_ALL);
 
+    bool has_pending_notification() const { return changed_flags_ != 0; }
+
     const GURL& previous_virtual_url() const { return previous_virtual_url_; }
 
    private:
@@ -1202,6 +1204,9 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
   // commits and replaces the initial entry.
   bool ShouldReplaceInitialEntryForReload(ReloadType reload_type);
 
+  // Runs LoadIfNecessary(). Posted by SetActive().
+  void RunPostedLoadIfNecessary();
+
   // ---------------------------------------------------------------------------
 
   // The FrameTree this instance belongs to. Each FrameTree gets its own
@@ -1258,6 +1263,10 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
   // Whether we need to be reloaded when made active.
   bool needs_reload_ = false;
 
+  // Whether SetActive() has posted a task to run LoadIfNecessary() that hasn't
+  // run yet.
+  bool load_if_necessary_posted_ = false;
+
   // Source of when |needs_reload_| is set. Only valid when |needs_reload_|
   // is set.
   NeedsReloadType needs_reload_type_ = NeedsReloadType::kRequestedByClient;
@@ -1309,7 +1318,6 @@ class CONTENT_EXPORT NavigationControllerImpl : public NavigationController {
   // the timer resolution, leading to things sometimes showing up in
   // the wrong order in the history view.
   TimeSmoother time_smoother_;
-
 
 #if BUILDFLAG(IS_ANDROID)
   // Stores captured screenshots for this `NavigationController`. The

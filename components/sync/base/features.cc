@@ -39,10 +39,6 @@ BASE_FEATURE_WITH_COUNTRY_RESTRICTIONS(kSyncAutofillEntitySuppression,
                                        base::FEATURE_ENABLED_FOR_COUNTRIES,
                                        "us");
 
-#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_IOS)
-BASE_FEATURE(kUnoPhase2FollowUp, base::FEATURE_ENABLED_BY_DEFAULT);
-#endif  // !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(IS_IOS)
-
 #if BUILDFLAG(IS_CHROMEOS)
 BASE_FEATURE(kSyncEnableContactInfoDataTypeForCustomPassphraseUsers,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -124,6 +120,12 @@ BASE_FEATURE(kSyncNigoriAuthenticateIV, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kSyncMigrateFromImplicitPassphrase,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+BASE_FEATURE(kSyncDisallowImplicitPassphrase,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncReplaceCrossUserSharingKeyOnPassphraseUpgrade,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 BASE_FEATURE(kSyncMigrateLoopbackServerBookmarksToClientTagHash,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -148,5 +150,7 @@ BASE_FEATURE(kSyncRecordDeviceStatisticsMetricsJitter,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kSyncCrossDevice14DayExpiry, base::FEATURE_DISABLED_BY_DEFAULT);
+
+BASE_FEATURE(kSyncDisableLocalSyncBackend, base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace syncer

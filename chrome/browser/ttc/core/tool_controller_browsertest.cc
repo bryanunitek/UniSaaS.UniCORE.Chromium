@@ -17,16 +17,25 @@
 #include "base/check_deref.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback.h"
+#include "base/location.h"
 #include "base/run_loop.h"
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/synchronization/waitable_event.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/test/test_timeouts.h"
 #include "base/test/values_test_util.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
+#include "base/timer/elapsed_timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
@@ -35,6 +44,7 @@
 #include "chrome/browser/actor/enterprise_policy_checker.h"
 #include "chrome/browser/actor/execution_engine.h"
 #include "chrome/browser/actor/tab_annotation_manager.h"
+#include "chrome/browser/actor/tools/click_tool_request.h"
 #include "chrome/browser/actor/tools/find_and_highlight_tool_request.h"
 #include "chrome/browser/actor/tools/gemini_panel_tool_request.h"
 #include "chrome/browser/actor/tools/get_screenshot_tool_request.h"
@@ -46,6 +56,7 @@
 #include "chrome/browser/actor/tools/perform_search_tool_request.h"
 #include "chrome/browser/actor/tools/registry/tool_definition.h"
 #include "chrome/browser/actor/tools/registry/tool_registry.h"
+#include "chrome/browser/actor/tools/scroll_tool_request.h"
 #include "chrome/browser/actor/tools/site_based_search_tool_request.h"
 #include "chrome/browser/actor/tools/switch_tab_tool_request.h"
 #include "chrome/browser/actor/tools/tab_management_tool_request.h"
@@ -81,8 +92,10 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/search_test_utils.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_surface_handle.h"
 #include "components/actor/core/safety_list_manager.h"
 #include "components/actor/core/task_id.h"
+#include "components/actor/core/tool_declaration.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/test/bookmark_test_helpers.h"
@@ -96,6 +109,7 @@
 #include "components/translate/core/common/translate_switches.h"
 #include "components/ttc/app/public/tool_types.h"
 #include "content/public/browser/host_zoom_map.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -110,6 +124,7 @@
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -117,6 +132,7 @@
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -127,7 +143,6 @@
 #include "chrome/browser/actor/tab_observation_strategy.h"
 #include "chrome/browser/actor/ui/actor_ui_state_manager.h"
 #include "chrome/browser/actor/ui/actor_ui_tab_controller_interface.h"
-#include "components/actor/core/actor_surface_handle.h"
 // TODO(crbug.com/588553212): Depend on the glic targets and remove nogncheck.
 #include "chrome/browser/glic/public/glic_keyed_service.h"  // nogncheck
 #include "chrome/browser/glic/public/service/glic_instance_coordinator.h"  // nogncheck
@@ -160,6 +175,14 @@ void BlockSafetyListLoad(base::WaitableEvent& allow_safety_check,
           },
           base::Unretained(&allow_safety_check),
           started.GetSequenceBoundCallback()));
+}
+
+ToolRequest MakeOpenUrlRequest(const GURL& url) {
+  ToolRequest tool_request;
+  tool_request.name = std::string(actor::OpenUrlToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::OpenUrlToolRequest::kUrlParam, url.spec());
+  tool_request.arguments.Set(actor::OpenUrlToolRequest::kNewTabParam, false);
+  return tool_request;
 }
 
 class ToolControllerBrowserTest : public TtcCoreBrowserTestBase {
@@ -535,7 +558,19 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GoBackAndGoForward) {
   const GURL second_url =
       embedded_https_test_server().GetURL("example.com", "/title2.html");
   ASSERT_TRUE(content::NavigateToURL(web_contents(), first_url));
-  ASSERT_TRUE(content::NavigateToURL(web_contents(), second_url));
+  {
+    base::test::TestFuture<ToolResponse> future;
+    ToolRequest tool_request;
+    tool_request.name =
+        std::string(actor::OpenUrlToolRequest::kModelFacingName);
+    tool_request.arguments.Set(actor::OpenUrlToolRequest::kUrlParam,
+                               second_url.spec());
+    tool_request.arguments.Set(actor::OpenUrlToolRequest::kNewTabParam, false);
+    ProcessToolCall(session_controller, std::move(tool_request),
+                    future.GetCallback());
+    ASSERT_TRUE(future.Take().Ok());
+    ASSERT_EQ(web_contents()->GetLastCommittedURL(), second_url);
+  }
 
   {
     base::test::TestFuture<ToolResponse> future;
@@ -619,6 +654,12 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ReloadPageOnCrashedTab) {
   content::CrashTab(web_contents());
   ASSERT_TRUE(web_contents()->IsCrashed());
 
+  // The reload tool reports success once the reload has started (see
+  // b/549189716), so wait for the reload to finish before checking that the
+  // tab is no longer crashed.  Depending on
+  // content::ShouldSkipEarlyCommitPendingForCrashedFrame(), the crashed
+  // RenderFrameHost may stay current until the reload commits.
+  content::TestNavigationObserver reload_observer(web_contents());
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
   tool_request.name =
@@ -627,6 +668,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ReloadPageOnCrashedTab) {
                   future.GetCallback());
 
   EXPECT_TRUE(future.Take().Ok());
+  reload_observer.Wait();
+  EXPECT_TRUE(reload_observer.last_navigation_succeeded());
   EXPECT_FALSE(web_contents()->IsCrashed());
   EXPECT_EQ(web_contents()->GetLastCommittedURL(), url);
 
@@ -877,6 +920,9 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, OpenUrlInvalidArguments) {
 
   for (const auto& test_case : kCases) {
     SCOPED_TRACE(test_case.description);
+    // Start a new turn per case so an earlier failure does not cancel
+    // subsequent cases.
+    session_controller->OnModelTurnStarted();
     base::test::TestFuture<ToolResponse> future;
     ToolRequest tool_request;
     tool_request.name =
@@ -933,6 +979,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, OpenUrlRejectsBlockedUrls) {
     for (bool new_tab : {false, true}) {
       SCOPED_TRACE(test_case.url);
       SCOPED_TRACE(new_tab);
+      session_controller->OnModelTurnStarted();
       base::test::TestFuture<ToolResponse> future;
       ToolRequest tool_request;
       tool_request.name =
@@ -1003,6 +1050,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
 
   for (std::string_view url_str : kLookalikeUrls) {
     SCOPED_TRACE(url_str);
+    session_controller->OnModelTurnStarted();
     base::test::TestFuture<ToolResponse> future;
     ToolRequest tool_request;
     tool_request.name =
@@ -1289,6 +1337,82 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, PauseAndPlayVideo) {
   }
 }
 
+// Regression test for crbug.com/584855570: `play_video` resumes media that the
+// user paused from the page.
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, PlayVideoPausedByPage) {
+  ttc_service().StartSession();
+  auto* session_controller = ttc_service().session_controller();
+  ASSERT_TRUE(session_controller);
+
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", "/actor/media.html")));
+
+  // Loop the 4s test video so it cannot reach end-of-stream on slow bots, and
+  // wait for the browser process to register the active MediaSession player.
+  {
+    content::MediaStartStopObserver start_observer(
+        web_contents(), content::MediaStartStopObserver::Type::kStart);
+    ASSERT_TRUE(content::ExecJs(web_contents(), "video.loop = true; play();"));
+    start_observer.Wait();
+  }
+  ASSERT_EQ(true, content::EvalJs(web_contents(), "waitForEvent('play')"));
+
+  // Pause from the page, as a user clicking the video's pause button would.
+  {
+    content::MediaStartStopObserver stop_observer(
+        web_contents(), content::MediaStartStopObserver::Type::kStop);
+    ASSERT_TRUE(content::ExecJs(web_contents(), "video.pause()"));
+    stop_observer.Wait();
+  }
+  ASSERT_EQ(true, content::EvalJs(web_contents(), "waitForEvent('pause')"));
+
+  base::test::TestFuture<ToolResponse> future;
+  ToolRequest tool_request;
+  tool_request.name =
+      std::string(actor::PlayMediaToolRequest::kModelFacingName);
+  ProcessToolCall(session_controller, std::move(tool_request),
+                  future.GetCallback());
+  EXPECT_TRUE(future.Take().Ok());
+  EXPECT_EQ(true, content::EvalJs(web_contents(), "waitForEvent('play')"));
+}
+
+// The media session doesn't track muted players, so `pause_video` can't control
+// muted autoplay media and reports an error instead of a false success.
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+                       PauseVideoMutedAutoplayReturnsError) {
+  ttc_service().StartSession();
+  auto* session_controller = ttc_service().session_controller();
+  ASSERT_TRUE(session_controller);
+
+  ASSERT_TRUE(content::NavigateToURL(
+      web_contents(),
+      embedded_https_test_server().GetURL("example.com", "/actor/media.html")));
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(), "video.loop = true; video.muted = true; play();"));
+  ASSERT_EQ(true, content::EvalJs(web_contents(), "waitForEvent('play')"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return content::MediaSession::GetIfExists(web_contents()) != nullptr;
+  }));
+  ASSERT_EQ(media_session::mojom::MediaSessionInfo::SessionState::kInactive,
+            content::MediaSession::GetIfExists(web_contents())
+                ->GetMediaSessionInfoSync()
+                ->state);
+
+  base::test::TestFuture<ToolResponse> future;
+  ToolRequest tool_request;
+  tool_request.name =
+      std::string(actor::PauseMediaToolRequest::kModelFacingName);
+  ProcessToolCall(session_controller, std::move(tool_request),
+                  future.GetCallback());
+
+  ToolResponse response = future.Take();
+  ASSERT_FALSE(response.Ok());
+  EXPECT_TOOL_ERROR(response,
+                    actor::mojom::ActionResultCode::kMediaControlNoMedia);
+  EXPECT_EQ(false, content::EvalJs(web_contents(), "video.paused"));
+}
+
 IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, PlayVideoNoMedia) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
@@ -1361,6 +1485,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
 
   for (const char* timecode : {"abc", "-5", "1:2:3:4", ""}) {
     SCOPED_TRACE(timecode);
+    session_controller->OnModelTurnStarted();
     base::test::TestFuture<ToolResponse> future;
     ToolRequest tool_request;
     tool_request.name =
@@ -1634,7 +1759,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerFullscreenBrowserTest,
   }
 }
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ClickElement) {
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, Click) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
@@ -1655,10 +1780,11 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ClickElement) {
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
-  tool_request.arguments.Set("node_id", base::DictValue()
-                                            .Set("document_id", document_id)
-                                            .Set("dom_node_id", *button_id));
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                             base::DictValue()
+                                 .Set("document_id", document_id)
+                                 .Set("dom_node_id", *button_id));
   ProcessToolCall(session_controller, std::move(tool_request),
                   future.GetCallback());
 
@@ -1699,10 +1825,11 @@ class ToolControllerBatchBrowserTest : public ToolControllerBrowserTest {
 
   ToolRequest MakeClickRequest() {
     ToolRequest tool_request;
-    tool_request.name = "click_element";
-    tool_request.arguments.Set("node_id", base::DictValue()
-                                              .Set("document_id", document_id_)
-                                              .Set("dom_node_id", button_id_));
+    tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+    tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                               base::DictValue()
+                                   .Set("document_id", document_id_)
+                                   .Set("dom_node_id", button_id_));
     return tool_request;
   }
 
@@ -1790,9 +1917,10 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBatchBrowserTest,
   EXPECT_EQ(1, GetClickCount());
 }
 
-// Aborting a batch finishes it, so the next batch is accepted.
+// When a batch fails, subsequent batches in the same model turn are cancelled
+// with kActionsCancelled until a new turn starts.
 IN_PROC_BROWSER_TEST_F(ToolControllerBatchBrowserTest,
-                       BatchAcceptedAfterEarlierBatchAborts) {
+                       FailedBatchCancelsSubsequentBatchInSameTurn) {
   ToolRequest unsupported_request;
   unsupported_request.name = "unsupported_tool";
 
@@ -1806,45 +1934,102 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBatchBrowserTest,
   EXPECT_FALSE(first_future.Take().Ok());
   EXPECT_FALSE(second_future.Take().Ok());
 
-  base::test::TestFuture<ToolResponse> third_future;
-  std::vector<PendingToolCall> second_batch;
-  second_batch.emplace_back(MakeClickRequest(), third_future.GetCallback());
-  session_controller()->ProcessToolCallBatch(std::move(second_batch));
-  EXPECT_TRUE(third_future.Take().Ok());
+  // A subsequent batch in the same turn is cancelled without running.
+  base::test::TestFuture<ToolResponse> same_turn_future;
+  std::vector<PendingToolCall> same_turn_batch;
+  same_turn_batch.emplace_back(MakeClickRequest(),
+                               same_turn_future.GetCallback());
+  session_controller()->ProcessToolCallBatch(std::move(same_turn_batch));
+  ToolResponse same_turn_response = same_turn_future.Take();
+  EXPECT_TOOL_ERROR(same_turn_response,
+                    actor::mojom::ActionResultCode::kActionsCancelled);
+  EXPECT_EQ(0, GetClickCount());
+
+  // Starting a new model turn allows subsequent batches to run.
+  session_controller()->OnModelTurnStarted();
+  base::test::TestFuture<ToolResponse> next_turn_future;
+  std::vector<PendingToolCall> next_turn_batch;
+  next_turn_batch.emplace_back(MakeClickRequest(),
+                               next_turn_future.GetCallback());
+  session_controller()->ProcessToolCallBatch(std::move(next_turn_batch));
+  EXPECT_TRUE(next_turn_future.Take().Ok());
   EXPECT_EQ(1, GetClickCount());
 }
 
-// A batch received while an earlier batch is unfinished is rejected without
-// being run. Once the earlier batch is done, batches are accepted again.
+// A batch received while an earlier batch is unfinished is queued and runs in
+// order after the earlier batch completes.
 IN_PROC_BROWSER_TEST_F(ToolControllerBatchBrowserTest,
-                       SecondBatchRejectedWhileFirstIsUnfinished) {
+                       SecondBatchQueuedWhileFirstIsUnfinished) {
+  std::vector<int> completion_order;
+  auto record = [&](int index, ToolResponseCallback callback) {
+    return base::BindOnce(
+        [](std::vector<int>* order, int index, ToolResponseCallback callback,
+           ToolResponse response) {
+          order->push_back(index);
+          std::move(callback).Run(std::move(response));
+        },
+        &completion_order, index, std::move(callback));
+  };
+
+  base::test::TestFuture<ToolResponse> first_future;
+  base::test::TestFuture<ToolResponse> second_future;
+  std::vector<PendingToolCall> first_batch;
+  first_batch.emplace_back(MakeClickRequest(),
+                           record(1, first_future.GetCallback()));
+  first_batch.emplace_back(MakeClickRequest(),
+                           record(2, second_future.GetCallback()));
+  session_controller()->ProcessToolCallBatch(std::move(first_batch));
+
+  base::test::TestFuture<ToolResponse> third_future;
+  std::vector<PendingToolCall> second_batch;
+  second_batch.emplace_back(MakeClickRequest(),
+                            record(3, third_future.GetCallback()));
+  session_controller()->ProcessToolCallBatch(std::move(second_batch));
+
+  // Neither batch completes synchronously; the second batch waits behind the
+  // first instead of failing immediately.
+  EXPECT_FALSE(first_future.IsReady());
+  EXPECT_FALSE(third_future.IsReady());
+
+  EXPECT_TRUE(first_future.Take().Ok());
+  EXPECT_TRUE(second_future.Take().Ok());
+  EXPECT_TRUE(third_future.Take().Ok());
+  EXPECT_EQ(completion_order, (std::vector<int>{1, 2, 3}));
+  EXPECT_EQ(3, GetClickCount());
+}
+
+// When a call in the active batch fails, queued calls from a subsequent batch
+// are aborted with kActionsCancelled without running.
+IN_PROC_BROWSER_TEST_F(ToolControllerBatchBrowserTest,
+                       FailedFirstBatchAbortsQueuedSecondBatch) {
+  ToolRequest unsupported_request;
+  unsupported_request.name = "unsupported_tool";
+
   base::test::TestFuture<ToolResponse> first_future;
   base::test::TestFuture<ToolResponse> second_future;
   std::vector<PendingToolCall> first_batch;
   first_batch.emplace_back(MakeClickRequest(), first_future.GetCallback());
-  first_batch.emplace_back(MakeClickRequest(), second_future.GetCallback());
+  first_batch.emplace_back(std::move(unsupported_request),
+                           second_future.GetCallback());
   session_controller()->ProcessToolCallBatch(std::move(first_batch));
 
-  base::test::TestFuture<ToolResponse> rejected_future;
+  base::test::TestFuture<ToolResponse> third_future;
   std::vector<PendingToolCall> second_batch;
-  second_batch.emplace_back(MakeClickRequest(), rejected_future.GetCallback());
+  second_batch.emplace_back(MakeClickRequest(), third_future.GetCallback());
   session_controller()->ProcessToolCallBatch(std::move(second_batch));
 
-  // The rejection is immediate.
-  ASSERT_TRUE(rejected_future.IsReady());
-  EXPECT_FALSE(rejected_future.Take().Ok());
   EXPECT_FALSE(first_future.IsReady());
+  EXPECT_FALSE(third_future.IsReady());
 
   EXPECT_TRUE(first_future.Take().Ok());
-  EXPECT_TRUE(second_future.Take().Ok());
-  EXPECT_EQ(2, GetClickCount());
-
-  base::test::TestFuture<ToolResponse> third_future;
-  std::vector<PendingToolCall> third_batch;
-  third_batch.emplace_back(MakeClickRequest(), third_future.GetCallback());
-  session_controller()->ProcessToolCallBatch(std::move(third_batch));
-  EXPECT_TRUE(third_future.Take().Ok());
-  EXPECT_EQ(3, GetClickCount());
+  ToolResponse second_response = second_future.Take();
+  EXPECT_TOOL_ERROR(second_response,
+                    actor::mojom::ActionResultCode::kToolUnknown);
+  ToolResponse third_response = third_future.Take();
+  EXPECT_TOOL_ERROR(third_response,
+                    actor::mojom::ActionResultCode::kActionsCancelled);
+  // The aborted call from the second batch didn't run.
+  EXPECT_EQ(1, GetClickCount());
 }
 
 // Stopping the session's task fails the running call, which drops the rest of
@@ -1862,15 +2047,6 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
   ASSERT_EQ(tasks.size(), 1u);
   const actor::TaskId first_task_id = tasks.begin()->first;
 
-  auto make_open_url_request = [](const GURL& url) {
-    ToolRequest tool_request;
-    tool_request.name =
-        std::string(actor::OpenUrlToolRequest::kModelFacingName);
-    tool_request.arguments.Set(actor::OpenUrlToolRequest::kUrlParam,
-                               url.spec());
-    tool_request.arguments.Set(actor::OpenUrlToolRequest::kNewTabParam, false);
-    return tool_request;
-  };
   const GURL first_url =
       embedded_https_test_server().GetURL("example.com", "/title1.html");
   const GURL second_url =
@@ -1880,9 +2056,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
   base::test::TestFuture<ToolResponse> first_future;
   base::test::TestFuture<ToolResponse> second_future;
   std::vector<PendingToolCall> batch;
-  batch.emplace_back(make_open_url_request(first_url),
-                     first_future.GetCallback());
-  batch.emplace_back(make_open_url_request(second_url),
+  batch.emplace_back(MakeOpenUrlRequest(first_url), first_future.GetCallback());
+  batch.emplace_back(MakeOpenUrlRequest(second_url),
                      second_future.GetCallback());
   session_controller->ProcessToolCallBatch(std::move(batch));
 
@@ -1896,11 +2071,82 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
                     actor::mojom::ActionResultCode::kTaskWentAway);
   EXPECT_FALSE(second_future.Take().Ok());
 
+  session_controller->OnModelTurnStarted();
   base::test::TestFuture<ToolResponse> third_future;
-  ProcessToolCall(session_controller, make_open_url_request(second_url),
+  ProcessToolCall(session_controller, MakeOpenUrlRequest(second_url),
                   third_future.GetCallback());
   EXPECT_TRUE(third_future.Take().Ok());
   EXPECT_EQ(web_contents()->GetLastCommittedURL(), second_url);
+
+  const std::map<actor::TaskId, const actor::ActorTask*> new_tasks =
+      actor_service->GetActiveTasks();
+  ASSERT_EQ(new_tasks.size(), 1u);
+  EXPECT_NE(new_tasks.begin()->first, first_task_id);
+}
+
+// Failing an in-flight call from an earlier turn aborts remaining queued calls
+// from that turn, while calls queued or sent in a newer turn still run.
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+                       FailedCallFromPreviousTurnDoesNotAbortNewTurn) {
+  ttc_service().StartSession();
+  auto* session_controller = ttc_service().session_controller();
+  ASSERT_TRUE(session_controller);
+
+  auto* actor_service = actor::ActorKeyedService::Get(profile());
+  ASSERT_TRUE(actor_service);
+  const std::map<actor::TaskId, const actor::ActorTask*> tasks =
+      actor_service->GetActiveTasks();
+  ASSERT_EQ(tasks.size(), 1u);
+  const actor::TaskId first_task_id = tasks.begin()->first;
+
+  const GURL first_url =
+      embedded_https_test_server().GetURL("example.com", "/title1.html");
+  const GURL second_url =
+      embedded_https_test_server().GetURL("example.com", "/title2.html");
+
+  std::optional<content::TestNavigationManager> first_navigation(
+      std::in_place, web_contents(), first_url);
+  base::test::TestFuture<ToolResponse> first_future;
+  base::test::TestFuture<ToolResponse> queued_turn_1_future;
+  std::vector<PendingToolCall> turn_1_batch;
+  turn_1_batch.emplace_back(MakeOpenUrlRequest(first_url),
+                            first_future.GetCallback());
+  turn_1_batch.emplace_back(MakeOpenUrlRequest(second_url),
+                            queued_turn_1_future.GetCallback());
+  session_controller->ProcessToolCallBatch(std::move(turn_1_batch));
+  ASSERT_TRUE(first_navigation->WaitForRequestStart());
+
+  // Start a new turn and queue a call in it while turn 1's first call is still
+  // running and its second call is queued.
+  session_controller->OnModelTurnStarted();
+  base::test::TestFuture<ToolResponse> turn_2_first_future;
+  ProcessToolCall(session_controller, MakeOpenUrlRequest(second_url),
+                  turn_2_first_future.GetCallback());
+  EXPECT_FALSE(queued_turn_1_future.IsReady());
+  EXPECT_FALSE(turn_2_first_future.IsReady());
+
+  // Stopping the first actor task fails turn 1's in-flight call with
+  // kTaskWentAway and cancels turn 1's queued call, without aborting turn 2's
+  // queued call or blocking subsequent calls in turn 2.
+  actor_service->StopTask(first_task_id,
+                          actor::ActorTask::StoppedReason::kStoppedByUser);
+
+  ToolResponse first_response = first_future.Take();
+  EXPECT_TOOL_ERROR(first_response,
+                    actor::mojom::ActionResultCode::kTaskWentAway);
+  first_navigation.reset();
+  ToolResponse queued_turn_1_response = queued_turn_1_future.Take();
+  EXPECT_TOOL_ERROR(queued_turn_1_response,
+                    actor::mojom::ActionResultCode::kActionsCancelled);
+  EXPECT_TRUE(turn_2_first_future.Take().Ok());
+  EXPECT_EQ(web_contents()->GetLastCommittedURL(), second_url);
+
+  // Subsequent calls sent in turn 2 after turn 1's failure also succeed.
+  base::test::TestFuture<ToolResponse> turn_2_second_future;
+  ProcessToolCall(session_controller, MakeOpenUrlRequest(first_url),
+                  turn_2_second_future.GetCallback());
+  EXPECT_TRUE(turn_2_second_future.Take().Ok());
+  EXPECT_EQ(web_contents()->GetLastCommittedURL(), first_url);
 
   const std::map<actor::TaskId, const actor::ActorTask*> new_tasks =
       actor_service->GetActiveTasks();
@@ -1950,10 +2196,11 @@ IN_PROC_BROWSER_TEST_F(ToolControllerSkipObservationDelayBrowserTest,
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
-  tool_request.arguments.Set("node_id", base::DictValue()
-                                            .Set("document_id", document_id)
-                                            .Set("dom_node_id", *button_id));
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                             base::DictValue()
+                                 .Set("document_id", document_id)
+                                 .Set("dom_node_id", *button_id));
   ProcessToolCall(session_controller, std::move(tool_request),
                   future.GetCallback());
 
@@ -1993,14 +2240,14 @@ IN_PROC_BROWSER_TEST_F(ToolControllerSkipObservationDelayBrowserTest,
   EXPECT_EQ(web_contents()->GetLastCommittedURL(), target_url);
 }
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ClickElementMissingNodeId) {
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ClickMissingNodeId) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
   ProcessToolCall(session_controller, std::move(tool_request),
                   future.GetCallback());
 
@@ -2014,7 +2261,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, ClickElementMissingNodeId) {
 // document, but carrying the document ID of a previously navigated-away-from
 // document, is rejected.
 IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
-                       ClickElementStaleDocumentIdAfterNavigation) {
+                       ClickStaleDocumentIdAfterNavigation) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
@@ -2048,10 +2295,11 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
-  tool_request.name = "click_element";
-  tool_request.arguments.Set("node_id", base::DictValue()
-                                            .Set("document_id", old_document_id)
-                                            .Set("dom_node_id", *button_id));
+  tool_request.name = std::string(actor::ClickToolRequest::kModelFacingName);
+  tool_request.arguments.Set(actor::ClickToolRequest::kDomNodeIdParam,
+                             base::DictValue()
+                                 .Set("document_id", old_document_id)
+                                 .Set("dom_node_id", *button_id));
   ProcessToolCall(session_controller, std::move(tool_request),
                   future.GetCallback());
 
@@ -2345,8 +2593,8 @@ class ToolControllerScrollPageBrowserTest : public ToolControllerBrowserTest {
   }
 
  protected:
-  // Returns the `node_id` argument for the element matching `selector` in the
-  // main frame, or for the main viewport if `selector` is not set.
+  // Returns the `dom_node_id` argument for the element matching `selector` in
+  // the main frame, or for the main viewport if `selector` is not set.
   base::DictValue MakeNodeId(std::optional<std::string_view> selector) {
     content::RenderFrameHost* main_frame =
         web_contents()->GetPrimaryMainFrame();
@@ -2366,7 +2614,8 @@ class ToolControllerScrollPageBrowserTest : public ToolControllerBrowserTest {
   ToolResponse ScrollPage(base::DictValue arguments) {
     base::test::TestFuture<ToolResponse> future;
     ToolRequest tool_request;
-    tool_request.name = "scroll_page";
+    tool_request.name =
+        std::string(actor::ScrollPageToolRequest::kModelFacingName);
     tool_request.arguments = std::move(arguments);
     ProcessToolCall(ttc_service().session_controller(), std::move(tool_request),
                     future.GetCallback());
@@ -2376,10 +2625,12 @@ class ToolControllerScrollPageBrowserTest : public ToolControllerBrowserTest {
   ToolResponse ScrollPage(std::string_view granularity,
                           std::string_view direction,
                           std::optional<std::string_view> selector) {
-    return ScrollPage(base::DictValue()
-                          .Set("granularity", granularity)
-                          .Set("direction", direction)
-                          .Set("node_id", MakeNodeId(selector)));
+    return ScrollPage(
+        base::DictValue()
+            .Set(actor::ScrollPageToolRequest::kGranularityParam, granularity)
+            .Set(actor::ScrollPageToolRequest::kDirectionParam, direction)
+            .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                 MakeNodeId(selector)));
   }
 
   // Evaluates `script` and returns the result rounded to an int, since scroll
@@ -2474,27 +2725,34 @@ IN_PROC_BROWSER_TEST_F(ToolControllerScrollPageBrowserTest, InvalidArguments) {
   } kCases[] = {
       {"Missing granularity",
        base::DictValue()
-           .Set("direction", "down")
-           .Set("node_id", MakeNodeId(/*selector=*/std::nullopt))},
+           .Set(actor::ScrollPageToolRequest::kDirectionParam, "down")
+           .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                MakeNodeId(/*selector=*/std::nullopt))},
       {"Invalid granularity",
        base::DictValue()
-           .Set("granularity", "line")
-           .Set("direction", "down")
-           .Set("node_id", MakeNodeId(/*selector=*/std::nullopt))},
+           .Set(actor::ScrollPageToolRequest::kGranularityParam, "line")
+           .Set(actor::ScrollPageToolRequest::kDirectionParam, "down")
+           .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                MakeNodeId(/*selector=*/std::nullopt))},
       {"Missing direction",
        base::DictValue()
-           .Set("granularity", "page")
-           .Set("node_id", MakeNodeId(/*selector=*/std::nullopt))},
+           .Set(actor::ScrollPageToolRequest::kGranularityParam, "page")
+           .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                MakeNodeId(/*selector=*/std::nullopt))},
       {"Invalid direction",
        base::DictValue()
-           .Set("granularity", "page")
-           .Set("direction", "sideways")
-           .Set("node_id", MakeNodeId(/*selector=*/std::nullopt))},
-      {"Missing node_id",
-       base::DictValue().Set("granularity", "page").Set("direction", "down")},
+           .Set(actor::ScrollPageToolRequest::kGranularityParam, "page")
+           .Set(actor::ScrollPageToolRequest::kDirectionParam, "sideways")
+           .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                MakeNodeId(/*selector=*/std::nullopt))},
+      {"Missing dom_node_id",
+       base::DictValue()
+           .Set(actor::ScrollPageToolRequest::kGranularityParam, "page")
+           .Set(actor::ScrollPageToolRequest::kDirectionParam, "down")},
   };
   for (const auto& test_case : kCases) {
     SCOPED_TRACE(test_case.name);
+    ttc_service().session_controller()->OnModelTurnStarted();
     ToolResponse response = ScrollPage(test_case.arguments.Clone());
     EXPECT_TOOL_ERROR(response,
                       actor::mojom::ActionResultCode::kArgumentsInvalid);
@@ -2514,18 +2772,69 @@ IN_PROC_BROWSER_TEST_F(ToolControllerScrollPageBrowserTest,
   ASSERT_NE(*old_node_id.FindString("document_id"),
             *MakeNodeId(/*selector=*/std::nullopt).FindString("document_id"));
 
-  EXPECT_FALSE(ScrollPage(base::DictValue()
-                              .Set("granularity", "page")
-                              .Set("direction", "down")
-                              .Set("node_id", std::move(old_node_id)))
-                   .Ok());
+  EXPECT_FALSE(
+      ScrollPage(
+          base::DictValue()
+              .Set(actor::ScrollPageToolRequest::kGranularityParam, "page")
+              .Set(actor::ScrollPageToolRequest::kDirectionParam, "down")
+              .Set(actor::ScrollPageToolRequest::kDomNodeIdParam,
+                   std::move(old_node_id)))
+          .Ok());
   EXPECT_EQ(0, EvalInt("window.scrollY"));
 }
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetScreenshot) {
+// `get_screenshot` is behind `kTtcGetScreenshot`, off by default: the model is
+// not offered it and cannot call it.
+IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+                       GetScreenshotDisabledByDefault) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
+
+  const std::string tool_name(
+      actor::GetScreenshotToolRequest::kModelFacingName);
+  EXPECT_FALSE(
+      std::ranges::contains(session_controller->GetToolDefinitions(), tool_name,
+                            [](const ToolDefinition& tool) -> std::string_view {
+                              return tool.declaration.name;
+                            }));
+
+  base::test::TestFuture<ToolResponse> future;
+  ToolRequest tool_request;
+  tool_request.name = tool_name;
+  ProcessToolCall(session_controller, std::move(tool_request),
+                  future.GetCallback());
+  ToolResponse response = future.Take();
+  EXPECT_TOOL_ERROR(response, actor::mojom::ActionResultCode::kToolUnknown);
+}
+
+class ToolControllerGetScreenshotBrowserTest
+    : public ToolControllerBrowserTest {
+ public:
+  ToolControllerGetScreenshotBrowserTest() {
+    scoped_feature_list_.InitAndEnableFeature(kTtcGetScreenshot);
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest, GetScreenshot) {
+  ttc_service().StartSession();
+  auto* session_controller = ttc_service().session_controller();
+  ASSERT_TRUE(session_controller);
+
+  const std::vector<ToolDefinition> tools =
+      session_controller->GetToolDefinitions();
+  const auto it = std::ranges::find(
+      tools, actor::GetScreenshotToolRequest::kModelFacingName,
+      [](const ToolDefinition& tool) -> std::string_view {
+        return tool.declaration.name;
+      });
+  ASSERT_NE(it, tools.end());
+  EXPECT_FALSE(it->declaration.description.empty());
+  EXPECT_EQ(it->behavior, ToolDefinition::Behavior::kBlocking);
+  EXPECT_EQ(it->verbalization, ToolDefinition::Verbalization::kStandard);
 
   ASSERT_TRUE(content::NavigateToURL(
       web_contents(),
@@ -2569,7 +2878,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetScreenshot) {
 #define MAYBE_GetScreenshotTabClosedDuringUrlCheck \
   GetScreenshotTabClosedDuringUrlCheck
 #endif
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest,
                        MAYBE_GetScreenshotTabClosedDuringUrlCheck) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
@@ -2611,7 +2920,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest,
                        GetScreenshotNavigatedAwayDuringUrlCheck) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
@@ -2646,7 +2955,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
                     actor::mojom::ActionResultCode::kCrossOriginNavigation);
 }
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetScreenshotCrashedTab) {
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest,
+                       GetScreenshotCrashedTab) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
@@ -2682,7 +2992,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetScreenshotCrashedTab) {
   EXPECT_TOOL_ERROR(response, actor::mojom::ActionResultCode::kRendererCrashed);
 }
 
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest,
                        GetScreenshotPageChangedDuringCapture) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
@@ -2697,8 +3007,9 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
   // starting the navigation below.
   actor::ActorTask& actor_task = session_actor_task();
   base::test::TestFuture<actor::mojom::ActionResultPtr> add_tab_result;
-  actor_task.AddTab(active_tab()->GetHandle(), /*stop_task_on_detach=*/true,
-                    add_tab_result.GetCallback());
+  actor_task.AddActorSurface(
+      actor::ActorSurfaceHandle::From(active_tab()->GetHandle()),
+      /*stop_task_on_detach=*/true, add_tab_result.GetCallback());
   ASSERT_TRUE(actor::IsOk(*add_tab_result.Get()));
 
   const GURL target_url =
@@ -2738,7 +3049,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
 #define MAYBE_GetScreenshotTabClosedDuringCapture \
   GetScreenshotTabClosedDuringCapture
 #endif
-IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
+IN_PROC_BROWSER_TEST_F(ToolControllerGetScreenshotBrowserTest,
                        MAYBE_GetScreenshotTabClosedDuringCapture) {
   ttc_service().StartSession();
   auto* session_controller = ttc_service().session_controller();
@@ -2918,8 +3229,9 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetToolDefinitions) {
       actor::ToolId::kPromptGeminiPanel,
       actor::ToolId::kCloseGeminiPanel,
       actor::ToolId::kSiteBasedSearch,
-      actor::ToolId::kGetScreenshot,
       actor::ToolId::kUndoCloseTab,
+      actor::ToolId::kClick,
+      actor::ToolId::kScrollPage,
   };
   actor::ToolIdSet expected_tool_ids = kExpectedToolIds;
   if (window_tools_supported) {
@@ -2930,59 +3242,43 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetToolDefinitions) {
       actor_service->tool_registry().GetToolsByIds(expected_tool_ids);
   ASSERT_EQ(expected_tools.size(), expected_tool_ids.size());
 
-  // click_element, set_text, select_option, scroll_page,
-  // close_voice_interface, and close_window where window tools are supported.
-  const size_t num_legacy_tools = window_tools_supported ? 6 : 5;
+  // set_text, select_option, close_voice_interface, and close_window where
+  // window tools are supported.
+  const size_t num_local_tools = window_tools_supported ? 4 : 3;
   std::vector<ToolDefinition> tools = session_controller->GetToolDefinitions();
-  ASSERT_EQ(tools.size(), expected_tools.size() + num_legacy_tools);
+  ASSERT_EQ(tools.size(), expected_tools.size() + num_local_tools);
 
   // Verify the tool definitions queried from `actor::ToolRegistry`.
   for (size_t i = 0; i < expected_tools.size(); ++i) {
-    SCOPED_TRACE(expected_tools[i]->name);
-    EXPECT_EQ(tools[i].name, expected_tools[i]->name);
-    EXPECT_EQ(tools[i].description, expected_tools[i]->description);
-    EXPECT_EQ(tools[i].parameters_json_schema,
-              expected_tools[i]->parameters_json_schema);
+    SCOPED_TRACE(expected_tools[i]->declaration.name);
+    EXPECT_EQ(tools[i].declaration.name, expected_tools[i]->declaration.name);
+    EXPECT_EQ(tools[i].declaration.description,
+              expected_tools[i]->declaration.description);
+    EXPECT_EQ(tools[i].declaration.parameters_json_schema,
+              expected_tools[i]->declaration.parameters_json_schema);
+    EXPECT_EQ(tools[i].declaration.resolved_arguments,
+              expected_tools[i]->declaration.resolved_arguments);
     EXPECT_EQ(tools[i].behavior, ToolDefinition::Behavior::kBlocking);
     const auto expected_verbalization =
-        (expected_tools[i]->id == actor::ToolId::kFindAndHighlight ||
-         expected_tools[i]->id == actor::ToolId::kGetScreenshot)
+        (expected_tools[i]->id == actor::ToolId::kFindAndHighlight)
             ? ToolDefinition::Verbalization::kStandard
             : ToolDefinition::Verbalization::kSilentAction;
     EXPECT_EQ(tools[i].verbalization, expected_verbalization);
   }
 
-  // Verify the remaining legacy tool definitions that have not yet been
-  // migrated to `actor::ToolRegistry`.
-  const ToolDefinition& click_element = tools[expected_tools.size()];
-  EXPECT_EQ(click_element.name, "click_element");
-  EXPECT_FALSE(click_element.description.empty());
-  EXPECT_EQ(click_element.behavior, ToolDefinition::Behavior::kBlocking);
-  EXPECT_EQ(click_element.verbalization,
-            ToolDefinition::Verbalization::kSilentAction);
-
-  const base::DictValue& click_schema = click_element.parameters_json_schema;
-  const std::string* click_schema_type = click_schema.FindString("type");
-  ASSERT_TRUE(click_schema_type);
-  EXPECT_EQ(*click_schema_type, "object");
-
-  const std::string* node_id_type =
-      click_schema.FindStringByDottedPath("properties.node_id.type");
-  ASSERT_TRUE(node_id_type);
-  EXPECT_EQ(*node_id_type, "integer");
-
-  const base::ListValue* click_required = click_schema.FindList("required");
-  ASSERT_TRUE(click_required);
-  EXPECT_EQ(*click_required, base::ListValue().Append("node_id"));
-
-  const ToolDefinition& set_text = tools[expected_tools.size() + 1];
-  EXPECT_EQ(set_text.name, "set_text");
-  EXPECT_FALSE(set_text.description.empty());
+  // Verify the remaining locally defined tool definitions.
+  const ToolDefinition& set_text = tools[expected_tools.size()];
+  EXPECT_EQ(set_text.declaration.name, "set_text");
+  EXPECT_FALSE(set_text.declaration.description.empty());
   EXPECT_EQ(set_text.behavior, ToolDefinition::Behavior::kBlocking);
   EXPECT_EQ(set_text.verbalization,
             ToolDefinition::Verbalization::kSilentAction);
+  EXPECT_THAT(set_text.declaration.resolved_arguments,
+              testing::UnorderedElementsAre(testing::Pair(
+                  "node_id", actor::ArgumentResolution::kDomNode)));
 
-  const base::DictValue& set_text_schema = set_text.parameters_json_schema;
+  const base::DictValue& set_text_schema =
+      set_text.declaration.parameters_json_schema;
   const std::string* set_text_schema_type = set_text_schema.FindString("type");
   ASSERT_TRUE(set_text_schema_type);
   EXPECT_EQ(*set_text_schema_type, "object");
@@ -3003,14 +3299,18 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetToolDefinitions) {
   EXPECT_EQ(*set_text_required,
             base::ListValue().Append("node_id").Append("text"));
 
-  const ToolDefinition& select_option = tools[expected_tools.size() + 2];
-  EXPECT_EQ(select_option.name, "select_option");
-  EXPECT_FALSE(select_option.description.empty());
+  const ToolDefinition& select_option = tools[expected_tools.size() + 1];
+  EXPECT_EQ(select_option.declaration.name, "select_option");
+  EXPECT_FALSE(select_option.declaration.description.empty());
   EXPECT_EQ(select_option.behavior, ToolDefinition::Behavior::kBlocking);
   EXPECT_EQ(select_option.verbalization,
             ToolDefinition::Verbalization::kSilentAction);
+  EXPECT_THAT(select_option.declaration.resolved_arguments,
+              testing::UnorderedElementsAre(testing::Pair(
+                  "node_id", actor::ArgumentResolution::kDomNode)));
 
-  const base::DictValue& select_schema = select_option.parameters_json_schema;
+  const base::DictValue& select_schema =
+      select_option.declaration.parameters_json_schema;
   const std::string* select_schema_type = select_schema.FindString("type");
   ASSERT_TRUE(select_schema_type);
   EXPECT_EQ(*select_schema_type, "object");
@@ -3030,72 +3330,29 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetToolDefinitions) {
   EXPECT_EQ(*select_required,
             base::ListValue().Append("node_id").Append("text"));
 
-  const ToolDefinition& scroll_page = tools[expected_tools.size() + 3];
-  EXPECT_EQ(scroll_page.name, "scroll_page");
-  EXPECT_FALSE(scroll_page.description.empty());
-  EXPECT_EQ(scroll_page.behavior, ToolDefinition::Behavior::kBlocking);
-  EXPECT_EQ(scroll_page.verbalization,
-            ToolDefinition::Verbalization::kSilentAction);
-
-  const base::DictValue& scroll_schema = scroll_page.parameters_json_schema;
-  const std::string* scroll_schema_type = scroll_schema.FindString("type");
-  ASSERT_TRUE(scroll_schema_type);
-  EXPECT_EQ(*scroll_schema_type, "object");
-
-  const std::string* scroll_granularity_type =
-      scroll_schema.FindStringByDottedPath("properties.granularity.type");
-  ASSERT_TRUE(scroll_granularity_type);
-  EXPECT_EQ(*scroll_granularity_type, "string");
-  const base::ListValue* scroll_granularity_enum =
-      scroll_schema.FindListByDottedPath("properties.granularity.enum");
-  ASSERT_TRUE(scroll_granularity_enum);
-  EXPECT_EQ(*scroll_granularity_enum,
-            base::ListValue().Append("page").Append("document"));
-
-  const std::string* scroll_direction_type =
-      scroll_schema.FindStringByDottedPath("properties.direction.type");
-  ASSERT_TRUE(scroll_direction_type);
-  EXPECT_EQ(*scroll_direction_type, "string");
-  const base::ListValue* scroll_direction_enum =
-      scroll_schema.FindListByDottedPath("properties.direction.enum");
-  ASSERT_TRUE(scroll_direction_enum);
-  EXPECT_EQ(*scroll_direction_enum,
-            base::ListValue().Append("up").Append("down").Append("left").Append(
-                "right"));
-
-  const std::string* scroll_node_id_type =
-      scroll_schema.FindStringByDottedPath("properties.node_id.type");
-  ASSERT_TRUE(scroll_node_id_type);
-  EXPECT_EQ(*scroll_node_id_type, "integer");
-
-  const base::ListValue* scroll_required = scroll_schema.FindList("required");
-  ASSERT_TRUE(scroll_required);
-  EXPECT_EQ(*scroll_required, base::ListValue()
-                                  .Append("granularity")
-                                  .Append("direction")
-                                  .Append("node_id"));
-
   const ToolDefinition& close_voice_interface =
-      tools[expected_tools.size() + 4];
-  EXPECT_EQ(close_voice_interface.name, "close_voice_interface");
-  EXPECT_FALSE(close_voice_interface.description.empty());
+      tools[expected_tools.size() + 2];
+  EXPECT_EQ(close_voice_interface.declaration.name, "close_voice_interface");
+  EXPECT_FALSE(close_voice_interface.declaration.description.empty());
   EXPECT_EQ(close_voice_interface.behavior,
             ToolDefinition::Behavior::kBlocking);
   EXPECT_EQ(close_voice_interface.verbalization,
             ToolDefinition::Verbalization::kSilentAction);
-  EXPECT_TRUE(close_voice_interface.parameters_json_schema.empty());
+  EXPECT_TRUE(close_voice_interface.declaration.parameters_json_schema.empty());
+  EXPECT_TRUE(close_voice_interface.declaration.resolved_arguments.empty());
 
   if (window_tools_supported) {
-    const ToolDefinition& close_window = tools[expected_tools.size() + 5];
-    EXPECT_EQ(close_window.name,
+    const ToolDefinition& close_window = tools[expected_tools.size() + 3];
+    EXPECT_EQ(close_window.declaration.name,
               actor::CloseWindowToolRequest::kModelFacingName);
-    EXPECT_FALSE(close_window.description.empty());
+    EXPECT_FALSE(close_window.declaration.description.empty());
     EXPECT_EQ(close_window.behavior, ToolDefinition::Behavior::kBlocking);
     EXPECT_EQ(close_window.verbalization,
               ToolDefinition::Verbalization::kSilentAction);
     // TTC closes the window containing the tracked tab, so unlike the registry
     // definition this one takes no window_id.
-    EXPECT_TRUE(close_window.parameters_json_schema.empty());
+    EXPECT_TRUE(close_window.declaration.parameters_json_schema.empty());
+    EXPECT_TRUE(close_window.declaration.resolved_arguments.empty());
   }
 }
 
@@ -3152,8 +3409,11 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetPointerDisabledByDefault) {
   auto* session_controller = ttc_service().session_controller();
   ASSERT_TRUE(session_controller);
 
-  EXPECT_FALSE(std::ranges::contains(session_controller->GetToolDefinitions(),
-                                     "get_pointer", &ToolDefinition::name));
+  EXPECT_FALSE(std::ranges::contains(
+      session_controller->GetToolDefinitions(), "get_pointer",
+      [](const ToolDefinition& tool) -> std::string_view {
+        return tool.declaration.name;
+      }));
 
   base::test::TestFuture<ToolResponse> future;
   ToolRequest tool_request;
@@ -3167,10 +3427,23 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest, GetPointerDisabledByDefault) {
 class ToolControllerGetPointerBrowserTest : public ToolControllerBrowserTest {
  public:
   ToolControllerGetPointerBrowserTest() {
-    scoped_feature_list_.InitAndEnableFeature(actor::kActorGetPointerTool);
+    scoped_feature_list_.InitAndEnableFeatureWithParameters(
+        actor::kActorGetPointerTool,
+        {{"capture_timeout", CaptureTimeoutParam()}});
   }
 
  protected:
+  // The value of the feature's capture_timeout param for get_pointer tests.
+  // The feature's default is a few seconds, which a capture of the page can
+  // exceed on slow bots. The test action timeout is longer, and is scaled for
+  // sanitizer builds.
+  static std::string CaptureTimeoutParam() {
+    return base::StrCat(
+        {base::NumberToString(
+             TestTimeouts::action_max_timeout().InMilliseconds()),
+         "ms"});
+  }
+
   // Starts a session and waits for it to be focused on the active tab, which
   // is when it starts to track the pointer there, then goes to `url`. Returns
   // null if any of that fails, for the caller to assert on.
@@ -3279,20 +3552,24 @@ class ToolControllerGetPointerBrowserTest : public ToolControllerBrowserTest {
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-// Records the points that the get_pointer tool reports to the session's
-// observers.
+// Records the points that are reported to the session's observers as where
+// the user is pointing.
 class PointerLocationsObserver : public SessionController::Observer {
  public:
+  // The points of the latest report.
   const std::vector<gfx::Point>& points() const { return points_; }
+  int report_count() const { return report_count_; }
 
   // SessionController::Observer:
   void OnPointerLocationsReported(
       base::span<const gfx::Point> points) override {
     points_.assign(points.begin(), points.end());
+    ++report_count_;
   }
 
  private:
   std::vector<gfx::Point> points_;
+  int report_count_ = 0;
 };
 
 IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
@@ -3301,15 +3578,17 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
   ASSERT_TRUE(controller);
 
   std::vector<ToolDefinition> tools = controller->GetToolDefinitions();
-  auto get_pointer =
-      std::ranges::find(tools, "get_pointer", &ToolDefinition::name);
+  auto get_pointer = std::ranges::find(
+      tools, "get_pointer", [](const ToolDefinition& tool) -> std::string_view {
+        return tool.declaration.name;
+      });
   ASSERT_NE(get_pointer, tools.end());
-  EXPECT_FALSE(get_pointer->description.empty());
+  EXPECT_FALSE(get_pointer->declaration.description.empty());
   EXPECT_EQ(get_pointer->behavior, ToolDefinition::Behavior::kBlocking);
   EXPECT_EQ(get_pointer->verbalization,
             ToolDefinition::Verbalization::kStandard);
   // The tool takes no arguments.
-  EXPECT_THAT(get_pointer->parameters_json_schema,
+  EXPECT_THAT(get_pointer->declaration.parameters_json_schema,
               base::test::DictionaryHasValue("properties",
                                              base::Value(base::DictValue())));
 
@@ -3366,6 +3645,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
 
   histograms.ExpectUniqueSample("Ttc.GetPointer.Outcome",
                                 GetPointerOutcome::kOk, 1);
+  histograms.ExpectUniqueSample("Ttc.GetPointer.AnswerSource",
+                                GetPointerAnswerSource::kPress, 1);
   // The actor's tool, which answered, records how it went about it.
   histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 1);
   histograms.ExpectTotalCount("Ttc.GetPointer.TotalLatency", 1);
@@ -3382,7 +3663,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
                   "result", testing::HasSubstr("\"status\":\"ok\""))));
 }
 
-// A user whose pointer the session has not seen is not pointing.
+// A user whose pointer the session has not seen, and who has selected nothing,
+// is not pointing.
 IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest, NoActivePointer) {
   base::HistogramTester histograms;
   SessionControllerImpl* controller = StartSessionAt(PageWithText());
@@ -3397,31 +3679,22 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest, NoActivePointer) {
             base::DictValue().Set("status", "no_active_pointer"));
   EXPECT_FALSE(response.visual_content());
 
-  // Only the outcome is recorded for a call that is not answered with an
-  // image.
+  // The outcome and latency are recorded for a call that is not answered with
+  // an image, but no answer source and no count of locations.
   histograms.ExpectUniqueSample("Ttc.GetPointer.Outcome",
                                 GetPointerOutcome::kNoActivePointer, 1);
-  histograms.ExpectTotalCount("Ttc.GetPointer.TotalLatency", 0);
-  // The page was not captured for it.
-  histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 0);
+  histograms.ExpectTotalCount("Ttc.GetPointer.AnswerSource", 0);
+  histograms.ExpectTotalCount("Ttc.GetPointer.TotalLatency", 1);
+  histograms.ExpectTotalCount("Ttc.GetPointer.LocationCount", 0);
+  // The page was captured, to see whether the user had selected something.
+  histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 1);
 }
-
-class ToolControllerGetPointerSelectionBrowserTest
-    : public ToolControllerGetPointerBrowserTest {
- public:
-  ToolControllerGetPointerSelectionBrowserTest() {
-    scoped_feature_list_.InitAndEnableFeatureWithParameters(
-        actor::kActorGetPointerTool, {{"use_selection", "true"}});
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
 
 // A user who is not pointing but has selected text gets the selection. What
 // is reported of a selection is tested with `actor::GetPointerTool`.
-IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSelectionBrowserTest,
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
                        ShowsSelectionWhenNotPointing) {
+  base::HistogramTester histograms;
   SessionControllerImpl* controller = StartSessionAt(PageWithText());
   ASSERT_TRUE(controller);
   ASSERT_TRUE(content::ExecJs(
@@ -3445,19 +3718,12 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSelectionBrowserTest,
   ASSERT_TRUE(response.visual_content());
   EXPECT_FALSE(
       gfx::JPEGCodec::Decode(response.visual_content()->image_data).isNull());
-}
 
-IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSelectionBrowserTest,
-                       NoPointerAndNoSelection) {
-  SessionControllerImpl* controller = StartSessionAt(PageWithText());
-  ASSERT_TRUE(controller);
-  controller->pointer_tracker()->Clear();
-  base::test::TestFuture<ToolResponse> future;
-  CallGetPointer(*controller, future);
-  ToolResponse response = future.Take();
-  ASSERT_TRUE(response.Ok());
-  EXPECT_EQ(response.GetResult(),
-            base::DictValue().Set("status", "no_active_pointer"));
+  histograms.ExpectUniqueSample("Ttc.GetPointer.Outcome",
+                                GetPointerOutcome::kOk, 1);
+  histograms.ExpectUniqueSample("Ttc.GetPointer.AnswerSource",
+                                GetPointerAnswerSource::kSelection, 1);
+  histograms.ExpectUniqueSample("Ttc.GetPointer.LocationCount", 0, 1);
 }
 
 // Like get_screenshot, get_pointer does not capture pages that the actor may
@@ -3474,6 +3740,88 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest, DisallowedUrl) {
                     actor::mojom::ActionResultCode::kActionsBlockedForScheme);
   histograms.ExpectUniqueSample("Ttc.GetPointer.Outcome",
                                 GetPointerOutcome::kPageNotAllowed, 1);
+  histograms.ExpectTotalCount("Ttc.GetPointer.AnswerSource", 0);
+}
+
+// Whether the user is pointing or not: the page would have to be captured to
+// see whether they have selected something.
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
+                       DisallowedUrlWhenNotPointing) {
+  base::HistogramTester histograms;
+  SessionControllerImpl* controller = StartSessionAt(GURL("chrome://version"));
+  ASSERT_TRUE(controller);
+  // The machine's own pointer may be over the window, and so have been seen.
+  controller->pointer_tracker()->Clear();
+  base::test::TestFuture<ToolResponse> future;
+  CallGetPointer(*controller, future);
+  ToolResponse response = future.Take();
+  EXPECT_TOOL_ERROR(response,
+                    actor::mojom::ActionResultCode::kActionsBlockedForScheme);
+  histograms.ExpectUniqueSample("Ttc.GetPointer.Outcome",
+                                GetPointerOutcome::kPageNotAllowed, 1);
+}
+
+// An answer that comes from where the pointer rests is recorded as a dwell.
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerBrowserTest,
+                       RecordsDwellAnswerSource) {
+  SessionControllerImpl* controller = StartSessionAt(PageWithText());
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "document.body.innerHTML = \"<button style='position: fixed; left: 0; "
+      "top: 0; width: 100%; height: 100%'>Buy</button>\";"));
+
+  // A pointer resting longer than min_dwell_duration (300 ms) is a dwell.
+  base::HistogramTester histograms;
+  controller->pointer_tracker()->Clear();
+  controller->pointer_tracker()->RecordSample(
+      base::TimeTicks::Now() - base::Milliseconds(500), gfx::PointF(30, 18));
+  base::test::TestFuture<ToolResponse> future;
+  CallGetPointer(*controller, future);
+  ToolResponse response = future.Take();
+  ASSERT_TRUE(response.Ok());
+  histograms.ExpectUniqueSample("Ttc.GetPointer.AnswerSource",
+                                GetPointerAnswerSource::kDwell, 1);
+}
+
+// A session in which the pointer has to rest for an hour to dwell, so that a
+// pointer that has stopped is still taken to be moving however slow the test
+// runs.
+class ToolControllerGetPointerNoDwellBrowserTest
+    : public ToolControllerGetPointerBrowserTest {
+ public:
+  ToolControllerGetPointerNoDwellBrowserTest() {
+    scoped_feature_list_.InitAndEnableFeatureWithParameters(
+        actor::kActorGetPointerTool,
+        {{"min_dwell_duration", "1h"},
+         {"capture_timeout", CaptureTimeoutParam()}});
+  }
+
+ private:
+  base::test::ScopedFeatureList scoped_feature_list_;
+};
+
+// An answer that comes from where the pointer just moved, without a dwell or
+// a press, is recorded as moving.
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerNoDwellBrowserTest,
+                       RecordsMovingAnswerSource) {
+  SessionControllerImpl* controller = StartSessionAt(PageWithText());
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "document.body.innerHTML = \"<button style='position: fixed; left: 0; "
+      "top: 0; width: 100%; height: 100%'>Buy</button>\";"));
+
+  base::HistogramTester histograms;
+  controller->pointer_tracker()->Clear();
+  controller->pointer_tracker()->RecordSample(
+      base::TimeTicks::Now() - base::Milliseconds(10), gfx::PointF(40, 24));
+  base::test::TestFuture<ToolResponse> future;
+  CallGetPointer(*controller, future);
+  ToolResponse response = future.Take();
+  ASSERT_TRUE(response.Ok());
+  histograms.ExpectUniqueSample("Ttc.GetPointer.AnswerSource",
+                                GetPointerAnswerSource::kMoving, 1);
 }
 
 // What the user points at is found on a page that is zoomed in too: the
@@ -3563,7 +3911,9 @@ class ToolControllerGetPointerSpeechCaptureBrowserTest
   ToolControllerGetPointerSpeechCaptureBrowserTest() {
     scoped_feature_list_.InitAndEnableFeatureWithParameters(
         actor::kActorGetPointerTool,
-        {{"speech_capture", "true"}, {"speech_lag", "0ms"}});
+        {{"speech_capture", "true"},
+         {"speech_lag", "0ms"},
+         {"capture_timeout", CaptureTimeoutParam()}});
   }
 
  protected:
@@ -3600,8 +3950,50 @@ class ToolControllerGetPointerSpeechCaptureBrowserTest
         })) {
       return nullptr;
     }
+    PointerSnapshotCache* cache = controller->pointer_snapshot_cache();
+    if (!cache) {
+      ADD_FAILURE() << "No PointerSnapshotCache: is speech_capture on?";
+      return nullptr;
+    }
+    // No test here wants snapshots to expire. By default the cache drops a
+    // word's entry 20 s after the word, also while its capture is under way,
+    // and these tests give a capture longer than that (see
+    // `CaptureTimeoutParam()`).
+    cache->SetMaxAgeForTesting(base::Hours(1));
     controller->pointer_tracker()->Clear();
     return controller;
+  }
+
+  // Has the session take `point`, in the page's DIPs, as where the user
+  // points. Unlike a mouse press, this is not affected by moves of the
+  // machine's own pointer.
+  static void SetPointerLocation(SessionControllerImpl& controller,
+                                 const gfx::Point& point) {
+    controller.pointer_tracker()->SetLocationOverride(gfx::PointF(point));
+  }
+
+  // Waits until `cache` holds `count` snapshots. Fails at once, rather than
+  // when the test times out, if no capture is under way that could add one,
+  // and says how long it waited. That tells apart the limits on a capture
+  // that this fixture does not lift: the page context fetcher gives up on the
+  // screenshot after about 5 s, and on the page content after 30 s.
+  static testing::AssertionResult WaitForSnapshots(
+      const PointerSnapshotCache& cache,
+      size_t count) {
+    const base::ElapsedTimer timer;
+    const bool timed_out = !base::test::RunUntil([&]() {
+      return cache.snapshot_count_for_testing() == count ||
+             cache.pending_count_for_testing() == 0u;
+    });
+    if (cache.snapshot_count_for_testing() == count) {
+      return testing::AssertionSuccess();
+    }
+    return testing::AssertionFailure()
+           << "The cache has " << cache.snapshot_count_for_testing()
+           << " snapshots, not " << count << ", with "
+           << cache.pending_count_for_testing() << " captures under way, "
+           << timer.Elapsed().InMilliseconds() << " ms into the wait"
+           << (timed_out ? ", which timed out" : "");
   }
 
  private:
@@ -3624,15 +4016,12 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   ASSERT_TRUE(left);
   ASSERT_TRUE(right);
 
-  PressAt(*left);
+  SetPointerLocation(*controller, *left);
   source->EmitHypothesis("what is this");
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return controller->pointer_snapshot_cache()->snapshot_count_for_testing() ==
-           1u;
-  }));
+  ASSERT_TRUE(WaitForSnapshots(*controller->pointer_snapshot_cache(), 1u));
 
-  // Move and press elsewhere before the tool call arrives.
-  PressAt(*right);
+  // Point elsewhere before the tool call arrives.
+  SetPointerLocation(*controller, *right);
 
   base::HistogramTester histograms;
   base::test::TestFuture<ToolResponse> future;
@@ -3653,7 +4042,55 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   ASSERT_TRUE(response.visual_content());
   EXPECT_FALSE(
       gfx::JPEGCodec::Decode(response.visual_content()->image_data).isNull());
+  histograms.ExpectUniqueSample("Ttc.GetPointer.AnswerSource",
+                                GetPointerAnswerSource::kWord, 1);
   histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 0);
+}
+
+// The session's observers are told where a word points when it is heard, for
+// the UI to show, and not a second time when get_pointer answers with it.
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
+                       ReportsWordLocationWhenHeard) {
+  raw_ptr<FakeSpeechSource> source = nullptr;
+  SessionControllerImpl* controller = StartSpeechSession(&source);
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(source);
+  PointerLocationsObserver observer;
+  base::ScopedObservation<SessionController, SessionController::Observer>
+      observation(&observer);
+  observation.Observe(controller);
+
+  const std::optional<gfx::Point> left = ElementCenterDip("#left");
+  const std::optional<gfx::Point> right = ElementCenterDip("#right");
+  ASSERT_TRUE(left);
+  ASSERT_TRUE(right);
+
+  // Between pixels, as an interpolated position is.
+  controller->pointer_tracker()->SetLocationOverride(
+      gfx::PointF(left->x() + 0.4f, left->y() + 0.6f));
+  source->EmitHypothesis("what is this");
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return observer.report_count() == 1; }));
+  EXPECT_THAT(observer.points(),
+              testing::ElementsAre(gfx::Point(left->x(), left->y() + 1)));
+  ASSERT_TRUE(WaitForSnapshots(*controller->pointer_snapshot_cache(), 1u));
+
+  // Where the pointer is when the tool runs is not reported.
+  SetPointerLocation(*controller, *right);
+  base::test::TestFuture<ToolResponse> future;
+  CallGetPointer(*controller, future);
+  ToolResponse response = future.Take();
+  ASSERT_TRUE(response.Ok());
+  const base::ListValue* points = response.GetResult().FindList("points");
+  ASSERT_TRUE(points);
+  ASSERT_EQ(points->size(), 1u);
+  const base::DictValue& point = points->front().GetDict();
+  EXPECT_EQ(point.FindStr("kind"), "word");
+  EXPECT_EQ(observer.report_count(), 1);
+  // The point that was reported is the one that the tool answers with.
+  ASSERT_EQ(observer.points().size(), 1u);
+  EXPECT_EQ(point.FindInt("x"), observer.points()[0].x());
+  EXPECT_EQ(point.FindInt("y"), observer.points()[0].y());
 }
 
 // Multiple deictic words in one turn are returned in spoken order with a
@@ -3670,25 +4107,31 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   ASSERT_TRUE(left);
   ASSERT_TRUE(right);
 
-  PressAt(*left);
-  source->EmitHypothesis("compare this");
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return controller->pointer_snapshot_cache()->snapshot_count_for_testing() ==
-           1u;
-  }));
+  PointerLocationsObserver observer;
+  base::ScopedObservation<SessionController, SessionController::Observer>
+      observation(&observer);
+  observation.Observe(controller);
 
-  PressAt(*right);
+  // Each word is reported to the observers when it is heard.
+  SetPointerLocation(*controller, *left);
+  source->EmitHypothesis("compare this");
+  ASSERT_TRUE(WaitForSnapshots(*controller->pointer_snapshot_cache(), 1u));
+  EXPECT_EQ(observer.report_count(), 1);
+  EXPECT_THAT(observer.points(), testing::ElementsAre(*left));
+
+  SetPointerLocation(*controller, *right);
   source->EmitHypothesis("compare this with that");
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return controller->pointer_snapshot_cache()->snapshot_count_for_testing() ==
-           2u;
-  }));
+  ASSERT_TRUE(WaitForSnapshots(*controller->pointer_snapshot_cache(), 2u));
+  EXPECT_EQ(observer.report_count(), 2);
+  EXPECT_THAT(observer.points(), testing::ElementsAre(*right));
 
   base::HistogramTester histograms;
   base::test::TestFuture<ToolResponse> future;
   CallGetPointer(*controller, future);
   ToolResponse response = future.Take();
   ASSERT_TRUE(response.Ok());
+  // The tool's answer reports neither word again.
+  EXPECT_EQ(observer.report_count(), 2);
 
   const base::DictValue& result = response.GetResult();
   EXPECT_FALSE(result.contains("crop_region"));
@@ -3718,24 +4161,31 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   const std::optional<gfx::Point> right = ElementCenterDip("#right");
   ASSERT_TRUE(left);
   ASSERT_TRUE(right);
+  PointerLocationsObserver observer;
+  base::ScopedObservation<SessionController, SessionController::Observer>
+      observation(&observer);
+  observation.Observe(controller);
 
-  PressAt(*left);
+  SetPointerLocation(*controller, *left);
   source->EmitHypothesis("what is this");
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return controller->pointer_snapshot_cache()->snapshot_count_for_testing() ==
-           1u;
-  }));
+  ASSERT_TRUE(WaitForSnapshots(*controller->pointer_snapshot_cache(), 1u));
+  EXPECT_EQ(observer.report_count(), 1);
+  EXPECT_THAT(observer.points(), testing::ElementsAre(*left));
 
   source->EmitHypothesis("what is the");
   EXPECT_EQ(controller->pointer_snapshot_cache()->snapshot_count_for_testing(),
             0u);
 
-  PressAt(*right);
+  SetPointerLocation(*controller, *right);
   base::HistogramTester histograms;
   base::test::TestFuture<ToolResponse> future;
   CallGetPointer(*controller, future);
   ToolResponse response = future.Take();
   ASSERT_TRUE(response.Ok());
+  // The word was reported when it was heard. The tool answers with where the
+  // pointer is now, and reports that.
+  EXPECT_EQ(observer.report_count(), 2);
+  EXPECT_THAT(observer.points(), testing::ElementsAre(*right));
 
   const base::ListValue* points = response.GetResult().FindList("points");
   ASSERT_TRUE(points);
@@ -3746,11 +4196,38 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 1);
 }
 
+// A user who has said no deictic word and is not pointing, but has selected
+// text, gets the selection: the tool finds no snapshots and captures the page.
+IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
+                       ShowsSelectionWhenNoWordWasSpoken) {
+  raw_ptr<FakeSpeechSource> source = nullptr;
+  SessionControllerImpl* controller = StartSpeechSession(&source);
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(controller->pointer_snapshot_cache());
+  ASSERT_TRUE(content::ExecJs(
+      web_contents(),
+      "document.body.innerHTML = '<p id=\"p\">The quick brown fox</p>';"
+      "getSelection().selectAllChildren(document.getElementById('p'));"));
+  // The machine's own pointer may be over the window, and so have been seen.
+  controller->pointer_tracker()->Clear();
+
+  base::test::TestFuture<ToolResponse> future;
+  CallGetPointer(*controller, future);
+  ToolResponse response = future.Take();
+  ASSERT_TRUE(response.Ok());
+  const base::DictValue& result = response.GetResult();
+  EXPECT_FALSE(result.contains("points"));
+  EXPECT_EQ(result.FindStrByDottedPath("selection.text"),
+            "The quick brown fox");
+  EXPECT_TRUE(response.visual_content());
+}
+
 // The snapshots of a request are dropped once the model has finished a turn,
 // so that they are not used for the next request. They are kept when the user
 // interrupts the model, which continues the request.
 IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
                        ModelFinishingTurnClearsSnapshots) {
+  base::HistogramTester histograms;
   raw_ptr<FakeSpeechSource> source = nullptr;
   SessionControllerImpl* controller = StartSpeechSession(&source);
   ASSERT_TRUE(controller);
@@ -3760,10 +4237,9 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
 
   const std::optional<gfx::Point> left = ElementCenterDip("#left");
   ASSERT_TRUE(left);
-  PressAt(*left);
+  SetPointerLocation(*controller, *left);
   source->EmitHypothesis("what is this", /*is_final=*/true);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return cache->snapshot_count_for_testing() == 1u; }));
+  ASSERT_TRUE(WaitForSnapshots(*cache, 1u));
 
   // The user interrupts the model. The model's reports that it was interrupted
   // and that its turn is complete arrive once the user is already speaking,
@@ -3771,16 +4247,19 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   controller->OnSpeakerChanged(Speaker::kModel);
   controller->OnSpeakerChanged(Speaker::kUser);
   source->EmitHypothesis("and that", /*is_final=*/true);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return cache->snapshot_count_for_testing() == 2u; }));
+  ASSERT_TRUE(WaitForSnapshots(*cache, 2u));
   controller->OnModelInterrupted();
   controller->OnModelTurnComplete();
   EXPECT_EQ(cache->snapshot_count_for_testing(), 2u);
+  histograms.ExpectTotalCount("Ttc.GetPointer.Speech.WordsDetectedPerTurn", 0);
 
-  // The model answers and finishes its turn, which ends the request.
+  // The model answers and finishes its turn, which ends the request. The
+  // words of the whole request are counted as one turn's.
   controller->OnSpeakerChanged(Speaker::kModel);
   controller->OnSpeakerChanged(Speaker::kIdle);
   EXPECT_EQ(cache->snapshot_count_for_testing(), 0u);
+  histograms.ExpectUniqueSample("Ttc.GetPointer.Speech.WordsDetectedPerTurn", 2,
+                                1);
 }
 
 // A get_pointer call that arrives while the capture for a word is still under
@@ -3796,7 +4275,7 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
 
   const std::optional<gfx::Point> left = ElementCenterDip("#left");
   ASSERT_TRUE(left);
-  PressAt(*left);
+  SetPointerLocation(*controller, *left);
 
   base::HistogramTester histograms;
   source->EmitHypothesis("what is this");
@@ -3817,10 +4296,11 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
   histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 0);
 }
 
-// Ending the session while a get_pointer call waits for a capture cancels the
-// call. It does not go on to capture the page for a session that has ended.
+// A session that finishes after get_pointer was called, while the capture for
+// a word is under way, cancels the call. The tool does not go on to capture
+// the page for a session that has ended.
 IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
-                       EndingSessionCancelsWaitingCall) {
+                       FinishedSessionCancelsCall) {
   raw_ptr<FakeSpeechSource> source = nullptr;
   SessionControllerImpl* controller = StartSpeechSession(&source);
   ASSERT_TRUE(controller);
@@ -3830,24 +4310,39 @@ IN_PROC_BROWSER_TEST_F(ToolControllerGetPointerSpeechCaptureBrowserTest,
 
   const std::optional<gfx::Point> left = ElementCenterDip("#left");
   ASSERT_TRUE(left);
-  PressAt(*left);
+  SetPointerLocation(*controller, *left);
 
   base::HistogramTester histograms;
   source->EmitHypothesis("what is this");
   ASSERT_EQ(cache->pending_count_for_testing(), 1u);
   base::test::TestFuture<ToolResponse> future;
   CallGetPointer(*controller, future);
-  ASSERT_TRUE(base::test::RunUntil(
-      [&]() { return cache->waiting_take_count_for_testing() == 1u; }));
 
-  // The session is destroyed soon after it ends, and the source with it.
-  source = nullptr;
-  cache = nullptr;
-  controller->EndSessionAsync();
+  // The tool call starts in a task that is posted by now, and the tool asks
+  // for the snapshots when it runs, some tasks later. The session finishes in
+  // a task posted behind the tool call, so after the call has started and
+  // before the tool can have its snapshots: when the tool asks for them, it is
+  // told to give up. The session is not destroyed yet: once it is, nothing is
+  // left to take the tool's answer.
+  base::test::TestFuture<void> session_finished;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](SessionControllerImpl* controller) {
+            controller->SetSessionLifecycle(SessionLifecycle::kFinished);
+          },
+          controller)
+          .Then(session_finished.GetCallback()));
+  ASSERT_TRUE(session_finished.Wait());
   ToolResponse response = future.Take();
   EXPECT_TOOL_ERROR(response,
                     actor::mojom::ActionResultCode::kActionsCancelled);
   histograms.ExpectTotalCount("Actor.Tools.GetPointer.CaptureLatency", 0);
+
+  // The source and the cache are destroyed with the session.
+  source = nullptr;
+  cache = nullptr;
+  controller->EndSessionAsync();
   EXPECT_TRUE(base::test::RunUntil(
       [&]() { return !ttc_service().is_session_active(); }));
 }
@@ -3926,8 +4421,8 @@ IN_PROC_BROWSER_TEST_F(ToolControllerBrowserTest,
   ASSERT_TRUE(future.Take().Ok());
   ASSERT_EQ(web_contents()->GetLastCommittedURL(), url);
 
-  // No UI should be showing as the TTC specific ActorUiStateManagerInterface
-  // is used.
+  // No UI should be showing as TtcKeyedService's no-op
+  // ActorUiStateManagerInterface is used.
   EXPECT_EQ(tab_controller->GetCurrentUiTabState(), actor::ui::UiTabState());
   ttc_service().EndSession();
 

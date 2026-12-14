@@ -109,7 +109,7 @@ std::unique_ptr<views::View> GlicSidePanelUi::CreateView(Profile* profile) {
                           delegate_->host().GetWeakPtr()));
   glic_view->SetShowingLoadingPlaceholder(
       delegate_->host().IsShowingNativeLoading());
-  glic_view->SetWebContents(delegate_->host().webui_contents());
+  glic_view->SetWebContents(delegate_->host().active_web_contents());
   glic_view->UpdateBackgroundColor();
   glic_view_ = glic_view->GetWeakPtr();
   return glic_view;
@@ -160,15 +160,12 @@ bool GlicSidePanelUi::IsShowingOrBackgrounded() const {
 void GlicSidePanelUi::Focus() {
   // When daisy chaining focus request is lost when opening a new tab.
   // Wait a little for things to settle.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE,
-      base::BindOnce(&GlicSidePanelUi::SetFocusDelayed,
-                     weak_ptr_factory_.GetWeakPtr()),
-      base::Milliseconds(50));
+  focus_timer_.Start(FROM_HERE, base::Milliseconds(50), this,
+                     &GlicSidePanelUi::SetFocusDelayed);
 }
 
 void GlicSidePanelUi::SetFocusDelayed() {
-  if (auto* web_contents = delegate_->host().webui_contents();
+  if (auto* web_contents = delegate_->host().active_web_contents();
       web_contents && !delegate_->host().IsShowingNativeLoading()) {
     web_contents->Focus();
   } else if (glic_view_) {
@@ -267,7 +264,7 @@ void GlicSidePanelUi::ContentsCreated() {
   if (glic_view_) {
     glic_view_->SetShowingLoadingPlaceholder(
         delegate_->host().IsShowingNativeLoading());
-    glic_view_->SetWebContents(delegate_->host().webui_contents());
+    glic_view_->SetWebContents(delegate_->host().active_web_contents());
   }
   delegate_->host().AttachModalDialogManagerDelegate(
       scoped_modal_dialog_delegate_);
@@ -372,6 +369,7 @@ void GlicSidePanelUi::OnBrowserWindowActivated(BrowserWindowInterface* bwi) {
 }
 
 void GlicSidePanelUi::OnBrowserWindowDeactivated(BrowserWindowInterface* bwi) {
+  focus_timer_.Stop();
   delegate_->OnEmbedderWindowActivationChanged(false);
 }
 

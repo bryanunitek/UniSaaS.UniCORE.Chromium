@@ -78,6 +78,7 @@
 #include "third_party/blink/renderer/core/dom/node.h"
 #include "third_party/blink/renderer/core/dom/scroll_marker_group_pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
+#include "third_party/blink/renderer/core/dom/tree_scope.h"
 #include "third_party/blink/renderer/core/editing/frame_selection.h"
 #include "third_party/blink/renderer/core/editing/markers/document_marker_controller.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -206,8 +207,12 @@ void PaintLayerScrollableArea::DisposeImpl() {
     scroll_marker_group->SetNeedsScrollersMapUpdate();
   }
   if (InResizeMode()) {
-    if (LocalFrame* frame = GetLayoutBox()->GetFrame())
-      frame->GetEventHandler().ResizeScrollableAreaDestroyed();
+    if (LocalFrame* frame = GetLayoutBox()->GetFrame()) {
+      frame->GetEventHandler().ResizeScrollableAreaDestroyed(this);
+    }
+    if (RuntimeEnabledFeatures::TouchResizerDragScopedToPointerEnabled()) {
+      SetInResizeMode(false);
+    }
   }
 
   if (LocalFrameView* frame_view = GetLayoutBox()->GetFrameView()) {
@@ -2443,6 +2448,9 @@ void PaintLayerScrollableArea::Resize(
   auto* element = To<Element>(GetLayoutBox()->GetNode());
 
   Document& document = element->GetDocument();
+  if (!document.View()) {
+    return;
+  }
 
   float zoom_factor = GetLayoutBox()->Style().EffectiveZoom();
 
@@ -3509,7 +3517,7 @@ void PaintLayerScrollableArea::
       snap.target_element_ids);
 }
 
-Node* PaintLayerScrollableArea::GetSnapTargetAlongAxis(
+Element* PaintLayerScrollableArea::GetSnapTargetAlongAxis(
     cc::TargetSnapAreaElementIds ids,
     cc::SnapAxis axis) const {
   using cc::SnapAxis::kBlock;
@@ -3520,15 +3528,23 @@ Node* PaintLayerScrollableArea::GetSnapTargetAlongAxis(
     return nullptr;
   }
   bool horiz = GetLayoutBox()->Style().GetWritingDirection().IsHorizontal();
-  if (ids.y && (axis == kY || (axis == kBlock && horiz) ||
-                (axis == kInline && !horiz))) {
-    return DOMNodeIds::NodeForId(DOMNodeIdFromCompositorElementId(ids.y));
+  cc::ElementId element_id;
+  if (axis == kY || (axis == kBlock && horiz) || (axis == kInline && !horiz)) {
+    element_id = ids.y;
+  } else if (axis == kX || (axis == kInline && horiz) ||
+             (axis == kBlock && !horiz)) {
+    element_id = ids.x;
   }
-  if (ids.x && (axis == kX || (axis == kInline && horiz) ||
-                (axis == kBlock && !horiz))) {
-    return DOMNodeIds::NodeForId(DOMNodeIdFromCompositorElementId(ids.x));
+  if (!element_id) {
+    return nullptr;
   }
-  return nullptr;
+  auto* element = DynamicTo<Element>(
+      DOMNodeIds::NodeForId(DOMNodeIdFromCompositorElementId(element_id)));
+  if (!element || !element->isConnected() ||
+      &element->GetDocument() != GetDocument()) {
+    return nullptr;
+  }
+  return element;
 }
 
 Node* PaintLayerScrollableArea::GetSnapEventTargetAlongAxis(
@@ -3543,14 +3559,14 @@ Node* PaintLayerScrollableArea::GetSnapEventTargetAlongAxis(
   if (!ids) {
     return nullptr;
   }
-  Node* node = GetSnapTargetAlongAxis(ids.value(), axis);
-  if (!node || !node->isConnected()) {
+  Element* element = GetSnapTargetAlongAxis(ids.value(), axis);
+  if (!element) {
     return nullptr;
   }
-  if (PseudoElement* pseudo_element = DynamicTo<PseudoElement>(node)) {
-    return &pseudo_element->UltimateOriginatingElement();
+  if (PseudoElement* pseudo_element = DynamicTo<PseudoElement>(element)) {
+    element = &pseudo_element->UltimateOriginatingElement();
   }
-  return node;
+  return &EventTargetNode()->GetTreeScope().Retarget(*element);
 }
 
 Element* PaintLayerScrollableArea::GetSnappedQueryTargetAlongAxis(
@@ -3559,7 +3575,7 @@ Element* PaintLayerScrollableArea::GetSnappedQueryTargetAlongAxis(
     std::optional<cc::TargetSnapAreaElementIds> ids =
         RareData()->snapped_query_target_ids_;
     if (ids) {
-      return DynamicTo<Element>(GetSnapTargetAlongAxis(ids.value(), axis));
+      return GetSnapTargetAlongAxis(ids.value(), axis);
     }
   }
   return nullptr;

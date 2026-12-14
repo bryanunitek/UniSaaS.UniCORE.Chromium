@@ -21,6 +21,7 @@
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/histogram_macros.h"
 #import "base/notreached.h"
+#import "base/time/time.h"
 #import "base/values.h"
 #import "components/bookmarks/browser/bookmark_model.h"
 #import "components/bookmarks/browser/bookmark_node.h"
@@ -100,6 +101,7 @@
 #import "ios/chrome/browser/content_suggestions/tips/ui/tips_module_config.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/home_customization/model/home_background_customization_service.h"
+#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_availability.h"
 #import "ios/chrome/browser/lens/ui_bundled/lens_entrypoint.h"
 #import "ios/chrome/browser/level_up/model/level_up_service.h"
@@ -225,7 +227,6 @@ MagicStackCardIntent CardIntentForModuleType(
   raw_ptr<AppStoreBundleService, DanglingUntriaged> _appStoreBundleService;
   raw_ptr<AuthenticationService, DanglingUntriaged> _authService;
   raw_ptr<PrefService, DanglingUntriaged> _prefService;
-  raw_ptr<PrefService, DanglingUntriaged> _localState;
   // The latest module ranking returned from the SegmentationService.
   NSArray<NSNumber*>* _magicStackOrderFromSegmentation;
   // The latest raw module scores returned from the SegmentationService when
@@ -269,7 +270,6 @@ MagicStackCardIntent CardIntentForModuleType(
                    shoppingService:(commerce::ShoppingService*)shoppingService
                        authService:(AuthenticationService*)authenticationService
                        prefService:(PrefService*)prefService
-                        localState:(PrefService*)localState
                    moduleMediators:(NSArray*)moduleMediators
                        tipsManager:(TipsManagerIOS*)tipsManager
                 templateURLService:(TemplateURLService*)templateURLService
@@ -285,7 +285,6 @@ MagicStackCardIntent CardIntentForModuleType(
     _appStoreBundleService = appStoreBundleService;
     _authService = authenticationService;
     _prefService = prefService;
-    _localState = localState;
     _ephemeralCardToShow = ContentSuggestionsModuleType::kInvalid;
     _templateURLService = templateURLService;
     _bookmarkModel = bookmarkModel;
@@ -680,6 +679,8 @@ MagicStackCardIntent CardIntentForModuleType(
       segmentation_platform::features::kMagicStackNTPCustomizationTipIos);
   bool tipsNotificationTipEnabled = base::FeatureList::IsEnabled(
       segmentation_platform::features::kMagicStackTipsNotificationTipIos);
+  bool geminiTipEnabled = base::FeatureList::IsEnabled(
+      segmentation_platform::features::kMagicStackGeminiTipIos);
 
   if (_tipsManager) {
     // Profile signals
@@ -823,6 +824,43 @@ MagicStackCardIntent CardIntentForModuleType(
             hasNoNTPBackground));
   }
 
+  if (geminiTipEnabled) {
+    static constexpr base::TimeDelta kGeminiTipRecencyWindow = base::Days(30);
+
+    inputContext->metadata_args.emplace(
+        segmentation_platform::kGeminiLocationEligible,
+        segmentation_platform::processing::ProcessedValue::FromFloat(
+            IsPageActionMenuEnabled()));
+
+    // Check both the persisted interaction timestamp (to bootstrap returning
+    // Gemini users who interacted before TipsManager tracking) and
+    // `TipsManager`'s signal history.
+    const base::Time lastGeminiInteraction =
+        _prefService->GetTime(prefs::kLastGeminiInteractionTimestamp);
+    const bool usedGeminiViaPref =
+        !lastGeminiInteraction.is_null() &&
+        (base::Time::Now() - lastGeminiInteraction) < kGeminiTipRecencyWindow;
+    const bool usedGeminiViaTipsManager =
+        _tipsManager &&
+        _tipsManager->WasSignalFiredWithin(
+            segmentation_platform::tips_manager::signals::kGeminiUsed,
+            kGeminiTipRecencyWindow);
+    inputContext->metadata_args.emplace(
+        segmentation_platform::kGeminiNotUsedRecently,
+        segmentation_platform::processing::ProcessedValue::FromFloat(
+            !usedGeminiViaPref && !usedGeminiViaTipsManager));
+
+    const bool aiModeNotUsedRecently =
+        !_tipsManager ||
+        !_tipsManager->WasSignalFiredWithin(
+            segmentation_platform::tips_manager::signals::kAIModeUsed,
+            kGeminiTipRecencyWindow);
+    inputContext->metadata_args.emplace(
+        segmentation_platform::kAIModeNotUsedRecently,
+        segmentation_platform::processing::ProcessedValue::FromFloat(
+            aiModeNotUsedRecently));
+  }
+
   __weak MagicStackRankingModel* weakSelf = self;
   _segmentationService->GetClassificationResult(
       segmentation_platform::kEphemeralHomeModuleBackendKey, options,
@@ -939,14 +977,11 @@ MagicStackCardIntent CardIntentForModuleType(
       segmentation_platform::kTabResumptionFreshness,
       segmentation_platform::processing::ProcessedValue::FromFloat(
           tabResumptionFreshnessImpressionCount));
-  // TODO(crbug.com/398880309): This pref is deprecated and will always have its
-  // default value - remove its usage here.
-  int parcelTrackingFreshnessImpressionCount = _localState->GetInteger(
-      prefs::kIosMagicStackSegmentationParcelTrackingImpressionsSinceFreshness);
+  // TODO(crbug.com/398880309): Parcel tracking is deprecated; keep passing -1
+  // until `kParcelTrackingFreshness` is removed from the segmentation model.
   inputContext->metadata_args.emplace(
       segmentation_platform::kParcelTrackingFreshness,
-      segmentation_platform::processing::ProcessedValue::FromFloat(
-          parcelTrackingFreshnessImpressionCount));
+      segmentation_platform::processing::ProcessedValue::FromFloat(-1));
   int shopCardFreshnessImpressionCount = _prefService->GetInteger(
       prefs::kIosMagicStackSegmentationShopCardImpressionsSinceFreshness);
   inputContext->metadata_args.emplace(
@@ -964,7 +999,6 @@ MagicStackCardIntent CardIntentForModuleType(
   // Ignores tab resumption freshness since local tab always logs a freshness
   // signal for Start.
   BOOL hasNoFreshnessSignal = shortcutsFreshnessImpressionCount != 0 &&
-                              parcelTrackingFreshnessImpressionCount != 0 &&
                               levelUpFreshnessImpressionCount != 0;
   hasNoFreshnessSignal =
       hasNoFreshnessSignal && safetyCheckFreshnessImpressionCount != 0;

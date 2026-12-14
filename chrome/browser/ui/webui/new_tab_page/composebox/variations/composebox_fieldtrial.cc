@@ -13,7 +13,6 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
-#include "components/contextual_search/contextual_search_service.h"
 #include "components/lens/lens_features.h"
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -44,13 +43,10 @@ bool ParseProtoFromBase64String(const std::string& input,
   return output.ParseFromString(decoded_input);
 }
 
-// Overrides the image upload params in `image_upload` with the values from
-// `lens::features::kLensDesktopImageUploadParams` if it is enabled.
-void MaybeApplyDesktopImageUploadParams(
+// Sets the image upload params in `image_upload` to the shared Desktop image
+// upload params.
+void ApplyDesktopImageUploadParams(
     omnibox::NTPComposeboxConfig::Composebox::ImageUpload& image_upload) {
-  if (!lens::features::IsLensDesktopImageUploadParamsEnabled()) {
-    return;
-  }
   image_upload.set_downscale_max_image_size(
       lens::features::GetLensDesktopImageUploadMaxArea());
   image_upload.set_downscale_max_image_width(
@@ -70,10 +66,6 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
   auto* composebox = default_config.mutable_composebox();
 
   auto* image_upload = composebox->mutable_image_upload();
-  image_upload->set_downscale_max_image_size(1500000);
-  image_upload->set_downscale_max_image_width(1600);
-  image_upload->set_downscale_max_image_height(1600);
-  image_upload->set_image_compression_quality(40);
   // The current list of image types that Lens Backend supports
   image_upload->set_mime_types_allowed(
       "image/avif,image/bmp,image/jpeg,image/png,image/webp,image/heif,"
@@ -113,7 +105,7 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
         RecordConfigParseSuccess(
             contextual_search::ContextualSearchSource::kNewTabPage, parsed);
     if (!parsed) {
-      MaybeApplyDesktopImageUploadParams(*image_upload);
+      ApplyDesktopImageUploadParams(*image_upload);
       return default_config;
     }
     // A present `MimeTypesAllowed` message will clear the image and attachment
@@ -140,9 +132,9 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
   // in `fieldtrial_config`.
   default_config.MergeFrom(fieldtrial_config);
 
-  // Applied after the merge so that the shared Desktop image upload params take
-  // precedence over the fieldtrial config.
-  MaybeApplyDesktopImageUploadParams(*image_upload);
+  // Applied after the merge so that Desktop always uses the shared Desktop
+  // image upload params, regardless of the fieldtrial config.
+  ApplyDesktopImageUploadParams(*image_upload);
   return default_config;
 }
 
@@ -150,12 +142,6 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
 
 bool IsNtpComposeboxEnabled(Profile* profile) {
   if (!profile) {
-    return false;
-  }
-
-  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
-          profile->GetPrefs()) &&
-      !base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
     return false;
   }
 
@@ -242,12 +228,6 @@ bool IsNtpRealboxNextEnabled(Profile* profile) {
   }
 
   if (!ntp_composebox::IsNtpComposeboxEnabled(profile)) {
-    return false;
-  }
-
-  if (!contextual_search::ContextualSearchService::IsContextSharingEnabled(
-          profile->GetPrefs()) &&
-      !base::FeatureList::IsEnabled(omnibox::kAimUsePecApi)) {
     return false;
   }
 

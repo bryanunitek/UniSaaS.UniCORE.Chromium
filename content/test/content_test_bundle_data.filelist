@@ -1294,6 +1294,8 @@ data/accessibility/aria/aria-activedescendant-reference-target.html
 data/accessibility/aria/aria-activedescendant-target-id-change-expected-blink.txt
 data/accessibility/aria/aria-activedescendant-target-id-change.html
 data/accessibility/aria/aria-activedescendant.html
+data/accessibility/aria/aria-alert-empty-expected-mac.txt
+data/accessibility/aria/aria-alert-empty.html
 data/accessibility/aria/aria-alert-expected-android-assist-data.txt
 data/accessibility/aria/aria-alert-expected-android-external.txt
 data/accessibility/aria/aria-alert-expected-android.txt
@@ -8931,6 +8933,7 @@ data/navigation_controller/beforeunload_replacestate_2.html
 data/navigation_controller/client_redirect.html
 data/navigation_controller/client_redirect_fragment.html
 data/navigation_controller/client_redirect_server.html
+data/navigation_controller/cross_site_srcdoc_and_nocontent_iframes.html
 data/navigation_controller/dynamic_iframe.html
 data/navigation_controller/form.html
 data/navigation_controller/hash_anchor_with_iframe.html

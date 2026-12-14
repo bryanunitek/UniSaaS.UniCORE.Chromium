@@ -252,6 +252,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DictationPage) {
   RunTest("settings/dictation_page_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, AgentsPage) {
+  RunTest("settings/agents_page_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, AiSuggestionsPage) {
   RunTest("settings/ai_suggestions_page_test.js", "mocha.run()");
 }
@@ -300,6 +304,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, HelpPage) {
   RunTest("settings/help_page_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, HomePage) {
+  RunTest("settings/home_page_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, HomePageIndex) {
   RunTest("settings/home_page_index_test.js", "mocha.run()");
 }
@@ -309,10 +317,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, HomeUrlInput) {
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)
-IN_PROC_BROWSER_TEST_F(SettingsTest, HomePage) {
-  RunTest("settings/home_page_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(SettingsTest, ImportDataDialog) {
   RunTest("settings/import_data_dialog_test.js", "mocha.run()");
 }
@@ -486,6 +490,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, PrefUtils) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, ProtectedContentPage) {
   RunTest("settings/protected_content_page_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, QuickActionChip) {
+  RunTest("settings/quick_action_chip_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, GlicPage) {

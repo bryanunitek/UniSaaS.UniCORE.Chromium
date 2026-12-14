@@ -1936,18 +1936,19 @@ void CSSAnimations::CalculateCompositorAnimationUpdate(
     return false;
   };
 
-  Animation::NativePaintWorkletReasons npw_reasons = 0;
+  Animation::DeferredCompositingReasons deferred_compositing_reasons = 0;
   for (auto& entry : element_animations->Animations()) {
     Animation& animation = *entry.key;
     if (snapshot(animation.effect())) {
       update.UpdateCompositorKeyframes(&animation);
     }
-    npw_reasons |= animation.GetNativePaintWorkletReasons();
+    deferred_compositing_reasons |= animation.GetDeferredCompositingReasons();
   }
 
-  if (npw_reasons != Animation::NativePaintWorkletProperties::kNoPaintWorklet) {
+  if (deferred_compositing_reasons !=
+      Animation::DeferredCompositingProperty::kNoPaintWorklet) {
     element_animations->RecalcCompositedStatusForKeyframeChange(
-        animating_element, style, npw_reasons, force_update);
+        animating_element, style, deferred_compositing_reasons, force_update);
   }
 
   for (auto& entry : element_animations->GetWorkletAnimations()) {
@@ -3417,8 +3418,12 @@ const ComputedStyle& CSSAnimations::CalculateBeforeChangeStyle(
 
       for (const auto& interpolation : sample) {
         PropertyHandle handle = interpolation->GetProperty();
-        auto interpolation_map_entry = interpolations_map.insert(
-            handle, MakeGarbageCollected<ActiveInterpolations>());
+        auto interpolation_map_entry =
+            interpolations_map.insert(handle, nullptr);
+        if (interpolation_map_entry.is_new_entry) {
+          interpolation_map_entry.stored_value->value =
+              MakeGarbageCollected<ActiveInterpolations>();
+        }
         auto& active_interpolations =
             *interpolation_map_entry.stored_value->value;
         if (!interpolation->DependsOnUnderlyingValue())

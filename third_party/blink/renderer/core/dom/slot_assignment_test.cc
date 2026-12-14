@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/test/gtest_util.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
@@ -12,6 +13,7 @@
 #include "third_party/blink/renderer/core/dom/node_traversal.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/html/custom/custom_element_registry_assignment.h"
@@ -21,6 +23,7 @@
 #include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/core/testing/dummy_page_holder.h"
 #include "third_party/blink/renderer/platform/graphics/color.h"
+#include "third_party/blink/renderer/platform/testing/runtime_enabled_features_test_helpers.h"
 #include "third_party/blink/renderer/platform/testing/task_environment.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 
@@ -697,11 +700,13 @@ TEST_F(SlotAssignmentTest,
 }
 
 // Verifies that DetachAssignedNodesLayoutTree() checks layout-object parenting
-// when `assigned_nodes_` is empty: a display:contents child with layout
-// descendants under the detached slot is detached, while an unrelated
-// unassigned child parented under a different slot is left intact.
+// when `assigned_nodes_` is empty (reachable when eager moveBefore() detach is
+// disabled): a display:contents child with layout descendants under the
+// detached slot is detached, while an unrelated unassigned child parented under
+// a different slot is left intact.
 TEST_F(SlotAssignmentTest,
        DetachAssignedNodesChecksParentingAndDisplayContents) {
+  ScopedMoveBeforeEagerDetachLayoutTreeForTest disable_eager_detach(false);
   SetBody(R"HTML(
     <div id="host">
       <template shadowrootmode="open">
@@ -741,6 +746,232 @@ TEST_F(SlotAssignmentTest,
   EXPECT_NE(nullptr, other->GetLayoutObject());
 
   GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+}
+
+// Verifies that with MoveBeforeEagerDetachLayoutTree enabled, moving a slot via
+// moveBefore() eagerly detaches only its own assigned nodes (including
+// display:contents descendants) without touching nodes assigned to sibling
+// slots.
+TEST_F(SlotAssignmentTest,
+       MoveBeforeSlotEagerlyDetachesAssignedNodesAndDisplayContents) {
+  ScopedMoveBeforeEagerDetachLayoutTreeForTest enable_eager_detach(true);
+  SetBody(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <slot id="s1" name="a" style="display:block"></slot>
+        <slot id="s2" name="b" style="display:block"></slot>
+      </template>
+      <div id="contents" slot="a" style="display:contents">
+        <span id="grandchild">hello</span>
+      </div>
+      <div id="other" slot="b">world</div>
+    </div>
+  )HTML");
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  Element* host = GetDocument().getElementById(AtomicString("host"));
+  Element* contents = GetDocument().getElementById(AtomicString("contents"));
+  Element* grandchild =
+      GetDocument().getElementById(AtomicString("grandchild"));
+  Element* other = GetDocument().getElementById(AtomicString("other"));
+  ShadowRoot* sr = host->OpenShadowRoot();
+  auto* s1 = To<HTMLSlotElement>(sr->getElementById(AtomicString("s1")));
+  auto* s2 = To<HTMLSlotElement>(sr->getElementById(AtomicString("s2")));
+  ASSERT_EQ(nullptr, contents->GetLayoutObject());
+  ASSERT_TRUE(contents->HasDisplayContentsStyle());
+  ASSERT_NE(nullptr, grandchild->GetLayoutObject());
+  ASSERT_NE(nullptr, other->GetLayoutObject());
+
+  // Moving s1 eagerly detaches `contents`'s layout descendants without touching
+  // `other` assigned to s2.
+  sr->moveBefore(s1, nullptr, ASSERT_NO_EXCEPTION);
+  EXPECT_EQ(nullptr, grandchild->GetLayoutObject());
+  EXPECT_NE(nullptr, other->GetLayoutObject());
+
+  // Moving s2 eagerly detaches `other`.
+  sr->moveBefore(s2, nullptr, ASSERT_NO_EXCEPTION);
+  EXPECT_EQ(nullptr, other->GetLayoutObject());
+
+  s1->remove();
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+}
+
+using SlotAssignmentDeathTest = SlotAssignmentTest;
+
+// Verifies that SlotAssignmentRecalcForbiddenScope is global across documents,
+// so a forbidden scope entered by one document also forbids slot assignment
+// recalc in another document.
+TEST_F(SlotAssignmentDeathTest, ForbiddenScopeIsGlobalAcrossDocuments) {
+  auto other_page_holder =
+      std::make_unique<DummyPageHolder>(gfx::Size(800, 600));
+  Document& other_doc = other_page_holder->GetDocument();
+  other_doc.body()->SetHTMLUnsafeWithoutTrustedTypes(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <slot></slot>
+      </template>
+      <div id="child"></div>
+    </div>
+  )HTML");
+  Element* child = other_doc.getElementById(AtomicString("child"));
+  ASSERT_NE(nullptr, child);
+  EXPECT_TRUE(other_doc.IsSlotAssignmentDirty());
+
+  EXPECT_CHECK_DEATH_WITH(
+      {
+        SlotAssignmentRecalcForbiddenScope forbid_slot_recalc;
+        (void)child->AssignedSlot();
+      },
+      "recalc-forbidden");
+}
+
+// Verifies that lazy flat-tree reads (AssignedSlot / AssignedNodes) run pass 1
+// only and do not synchronously detach layout trees; pass 2 runs at the
+// lifecycle boundary.
+TEST_F(SlotAssignmentTest, LazyReadDoesNotDetachLayoutTree) {
+  SetBody(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <slot name="a"></slot>
+      </template>
+      <div id="child" slot="a">hello</div>
+    </div>
+  )HTML");
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  Element* child = GetDocument().getElementById(AtomicString("child"));
+  ASSERT_NE(nullptr, child);
+  ASSERT_NE(nullptr, child->GetLayoutObject());
+
+  child->setAttribute(html_names::kSlotAttr, AtomicString("unmatched"));
+  EXPECT_TRUE(GetDocument().IsSlotAssignmentDirty());
+
+  // Lazy read updates the flat tree (pass 1) without detaching layout (pass 2).
+  EXPECT_EQ(nullptr, child->AssignedSlot());
+  EXPECT_NE(nullptr, child->GetLayoutObject());
+  EXPECT_TRUE(GetDocument().IsSlotAssignmentDirty());
+
+  // Lifecycle update applies pass 2 and detaches the unassigned node.
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(nullptr, child->GetLayoutObject());
+  EXPECT_FALSE(GetDocument().IsSlotAssignmentDirty());
+}
+
+// Verifies that multiple lazy pass-1 runs before the next lifecycle update
+// merge their side effects accurately against the last pass-2 state.
+TEST_F(SlotAssignmentTest, MultipleLazyPass1RunsMergedBeforeLifecyclePass2) {
+  SetBody(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <slot id="s1" name="a"></slot>
+        <slot id="s2" name="b"><span id="fb">fallback</span></slot>
+      </template>
+      <div id="child" slot="a">hello</div>
+    </div>
+  )HTML");
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  Element* host = GetDocument().getElementById(AtomicString("host"));
+  Element* child = GetDocument().getElementById(AtomicString("child"));
+  ShadowRoot* shadow_root = host->OpenShadowRoot();
+  Element* fb = shadow_root->getElementById(AtomicString("fb"));
+  auto* s2 =
+      To<HTMLSlotElement>(shadow_root->getElementById(AtomicString("s2")));
+  ASSERT_NE(nullptr, child->GetLayoutObject());
+  ASSERT_NE(nullptr, fb->GetLayoutObject());
+
+  // Pass 1 #1: unassign child.
+  child->setAttribute(html_names::kSlotAttr, AtomicString("none"));
+  EXPECT_EQ(nullptr, child->AssignedSlot());
+  EXPECT_NE(nullptr, child->GetLayoutObject());
+  EXPECT_NE(nullptr, fb->GetLayoutObject());
+
+  // Pass 1 #2: reassign child to s2 (which has rendered fallback).
+  child->setAttribute(html_names::kSlotAttr, AtomicString("b"));
+  EXPECT_EQ(s2, child->AssignedSlot());
+  EXPECT_NE(nullptr, fb->GetLayoutObject());
+
+  // Lifecycle update runs pass 2: child stays attached under s2 and fallback
+  // is detached.
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(s2, child->AssignedSlot());
+  EXPECT_NE(nullptr, child->GetLayoutObject());
+  EXPECT_EQ(nullptr, fb->GetLayoutObject());
+  EXPECT_FALSE(GetDocument().IsSlotAssignmentDirty());
+}
+
+// Verifies that removing a display:block slot after a lazy pass 1 reassigned
+// its child elsewhere still detaches the child's layout object before
+// destroying the slot's layout object.
+TEST_F(SlotAssignmentTest, RemoveBlockSlotAfterLazyPass1DetachesOldChild) {
+  SetBody(R"HTML(
+    <div id="host">
+      <template shadowrootmode="open">
+        <slot id="s1" name="a" style="display:block"></slot>
+        <slot id="s2" name="b" style="display:block"></slot>
+      </template>
+      <div id="child" slot="a">hello</div>
+    </div>
+  )HTML");
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+
+  Element* host = GetDocument().getElementById(AtomicString("host"));
+  Element* child = GetDocument().getElementById(AtomicString("child"));
+  ShadowRoot* shadow_root = host->OpenShadowRoot();
+  auto* s1 =
+      To<HTMLSlotElement>(shadow_root->getElementById(AtomicString("s1")));
+  auto* s2 =
+      To<HTMLSlotElement>(shadow_root->getElementById(AtomicString("s2")));
+  ASSERT_NE(nullptr, s1->GetLayoutObject());
+  ASSERT_NE(nullptr, child->GetLayoutObject());
+
+  child->setAttribute(html_names::kSlotAttr, AtomicString("b"));
+  EXPECT_EQ(s2, child->AssignedSlot());
+
+  // Removing s1 before pass 2 runs must detach child's layout object cleanly.
+  s1->remove();
+  GetDocument().View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(s2, child->AssignedSlot());
+  EXPECT_NE(nullptr, child->GetLayoutObject());
+}
+
+// Verifies that pending pass-2 side effects from a lazy pass-1 read on a
+// disconnected shadow root migrate across cross-document adoption and drain
+// cleanly on the new document's lifecycle update once connected.
+TEST_F(SlotAssignmentTest,
+       DisconnectedLazyPass1DrainsAfterCrossDocumentAdoptAndConnect) {
+  auto* host = MakeGarbageCollected<HTMLDivElement>(GetDocument());
+  ShadowRoot& shadow_root =
+      host->AttachShadowRootForTesting(ShadowRootMode::kOpen);
+  auto* slot = MakeGarbageCollected<HTMLSlotElement>(GetDocument());
+  slot->setAttribute(html_names::kNameAttr, AtomicString("a"));
+  auto* fallback = MakeGarbageCollected<HTMLDivElement>(GetDocument());
+  slot->appendChild(fallback);
+  shadow_root.appendChild(slot);
+
+  auto* child = MakeGarbageCollected<HTMLDivElement>(GetDocument());
+  child->setAttribute(html_names::kSlotAttr, AtomicString("a"));
+  host->appendChild(child);
+
+  // Lazy pass-1 read while disconnected queues pending pass-2 side effects.
+  EXPECT_EQ(slot, child->AssignedSlot());
+  EXPECT_FALSE(shadow_root.NeedsSlotAssignmentRecalc());
+  EXPECT_TRUE(shadow_root.HasPendingSlotAssignmentSideEffects());
+
+  // Adopt into another document and connect it; pass 2 must drain on the new
+  // document's lifecycle update and leave fallback detached while child is
+  // attached.
+  auto other_holder = std::make_unique<DummyPageHolder>(gfx::Size(800, 600));
+  Document& other_doc = other_holder->GetDocument();
+  other_doc.body()->appendChild(host);
+  EXPECT_TRUE(shadow_root.HasPendingSlotAssignmentSideEffects());
+  EXPECT_TRUE(other_doc.IsSlotAssignmentDirty());
+
+  other_doc.View()->UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(shadow_root.HasPendingSlotAssignmentSideEffects());
+  EXPECT_FALSE(other_doc.IsSlotAssignmentDirty());
+  EXPECT_NE(nullptr, child->GetLayoutObject());
+  EXPECT_EQ(nullptr, fallback->GetLayoutObject());
 }
 
 }  // namespace blink

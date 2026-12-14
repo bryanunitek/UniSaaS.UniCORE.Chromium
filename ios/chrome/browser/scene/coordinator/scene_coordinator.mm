@@ -9,6 +9,7 @@
 #import <utility>
 
 #import "base/cancelable_callback.h"
+#import "base/check.h"
 #import "base/functional/callback_helpers.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/histogram_macros.h"
@@ -63,8 +64,6 @@
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_web_modal_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/first_run/coordinator/gemini_first_run_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_service.h"
-#import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_tab_helper.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_availability.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
@@ -105,7 +104,6 @@
 #import "ios/chrome/browser/shared/model/profile/profile_ios_util.h"
 #import "ios/chrome/browser/shared/model/url/chrome_url_constants.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
-#import "ios/chrome/browser/shared/public/commands/app_bar_commands.h"
 #import "ios/chrome/browser/shared/public/commands/bookmarks_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
@@ -251,9 +249,10 @@ void DisplaySafariDataImportAfterClosingViews(
   SafariDataImportMainCoordinator* _safariDataImportCoordinator;
   // The coordinators for Gemini related logic.
   GeminiContainerCoordinator* _geminiContainerCoordinator;
-  // TODO(crbug.com/560114059): Move Live first run coordinator to Gemini
-  // container coordinator.
+  // TODO(crbug.com/560114059): Move both Live and Actor first run coordinator
+  // to Gemini container coordinator.
   GeminiFirstRunCoordinator* _geminiLiveFirstRunCoordinator;
+  GeminiFirstRunCoordinator* _geminiActorFirstRunCoordinator;
   GeminiEntryFlowCoordinator* _geminiEntryFlowCoordinator;
   // TODO(crbug.com/573186211): Remove once `IOSGeminiBottomSheetMigration`
   // completes rollout.
@@ -349,17 +348,11 @@ void DisplaySafariDataImportAfterClosingViews(
                                                 _regularBrowser.get())
               incognitoFullscreenController:FullscreenController::FromBrowser(
                                                 _incognitoBrowser.get())];
-    _sceneMediator.tracker =
-        feature_engagement::TrackerFactory::GetForProfile(self.profile);
-    _sceneMediator.geminiService =
-        GeminiServiceFactory::GetForProfile(self.profile);
     if (IsChromeNextIaEnabled()) {
       [_layoutState updateAppBarPositionWithView:_viewController.view
                                      coordinator:nil
                                          passKey:PassKey()];
-      _sceneMediator.appBarPositionAtLaunch = _layoutState.appBarPosition;
     }
-    _viewController.mutator = _sceneMediator;
     _sceneMediator.consumer = _viewController;
   }
 
@@ -375,8 +368,6 @@ void DisplaySafariDataImportAfterClosingViews(
     _appBarCoordinator.baseViewController = _viewController;
     [_appBarCoordinator start];
     [_viewController setAppBar:_appBarCoordinator.viewController];
-    _viewController.appBarHandler = HandlerForProtocol(
-        _regularBrowser->GetCommandDispatcher(), AppBarCommands);
   }
 
   if (IsAssistantContainerEnabled()) {
@@ -401,7 +392,7 @@ void DisplaySafariDataImportAfterClosingViews(
   _signinModalHost = nil;
   [self stopAccountMenu];
   [self stopUndoSignoutCoordinator];
-  [self stopSafariDataImportCoordinator];
+  [self stopSafariDataImportCoordinatorAnimated:NO];
   [self stopPasswordCheckupCoordinator];
   [self stopPasswordSettingsCoordinator];
   [self stopHistoryCoordinator];
@@ -426,10 +417,9 @@ void DisplaySafariDataImportAfterClosingViews(
   [self hideGuidedTour];
   [_geminiContainerCoordinator stop];
   _geminiContainerCoordinator = nil;
-  [_geminiLiveFirstRunCoordinator stopWithCompletion:nil];
-  _geminiLiveFirstRunCoordinator = nil;
-  [_geminiEntryFlowCoordinator stop];
-  _geminiEntryFlowCoordinator = nil;
+  [self stopGeminiLiveFirstRunCoordinator];
+  [self stopGeminiActorFirstRunCoordinatorWithCompletion:nil];
+  [self stopGeminiEntryFlowCoordinatorWithCompletion:nil];
   [_geminiWebModalCoordinator stop];
   _geminiWebModalCoordinator = nil;
   [self hideGeminiContextualCueSettingsModal];
@@ -558,6 +548,7 @@ void DisplaySafariDataImportAfterClosingViews(
 
 - (void)showYoutubeIncognitoWithUrlLoadParams:
     (const UrlLoadParams&)URLLoadParams {
+  [self stopYoutubeIncognitoCoordinator];
   _youtubeIncognitoCoordinator = [[YoutubeIncognitoCoordinator alloc]
       initWithBaseViewController:self.activeViewController
                          browser:self.currentBrowser];
@@ -1852,7 +1843,7 @@ void DisplaySafariDataImportAfterClosingViews(
 - (void)safariImportWorkflowDidEndForCoordinator:
     (SafariDataImportMainCoordinator*)coordinator {
   CHECK_EQ(coordinator, _safariDataImportCoordinator);
-  [self stopSafariDataImportCoordinator];
+  [self stopSafariDataImportCoordinatorAnimated:YES];
 }
 
 #pragma mark - IncognitoInterstitialCoordinatorDelegate
@@ -2153,14 +2144,14 @@ void DisplaySafariDataImportAfterClosingViews(
 }
 
 // Stops the Safari Data Import coordinator.
-- (void)stopSafariDataImportCoordinator {
+- (void)stopSafariDataImportCoordinatorAnimated:(BOOL)animated {
   // Clear `delegate` and `_safariDataImportCoordinator` before stopping because
-  // `-stop` can synchronously invoke `[UIHandler safariDataImportDidDismiss]`
-  // and re-enter `SceneCoordinator`.
+  // `-stopAnimated:` can synchronously invoke `[UIHandler
+  // safariDataImportDidDismiss]` and re-enter `SceneCoordinator`.
   SafariDataImportMainCoordinator* coordinator = _safariDataImportCoordinator;
   coordinator.delegate = nil;
   _safariDataImportCoordinator = nil;
-  [coordinator stop];
+  [coordinator stopAnimated:animated];
 }
 
 // Stops all child coordinators then calls `completion`. `completion` is called
@@ -2587,8 +2578,12 @@ void DisplaySafariDataImportAfterClosingViews(
   // If AIM Assistant is active, stop it.
   [self stopAssistantAIMCoordinator];
 
-  // If the Safari data import workflow is active, stop it.
-  [self stopSafariDataImportCoordinator];
+  // Stop Safari Data Import if active. Skip animation when
+  // `_settingsNavigationController` is active, since dismissing Settings right
+  // below can abort the dismissal animation and cause UIKit to drop its
+  // completion block.
+  [self stopSafariDataImportCoordinatorAnimated:animated &&
+                                                !_settingsNavigationController];
 
   // Stop the password settings.
   [self stopPasswordSettingsCoordinator];
@@ -2603,8 +2598,9 @@ void DisplaySafariDataImportAfterClosingViews(
 
   // If the Gemini entry flow or Live FRE is active, stop it so its modal sheet
   // is cleaned up before presented-state teardown or completion runs.
-  [self stopGeminiEntryFlowCoordinator];
+  [self stopGeminiEntryFlowCoordinatorWithCompletion:nil];
   [self stopGeminiLiveFirstRunCoordinator];
+  [self stopGeminiActorFirstRunCoordinatorWithCompletion:nil];
 
   __weak __typeof(self) weakSelf = self;
   ProceduralBlock resetAndDismiss = ^{
@@ -2665,12 +2661,24 @@ void DisplaySafariDataImportAfterClosingViews(
                 showSnackbarOnCompletion:(BOOL)showSnackbar
                               completion:(GeminiEntryFlowCompletion)completion {
   if (!IsGeneralizedGeminiEntryFlowEnabled()) {
+    // Nothing is shown, but the caller still expects a result.
+    if (completion) {
+      completion(kGeminiEntryFlowResultCancelled);
+    }
     return;
   }
 
-  // Clean up any previous entry flow.
-  [_geminiEntryFlowCoordinator stop];
-  _geminiEntryFlowCoordinator = nil;
+  // Cancels the previous flow, if any.
+  [self stopGeminiEntryFlowCoordinatorWithCompletion:nil];
+  // A completion must not start a new flow. If one did, keep it and cancel this
+  // request.
+  CHECK(!_geminiEntryFlowCoordinator, base::NotFatalUntil::M164);
+  if (_geminiEntryFlowCoordinator) {
+    if (completion) {
+      completion(kGeminiEntryFlowResultCancelled);
+    }
+    return;
+  }
 
   UIViewController* presenter = baseViewController;
   if (!presenter) {
@@ -2695,15 +2703,17 @@ void DisplaySafariDataImportAfterClosingViews(
 
 - (void)dismissGeminiFlowWithCompletion:(ProceduralBlock)completion {
   if (_geminiEntryFlowCoordinator) {
-    [_geminiEntryFlowCoordinator stop];
-    _geminiEntryFlowCoordinator = nil;
+    [self stopGeminiEntryFlowCoordinatorWithCompletion:completion];
     return;
   }
 
   // If the user is still in the FRE, dismiss it.
   if (_geminiLiveFirstRunCoordinator) {
-    [_geminiLiveFirstRunCoordinator stopWithCompletion:completion];
-    _geminiLiveFirstRunCoordinator = nil;
+    [self stopGeminiLiveFirstRunCoordinatorAndStartBlock:completion];
+    return;
+  }
+  if (_geminiActorFirstRunCoordinator) {
+    [self stopGeminiActorFirstRunCoordinatorWithCompletion:completion];
     return;
   }
 
@@ -2763,6 +2773,44 @@ void DisplaySafariDataImportAfterClosingViews(
   };
 
   [self stopGeminiLiveFirstRunCoordinatorAndStartBlock:startCoordinatorBlock];
+}
+
+- (void)startGeminiActorFirstRunWithCompletion:
+    (void (^)(BOOL granted))completion {
+  CHECK(IsGeminiActorFREEnabled());
+  __weak __typeof(self) weakSelf = self;
+  void (^coordinatorCompletion)(BOOL) = ^(BOOL success) {
+    // Block to make sure `completion` is invoked whether the scene is active or
+    // not.
+    ProceduralBlock invokeCompletion = ^{
+      if (completion) {
+        completion(success);
+      }
+    };
+    __strong __typeof(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      invokeCompletion();
+      return;
+    }
+    [strongSelf
+        stopGeminiActorFirstRunCoordinatorWithCompletion:invokeCompletion];
+  };
+
+  ProceduralBlock startCoordinatorBlock = ^{
+    __strong __typeof(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      coordinatorCompletion(NO);
+      return;
+    }
+    [strongSelf startGeminiActorFirstRunCoordinatorWithCompletion:
+                    coordinatorCompletion];
+  };
+
+  // If `_geminiActorFirstRunCoordinator` has already been started, the
+  // following call will stop and restart the coordinator. Otherwise, it would
+  // directly invoke `startCoordinatorBlock` and show the actor first run
+  // screen.
+  [self stopGeminiActorFirstRunCoordinatorWithCompletion:startCoordinatorBlock];
 }
 
 - (void)showGeminiLiveMicrophoneAlertWithBaseViewController:
@@ -2897,8 +2945,7 @@ void DisplaySafariDataImportAfterClosingViews(
                                     (GeminiEntryFlowCompletion)completion {
   GeminiStartupState* startupState = _geminiEntryFlowCoordinator.startupState;
 
-  [_geminiEntryFlowCoordinator stop];
-  _geminiEntryFlowCoordinator = nil;
+  [self stopGeminiEntryFlowCoordinatorWithCompletion:nil];
 
   // Notify the caller first so they can handle their own UI.
   if (completion) {
@@ -2939,11 +2986,20 @@ void DisplaySafariDataImportAfterClosingViews(
   geminiBrowserAgent->StartGeminiFlow(baseViewController, startupState);
 }
 
-// Stops `_geminiEntryFlowCoordinator`.
-- (void)stopGeminiEntryFlowCoordinator {
+// Stops `_geminiEntryFlowCoordinator` and runs `completion` once its UI is
+// dismissed.
+- (void)stopGeminiEntryFlowCoordinatorWithCompletion:
+    (ProceduralBlock)completion {
+  if (!_geminiEntryFlowCoordinator) {
+    if (completion) {
+      completion();
+    }
+    return;
+  }
   GeminiEntryFlowCoordinator* coordinator = _geminiEntryFlowCoordinator;
+  // Cleared first, as stopping the flow can call back into this class.
   _geminiEntryFlowCoordinator = nil;
-  [coordinator stop];
+  [coordinator stopWithCompletion:completion];
 }
 
 // Stops `_geminiLiveFirstRunCoordinator`.
@@ -3002,6 +3058,56 @@ void DisplaySafariDataImportAfterClosingViews(
                     firstRunType:GeminiFirstRunType::kLive
                completionHandler:completion];
   [_geminiLiveFirstRunCoordinator start];
+}
+
+// Stops `_geminiActorFirstRunCoordinator` and invokes `completion` once
+// dismissed (or immediately if no coordinator is active).
+- (void)stopGeminiActorFirstRunCoordinatorWithCompletion:
+    (ProceduralBlock)completion {
+  if (!_geminiActorFirstRunCoordinator) {
+    if (completion) {
+      completion();
+    }
+    return;
+  }
+  GeminiFirstRunCoordinator* coordinator = _geminiActorFirstRunCoordinator;
+  _geminiActorFirstRunCoordinator = nil;
+  [coordinator stopWithCompletion:completion];
+}
+
+// Starts the Gemini Actor First Run Experience (FRE) coordinator and invokes
+// `completion` with whether the user has granted auto browsing. `completion`
+// should NOT be `nil`.
+- (void)startGeminiActorFirstRunCoordinatorWithCompletion:
+    (void (^)(BOOL success))completion {
+  CHECK(completion);
+  UIViewController* baseViewController = IsUseSceneViewControllerEnabled()
+                                             ? _viewController
+                                             : self.activeViewController;
+  if (baseViewController.presentedViewController) {
+    completion(NO);
+    return;
+  }
+
+  Browser* currentBrowser = self.currentBrowser;
+  if (!currentBrowser || currentBrowser != _regularBrowser.get()) {
+    completion(NO);
+    return;
+  }
+
+  gemini::EntryPoint entryPoint = gemini::EntryPoint::Unknown;
+  GeminiBrowserAgent* geminiBrowserAgent =
+      GeminiBrowserAgent::FromBrowser(currentBrowser);
+  if (geminiBrowserAgent) {
+    entryPoint = geminiBrowserAgent->GetEntryPoint();
+  }
+  _geminiActorFirstRunCoordinator = [[GeminiFirstRunCoordinator alloc]
+      initWithBaseViewController:baseViewController
+                         browser:currentBrowser
+                  fromEntryPoint:entryPoint
+                    firstRunType:GeminiFirstRunType::kActor
+               completionHandler:completion];
+  [_geminiActorFirstRunCoordinator start];
 }
 
 @end

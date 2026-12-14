@@ -968,10 +968,10 @@ static std::unique_ptr<protocol::Network::SecurityDetails> BuildSecurityDetails(
                 .setTimestamp(sct.sct->timestamp.InMillisecondsSinceUnixEpoch())
                 .setHashAlgorithm(
                     StringFromASCII(net::ct::HashAlgorithmToString(
-                        sct.sct->signature.hash_algorithm)))
+                        sct.sct->signature.signature_scheme)))
                 .setSignatureAlgorithm(
                     StringFromASCII(net::ct::SignatureAlgorithmToString(
-                        sct.sct->signature.signature_algorithm)))
+                        sct.sct->signature.signature_scheme)))
                 .setSignatureData(StringFromASCII(
                     base::HexEncode(sct.sct->signature.signature_data)))
                 .build();
@@ -2076,11 +2076,6 @@ String InspectorNetworkAgent::GetProtocolAsString(
   return protocol;
 }
 
-void InspectorNetworkAgent::WillCreateP2PSocketUdp(
-    std::optional<base::UnguessableToken>* devtools_throttling_token) {
-  *devtools_throttling_token = devtools_throttling_token_;
-}
-
 void InspectorNetworkAgent::WillCreateWebSocket(
     ExecutionContext* execution_context,
     uint64_t identifier,
@@ -2669,6 +2664,7 @@ protocol::Response InspectorNetworkAgent::emulateNetworkConditionsByRule(
     std::optional<bool> emulate_offline_service_worker,
     std::unique_ptr<protocol::Array<protocol::Network::NetworkConditions>>
         matched_network_conditions,
+    std::optional<bool> block_p2p,
     std::unique_ptr<protocol::Array<String>>* rule_ids_result) {
   *rule_ids_result = std::make_unique<protocol::Array<String>>();
   return protocol::Response::Success();
@@ -2980,6 +2976,14 @@ ExecutionContext* InspectorNetworkAgent::GetTargetExecutionContext() const {
 void InspectorNetworkAgent::IsCacheDisabled(bool* is_cache_disabled) const {
   if (cache_disabled_.Get())
     *is_cache_disabled = true;
+}
+
+void InspectorNetworkAgent::ShouldUpgradeResourceRequestForLoader(
+    bool* should_upgrade) const {
+  if (cache_disabled_.Get() || bypass_service_worker_.Get() ||
+      !extra_request_headers_.empty()) {
+    *should_upgrade = true;
+  }
 }
 
 void InspectorNetworkAgent::ShouldApplyDevtoolsCookieSettingOverrides(

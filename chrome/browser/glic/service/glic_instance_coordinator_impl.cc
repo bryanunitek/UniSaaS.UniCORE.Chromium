@@ -333,7 +333,7 @@ void GlicInstanceCoordinatorImpl::OnProfileReadyStateChanged() {
   if (std::exchange(had_primary_account_, has_primary_account) &&
       !has_primary_account) {
     // Close all instances before any instance's
-    // GlicNoWebviewContentsManager::OnProfileReadyStateChanged() runs. Because
+    // GlicWebContentsManagerImpl::OnProfileReadyStateChanged() runs. Because
     // this coordinator registers on GlicEnabling before any instance is
     // created, removing instances here covers both sign-out paths:
     // ClearPrimaryAccount() revoking tokens (firing
@@ -437,15 +437,14 @@ GlicInstanceCoordinatorImpl::GetAllUnhibernatedWebContents() {
   for (const auto& entry : instances_) {
     if (entry.second && !entry.second->IsHibernated()) {
       auto* manager = entry.second->host().contents_manager();
-      result.push_back({manager ? manager->webui_contents() : nullptr,
+      result.push_back({manager ? manager->overlay_contents() : nullptr,
                         entry.second->host().web_client_contents()});
     }
   }
   if (web_contents_warming_pool_) {
-    if (auto warmed_contents =
+    if (content::WebContents* warmed_contents =
             web_contents_warming_pool_->GetWarmedWebContents()) {
-      result.push_back({warmed_contents->webui_contents.get(),
-                        warmed_contents->guest_contents.get()});
+      result.push_back({nullptr, warmed_contents});
     }
   }
   return result;
@@ -742,6 +741,13 @@ void GlicInstanceCoordinatorImpl::Toggle(BrowserWindowInterface* browser,
                                          mojom::InvocationSource source) {
   if (!GlicEnabling::ShouldShowGlicButton(profile_)) {
     return;
+  }
+
+  // A toggle from the button or hotkey shows the user knows where Glic lives,
+  // even if it closes Glic. Toggles that open Glic reach the controller
+  // through OnInvoked().
+  if (wayfinding_controller_ && WouldToggleClose(browser)) {
+    wayfinding_controller_->OnToggleWhileShowing(source);
   }
 
   if (MaybeInvoke(browser, source)) {

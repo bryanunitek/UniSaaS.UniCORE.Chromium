@@ -92,7 +92,6 @@
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -129,6 +128,7 @@
 #include "base/mac/mac_util.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/view_ids.h"
+#include "components/remote_cocoa/app_shim/features.h"
 #include "ui/base/test/scoped_fake_nswindow_fullscreen.h"
 #endif
 
@@ -173,13 +173,11 @@
 #include "ui/display/test/display_manager_test_api.h"  // nogncheck
 #include "ui/events/base_event_utils.h"
 #include "ui/events/gesture_detection/gesture_configuration.h"
+#include "ui/wm/core/cursor_manager.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h"
-#include "chrome/common/chrome_features.h"
-#include "ui/base/dragdrop/drag_drop_types.h"
-#include "ui/base/dragdrop/os_exchange_data.h"
 #include "ui/linux/linux_ui.h"
 #define DESKTOP_BROWSER_FRAME_AURA BrowserNativeWidgetAuraLinux
 #else
@@ -305,13 +303,8 @@ void WaitForBrowserActivation(BrowserWindowInterface* browser) {
 // `task` usually executes OS events (like `ReleaseInput()`) to
 // end the drag. Because dragging on some platforms blocks in a nested
 // RunLoop (`X11WholeScreenMoveLoop`), it must only execute after that
-// loop has actively started.
-// However, TabDragController may synchronously spin an internal
-// `VisibilityWaiter` RunLoop before `RunMoveLoop()` begins. The first
-// `PostTask` ensures we push a task into that `VisibilityWaiter`
-// loop. The second nested `PostTask` ensures that *after* the
-// visibility loop finishes, we queue the callback into the actual
-// drag loop `RunMoveLoop` so it can successfully terminate the drag.
+// loop has actively started. Posting twice queues `task` onto the nested
+// `RunMoveLoop` once it has spun up so it can terminate the drag cleanly.
 void PostTaskToRunMoveLoop(base::OnceClosure task) {
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
@@ -528,6 +521,11 @@ void ResizeUsingMouseEmulation(BrowserWindowInterface* browser,
 
   // Resize the window, if needed.
   if (width_difference != 0 || height_difference != 0) {
+    // Disable immediate latching during the resize so Wayland commits the
+    // updated window geometry atomically with the resized buffer, and wait for
+    // the resize frame to latch before computing grab handle coordinates and
+    // moving the window.
+    auto waiter = ui_test_utils::CreateAsyncWidgetRequestWaiter(*browser);
     // We use the container bounds because they don't include window
     // decorations.
     auto bottom_right = browser->GetTabStripModel()
@@ -544,6 +542,10 @@ void ResizeUsingMouseEmulation(BrowserWindowInterface* browser,
     ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(
         ui_controls::MouseButton::LEFT, ui_controls::MouseButtonState::UP,
         window));
+    waiter.Wait();
+    BrowserView::GetBrowserViewForBrowser(browser)
+        ->GetWidget()
+        ->LayoutRootViewIfNecessary();
   }
 
   // Move the window.
@@ -567,7 +569,6 @@ void ResizeUsingMouseEmulation(BrowserWindowInterface* browser,
   }
   auto drag_threshold_move_target =
       grab_coordinates + gfx::Vector2d(threshold, threshold);
-  ui_controls::ForceUseScreenCoordinatesOnce();
   ASSERT_TRUE(
       ui_test_utils::SendMouseMoveSync(drag_threshold_move_target, window));
 
@@ -711,14 +712,6 @@ void TabDragControllerTest::HandleGestureEvent(TabStrip* tab_strip,
 bool TabDragControllerTest::HasDragStarted(TabStrip* tab_strip) const {
   return GetTabDragController(tab_strip) &&
          GetTabDragController(tab_strip)->started_drag();
-}
-
-bool TabDragControllerTest::IsWaitingForWindowToShow(
-    TabStrip* tab_strip) const {
-  TabDragController* controller = GetTabDragController(tab_strip);
-  return controller &&
-         controller->current_state_ ==
-             TabDragController::DragState::kWaitingForWindowToShow;
 }
 
 bool TabDragControllerTest::IsWindowDragLoopActive() const {
@@ -2200,21 +2193,25 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
   const tab_groups::TabGroupId group1 = model->AddToNewGroup({0, 1});
   const tab_groups::TabGroupId group2 = model->AddToNewGroup({2, 3});
   StopAnimating(tab_strip);
+  EnsureFocusToTabStrip(tab_strip);
 
   ASSERT_EQ(4, model->count());
   ASSERT_EQ(2u, group_model->GetTabGroup(group1)->ListTabs().length());
   ASSERT_EQ(2u, group_model->GetTabGroup(group2)->ListTabs().length());
 
   RunTestSequence(
-      // Drag group1 right, but not far enough to pass group2; it snaps back.
-      PressGroupHeader(tab_strip, group1), MoveToTab(tab_strip, 0),
+      // Drag group1 right onto the first tab of group2, not far enough to pass
+      // group2; it snaps back. Start the drag first so group1 collapses and
+      // group2 settles into its post-collapse bounds before targeting its tabs.
+      StartGroupHeaderDrag(tab_strip, group1), MoveToTab(tab_strip, 2),
       ReleaseMouse(ui_controls::LEFT), Do([&]() { StopAnimating(tab_strip); }),
       CheckTabOrder(browser(), "0 1 2 3"),
       CheckTabGroupRange(group_model, group1, gfx::Range(0, 2)),
       CheckTabGroupRange(group_model, group2, gfx::Range(2, 4)),
 
-      // Drag group1 right, far enough to pass group2; it snaps past group2.
-      PressGroupHeader(tab_strip, group1), MoveToTab(tab_strip, 1),
+      // Drag group1 right onto the second tab of group2, far enough to pass
+      // group2; it snaps past group2.
+      StartGroupHeaderDrag(tab_strip, group1), MoveToTab(tab_strip, 3),
       ReleaseMouse(ui_controls::LEFT), Do([&]() { StopAnimating(tab_strip); }),
       CheckTabOrder(browser(), "2 3 0 1"),
       CheckTabGroupRange(group_model, group1, gfx::Range(2, 4)),
@@ -2236,21 +2233,25 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
   const tab_groups::TabGroupId group1 = model->AddToNewGroup({0, 1});
   const tab_groups::TabGroupId group2 = model->AddToNewGroup({2, 3});
   StopAnimating(tab_strip);
+  EnsureFocusToTabStrip(tab_strip);
 
   ASSERT_EQ(4, model->count());
   ASSERT_EQ(2u, group_model->GetTabGroup(group1)->ListTabs().length());
   ASSERT_EQ(2u, group_model->GetTabGroup(group2)->ListTabs().length());
 
   RunTestSequence(
-      // Drag group2 left, but not far enough to pass group1; it snaps back.
-      PressGroupHeader(tab_strip, group2), MoveToTab(tab_strip, 1),
+      // Drag group2 left onto the second tab of group1, not far enough to pass
+      // group1; it snaps back. Start the drag first so group2 collapses and
+      // group1 settles into its post-collapse bounds before targeting its tabs.
+      StartGroupHeaderDrag(tab_strip, group2), MoveToTab(tab_strip, 1),
       ReleaseMouse(ui_controls::LEFT), Do([&]() { StopAnimating(tab_strip); }),
       CheckTabOrder(browser(), "0 1 2 3"),
       CheckTabGroupRange(group_model, group1, gfx::Range(0, 2)),
       CheckTabGroupRange(group_model, group2, gfx::Range(2, 4)),
 
-      // Drag group2 left, far enough to pass group1; it snaps past group1.
-      PressGroupHeader(tab_strip, group2), MoveToTab(tab_strip, 0),
+      // Drag group2 left onto the first tab of group1, far enough to pass
+      // group1; it snaps past group1.
+      StartGroupHeaderDrag(tab_strip, group2), MoveToTab(tab_strip, 0),
       ReleaseMouse(ui_controls::LEFT), Do([&]() { StopAnimating(tab_strip); }),
       CheckTabOrder(browser(), "2 3 0 1"),
       CheckTabGroupRange(group_model, group1, gfx::Range(2, 4)),
@@ -3355,8 +3356,14 @@ IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
 
 // Tests that a tab can be dragged from a browser window that is resized to full
 // screen.
+// TODO(crbug.com/594352500): Flaky on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_DetachFromFullsizeWindow DISABLED_DetachFromFullsizeWindow
+#else
+#define MAYBE_DetachFromFullsizeWindow DetachFromFullsizeWindow
+#endif
 IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
-                       DetachFromFullsizeWindow) {
+                       MAYBE_DetachFromFullsizeWindow) {
   // Resize the browser window so that it is as big as the work area.
   gfx::Rect work_area =
       display::Screen::Get()
@@ -3399,13 +3406,6 @@ DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ui::test::PollingStateObserver<bool>,
 // Drags from browser to a separate window and releases mouse.
 IN_PROC_BROWSER_TEST_P(DetachToBrowserTabDragControllerInteractiveTest,
                        DetachToOwnWindowFromMaximizedWindow) {
-  // InitialWebUI defers window visibility. If we Maximize() before the window
-  // is visible, the OS may silently cache or drop the request, causing tests to
-  // hang on Wayland. Wait for visibility.
-  ASSERT_TRUE(base::test::RunUntil([&]() {
-    return browser()->GetWindow()->GetNativeWindow()->IsVisible();
-  }));
-
   // Maximize the initial browser window.
   {
     auto waiter = ui_test_utils::CreateAsyncWidgetRequestWaiter(*browser());
@@ -4084,87 +4084,6 @@ INSTANTIATE_TEST_SUITE_P(
         /*input_source=*/::testing::Values("mouse")));
 
 #endif  // BUILDFLAG(IS_MAC)
-
-#if BUILDFLAG(IS_LINUX)
-
-// Variant of DetachToBrowserTabDragControllerInteractiveTest that enables
-// InitialWebUI with deferred BrowserView::Show() so that the detached browser
-// is not immediately visible after Show() and TabDragController spins its
-// kWaitingForWindowToShow nested RunLoop before entering the move loop.
-class DetachTabWithDeferredShowDragControllerTest
-    : public DetachToBrowserTabDragControllerInteractiveTest {
- public:
-  DetachTabWithDeferredShowDragControllerTest() {
-    deferred_show_feature_list_.InitWithFeaturesAndParameters(
-        {{features::kInitialWebUI, {}},
-         {features::kWebUIReloadButton,
-          {{features::kWebUIReloadButtonDeferBrowserViewShow.name, "true"}}},
-         {features::kArtificialUIDelay,
-          {{"initial_web_ui_delay_duration", "2s"},
-           {"views_ui_delay_duration", "0ms"}}}},
-        {});
-  }
-
- private:
-  base::test::ScopedFeatureList deferred_show_feature_list_;
-};
-
-// Detaches a tab into a new browser and, while the controller is waiting for
-// the new browser's deferred Show() to complete, attempts to start a data drag
-// from the source browser's window. The data drag must be rejected so that it
-// cannot release the tab drag's pointer capture and take over the gesture.
-IN_PROC_BROWSER_TEST_P(DetachTabWithDeferredShowDragControllerTest,
-                       RejectDataDragWhileWaitingForDetachedWindow) {
-  // The kWaitingForWindowToShow state is only reached on the RunMoveLoop path.
-  if (!test::PlatformSupportsScreenCoordinates()) {
-    GTEST_SKIP() << "RunMoveLoop is not used on this platform.";
-  }
-
-  AddTabsAndResetBrowser(browser(), 1);
-  TabStrip* tab_strip = GetTabStripForBrowser(browser());
-
-  aura::Window* const source_window = browser()->GetWindow()->GetNativeWindow();
-  aura::Window* const source_root = source_window->GetRootWindow();
-
-  RunTestSequence(
-      StartDragStatePollers(), PressTab(tab_strip, 0),
-      MoveToTab(tab_strip, 0, gfx::Vector2d(0, GetDetachY(tab_strip))),
-
-      // The mouse-move that triggered detach has entered the
-      // kWaitingForWindowToShow nested loop.
-      Do([&]() {
-        ASSERT_TRUE(TabDragController::IsActive());
-        ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-        BrowserWindowInterface* const new_browser =
-            ui_test_utils::GetBrowserNotInSet({browser()});
-        ASSERT_TRUE(new_browser);
-        ASSERT_TRUE(
-            IsWaitingForWindowToShow(GetTabStripForBrowser(new_browser)));
-
-        auto data = std::make_unique<ui::OSExchangeData>();
-        data->SetString(u"test");
-        ui::mojom::DragOperation result =
-            aura::client::GetDragDropClient(source_root)
-                ->StartDragAndDrop(std::move(data), source_root, source_window,
-                                   gfx::Point(), ui::DragDropTypes::DRAG_COPY,
-                                   ui::mojom::DragEventSource::kMouse);
-        EXPECT_EQ(ui::mojom::DragOperation::kNone, result);
-      }),
-
-      // Releases the pointer once the controller has left
-      // kWaitingForWindowToShow and entered the move loop, so the move loop
-      // sees the button-up.
-      WaitForState(kTabDragWindowLoopActiveState, true), ReleaseDrag());
-}
-
-INSTANTIATE_TEST_SUITE_P(
-    TabDragging,
-    DetachTabWithDeferredShowDragControllerTest,
-    ::testing::Combine(
-        /*kTearOffWebAppTabOpensWebAppWindow=*/::testing::Values(false),
-        /*input_source=*/::testing::Values("mouse")));
-
-#endif  // BUILDFLAG(IS_LINUX)
 
 // Creates two browsers, then drags a combination of pinned and unpinned tabs
 // from one to the other.
@@ -7642,6 +7561,132 @@ IN_PROC_BROWSER_TEST_P(
 INSTANTIATE_TEST_SUITE_P(
     TabDragging,
     DetachToBrowserInSeparateDisplayTabDragControllerTestDesktop,
+    ::testing::Combine(
+        /*kTearOffWebAppTabOpensWebAppWindow=*/::testing::Values(false),
+        /*input_source=*/::testing::Values("mouse")));
+
+class DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop
+    : public DetachToBrowserInSeparateDisplayTabDragControllerTestDesktop {
+ public:
+  DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop() {
+    disable_move_loop_feature_list_.InitAndDisableFeature(
+        remote_cocoa::features::kSuppressAppKitFrameAdjustmentsDuringMoveLoop);
+  }
+  ~DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop()
+      override = default;
+
+  void DragWindowWithoutResizeStep2(const gfx::Point& target_point,
+                                    BrowserWindowInterface* source_browser) {
+    TabStrip* const source_tab_strip = GetTabStripForBrowser(source_browser);
+    mock_screen_.set_cursor_position(target_point);
+    ASSERT_TRUE(DragInputTo(target_point, GetWindowHint(source_tab_strip)));
+
+    gfx::Point target_point2 = target_point + gfx::Vector2d(10, 10);
+    mock_screen_.set_cursor_position(target_point2);
+    ASSERT_TRUE(DragInputTo(target_point2, GetWindowHint(source_tab_strip)));
+
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &DetachToBrowserInSeparateDisplayTabDragControllerTestDesktop::
+                DragWindowToSmallerSecondaryDisplayStep3,
+            base::Unretained(this)));
+  }
+
+  void DragTabWithoutResizeStep2(const gfx::Point& target_point,
+                                 gfx::Size* detached_size_out,
+                                 BrowserWindowInterface* source_browser,
+                                 BrowserWindowInterface* detached_browser) {
+    *detached_size_out = detached_browser->GetWindow()->GetBounds().size();
+    TabStrip* const source_tab_strip = GetTabStripForBrowser(source_browser);
+    mock_screen_.set_cursor_position(target_point);
+    ASSERT_TRUE(DragInputTo(target_point, GetWindowHint(source_tab_strip)));
+
+    gfx::Point target_point2 = target_point + gfx::Vector2d(10, 10);
+    mock_screen_.set_cursor_position(target_point2);
+    ASSERT_TRUE(DragInputTo(target_point2, GetWindowHint(source_tab_strip)));
+
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &DetachToBrowserInSeparateDisplayTabDragControllerTestDesktop::
+                DragTabToSmallerSecondaryDisplayStep3,
+            base::Unretained(this)));
+  }
+
+ private:
+  base::test::ScopedFeatureList disable_move_loop_feature_list_;
+};
+
+// Verifies that disabling kSuppressAppKitFrameAdjustmentsDuringMoveLoop also
+// disables Mac cross-display window resizing during a whole-window drag.
+IN_PROC_BROWSER_TEST_P(
+    DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop,
+    DragWindowToSmallerSecondaryDisplayDoesNotResize) {
+  ASSERT_EQ(1, browser()->GetTabStripModel()->count());
+  TabStrip* tab_strip = GetTabStripForBrowser(browser());
+
+  browser()->GetWindow()->SetBounds(gfx::Rect(0, 0, 1600, 1000));
+  const gfx::Size initial_size = browser()->GetWindow()->GetBounds().size();
+
+  display::Screen* const screen = display::Screen::Get();
+  display::Display second_display = ui_test_utils::GetSecondaryDisplay(screen);
+  ASSERT_EQ(second_display.id(), 2);
+
+  mock_screen_.set_cursor_position(
+      GetCenterInScreenCoordinates(tab_strip->tab_at(0)));
+
+  const gfx::Point target(second_display.bounds().x() + 200,
+                          second_display.bounds().y() + 200);
+  ASSERT_TRUE(second_display.bounds().Contains(target));
+
+  DragTabAndNotify(
+      tab_strip,
+      base::BindOnce(
+          &DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop::
+              DragWindowWithoutResizeStep2,
+          base::Unretained(this), target, browser()),
+      0);
+
+  EXPECT_EQ(browser()->GetWindow()->GetBounds().size(), initial_size);
+}
+
+// Verifies that disabling kSuppressAppKitFrameAdjustmentsDuringMoveLoop keeps
+// detached tabs on the legacy SetBoundsConstrained path without cross-display
+// resizing.
+IN_PROC_BROWSER_TEST_P(
+    DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop,
+    DragTabToSmallerSecondaryDisplayDoesNotResize) {
+  AddTabsAndResetBrowser(browser(), 1);
+  browser()->GetWindow()->SetBounds(gfx::Rect(0, 0, 1600, 1000));
+
+  display::Screen* const screen = display::Screen::Get();
+  display::Display second_display = ui_test_utils::GetSecondaryDisplay(screen);
+  ASSERT_EQ(second_display.id(), 2);
+
+  mock_screen_.set_cursor_position(GetCenterInScreenCoordinates(
+      GetTabStripForBrowser(browser())->tab_at(1)));
+
+  const gfx::Point target(second_display.bounds().x() + 200,
+                          second_display.bounds().y() + 200);
+  ASSERT_TRUE(second_display.bounds().Contains(target));
+
+  gfx::Size detached_size;
+  BrowserWindowInterface* const new_browser = DragTabForDetachAndNotify(
+      browser(),
+      base::BindOnce(
+          &DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop::
+              DragTabWithoutResizeStep2,
+          base::Unretained(this), target, base::Unretained(&detached_size)),
+      1);
+
+  ASSERT_TRUE(new_browser);
+  EXPECT_EQ(new_browser->GetWindow()->GetBounds().size(), detached_size);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    TabDragging,
+    DetachToBrowserInSeparateDisplayFlagDisabledTabDragControllerTestDesktop,
     ::testing::Combine(
         /*kTearOffWebAppTabOpensWebAppWindow=*/::testing::Values(false),
         /*input_source=*/::testing::Values("mouse")));

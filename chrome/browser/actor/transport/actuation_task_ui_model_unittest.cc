@@ -7,7 +7,10 @@
 // the handler that `ChromeActuationTransportHandlerFactory` creates, and checks
 // the `TaskView`s that `ActorKeyedService::GetActorTaskUiModel()` lists.
 
+#include <cstddef>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,10 +22,12 @@
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/types/expected.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/task_ui/actor_task_ui_model.h"
 #include "chrome/browser/actor/transport/chrome_actuation_transport_handler_factory.h"
+#include "chrome/browser/actor/transport/test_support/fake_transport_session.h"
 #include "chrome/test/base/testing_browser_process.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
@@ -30,7 +35,6 @@
 #include "components/actor/transport/proto/actuation_transport.pb.h"
 #include "components/stream_transport/public/common.h"
 #include "components/stream_transport/public/transport_handler.h"
-#include "components/stream_transport/public/transport_session.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -41,56 +45,6 @@ using Control = ActorTaskUiModel::Control;
 using Lifecycle = ActorTaskUiModel::Lifecycle;
 using TaskView = ActorTaskUiModel::TaskView;
 using UserRequest = ActorTaskUiModel::UserRequest;
-
-constexpr char kServerTaskId[] = "server-task-1";
-
-// Records the upstream messages that the handler sends to the server.
-class FakeTransportSession : public stream_transport::TransportSession {
- public:
-  FakeTransportSession() = default;
-  ~FakeTransportSession() override = default;
-
-  // stream_transport::TransportSession:
-  std::string_view GetSessionId() const override { return "session"; }
-  base::expected<void, stream_transport::SendUpstreamMessageError>
-  SendUpstreamMessage(stream_transport::PayloadType payload_type,
-                      const google::protobuf::MessageLite& message) override {
-    EXPECT_EQ(payload_type, stream_transport::PayloadType::kActuation);
-    proto::BrowserToServerPayload upstream;
-    EXPECT_TRUE(upstream.ParseFromString(message.SerializeAsString()));
-    sent_messages_.push_back(std::move(upstream));
-    if (quit_when_sent_ && sent_messages_.size() >= wait_count_) {
-      std::move(quit_when_sent_).Run();
-    }
-    return {};
-  }
-  void OnWakeMessage(stream_transport::PayloadType payload_type,
-                     std::string_view serialized_payload) override {}
-  void Close() override {}
-
-  // Every message sent upstream, oldest first.
-  const std::vector<proto::BrowserToServerPayload>& sent_messages() const {
-    return sent_messages_;
-  }
-
-  // Returns once `count` messages have been sent upstream in total, running
-  // the current sequence's tasks until then.
-  void WaitForSentMessages(size_t count) {
-    if (sent_messages_.size() >= count) {
-      return;
-    }
-    base::RunLoop run_loop;
-    wait_count_ = count;
-    quit_when_sent_ = run_loop.QuitClosure();
-    run_loop.Run();
-  }
-
- private:
-  std::vector<proto::BrowserToServerPayload> sent_messages_;
-  // Set while `WaitForSentMessages()` waits for `wait_count_` messages.
-  size_t wait_count_ = 0;
-  base::OnceClosure quit_when_sent_;
-};
 
 // Records the lifecycle of each `TaskView` the model reports, oldest first.
 class TaskViewRecorder : public ActorTaskUiModel::Observer {
@@ -141,9 +95,10 @@ class ActuationTaskUiModelTest : public testing::Test {
 
  protected:
   // Sends `payload` from the server and returns the handler's reply, waiting
-  // for it if the handler replies asynchronously, as it does for ResumeTask.
+  // for it if the handler replies asynchronously, as it does for `ResumeTask`.
   const proto::BrowserToServerPayload& SendFromServer(
       proto::ServerToBrowserPayload payload) {
+    static constexpr char kServerTaskId[] = "server-task-1";
     payload.set_task_id(kServerTaskId);
     payload.set_request_id(
         base::StrCat({"req_", base::NumberToString(++request_count_)}));
@@ -165,7 +120,8 @@ class ActuationTaskUiModelTest : public testing::Test {
     const proto::BrowserToServerPayload& reply =
         SendFromServer(std::move(payload));
     EXPECT_EQ(reply.start_task().status(), proto::StartTaskResponse::STATUS_OK);
-    const auto active_tasks = actor_keyed_service_->GetActiveTasks();
+    const std::map<TaskId, const ActorTask*> active_tasks =
+        actor_keyed_service_->GetActiveTasks();
     EXPECT_EQ(active_tasks.size(), 1u);
     return active_tasks.empty() ? TaskId() : active_tasks.begin()->first;
   }
@@ -192,7 +148,7 @@ class ActuationTaskUiModelTest : public testing::Test {
   }
 
   // The only task the model lists.
-  TaskView GetOnlyTask() {
+  TaskView GetOnlyTask() const {
     std::vector<TaskView> tasks = model_->GetTasks();
     EXPECT_EQ(tasks.size(), 1u);
     return tasks.empty() ? TaskView() : tasks.front();
@@ -217,42 +173,83 @@ TEST_F(ActuationTaskUiModelTest, StartTaskListsStartingTask) {
 
   const TaskView task = GetOnlyTask();
   EXPECT_EQ(task.actor_task_id, task_id);
+  EXPECT_EQ(task.title, "Checkout");
   EXPECT_EQ(task.lifecycle, Lifecycle::kStarting);
   EXPECT_FALSE(task.user_request.has_value());
   EXPECT_EQ(task.allowed_controls,
             ActorTaskUiModel::Controls({Control::kStop}));
 }
 
-// The adapter treats every pause reason except USER_REQUESTED as a pause by the
-// actor, which hands the page to the user. A new task may move straight from
-// `kCreated` to `kPausedByActor`.
-TEST_F(ActuationTaskUiModelTest, PauseFromActorAsksUserToActOnPage) {
+struct PauseReasonCase {
+  const char* name;
+  proto::PauseTaskRequest::Reason reason;
+  Lifecycle expected_lifecycle;
+  std::optional<UserRequest> expected_user_request;
+  ActorTaskUiModel::Controls expected_controls;
+};
+
+class ActuationTaskUiModelPauseTest
+    : public ActuationTaskUiModelTest,
+      public testing::WithParamInterface<PauseReasonCase> {};
+
+// `YIELD_TO_USER` and `REASON_UNSPECIFIED` pause by the actor (handing the page
+// to the user), `USER_REQUESTED` pauses by the user, and
+// `AWAITING_USER_CONFIRMATION` interrupts for a confirmation without handing
+// over page control.
+TEST_P(ActuationTaskUiModelPauseTest, PauseReasonMapsToTaskView) {
+  const PauseReasonCase& param = GetParam();
   StartTask();
 
-  PauseTask(proto::PauseTaskRequest::YIELD_TO_USER);
+  PauseTask(param.reason);
 
   const TaskView task = GetOnlyTask();
-  EXPECT_EQ(task.lifecycle, Lifecycle::kNeedsUser);
-  ASSERT_TRUE(task.user_request.has_value());
-  EXPECT_EQ(task.user_request->kind, UserRequest::Kind::kActOnPage);
-  EXPECT_TRUE(task.allowed_controls.Has(Control::kResume));
+  EXPECT_EQ(task.lifecycle, param.expected_lifecycle);
+  EXPECT_EQ(task.user_request, param.expected_user_request);
+  EXPECT_EQ(task.allowed_controls, param.expected_controls);
 }
 
-TEST_F(ActuationTaskUiModelTest, UserRequestedPauseIsPausedWithoutUserRequest) {
-  StartTask();
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ActuationTaskUiModelPauseTest,
+    testing::Values(
+        PauseReasonCase{
+            "YieldToUser", proto::PauseTaskRequest::YIELD_TO_USER,
+            Lifecycle::kNeedsUser,
+            UserRequest{.kind = UserRequest::Kind::kActOnPage},
+            ActorTaskUiModel::Controls({Control::kStop, Control::kResume})},
+        PauseReasonCase{
+            "ReasonUnspecified", proto::PauseTaskRequest::REASON_UNSPECIFIED,
+            Lifecycle::kNeedsUser,
+            UserRequest{.kind = UserRequest::Kind::kActOnPage},
+            ActorTaskUiModel::Controls({Control::kStop, Control::kResume})},
+        PauseReasonCase{"AwaitingUserConfirmation",
+                        proto::PauseTaskRequest::AWAITING_USER_CONFIRMATION,
+                        Lifecycle::kNeedsUser,
+                        UserRequest{.kind = UserRequest::Kind::kConfirmation},
+                        ActorTaskUiModel::Controls({Control::kStop})},
+        PauseReasonCase{
+            "UserRequested", proto::PauseTaskRequest::USER_REQUESTED,
+            Lifecycle::kPaused, std::nullopt,
+            ActorTaskUiModel::Controls({Control::kStop, Control::kResume})}),
+    [](const testing::TestParamInfo<PauseReasonCase>& info) {
+      return std::string(info.param.name);
+    });
 
-  PauseTask(proto::PauseTaskRequest::USER_REQUESTED);
-
-  const TaskView task = GetOnlyTask();
-  EXPECT_EQ(task.lifecycle, Lifecycle::kPaused);
-  EXPECT_FALSE(task.user_request.has_value());
-}
-
-// The adapter resumes only a task under user control, so the task is paused
-// first.
+// The adapter resumes a paused or confirmation-waiting task back to running.
 TEST_F(ActuationTaskUiModelTest, ResumeAfterPauseReturnsToRunning) {
   StartTask();
   PauseTask(proto::PauseTaskRequest::YIELD_TO_USER);
+
+  ResumeTask();
+
+  const TaskView task = GetOnlyTask();
+  EXPECT_EQ(task.lifecycle, Lifecycle::kRunning);
+  EXPECT_FALSE(task.user_request.has_value());
+}
+
+TEST_F(ActuationTaskUiModelTest, ResumeAfterConfirmationPauseReturnsToRunning) {
+  StartTask();
+  PauseTask(proto::PauseTaskRequest::AWAITING_USER_CONFIRMATION);
 
   ResumeTask();
 

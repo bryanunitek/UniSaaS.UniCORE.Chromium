@@ -28,9 +28,11 @@ enum class ChroMenuSearchJourneySteps {
 // numeric values should never be reused.
 // LINT.IfChange(PinExtensionJourneySteps)
 enum class PinExtensionJourneySteps {
-  kExtensionsMenuButtonClicked = 1,
+  // kExtensionsMenuButtonClicked = 1,  // Obsolete.
   kPinExtensionsViaMenuItem = 2,
   kPinExtensionsViaSidePanelPinButton = 3,
+  // Value 4 is reserved for an in-flight dismissal step (crrev.com/c/8665332).
+  kExtensionsMenuShown = 5,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:PinExtensionJourneySteps)
 
@@ -130,7 +132,7 @@ enum class SplitViewJourneySteps {
 // numeric values should never be reused.
 // LINT.IfChange(TabSearchJourneySteps)
 enum class TabSearchJourneySteps {
-  kOpenTabSearch = 1,
+  // kOpenTabSearch = 1,  // Obsolete.
   kTabSearchBubbleShown = 2,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:TabSearchJourneySteps)
@@ -149,6 +151,23 @@ enum class FocusModeJourneySteps {
   kExitedEarly = 8,
 };
 // LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:FocusModeJourneySteps)
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(PickUpJourneySteps)
+enum class PickUpJourneySteps {
+  kEnteredViaBookmark = 1,
+  kEnteredViaHistory = 2,
+  kEnteredViaNtpShortcut = 3,
+  kEnteredViaOmniboxHistory = 4,
+  kEnteredViaReopenClosedTab = 5,
+  kEnteredViaRecentTabs = 6,
+  kEnteredViaTabSearch = 7,
+  kEnteredViaSavedTabGroup = 8,
+  kCompleted = 9,
+  kExitedQuickBounce = 10,
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/critical_user_journeys/enums.xml:PickUpJourneySteps)
 
 // These values are persisted to logs. Entries should not be renumbered and
 // numeric values should never be reused.

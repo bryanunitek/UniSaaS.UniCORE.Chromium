@@ -14,6 +14,7 @@
 #import "base/functional/callback_helpers.h"
 #import "base/memory/raw_ptr.h"
 #import "base/run_loop.h"
+#import "base/test/ios/wait_util.h"
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/task_environment.h"
@@ -27,6 +28,9 @@
 #import "ios/chrome/app/profile/profile_state.h"
 #import "ios/chrome/app/profile/profile_state_test_utils.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signout_action_sheet/undo_signout/coordinator/undo_signout_coordinator.h"
+#import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_entry_flow_coordinator.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
+#import "ios/chrome/browser/intelligence/bwg/utils/gemini_entry_flow_result.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/passwords/bottom_sheet/coordinator/remote_actor_credential_bottom_sheet_coordinator.h"
 #import "ios/chrome/browser/passwords/model/remote_actor/proto/remote_actor_password_upload_request.pb.h"
@@ -181,6 +185,18 @@ struct ModalDismissalMocks {
   id gemini_handler;
 };
 
+// Starts the Gemini entry flow from AI Hub through `handler`.
+void StartGeminiEntryFlow(id<GeminiCommands> handler,
+                          UIViewController* base_view_controller,
+                          GeminiEntryFlowCompletion completion) {
+  [handler startGeminiEntryFlowWithStartupState:
+               [[GeminiStartupState alloc]
+                   initWithEntryPoint:gemini::EntryPoint::AIHub]
+                             baseViewController:base_view_controller
+                       showSnackbarOnCompletion:NO
+                                     completion:completion];
+}
+
 // Registers mock handlers needed by `dismissModalDialogsWithCompletion:` on
 // `coordinator`'s command dispatcher and returns them.
 ModalDismissalMocks SetUpModalDismissalMocks(SceneCoordinator* coordinator) {
@@ -270,6 +286,24 @@ class SceneCoordinatorTest : public PlatformTest {
       base_view_controller_ = nil;
       safari_data_import_base_view_controller_ = nil;
     }
+  }
+
+  // Returns the `GeminiCommands` handler of the current browser.
+  id<GeminiCommands> GeminiHandler() {
+    return HandlerForProtocol(
+        coordinator_.currentBrowser->GetCommandDispatcher(), GeminiCommands);
+  }
+
+  // Enables the Gemini entry flow, and makes started flows stay in progress
+  // without showing any UI until they are stopped.
+  void EnableGeminiEntryFlowWithoutUI() {
+    gemini_entry_flow_feature_list_.InitWithFeatures(
+        /*enabled_features=*/{kPageActionMenu, kGeneralizedGeminiEntryFlow},
+        /*disabled_features=*/{kGeminiKillSwitch});
+    gemini_entry_flow_start_swizzler_.emplace(
+        [GeminiEntryFlowCoordinator class], @selector(start),
+        ^(GeminiEntryFlowCoordinator* entry_flow_coordinator){
+        });
   }
 
   void MakePrimaryAccountAvailable(const std::string& email) {
@@ -446,6 +480,8 @@ class SceneCoordinatorTest : public PlatformTest {
   RemoteActorCredentialBottomSheetCoordinator*
       started_remote_actor_coordinator_ = nil;
   std::optional<ScopedBlockSwizzler> remote_actor_start_swizzler_;
+  base::test::ScopedFeatureList gemini_entry_flow_feature_list_;
+  std::optional<ScopedBlockSwizzler> gemini_entry_flow_start_swizzler_;
 };
 
 // Tests that "Report an issue" populates user feedback data with available
@@ -1444,6 +1480,148 @@ TEST_F(SceneCoordinatorTest,
 
   [coordinator_ stop];
   EXPECT_EQ(active_ui_handler.dismissCallCount, 1u);
+}
+
+// Tests that starting the Gemini entry flow while it is disabled reports a
+// cancellation, so that callers waiting for a result are not left hanging.
+TEST_F(SceneCoordinatorTest, DisabledGeminiEntryFlowReportsCancellation) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndDisableFeature(kGeneralizedGeminiEntryFlow);
+
+  __block int completion_count = 0;
+  __block GeminiEntryFlowResult flow_result = kGeminiEntryFlowResultUnknown;
+  StartGeminiEntryFlow(GeminiHandler(), base_view_controller_,
+                       ^(GeminiEntryFlowResult result) {
+                         flow_result = result;
+                         ++completion_count;
+                       });
+
+  EXPECT_EQ(1, completion_count);
+  EXPECT_EQ(kGeminiEntryFlowResultCancelled, flow_result);
+}
+
+// Tests that starting a Gemini entry flow while another one is in progress
+// reports a cancellation to the caller of the first one, once.
+TEST_F(SceneCoordinatorTest, StartingGeminiEntryFlowCancelsPreviousOne) {
+  EnableGeminiEntryFlowWithoutUI();
+
+  __block int first_count = 0;
+  __block GeminiEntryFlowResult first_result = kGeminiEntryFlowResultUnknown;
+  StartGeminiEntryFlow(GeminiHandler(), base_view_controller_,
+                       ^(GeminiEntryFlowResult result) {
+                         first_result = result;
+                         ++first_count;
+                       });
+  EXPECT_EQ(0, first_count);
+
+  __block int second_count = 0;
+  StartGeminiEntryFlow(GeminiHandler(), base_view_controller_,
+                       ^(GeminiEntryFlowResult result) {
+                         ++second_count;
+                       });
+
+  EXPECT_EQ(1, first_count);
+  EXPECT_EQ(kGeminiEntryFlowResultCancelled, first_result);
+  EXPECT_EQ(0, second_count);
+}
+
+// Tests that dismissing the Gemini flow while an entry flow is in progress
+// reports a cancellation to its caller and runs the dismissal completion.
+TEST_F(SceneCoordinatorTest, DismissGeminiFlowCancelsEntryFlow) {
+  EnableGeminiEntryFlowWithoutUI();
+
+  __block int completion_count = 0;
+  __block GeminiEntryFlowResult flow_result = kGeminiEntryFlowResultUnknown;
+  StartGeminiEntryFlow(GeminiHandler(), base_view_controller_,
+                       ^(GeminiEntryFlowResult result) {
+                         flow_result = result;
+                         ++completion_count;
+                       });
+
+  __block bool dismiss_completion_called = false;
+  [GeminiHandler() dismissGeminiFlowWithCompletion:^{
+    dismiss_completion_called = true;
+  }];
+
+  EXPECT_TRUE(dismiss_completion_called);
+  EXPECT_EQ(1, completion_count);
+  EXPECT_EQ(kGeminiEntryFlowResultCancelled, flow_result);
+}
+
+// Tests that closing the presented views while an entry flow is in progress
+// reports a cancellation to its caller.
+TEST_F(SceneCoordinatorTest, DismissModalDialogsCancelsEntryFlow) {
+  EnableGeminiEntryFlowWithoutUI();
+
+  __block int completion_count = 0;
+  __block GeminiEntryFlowResult flow_result = kGeminiEntryFlowResultUnknown;
+  StartGeminiEntryFlow(GeminiHandler(), base_view_controller_,
+                       ^(GeminiEntryFlowResult result) {
+                         flow_result = result;
+                         ++completion_count;
+                       });
+
+  ModalDismissalMocks mocks = SetUpModalDismissalMocks(coordinator_);
+  __block bool completed = false;
+  [coordinator_ dismissModalDialogsWithCompletion:^{
+    completed = true;
+  }];
+
+  EXPECT_TRUE(completed);
+  EXPECT_EQ(1, completion_count);
+  EXPECT_EQ(kGeminiEntryFlowResultCancelled, flow_result);
+}
+
+// Tests that stopping `SceneCoordinator` (e.g., on iPad window close or
+// profile switch) does not crash when window teardown aborts
+// `SafariDataImportMainCoordinator`'s dismissal animation.
+TEST_F(SceneCoordinatorTest,
+       WindowTeardownAbortsSafariDataImportDismissalDoesNotCrash) {
+  if (!@available(iOS 18.2, *)) {
+    GTEST_SKIP() << "Safari data import requires iOS 18.2+.";
+  }
+
+  scene_state_.activationLevel = SceneActivationLevelForegroundActive;
+  [profile_state_ sceneStateConnected:scene_state_];
+  UIViewController* root_view_controller = [[UIViewController alloc] init];
+  scoped_key_window_.emplace();
+  scoped_key_window_->Get().rootViewController = root_view_controller;
+  [scoped_key_window_->Get() makeKeyAndVisible];
+
+  partial_scene_coordinator_ = OCMPartialMock(coordinator_);
+  OCMStub([partial_scene_coordinator_ activeViewController])
+      .andReturn(root_view_controller);
+
+  FakeSafariDataImportUIHandler* ui_handler =
+      [[FakeSafariDataImportUIHandler alloc] init];
+  @autoreleasepool {
+    DisplaySafariDataImport(SafariDataImportEntryPoint::kReminder, ui_handler);
+    ASSERT_TRUE(base::test::ios::WaitUntilConditionOrTimeout(
+        base::test::ios::kWaitForUIElementTimeout, ^bool {
+          UIViewController* presented =
+              root_view_controller.presentedViewController;
+          return presented != nil && !presented.beingPresented;
+        }));
+    ASSERT_EQ([profile_state_ currentUIBlocker], scene_state_);
+
+    // Simulate window teardown aborting Safari Import's dismissal without
+    // running its completion block, and verify `-stop` dismisses without
+    // animation.
+    id partial_root_view_controller = OCMPartialMock(root_view_controller);
+    OCMExpect([partial_root_view_controller
+        dismissViewControllerAnimated:NO
+                           completion:[OCMArg any]]);
+
+    [coordinator_ stop];
+    EXPECT_OCMOCK_VERIFY(partial_root_view_controller);
+    [partial_root_view_controller stopMocking];
+
+    scoped_key_window_->Get().rootViewController = nil;
+    scoped_key_window_->Get().hidden = YES;
+  }
+
+  EXPECT_EQ([profile_state_ currentUIBlocker], nil);
+  EXPECT_EQ(ui_handler.dismissCallCount, 1u);
 }
 
 }  // namespace

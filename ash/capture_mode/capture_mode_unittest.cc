@@ -139,6 +139,7 @@
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "ui/wm/core/coordinate_conversion.h"
+#include "ui/wm/core/cursor_manager.h"
 #include "ui/wm/core/decoration_controller.h"
 #include "ui/wm/core/shadow_types.h"
 #include "ui/wm/core/window_modality_controller.h"
@@ -4514,7 +4515,16 @@ TEST_P(CaptureModeTest, SettingsMenuWidgetDestruction) {
   ClickOnView(GetSettingsButton(), GetEventGenerator());
   auto* widget = GetCaptureModeSettingsWidget();
   ASSERT_TRUE(widget);
+  CaptureModeSessionTestApi session_test_api(
+      CaptureModeController::Get()->capture_mode_session());
+  EXPECT_EQ(session_test_api.GetCurrentFocusGroup(),
+            CaptureModeSessionFocusCycler::FocusGroup::kPendingSettings);
+
   delete widget->GetNativeWindow();
+
+  // Focus must have been moved back to the settings button.
+  EXPECT_EQ(session_test_api.GetCurrentFocusGroup(),
+            CaptureModeSessionFocusCycler::FocusGroup::kSettingsClose);
 }
 
 // A test class that uses a mock time task environment.
@@ -6690,10 +6700,31 @@ TEST_P(CaptureModeSettingsTest, SettingsMenuCenteredWithCaptureBar) {
               /*abs_error=*/1);
 }
 
+// Same as CaptureModeSettingsTest, but starts at the login screen, i.e. no user
+// is logged in.
+class CaptureModeSettingsNoSessionTest : public CaptureModeSettingsTest {
+ protected:
+  // CaptureModeSettingsTest:
+  void SetUpInitParams(AshTestHelper::InitParams& init_params) override {
+    CaptureModeSettingsTest::SetUpInitParams(init_params);
+    init_params.users.clear();
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    ,
+    CaptureModeSettingsNoSessionTest,
+    testing::Combine(testing::Bool(), testing::Bool()),
+    [](const testing::TestParamInfo<
+        CaptureModeSettingsNoSessionTest::ParamType>& info) {
+      bool sunfish_enabled = std::get<0>(info.param);
+      bool scanner_enabled = std::get<1>(info.param);
+      return SunfishScannerTestName(sunfish_enabled, scanner_enabled);
+    });
+
 // Tests that it's possbile to take a screenshot using the keyboard shortcut at
 // the login screen without any crashes. https://crbug.com/1266728.
-TEST_P(CaptureModeSettingsTest, TakeScreenshotAtLoginScreen) {
-  ClearLogin();
+TEST_P(CaptureModeSettingsNoSessionTest, TakeScreenshotAtLoginScreen) {
   PressAndReleaseKey(ui::VKEY_MEDIA_LAUNCH_APP1, ui::EF_CONTROL_DOWN);
   WaitForCaptureFileToBeSaved();
 }

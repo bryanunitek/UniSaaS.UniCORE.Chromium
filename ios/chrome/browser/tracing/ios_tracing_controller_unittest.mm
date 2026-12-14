@@ -5,10 +5,12 @@
 #import "ios/chrome/browser/tracing/ios_tracing_controller.h"
 
 #import "base/apple/foundation_util.h"
+#import "base/byte_size.h"
 #import "base/files/file_util.h"
 #import "base/files/scoped_temp_dir.h"
 #import "base/functional/callback_helpers.h"
 #import "base/metrics/metrics_hashes.h"
+#import "base/process/current_process.h"
 #import "base/run_loop.h"
 #import "base/strings/string_number_conversions.h"
 #import "base/task/sequenced_task_runner.h"
@@ -20,6 +22,7 @@
 #import "base/test/task_environment.h"
 #import "base/test/tracing/test_trace_processor.h"
 #import "base/trace_event/named_trigger.h"
+#import "base/trace_event/trace_config.h"
 #import "base/trace_event/trace_event.h"
 #import "base/trace_event/trace_log.h"
 #import "base/tracing/perfetto_platform.h"
@@ -27,13 +30,19 @@
 #import "ios/chrome/browser/tracing/test_utils.h"
 #import "services/tracing/public/cpp/background_tracing/trace_report_database.h"
 #import "services/tracing/public/cpp/background_tracing/tracing_scenario.h"
+#import "services/tracing/public/cpp/perfetto/perfetto_config.h"
 #import "services/tracing/public/cpp/perfetto/perfetto_data_source_names.h"
+#import "services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h"
 #import "services/tracing/public/cpp/startup_tracing_controller.h"
 #import "services/tracing/public/cpp/trace_startup_config.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
 #import "third_party/perfetto/protos/perfetto/config/chrome/scenario_config.gen.h"
 #import "third_party/perfetto/protos/perfetto/config/data_source_config.gen.h"
+#import "third_party/perfetto/protos/perfetto/trace/trace.pbzero.h"
+#import "third_party/perfetto/protos/perfetto/trace/trace_packet.pbzero.h"
+#import "third_party/perfetto/protos/perfetto/trace/track_event/chrome_process_descriptor.pbzero.h"
+#import "third_party/perfetto/protos/perfetto/trace/track_event/track_descriptor.pbzero.h"
 
 namespace {
 
@@ -69,6 +78,11 @@ class IOSTracingControllerTest : public PlatformTest {
                           base::TimeTicks scenario_start_time) {
     return instance.IsRecordingAllowed(/*is_local_scenario=*/false,
                                        scenario_start_time);
+  }
+
+  tracing::TracingSamplerProfiler* GetTracingSamplerProfiler(
+      IOSTracingController& instance) {
+    return instance.tracing_sampler_profiler_.get();
   }
 
   base::test::TaskEnvironment task_environment_;
@@ -540,4 +554,94 @@ TEST_F(IOSTracingControllerTest, FieldScenarioEmitsMetadata) {
       expected_trigger_hash);
   ASSERT_TRUE(trigger_result.ok()) << trigger_result.error();
   EXPECT_GE(trigger_result.result().size(), 2u);
+}
+
+// Tests that privacy-filtered traces preserve the browser process type when
+// set prior to IOSTracingController initialization.
+TEST_F(IOSTracingControllerTest, PrivacyFilteredTracePreservesProcessType) {
+  tracing_controller_.reset();
+  base::CurrentProcess::GetInstance().SetProcessType(
+      base::CurrentProcessType::PROCESS_BROWSER);
+  base::ScopedClosureRunner reset_process_type(base::BindOnce([]() {
+    base::CurrentProcess::GetInstance().SetProcessType(
+        base::CurrentProcessType::PROCESS_UNSPECIFIED);
+  }));
+  tracing_controller_ = std::make_unique<IOSTracingControllerForTesting>();
+
+  base::trace_event::TraceConfig base_config(
+      "base", base::trace_event::RECORD_CONTINUOUSLY);
+  base_config.SetTraceBufferSizeInBytes(base::MiB(1));
+  perfetto::TraceConfig config = tracing::GetDefaultPerfettoConfig(
+      base_config, /*privacy_filtering_enabled=*/true,
+      /*convert_to_legacy_json=*/false, /*json_agent_label_filter=*/"");
+
+  auto tracing_session =
+      perfetto::Tracing::NewTrace(perfetto::kInProcessBackend);
+  tracing_session->Setup(config);
+
+  tracing_session->StartBlocking();
+  {
+    TRACE_EVENT("base", "BrowserProcessTestEvent");
+  }
+  ASSERT_TRUE(tracing_session->FlushBlocking());
+  tracing_session->StopBlocking();
+
+  std::vector<char> trace_data = tracing_session->ReadTraceBlocking();
+  ASSERT_FALSE(trace_data.empty());
+
+  bool found_browser_process_type = false;
+  perfetto::protos::pbzero::Trace::Decoder trace(
+      reinterpret_cast<const uint8_t*>(trace_data.data()), trace_data.size());
+  for (auto it = trace.packet(); !!it; ++it) {
+    perfetto::protos::pbzero::TracePacket::Decoder packet(*it);
+    if (!packet.has_track_descriptor()) {
+      continue;
+    }
+    perfetto::protos::pbzero::TrackDescriptor::Decoder track_desc(
+        packet.track_descriptor());
+    if (track_desc.has_chrome_process()) {
+      perfetto::protos::pbzero::ChromeProcessDescriptor::Decoder chrome_proc(
+          track_desc.chrome_process());
+      if (chrome_proc.process_type() ==
+          static_cast<int32_t>(base::CurrentProcessType::PROCESS_BROWSER)) {
+        found_browser_process_type = true;
+      }
+    }
+  }
+  EXPECT_TRUE(found_browser_process_type);
+}
+
+// Tests that developer traces capture main-thread CPU stack samples.
+TEST_F(IOSTracingControllerTest, DeveloperTraceRecordsCpuSamples) {
+  auto& instance = IOSTracingController::GetInstance();
+  auto* sampler_profiler = GetTracingSamplerProfiler(instance);
+  ASSERT_NE(sampler_profiler, nullptr);
+
+  // Wait for the background sampling thread to record at least one sample
+  // before flushing and stopping the session.
+  base::RunLoop sample_run_loop;
+  sampler_profiler->SetSampleCallbackForTesting(sample_run_loop.QuitClosure());
+
+  perfetto::TraceConfig config = instance.CreateDeveloperTraceConfig();
+  auto tracing_session =
+      perfetto::Tracing::NewTrace(perfetto::kInProcessBackend);
+  tracing_session->Setup(config);
+  tracing_session->StartBlocking();
+  sample_run_loop.Run();
+  ASSERT_TRUE(tracing_session->FlushBlocking());
+  tracing_session->StopBlocking();
+
+  std::vector<char> trace_data = tracing_session->ReadTraceBlocking();
+  ASSERT_FALSE(trace_data.empty());
+
+  base::test::TestTraceProcessorImpl ttp;
+  ASSERT_TRUE(ttp.ParseTrace(trace_data).ok());
+
+  auto sample_result =
+      ttp.ExecuteQuery("SELECT count(*) FROM cpu_profile_stack_sample");
+  ASSERT_TRUE(sample_result.ok()) << sample_result.error();
+  ASSERT_EQ(sample_result.result().size(), 2u);
+  int sample_count = 0;
+  ASSERT_TRUE(base::StringToInt(sample_result.result()[1][0], &sample_count));
+  EXPECT_GE(sample_count, 1);
 }

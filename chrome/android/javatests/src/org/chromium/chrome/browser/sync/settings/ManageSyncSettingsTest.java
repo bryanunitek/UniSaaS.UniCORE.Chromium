@@ -101,11 +101,11 @@ import org.chromium.chrome.browser.device_reauth.ReauthenticatorBridge;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
+import org.chromium.chrome.browser.intents.BrowserIntentUtils;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridge;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridgeJni;
-import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.regional_capabilities.RegionalCapabilitiesServiceFactory;
 import org.chromium.chrome.browser.settings.MainSettings;
 import org.chromium.chrome.browser.settings.SettingsActivityInterface;
@@ -268,7 +268,8 @@ public class ManageSyncSettingsTest {
                     Mockito.when(
                                     mUnifiedConsentServiceBridgeMock
                                             .isUrlKeyedAnonymizedDataCollectionEnabled(
-                                                    ProfileManager.getLastUsedRegularProfile()))
+                                                    mCtaTestRule.getProfile(
+                                                            /* incognito= */ false)))
                             .thenReturn(true);
                 });
         ServiceLoaderUtil.setInstanceForTesting(
@@ -1628,7 +1629,7 @@ public class ManageSyncSettingsTest {
         ThreadUtils.runOnUiThreadBlocking(
                 () -> {
                     PrefService prefService =
-                            UserPrefs.get(ProfileManager.getLastUsedRegularProfile());
+                            UserPrefs.get(mCtaTestRule.getProfile(/* incognito= */ false));
                     prefService.setBoolean(SyncPrefNames.SYNC_MANAGED, true);
                     Assert.assertTrue(syncService.isSyncDisabledByEnterprisePolicy());
                 });
@@ -1834,7 +1835,8 @@ public class ManageSyncSettingsTest {
                 /* openAsWindow= */ false,
                 allOf(
                         IntentMatchers.hasData(UrlConstantResolver.getOriginalNtpUrl()),
-                        IntentMatchers.hasExtra(IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, true)));
+                        IntentMatchers.hasExtra(
+                                BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, true)));
     }
 
     @Test
@@ -1845,7 +1847,7 @@ public class ManageSyncSettingsTest {
                 /* openAsWindow= */ true,
                 allOf(
                         IntentMatchers.hasExtra(
-                                IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true),
+                                BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_WINDOW, true),
                         IntentMatchers.hasExtra(
                                 IntentHandler.EXTRA_NEW_WINDOW_APP_SOURCE,
                                 NewWindowAppSource.SETTINGS)));
@@ -1891,7 +1893,7 @@ public class ManageSyncSettingsTest {
                     allOf(
                             IntentMatchers.hasData(ManageSyncSettings.INCOGNITO_HELP_URL),
                             IntentMatchers.hasExtra(
-                                    IntentHandler.EXTRA_OPEN_NEW_INCOGNITO_TAB, false)));
+                                    BrowserIntentUtils.EXTRA_OPEN_NEW_INCOGNITO_TAB, false)));
         } finally {
             Intents.release();
         }
@@ -2063,6 +2065,6 @@ public class ManageSyncSettingsTest {
     /** Returns whether the extensions sync item should be shown. */
     private boolean shouldShowExtensionsItem() {
         return ThreadUtils.runOnUiThreadBlocking(
-                () -> ExtensionUi.isEnabled(ProfileManager.getLastUsedRegularProfile()));
+                () -> ExtensionUi.isEnabled(mCtaTestRule.getProfile(/* incognito= */ false)));
     }
 }

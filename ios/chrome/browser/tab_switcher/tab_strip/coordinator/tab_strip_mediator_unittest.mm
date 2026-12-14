@@ -7,9 +7,13 @@
 #import <UIKit/UIKit.h>
 
 #import "base/memory/raw_ptr.h"
+#import "base/memory/weak_ptr.h"
+#import "base/run_loop.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
 #import "base/test/ios/wait_util.h"
 #import "base/test/metrics/histogram_tester.h"
+#import "base/test/run_until.h"
 #import "base/test/scoped_feature_list.h"
 #import "base/test/test_timeouts.h"
 #import "components/collaboration/test_support/mock_messaging_backend_service.h"
@@ -128,6 +132,14 @@ bool ColorsAreEqual(const UIColor* color1, const UIColor* color2) {
              isEqual:[c2 resolvedColorWithTraitCollection:lightTrait]] &&
          [[c1 resolvedColorWithTraitCollection:darkTrait]
              isEqual:[c2 resolvedColorWithTraitCollection:darkTrait]];
+}
+
+// Runs all tasks already posted to the current sequence.
+void FlushCurrentSequence() {
+  base::RunLoop run_loop;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, run_loop.QuitClosure());
+  run_loop.Run();
 }
 
 }  // namespace
@@ -1027,6 +1039,61 @@ TEST_F(TabStripMediatorTest, CollapseExpandGroup) {
   EXPECT_TRUE([consumer_.expandedItems containsObject:group_item_identifier]);
 }
 
+// Tests that activating a tab in a collapsed group expands it only if it is
+// still active when the posted task runs, preserving concurrent visual updates.
+TEST_F(TabStripMediatorTest, ActivateTabInCollapsedGroupExpandsGroup) {
+  AddWebState();
+  AddWebState();
+  const tab_groups::TabGroupVisualData initial_visual_data(
+      u"Initial", tab_groups::TabGroupColorId::kBlue, /*is_collapsed=*/true);
+  const TabGroup* group = web_state_list_->CreateGroup(
+      {0}, initial_visual_data, TabGroupId::GenerateNew());
+  TabGroupItem* group_item = [[TabGroupItem alloc] initWithTabGroup:group];
+  TabStripItemIdentifier* group_item_identifier =
+      [TabStripItemIdentifier groupIdentifier:group_item];
+
+  InitializeMediator();
+
+  // Switching away before the posted task runs keeps the group collapsed.
+  web_state_list_->ActivateWebStateAt(0);
+  web_state_list_->ActivateWebStateAt(1);
+  FlushCurrentSequence();
+  EXPECT_TRUE(group->visual_data().is_collapsed());
+
+  // Activating the tab expands the group without clobbering visual updates.
+  web_state_list_->ActivateWebStateAt(0);
+  const tab_groups::TabGroupVisualData updated_visual_data(
+      u"Updated", tab_groups::TabGroupColorId::kRed, /*is_collapsed=*/true);
+  web_state_list_->UpdateGroupVisualData(group, updated_visual_data);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !group->visual_data().is_collapsed(); }));
+
+  EXPECT_EQ(u"Updated", group->visual_data().title());
+  EXPECT_EQ(tab_groups::TabGroupColorId::kRed, group->visual_data().color());
+  EXPECT_TRUE([consumer_.expandedItems containsObject:group_item_identifier]);
+}
+
+// Tests that closing a collapsed group after activating its tab and before the
+// posted expand task runs does not crash.
+TEST_F(TabStripMediatorTest,
+       CloseCollapsedGroupBeforeExpandTaskRunsDoesNotCrash) {
+  AddWebState();
+  AddWebState();
+  const tab_groups::TabGroupVisualData collapsed_visual_data(
+      u"Group", tab_groups::TabGroupColorId::kBlue, /*is_collapsed=*/true);
+  const TabGroup* group = web_state_list_->CreateGroup(
+      {0}, collapsed_visual_data, TabGroupId::GenerateNew());
+  base::WeakPtr<const TabGroup> weak_group = group->GetWeakPtr();
+
+  InitializeMediator();
+
+  web_state_list_->ActivateWebStateAt(0);
+  web_state_list_->CloseWebStateAt(0, WebStateList::ClosingReason::kUserAction);
+  ASSERT_FALSE(weak_group);
+
+  FlushCurrentSequence();
+}
+
 // Tests that the appropriate command is sent when renaming an existing group.
 TEST_F(TabStripMediatorTest, RenameGroup) {
   AddWebState();
@@ -1093,50 +1160,6 @@ TEST_F(TabStripMediatorTest, AddTabInGroupOutsideOfGroup) {
   EXPECT_EQ(group, web_state_list_->GetGroupOfWebStateAt(2));
   EXPECT_EQ(original_web_state, web_state_list_->GetWebStateAt(3));
   EXPECT_EQ(nullptr, web_state_list_->GetGroupOfWebStateAt(3));
-}
-
-// Tests that ungrouping tabs in a group works.
-TEST_F(TabStripMediatorTest, UngroupTabs) {
-  AddWebState();
-  AddWebState();
-  const TabGroup* group =
-      web_state_list_->CreateGroup({0, 1}, {}, TabGroupId::GenerateNew());
-  TabGroupItem* groupItem = [[TabGroupItem alloc] initWithTabGroup:group];
-
-  InitializeMediator();
-
-  ASSERT_EQ(1, web_state_list_->active_index());
-  ASSERT_EQ(2, web_state_list_->count());
-  ASSERT_TRUE(web_state_list_->ContainsGroup(group));
-
-  [mediator_ ungroupGroup:groupItem];
-
-  // Check model is updated.
-  EXPECT_EQ(1, web_state_list_->active_index());
-  EXPECT_EQ(2, web_state_list_->count());
-  EXPECT_FALSE(web_state_list_->ContainsGroup(group));
-}
-
-// Tests that deleting a group works.
-TEST_F(TabStripMediatorTest, DeleteGroup) {
-  AddWebState();
-  AddWebState();
-  const TabGroup* group =
-      web_state_list_->CreateGroup({0, 1}, {}, TabGroupId::GenerateNew());
-  TabGroupItem* groupItem = [[TabGroupItem alloc] initWithTabGroup:group];
-
-  InitializeMediator();
-
-  ASSERT_EQ(1, web_state_list_->active_index());
-  ASSERT_EQ(2, web_state_list_->count());
-  ASSERT_TRUE(web_state_list_->ContainsGroup(group));
-
-  [mediator_ deleteGroup:groupItem];
-
-  // Check model is updated.
-  EXPECT_EQ(WebStateList::kInvalidIndex, web_state_list_->active_index());
-  EXPECT_EQ(0, web_state_list_->count());
-  EXPECT_FALSE(web_state_list_->ContainsGroup(group));
 }
 
 // Tests that closing a group works.

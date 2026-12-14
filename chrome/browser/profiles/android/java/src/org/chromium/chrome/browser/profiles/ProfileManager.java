@@ -171,6 +171,18 @@ public class ProfileManager {
     }
 
     /**
+     * If a profile with the given path is currently managed by {@code ProfileManager} and fully
+     * initialized, returns the corresponding {@link Profile} object; otherwise returns null. Must
+     * be called on the UI thread after native is initialized.
+     *
+     * @param path The full path to the profile directory (not the base name).
+     */
+    public static @Nullable Profile getProfileByPath(String path) {
+        ThreadUtils.assertOnUiThread();
+        return ProfileManagerJni.get().getProfileByPath(path);
+    }
+
+    /**
      * Asynchronously creates a new profile in the next available multiprofile directory. Must only
      * be called if {@code kAndroidMultiprofile} is enabled.
      *
@@ -217,6 +229,16 @@ public class ProfileManager {
         if (sObservers != null) sObservers.clear();
     }
 
+    /**
+     * Schedules all non-initial profiles in {@link ProfileAttributesStorage} for deletion and
+     * returns true once none remain in storage. Loaded regular profiles stay in memory until the
+     * process exits.
+     */
+    public static boolean deleteSecondaryProfilesForTesting() {
+        ThreadUtils.assertOnUiThread();
+        return ProfileManagerJni.get().deleteSecondaryProfilesForTesting();
+    }
+
     @NativeMethods
     public interface Natives {
         Profile getLastUsedRegularProfile();
@@ -228,9 +250,14 @@ public class ProfileManager {
         @JniType("std::vector<Profile*>")
         List<Profile> getLoadedProfiles();
 
+        @JniType("Profile*")
+        @Nullable Profile getProfileByPath(@JniType("std::string") String path);
+
         void createMultiProfileAsync(
                 @JniType("std::u16string") String name,
                 @JniType("base::OnceCallback<void(Profile*)>")
                         Callback<@Nullable Profile> initializedCallback);
+
+        boolean deleteSecondaryProfilesForTesting();
     }
 }

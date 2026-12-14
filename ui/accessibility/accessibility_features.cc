@@ -75,6 +75,24 @@ bool IsAccessibilityMapToNewClassNamesEnabled() {
       ::features::kAccessibilityMapToNewClassNames);
 }
 
+BASE_FEATURE(kAccessibilityMapToNewLandmarkClassNames,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsAccessibilityMapToNewLandmarkClassNamesEnabled() {
+  return base::FeatureList::IsEnabled(
+      ::features::kAccessibilityMapToNewLandmarkClassNames);
+}
+
+BASE_FEATURE(kAccessibilityDeprecateLandmarkRoleDescriptions,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+bool ShouldDeprecateLandmarkRoleDescriptions() {
+  // Only deprecate roleDescription when the new landmark classNames are
+  // enabled. Check the deprecation feature last so clients without the
+  // mapping flag do not activate a field trial for it.
+  return IsAccessibilityMapToNewLandmarkClassNamesEnabled() &&
+         base::FeatureList::IsEnabled(
+             ::features::kAccessibilityDeprecateLandmarkRoleDescriptions);
+}
+
 BASE_FEATURE(kAccessibilityTreeForViews, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsAccessibilityTreeForViewsEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityTreeForViews);
@@ -265,7 +283,7 @@ BASE_FEATURE(kAccessibilityMagnificationFollowsFocusKeyboardAttached,
 BASE_FEATURE(kAccessibilityMagnificationFollowsFocusNoKeyboard,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kAccessibilityAndroidMath, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kAccessibilityAndroidMath, base::FEATURE_ENABLED_BY_DEFAULT);
 bool IsAccessibilityAndroidMathEnabled() {
   return base::FeatureList::IsEnabled(::features::kAccessibilityAndroidMath);
 }
@@ -395,11 +413,9 @@ bool IsReadAnythingOmniboxChipEnabled() {
   return base::FeatureList::IsEnabled(::features::kReadAnythingOmniboxChip);
 }
 
-BASE_FEATURE(kReadAnythingTranslateEntryPoint,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-bool IsReadAnythingTranslateEntryPointEnabled() {
-  return base::FeatureList::IsEnabled(
-      ::features::kReadAnythingTranslateEntryPoint);
+BASE_FEATURE(kReadAnythingTranslation, base::FEATURE_DISABLED_BY_DEFAULT);
+bool IsReadAnythingTranslationEnabled() {
+  return base::FeatureList::IsEnabled(::features::kReadAnythingTranslation);
 }
 
 BASE_FEATURE(kHatsReadingModeSurvey, base::FEATURE_DISABLED_BY_DEFAULT);

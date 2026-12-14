@@ -31,6 +31,7 @@ import static org.mockito.Mockito.when;
 
 import android.app.Activity;
 import android.content.ClipDescription;
+import android.graphics.Canvas;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.SystemClock;
@@ -506,6 +507,35 @@ public class VerticalTabListCoordinatorUnitTest {
     }
 
     @Test
+    @EnableFeatures(ChromeFeatureList.TAB_UI_DATA_VIRTUALIZATION)
+    public void testConstructor_SpineIgnoresCurrentModel() {
+        Tab tab = prepareMockTab(mMockTab1, TAB_ID_1);
+        when(mTabModel.getRepresentativeTabList()).thenReturn(List.of(tab));
+        when(mTabModel.iterator()).thenReturn(List.of(tab).iterator());
+        when(mTabModel.getCount()).thenReturn(1);
+        when(mTabModel.getTabAt(0)).thenReturn(tab);
+        when(mTabModel.getTabById(TAB_ID_1)).thenReturn(tab);
+        createCoordinator();
+
+        TabListRecyclerView recyclerView =
+                mCoordinator.getView().findViewById(R.id.tab_list_recycler_view);
+        assertEquals(1, recyclerView.getAdapter().getItemCount());
+        VerticalTabGroupSpineDecoration spineDecoration = null;
+        for (int i = 0; i < recyclerView.getItemDecorationCount(); i++) {
+            if (recyclerView.getItemDecorationAt(i)
+                    instanceof VerticalTabGroupSpineDecoration decoration) {
+                spineDecoration = decoration;
+                break;
+            }
+        }
+        assertNotNull(spineDecoration);
+
+        clearInvocations(mTabModelSelector);
+        spineDecoration.onDraw(mock(Canvas.class), recyclerView, new RecyclerView.State());
+        verify(mTabModelSelector, never()).getCurrentModel();
+    }
+
+    @Test
     public void testDestroy() {
         doNothing().when(mTabModelSelector).addObserver(mSelectorObserverCaptor.capture());
         createCoordinator();
@@ -875,7 +905,8 @@ public class VerticalTabListCoordinatorUnitTest {
                 handled);
 
         ArgumentCaptor<RectProvider> rectCaptor = ArgumentCaptor.forClass(RectProvider.class);
-        verify(mTabGroupContextMenuCoordinator).showMenu(rectCaptor.capture(), eq(TAB_GROUP_ID));
+        verify(mTabGroupContextMenuCoordinator)
+                .showMenu(rectCaptor.capture(), eq(TabGroupId.fromRawToken(TAB_GROUP_ID)));
 
         Rect descriptiveBoundRect = rectCaptor.getValue().getRect();
         assertEquals("Width must be exactly 1 pixel.", 1, descriptiveBoundRect.width());
@@ -919,7 +950,8 @@ public class VerticalTabListCoordinatorUnitTest {
         mCoordinator.showTabGroupHeaderContextMenuForGroupIdForTesting(TAB_GROUP_ID);
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
 
-        verify(mTabGroupContextMenuCoordinator).showMenu(any(RectProvider.class), eq(TAB_GROUP_ID));
+        verify(mTabGroupContextMenuCoordinator)
+                .showMenu(any(RectProvider.class), eq(TabGroupId.fromRawToken(TAB_GROUP_ID)));
 
         if (mCoordinator.getTabGroupContextMenuCoordinatorForTesting() != null) {
             mCoordinator.getTabGroupContextMenuCoordinatorForTesting().destroy();
@@ -1224,7 +1256,8 @@ public class VerticalTabListCoordinatorUnitTest {
         actionButtonData.tabActionListener.run(
                 mockButtonView, TAB_ID_1, /* triggeringMotion= */ null);
 
-        verify(mTabGroupContextMenuCoordinator).showMenu(any(RectProvider.class), eq(tabGroupId));
+        verify(mTabGroupContextMenuCoordinator)
+                .showMenu(any(RectProvider.class), eq(TabGroupId.fromRawToken(tabGroupId)));
         assertTrue(
                 userActionTester
                         .getActions()
@@ -2918,7 +2951,8 @@ public class VerticalTabListCoordinatorUnitTest {
         assertTrue(mCoordinator.openKeyboardFocusedContextMenu());
 
         ArgumentCaptor<RectProvider> rectCaptor = ArgumentCaptor.forClass(RectProvider.class);
-        verify(mTabGroupContextMenuCoordinator).showMenu(rectCaptor.capture(), eq(tabGroupId));
+        verify(mTabGroupContextMenuCoordinator)
+                .showMenu(rectCaptor.capture(), eq(TabGroupId.fromRawToken(tabGroupId)));
         assertNotNull(rectCaptor.getValue());
     }
 

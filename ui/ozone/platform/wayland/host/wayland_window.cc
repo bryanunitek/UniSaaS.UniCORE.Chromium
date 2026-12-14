@@ -499,7 +499,6 @@ void WaylandWindow::Show(bool inactive) {
   // Initially send the window geometry. After this, we only update window
   // geometry when the value in latched_state_ updates.
   SetWindowGeometry(latched_state_);
-  frame_manager_->OnWindowVisibilityChanged();
   frame_manager_->MaybeProcessPendingFrame();
 }
 
@@ -1218,39 +1217,6 @@ const WaylandWindow* WaylandWindow::GetRootParentWindow() const {
   return parent_window_ ? parent_window_->GetRootParentWindow() : this;
 }
 
-void WaylandWindow::OnEnteredOutput() {
-  OnEnteredOutputsChanged();
-}
-
-void WaylandWindow::OnLeftOutput() {
-  OnEnteredOutputsChanged();
-}
-
-void WaylandWindow::OnEnteredOutputsChanged() {
-  // Popups and bubbles take their entered outputs from the parent window, so
-  // ignore output enter/leave events on them directly.
-  if (AsWaylandPopup() || AsWaylandBubble()) {
-    return;
-  }
-  auto weak_this = AsWeakPtr();
-  OnEnteredOutputScaleChanged();
-  if (!weak_this || shutting_down_) {
-    return;
-  }
-
-  // Wayland clients don't know the window position, so moving the window to
-  // another output doesn't change the origin of its bounds. Notify the
-  // delegate as if the window moved so that it updates state that depends on
-  // the window's display, e.g. window.screen.
-  const auto preferred_output_id = GetPreferredEnteredOutputId();
-  if (!preferred_output_id ||
-      preferred_output_id == last_preferred_entered_output_id_) {
-    return;
-  }
-  last_preferred_entered_output_id_ = preferred_output_id;
-  delegate_->OnBoundsChanged({/*origin_changed=*/true});
-}
-
 WaylandWindow* WaylandWindow::GetTopMostChildWindow() {
   return child_popup_ ? child_popup_->GetTopMostChildWindow() : this;
 }
@@ -1566,6 +1532,9 @@ void WaylandWindow::ProcessPendingConfigureState(uint32_t serial) {
   }
   if (pending_configure_state_.tiled_edges.has_value()) {
     state.tiled_edges = pending_configure_state_.tiled_edges.value();
+  }
+  if (pending_configure_state_.wm_capabilities.has_value()) {
+    state.wm_capabilities = pending_configure_state_.wm_capabilities.value();
   }
 
   if (state.bounds_dip.IsEmpty() &&

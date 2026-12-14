@@ -18,6 +18,7 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/debug/alias.h"
 #include "base/debug/dump_without_crashing.h"
 #include "base/feature_list.h"
@@ -50,6 +51,7 @@
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "cc/trees/browser_controls_params.h"
 #include "cc/trees/render_frame_metadata.h"
+#include "components/input/cursor_manager.h"
 #include "components/input/dispatch_to_renderer_callback.h"
 #include "components/input/features.h"
 #include "components/input/input_constants.h"
@@ -123,6 +125,7 @@
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/common/drop_data.h"
+#include "content/public/common/page_visibility_state.h"
 #include "content/public/common/result_codes.h"
 #include "gpu/GLES2/gl2extchromium.h"
 #include "gpu/command_buffer/service/gpu_switches.h"
@@ -150,6 +153,7 @@
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
 #include "ui/base/clipboard/clipboard_constants.h"
 #include "ui/base/cursor/cursor.h"
+#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
 #include "ui/base/dragdrop/mojom/drag_drop_types.mojom.h"
 #include "ui/base/ime/mojom/text_input_state.mojom.h"
 #include "ui/base/mojom/menu_source_type.mojom-forward.h"
@@ -164,12 +168,14 @@
 #include "ui/events/event.h"
 #include "ui/events/keycodes/dom/dom_code.h"
 #include "ui/gfx/color_space.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/geometry/vector2d_conversions.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/image/image_skia_operations.h"
 #include "ui/gfx/skbitmap_operations.h"
 #include "ui/snapshot/snapshot.h"
 
@@ -258,6 +264,25 @@ class RenderWidgetHostIteratorImpl : public RenderWidgetHostIterator,
   std::vector<RenderWidgetHostID> hosts_;
   size_t current_index_ = 0;
 };
+
+bool IsWidgetInOutermostMainFrameProcess(RenderWidgetHostImpl& widget) {
+  auto* frame_tree = widget.frame_tree();
+  if (!frame_tree ||
+      (!frame_tree->is_primary() && !frame_tree->is_prerendering())) {
+    return false;
+  }
+  auto* main_frame = frame_tree->GetMainFrame();
+  if (!main_frame) {
+    return false;
+  }
+  // Include new main-frame widgets before they become the current main frame.
+  if (widget.owner_delegate()) {
+    return true;
+  }
+  // This process already receives the metadata. Blink filters individual frames
+  // so shared widgets retain it for same-origin descendants.
+  return widget.GetProcess() == main_frame->GetProcess();
+}
 
 std::vector<DropData::Metadata> DropDataToMetaData(const DropData& drop_data) {
   std::vector<DropData::Metadata> metadata;
@@ -416,6 +441,27 @@ gfx::Rect ClampPopupBounds(const gfx::Rect& bounds) {
   clamped.set_width(std::min(clamped.width(), kMaxPopupWidthOrHeight));
   clamped.set_height(std::min(clamped.height(), kMaxPopupWidthOrHeight));
   return clamped;
+}
+
+// The platform draws a renderer-supplied drag image at `cursor_offset` from the
+// pointer, and does not clip it to the web contents. Crop the image to its
+// top-left `kMaxDragImageSize` region and clamp `cursor_offset` to the cropped
+// image, so that the image stays small and the pointer is always within it.
+// ash::DragDropController::SetDragImage() applies the same limits on ChromeOS.
+void ClampDragImage(gfx::ImageSkia& image, gfx::Vector2d& cursor_offset) {
+  if (!base::FeatureList::IsEnabled(features::kClampDragImage) ||
+      image.isNull()) {
+    return;
+  }
+
+  if (image.width() > blink::kMaxDragImageSize.width() ||
+      image.height() > blink::kMaxDragImageSize.height()) {
+    image = gfx::ImageSkiaOperations::ExtractSubset(
+        image, gfx::Rect(blink::kMaxDragImageSize));
+  }
+  cursor_offset =
+      gfx::Vector2d(std::clamp(cursor_offset.x(), 0, image.width()),
+                    std::clamp(cursor_offset.y(), 0, image.height()));
 }
 
 }  // namespace
@@ -925,6 +971,16 @@ void RenderWidgetHostImpl::WasHidden() {
         blink::mojom::PointerLockResult::kWrongDocument);
   }
 
+  {
+    const bool is_outermost_primary_main_frame =
+        owner_delegate_ && owner_delegate_->IsMainFrameActive() &&
+        frame_tree_ && frame_tree_->is_primary() && view_ &&
+        !view_->IsRenderWidgetHostViewChildFrame();
+    if (!StopAutoscrollAndCancelIfNeeded(is_outermost_primary_main_frame)) {
+      return;
+    }
+  }
+
   TRACE_EVENT0("renderer_host", "RenderWidgetHostImpl::WasHidden");
   is_hidden_ = true;
 
@@ -1175,6 +1231,32 @@ blink::VisualProperties RenderWidgetHostImpl::GetVisualProperties() {
   if (is_frame_widget) {
     visual_properties.display_mode = delegate_->GetDisplayMode();
     visual_properties.application_context = delegate_->GetApplicationContext();
+    if ((visual_properties.application_context !=
+             blink::mojom::ApplicationContext::kNone ||
+         visual_properties.display_mode !=
+             blink::mojom::DisplayMode::kBrowser) &&
+        !IsWidgetInOutermostMainFrameProcess(*this)) {
+      visual_properties.application_context =
+          blink::mojom::ApplicationContext::kNone;
+      if (base::FeatureList::IsEnabled(
+              blink::features::kDisplayModeApplication)) {
+        switch (visual_properties.display_mode) {
+          case blink::mojom::DisplayMode::kStandalone:
+          case blink::mojom::DisplayMode::kMinimalUi:
+          case blink::mojom::DisplayMode::kWindowControlsOverlay:
+          case blink::mojom::DisplayMode::kTabbed:
+          case blink::mojom::DisplayMode::kUnframed:
+            visual_properties.display_mode =
+                blink::mojom::DisplayMode::kBrowser;
+            break;
+          case blink::mojom::DisplayMode::kUndefined:
+          case blink::mojom::DisplayMode::kBrowser:
+          case blink::mojom::DisplayMode::kFullscreen:
+          case blink::mojom::DisplayMode::kPictureInPicture:
+            break;
+        }
+      }
+    }
   } else {
     visual_properties.display_mode = blink::mojom::DisplayMode::kBrowser;
   }
@@ -1383,6 +1465,12 @@ bool RenderWidgetHostImpl::SynchronizeVisualProperties(
   if (owner_delegate_ && !owner_delegate_->IsMainFrameActive()) {
     return false;
   }
+  if (view_ && !view_->destroy_pending() &&
+      view_.get() == view_->GetRootView()) {
+    if (input::CursorManager* cursor_manager = view_->GetCursorManager()) {
+      cursor_manager->RefreshCursor();
+    }
+  }
   // Sending VisualProperties are deferred until we have a connection to a
   // renderer-side Widget to send them to. Further, if we're waiting for the
   // renderer to show (aka Init()) the widget then we defer sending updates
@@ -1490,11 +1578,15 @@ void RenderWidgetHostImpl::GotFocus() {
 }
 
 void RenderWidgetHostImpl::LostFocus() {
+  has_lost_focus_ = true;
+  base::WeakPtr<RenderWidgetHostImpl> weak_this = weak_factory_.GetWeakPtr();
   Blur();
+  if (!weak_this) {
+    return;
+  }
   if (owner_delegate_) {
     owner_delegate_->RenderWidgetLostFocus();
   }
-  has_lost_focus_ = true;
 }
 
 void RenderWidgetHostImpl::Focus() {
@@ -1534,7 +1626,14 @@ void RenderWidgetHostImpl::Blur() {
       focused_widget->frame_tree() == frame_tree_) {
     return;
   }
-  focused_widget->SetPageFocus(false);
+  base::WeakPtr<RenderWidgetHostImpl> weak_focused =
+      focused_widget->GetWeakPtr();
+  if (!StopAutoscrollAndCancelIfNeeded(/*tab_wide=*/true)) {
+    return;
+  }
+  if (weak_focused) {
+    weak_focused->SetPageFocus(false);
+  }
 }
 
 void RenderWidgetHostImpl::FlushForTesting() {
@@ -1568,6 +1667,10 @@ void RenderWidgetHostImpl::SetPageFocus(bool focused) {
     if (auto* touch_emulator =
             GetTouchEmulator(/*create_if_necessary=*/false)) {
       touch_emulator->CancelTouch();
+    }
+
+    if (!StopAutoscrollAndCancelIfNeeded(/*tab_wide=*/false)) {
+      return;
     }
   } else if (keyboard_lock_allowed_) {
     LockKeyboard();
@@ -1624,6 +1727,15 @@ void RenderWidgetHostImpl::LostPointerLock() {
 }
 
 void RenderWidgetHostImpl::SendPointerLockLost() {
+  if (view_) {
+    if (RenderWidgetHostViewBase* root_view = view_->GetRootView();
+        root_view && !root_view->destroy_pending()) {
+      if (input::CursorManager* cursor_manager =
+              root_view->GetCursorManager()) {
+        cursor_manager->ClearCursorPosition();
+      }
+    }
+  }
   pointer_lock_context_.reset();
 }
 
@@ -1722,6 +1834,25 @@ void RenderWidgetHostImpl::SetNewContentRenderingTimeoutForTesting(
 }
 
 void RenderWidgetHostImpl::ForwardMouseEvent(const WebMouseEvent& mouse_event) {
+  if (view_ && !view_->destroy_pending()) {
+    if (RenderWidgetHostViewBase* root_view = view_->GetRootView();
+        root_view && !root_view->destroy_pending() &&
+        !root_view->IsPointerLocked()) {
+      if (input::CursorManager* cursor_manager =
+              root_view->GetCursorManager()) {
+        if (root_view == view_.get()) {
+          cursor_manager->UpdateCursorPositionForMouseEvent(mouse_event);
+        } else if (mouse_event.GetType() != WebInputEvent::Type::kMouseLeave) {
+          if (gfx::PointF root_point; view_->TransformPointToCoordSpaceForView(
+                  mouse_event.PositionInWidget(), root_view, &root_point)) {
+            cursor_manager->UpdateCursorPosition(root_point);
+          } else {
+            cursor_manager->ClearCursorPosition();
+          }
+        }
+      }
+    }
+  }
   // Detect delegate possibly destroying `this` in `PreHandleMouseEvent()`.
   const auto weak_this = weak_factory_.GetWeakPtr();
   ForwardMouseEventWithLatencyInfo(mouse_event, ui::LatencyInfo());
@@ -1744,6 +1875,17 @@ void RenderWidgetHostImpl::ForwardMouseEventWithLatencyInfo(
   CHECK_GE(mouse_event.GetType(), WebInputEvent::Type::kMouseTypeFirst);
   CHECK_LE(mouse_event.GetType(), WebInputEvent::Type::kMouseTypeLast);
 
+  if (view_ && !view_->destroy_pending() &&
+      view_->GetRootView() == view_.get() &&
+      (!delegate_ || !delegate_->IsWidgetForPrimaryMainFrame(this) ||
+       !GetInputEventRouter()) &&
+      !view_->IsPointerLocked()) {
+    if (input::CursorManager* cursor_manager = view_->GetCursorManager();
+        cursor_manager && !cursor_manager->HasViewUnderCursorOverride()) {
+      cursor_manager->UpdateCursorPositionForMouseEvent(mouse_event);
+    }
+  }
+
   for (auto& mouse_event_callback : mouse_event_callbacks_) {
     if (mouse_event_callback.Run(mouse_event)) {
       return;
@@ -1757,18 +1899,9 @@ void RenderWidgetHostImpl::ForwardMouseEventWithLatencyInfo(
   // Dismiss any active unbounded surface if a mouse click occurs outside of
   // its window bounds.
   if (mouse_event.GetType() == WebInputEvent::Type::kMouseDown && GetView()) {
-    if (auto* root_view = GetView()->GetRootView()) {
-      if (root_view->HasActiveUnboundedSurface()) {
-        if (UnboundedSurfaceWindow* unbounded_window =
-                root_view->GetUnboundedSurfaceWindow()) {
-          gfx::PointF screen_point = mouse_event.PositionInScreen();
-          if (!unbounded_window->GetBounds().Contains(
-                  gfx::ToFlooredPoint(screen_point))) {
-            root_view->DismissUnboundedSurface();
-          }
-        }
-      }
-    }
+    const gfx::PointF point = mouse_event.PositionInWidget();
+    GetView()->MaybeDismissUnboundedSurfaceForPoints(base::span_from_ref(point),
+                                                     /*is_touch=*/false);
   }
 
   // Protect against delegate handling possibly destroying `this`.
@@ -1910,20 +2043,26 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
     return;
   }
 
+  const ui::DomCode dom_code = static_cast<ui::DomCode>(key_event.dom_code);
+  const bool is_key_down =
+      key_event.GetType() == WebKeyboardEvent::Type::kRawKeyDown ||
+      key_event.GetType() == WebKeyboardEvent::Type::kKeyDown;
+  const auto weak_this = weak_factory_.GetWeakPtr();
+
   // Dismiss any active unbounded surface when the Escape key is pressed.
-  if (GetView() &&
-      (key_event.GetType() == WebInputEvent::Type::kRawKeyDown ||
-       key_event.GetType() == WebInputEvent::Type::kKeyDown) &&
+  if (GetView() && is_key_down &&
       key_event.windows_key_code == ui::VKEY_ESCAPE) {
     if (auto* root_view = GetView()->GetRootView()) {
       if (root_view->HasActiveUnboundedSurface()) {
         root_view->DismissUnboundedSurface();
+        if (weak_this) {
+          weak_this->StopAutoscrollOnKeyDown(is_key_down,
+                                             /*cancel_unlocked_fallback=*/true);
+        }
         return;
       }
     }
   }
-
-  const ui::DomCode dom_code = static_cast<ui::DomCode>(key_event.dom_code);
 
   // First, let keypress listeners take a shot at handling the event.  If a
   // listener handles the event, it should not be propagated to the renderer.
@@ -1932,6 +2071,7 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
     // Char and KeyUp events, which should be ignored.
     suppress_events_until_keydown_ = true;
     suppressed_keys_.insert(dom_code);
+    StopAutoscrollOnKeyDown(is_key_down, /*cancel_unlocked_fallback=*/true);
     return;
   }
 
@@ -1953,8 +2093,7 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
     return;
   }
 
-  if (key_event.GetType() == WebKeyboardEvent::Type::kRawKeyDown ||
-      key_event.GetType() == WebKeyboardEvent::Type::kKeyDown) {
+  if (is_key_down) {
     suppress_events_until_keydown_ = false;
   }
 
@@ -1970,16 +2109,23 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
       suppressed_keys_.insert(dom_code);
     }
 
-    const auto weak_this = weak_factory_.GetWeakPtr();
     // Tab switching/closing accelerators aren't sent to the renderer to avoid
     // a hung/malicious renderer from interfering.
     switch (delegate_->PreHandleKeyboardEvent(key_event)) {
       case KeyboardEventProcessingResult::HANDLED:
         DismissUnboundedSurfaceOnKeyDown(weak_this, key_event);
+        if (weak_this) {
+          weak_this->StopAutoscrollOnKeyDown(is_key_down,
+                                             /*cancel_unlocked_fallback=*/true);
+        }
         return;
 #if defined(USE_AURA)
       case KeyboardEventProcessingResult::HANDLED_DONT_UPDATE_EVENT:
         DismissUnboundedSurfaceOnKeyDown(weak_this, key_event);
+        if (weak_this) {
+          weak_this->StopAutoscrollOnKeyDown(is_key_down,
+                                             /*cancel_unlocked_fallback=*/true);
+        }
         if (update_event) {
           *update_event = false;
         }
@@ -2045,6 +2191,11 @@ void RenderWidgetHostImpl::ForwardKeyboardEventWithCommands(
         base::BindOnce(&RenderWidgetHostImpl::OnKeyboardEventAck,
                        weak_factory_.GetWeakPtr()),
         dispatch_callback.callback);
+  }
+
+  if (weak_this) {
+    weak_this->StopAutoscrollOnKeyDown(is_key_down,
+                                       /*cancel_unlocked_fallback=*/false);
   }
 }
 
@@ -2330,8 +2481,22 @@ void RenderWidgetHostImpl::FilterDropData(DropData* drop_data) {
 }
 
 void RenderWidgetHostImpl::SetCursor(const ui::Cursor& cursor) {
+  if (!view_) {
+    return;
+  }
+  if (cursor.type() == ui::mojom::CursorType::kCustom &&
+      view_->GetWidgetType() == WidgetType::kPopup &&
+      base::FeatureList::IsEnabled(
+          input::features::kCustomCursorViewportContainment)) {
+    view_->UpdateCursor(ui::Cursor(ui::mojom::CursorType::kPointer));
+    return;
+  }
+  view_->UpdateCursor(cursor);
+}
+
+void RenderWidgetHostImpl::SetBrowserCursor(const ui::Cursor& cursor) {
   if (view_) {
-    view_->UpdateCursor(cursor);
+    view_->UpdateBrowserCursor(cursor);
   }
 }
 
@@ -2925,10 +3090,16 @@ void RenderWidgetHostImpl::OnKeyboardEventAck(
   bool processed =
       (blink::mojom::InputEventResultState::kConsumed == ack_result);
 
-  // We only send unprocessed key event upwards if we are not hidden,
-  // because the user has moved away from us and no longer expect any effect
-  // of this key event.
+  // We only send unprocessed key event upwards if we are not hidden and the
+  // page is visible, because the user has moved away from us and no longer
+  // expects any effect of this key event. The page visibility check covers a
+  // hidden tab that keeps painting in kHiddenButPainting (e.g. during
+  // thumbnail capture or Picture-in-Picture), where `IsHidden()` stays false.
+  // A hidden tab whose page is deliberately kept kVisible (a capturer that
+  // does not stay hidden, or an immersive VR session) still forwards the
+  // event, matching what the renderer is told about its visibility.
   if (delegate_ && !processed && !IsHidden() &&
+      delegate_->GetPageVisibilityState() == PageVisibilityState::kVisible &&
       !event.event.skip_if_unhandled) {
     if (delegate_->HandleKeyboardEvent(event.event)) {
       if (event.event.is_browser_shortcut) {
@@ -3404,6 +3575,7 @@ void RenderWidgetHostImpl::StartDragging(
   float scale = GetScaleFactorForView(GetView());
   gfx::ImageSkia image = gfx::ImageSkia::CreateFromBitmap(bitmap, scale);
   gfx::Vector2d offset = cursor_offset_in_dip;
+  ClampDragImage(image, offset);
   gfx::Rect rect = drag_obj_rect_in_dip;
 #if BUILDFLAG(IS_WIN)
   // Scale the offset by device scale factor, otherwise the drag
@@ -3568,16 +3740,23 @@ void RenderWidgetHostImpl::UpdateFullscreenGrantCount() {
 }
 
 void RenderWidgetHostImpl::AutoscrollStart(const gfx::PointF& position) {
+  // The renderer entered autoscroll before sending this. Tell it when the
+  // browser does not accept the autoscroll, or it would stay in autoscroll. A
+  // hidden child frame widget does not leave autoscroll on its own, because
+  // hiding it does not change the visibility of its page.
   if (!view_ || !GetInputEventRouter() || IsHidden()) {
+    StopMiddleClickAutoscrollInRenderer();
     return;
   }
   if (!std::isfinite(position.x()) || !std::isfinite(position.y())) {
+    StopMiddleClickAutoscrollInRenderer();
     return;
   }
 
   input::RenderWidgetTargeter::AutoscrollStatus status =
       GetInputEventRouter()->SetAutoScrollInProgress(GetView(), true);
   if (status == input::RenderWidgetTargeter::AutoscrollStatus::kFailed) {
+    StopMiddleClickAutoscrollInRenderer();
     return;
   }
 
@@ -3607,10 +3786,13 @@ void RenderWidgetHostImpl::AutoscrollStart(const gfx::PointF& position) {
     return;
   }
 
-  GetView()->OnAutoscrollStart();
   sent_autoscroll_scroll_begin_ = false;
   autoscroll_in_progress_ = true;
   autoscroll_start_position_ = start_position;
+  // End any wheel scroll sequence. The synthetic wheel-end event is exempted
+  // from autoscroll routing and still finishes on the latched wheel target.
+  // This can synchronously destroy `this` via its ack path.
+  GetView()->OnAutoscrollStart();
 }
 
 void RenderWidgetHostImpl::AutoscrollFling(const gfx::Vector2dF& velocity) {
@@ -3666,6 +3848,8 @@ void RenderWidgetHostImpl::AutoscrollFling(const gfx::Vector2dF& velocity) {
 }
 
 void RenderWidgetHostImpl::AutoscrollEnd() {
+  const bool had_autoscroll =
+      autoscroll_in_progress_ || autoscroll_targeting_pending_;
   autoscroll_in_progress_ = false;
   // An autoscroll that was still waiting for its middle click to be targeted
   // ends here too. Otherwise the pending state would outlive it and swallow
@@ -3673,8 +3857,11 @@ void RenderWidgetHostImpl::AutoscrollEnd() {
   autoscroll_targeting_pending_ = false;
   pending_autoscroll_fling_velocity_.reset();
 
-  if (auto* router = GetInputEventRouter()) {
-    router->SetAutoScrollInProgress(GetView(), autoscroll_in_progress_);
+  // The renderer also reports the end of an autoscroll that the browser
+  // rejected or has already ended. That report is about an earlier middle
+  // click, so it must not change what the router knows about a newer one.
+  if (auto* router = GetInputEventRouter(); router && had_autoscroll) {
+    router->SetAutoScrollInProgress(GetView(), false);
   }
   // Don't send a GFC if no GSB is sent.
   if (!sent_autoscroll_scroll_begin_) {
@@ -3692,6 +3879,59 @@ void RenderWidgetHostImpl::AutoscrollEnd() {
                                                              ui::LatencyInfo());
 }
 
+void RenderWidgetHostImpl::CancelAutoscroll() {
+  // AutoscrollEnd() can forward a GestureFlingCancel, which can synchronously
+  // destroy `this`.
+  base::WeakPtr<RenderWidgetHostImpl> weak_this = weak_factory_.GetWeakPtr();
+  AutoscrollEnd();
+  if (!weak_this) {
+    return;
+  }
+  StopMiddleClickAutoscrollInRenderer();
+}
+
+void RenderWidgetHostImpl::StopMiddleClickAutoscrollInRenderer() {
+  if (auto* input_handler = GetFrameWidgetInputHandler()) {
+    input_handler->StopMiddleClickAutoscroll();
+  }
+}
+
+bool RenderWidgetHostImpl::StopAutoscrollAndCancelIfNeeded(bool tab_wide) {
+  base::WeakPtr<RenderWidgetHostImpl> weak_this = weak_factory_.GetWeakPtr();
+  if (auto* router = GetInputEventRouter()) {
+    if (tab_wide) {
+      router->StopAutoscroll();
+    } else if (auto* view = GetView()) {
+      router->StopAutoscrollForView(view);
+    }
+    if (!weak_this) {
+      return false;
+    }
+  }
+  if (autoscroll_in_progress_ || autoscroll_targeting_pending_) {
+    CancelAutoscroll();
+    if (!weak_this) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void RenderWidgetHostImpl::StopAutoscrollOnKeyDown(
+    bool is_key_down,
+    bool cancel_unlocked_fallback) {
+  if (!is_key_down) {
+    return;
+  }
+  if (cancel_unlocked_fallback) {
+    std::ignore = StopAutoscrollAndCancelIfNeeded(/*tab_wide=*/true);
+    return;
+  }
+  if (auto* router = GetInputEventRouter()) {
+    router->StopAutoscroll();
+  }
+}
+
 void RenderWidgetHostImpl::OnAutoscrollTargetResolved(bool success) {
   if (!autoscroll_targeting_pending_) {
     return;
@@ -3704,7 +3944,11 @@ void RenderWidgetHostImpl::OnAutoscrollTargetResolved(bool success) {
     return;
   }
 
+  base::WeakPtr<RenderWidgetHostImpl> weak_this = weak_factory_.GetWeakPtr();
   AutoscrollStart(autoscroll_start_position_);
+  if (!weak_this) {
+    return;
+  }
 
   if (pending_autoscroll_fling_velocity_) {
     gfx::Vector2dF velocity = *pending_autoscroll_fling_velocity_;
@@ -4979,25 +5223,36 @@ bool RenderWidgetHostImpl::ExpectedUserActivationNotificationQueue::
 
 void RenderWidgetHostImpl::AddExpectedUserActivationNotification(
     const blink::WebInputEvent& event) {
-  if (base::FeatureList::IsEnabled(
-          blink::features::kTrustedUserActivationTriggers) &&
-      (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
-       event.GetType() == blink::WebInputEvent::Type::kKeyDown ||
-       event.GetType() == blink::WebInputEvent::Type::kRawKeyDown ||
-       event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
-    // For a page popup, we redirect the call to the popup creator's host widget
-    // because any user interaction on the popup activates the renderer that
-    // created the popup (vs the "internal" renderer for the popup).
-    if (popup_creator_frame_id_.has_value()) {
-      if (auto* creator_rfh =
-              RenderFrameHostImpl::FromID(*popup_creator_frame_id_)) {
-        creator_rfh->GetRenderWidgetHost()
-            ->AddExpectedUserActivationNotification(event);
-      }
-      return;
-    }
-    expected_user_activation_notifications_.Add();
+  if (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
+      event.GetType() == blink::WebInputEvent::Type::kKeyDown ||
+      event.GetType() == blink::WebInputEvent::Type::kRawKeyDown ||
+      event.GetType() == blink::WebInputEvent::Type::kTouchStart) {
+    AddExpectedUserActivationNotificationInternal();
   }
+}
+
+void RenderWidgetHostImpl::AddExpectedUserActivationNotificationForTesting() {
+  AddExpectedUserActivationNotificationInternal();
+}
+
+void RenderWidgetHostImpl::AddExpectedUserActivationNotificationInternal() {
+  if (!base::FeatureList::IsEnabled(
+          blink::features::kTrustedUserActivationTriggers)) {
+    return;
+  }
+  // For a page popup, we redirect the call to the popup creator's host widget
+  // because any user interaction on the popup activates the renderer that
+  // created the popup (vs the "internal" renderer for the popup).
+  if (popup_creator_frame_id_.has_value()) {
+    if (auto* creator_rfh =
+            RenderFrameHostImpl::FromID(*popup_creator_frame_id_)) {
+      if (auto* creator_rwh = creator_rfh->GetRenderWidgetHost()) {
+        creator_rwh->AddExpectedUserActivationNotificationInternal();
+      }
+    }
+    return;
+  }
+  expected_user_activation_notifications_.Add();
 }
 
 void RenderWidgetHostImpl::ClearExpectedUserActivationNotifications() {

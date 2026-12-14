@@ -328,6 +328,7 @@ class VIEWS_EXPORT WidgetDelegate {
     // See comments atop `RegisterWindowWillCloseCallback()`.
     friend class ::JavaScriptTabModalDialogViewViews;
     friend class ::autofill::payments::PaymentsWindowUserConsentDialogView;
+    friend class BubbleDialogDelegate;
     friend class DialogDelegate;
     friend class WebDialogView;
 
@@ -363,6 +364,7 @@ class VIEWS_EXPORT WidgetDelegate {
 
   class AsViewPassKey {
    private:
+    friend class BubbleDialogDelegate;
     friend class ScopedWidget;
     FRIEND_TEST_ALL_PREFIXES(WidgetDelegateAsViewTest,
                              AsViewReturnsNullForPlainDelegate);

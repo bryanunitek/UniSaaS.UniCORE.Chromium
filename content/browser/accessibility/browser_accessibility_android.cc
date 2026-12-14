@@ -6,7 +6,9 @@
 
 #include <algorithm>
 
+#include "base/check.h"
 #include "base/check_deref.h"
+#include "base/check_op.h"
 #include "base/containers/to_vector.h"
 #include "base/debug/alias.h"
 #include "base/functional/bind.h"
@@ -838,6 +840,13 @@ bool BrowserAccessibilityAndroid::IsChildOfLeaf() const {
 }
 
 bool BrowserAccessibilityAndroid::IsLeaf() const {
+  // Delegate ignored nodes to `BrowserAccessibility::IsLeaf()` (matching
+  // `AXNode::IsLeaf()`) without caching in `GetLeafMap()` or querying unignored
+  // children in `ComputeIsLeaf()`.
+  if (IsIgnored()) {
+    return BrowserAccessibility::IsLeaf();
+  }
+
   const auto leaf_it = GetLeafMap().find(this);
   if (leaf_it != GetLeafMap().end()) {
     return leaf_it->second;
@@ -849,14 +858,15 @@ bool BrowserAccessibilityAndroid::IsLeaf() const {
     return true;
   }
 
-  CHECK(node()->IsIgnored() ||
-        node()->GetUnignoredChildCountCrossingTreeBoundary() > 0);
+  CHECK_GT(node()->GetUnignoredChildCountCrossingTreeBoundary(), 0u);
   bool is_leaf = ComputeIsLeaf();
   GetLeafMap()[this] = is_leaf;
   return is_leaf;
 }
 
 bool BrowserAccessibilityAndroid::ComputeIsLeaf() const {
+  CHECK(!IsIgnored());
+
   if (GetData().IsNonAtomicTextField()) {
     // Non-atomic text fields (e.g. contenteditable) should not be leaves when
     // this flag is enabled, allowing their internal structure to be exposed.
@@ -1762,9 +1772,10 @@ std::u16string BrowserAccessibilityAndroid::GetAndroidRoleDescription() const {
       // Default is IDS_AX_ROLE_FIGURE.
       return GetLocalizedString(IDS_AX_ROLE_GRAPHIC);
     case ax::mojom::Role::kHeader:
-      // Default is IDS_AX_ROLE_HEADER. When new classNames are enabled, the
-      // role is conveyed by the Banner className instead.
-      return features::IsAccessibilityMapToNewClassNamesEnabled()
+      // Default is IDS_AX_ROLE_HEADER. Keep roleDescription populated when
+      // new landmark classNames are enabled until the deprecation flag is
+      // also enabled.
+      return features::ShouldDeprecateLandmarkRoleDescriptions()
                  ? std::u16string()
                  : GetLocalizedString(IDS_AX_ROLE_BANNER);
     case ax::mojom::Role::kMenuItemCheckBox:
@@ -1777,12 +1788,19 @@ std::u16string BrowserAccessibilityAndroid::GetAndroidRoleDescription() const {
       // Default is no special role description.
       return GetLocalizedString(IDS_AX_MEDIA_VIDEO_ELEMENT);
 
-    // TODO(b/581440709): All roles with a new className mapping should be added
-    // below (to fallthrough). This ensures that ATs will not rely on
-    // roleDescription to populate role.
+    // Landmark roles with new Android className mappings keep roleDescription
+    // populated until the paired deprecation flag is enabled alongside the
+    // className flag.
     case ax::mojom::Role::kBanner:
     case ax::mojom::Role::kContentInfo:
     case ax::mojom::Role::kFooter:
+      return features::ShouldDeprecateLandmarkRoleDescriptions()
+                 ? std::u16string()
+                 : GetLocalizedStringForRoleDescription();
+
+    // TODO(b/581440709): All roles with a new className mapping should be added
+    // below (to fallthrough). This ensures that ATs will not rely on
+    // roleDescription to populate role.
     case ax::mojom::Role::kNote:
     case ax::mojom::Role::kTerm:
       return features::IsAccessibilityMapToNewClassNamesEnabled()
@@ -2479,7 +2497,11 @@ void BrowserAccessibilityAndroid::GetWordBoundaries(
   }
 
   std::u16string text = GetTextContentUTF16();
-  if (text.empty() || concatenated_text == text) {
+  if (text.empty()) {
+    return;
+  }
+
+  if (concatenated_text == text) {
     // Great - this node is just the concatenation of its children, so
     // we can get the word boundaries recursively.
     for (auto it = InternalChildrenBegin(); it != InternalChildrenEnd(); ++it) {
@@ -2498,8 +2520,8 @@ void BrowserAccessibilityAndroid::GetWordBoundaries(
     }
     while (iter.Advance()) {
       if (iter.IsWord()) {
-        word_starts->push_back(iter.prev());
-        word_ends->push_back(iter.pos());
+        word_starts->push_back(offset + iter.prev());
+        word_ends->push_back(offset + iter.pos());
       }
     }
   }

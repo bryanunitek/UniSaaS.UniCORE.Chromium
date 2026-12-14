@@ -91,6 +91,7 @@
 #include "content/common/trace_utils.h"
 #include "content/public/browser/back_forward_transition_animation_manager.h"
 #include "content/public/browser/browser_context.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/disallow_activation_reason.h"
 #include "content/public/browser/invalidate_type.h"
@@ -5271,34 +5272,55 @@ void NavigationControllerImpl::NotifyNavigationEntryCommitted(
     ScopedDeferredNavigationStateChangeNotifier* deferred_notifier) {
   details->entry = GetLastCommittedEntry();
 
+  const bool is_unchanged_same_doc_replacement =
+      deferred_notifier && details->is_main_frame &&
+      details->is_same_document && details->did_replace_entry &&
+      details->previous_entry_index == GetLastCommittedEntryIndex() &&
+      details->entry->GetPageType() == PAGE_TYPE_NORMAL &&
+      !details->entry->IsInitialEntry() &&
+      details->entry->GetURL() == details->previous_main_frame_url &&
+      details->entry->GetVirtualURL() ==
+          deferred_notifier->previous_virtual_url();
+
+  const bool skip_all_invalidations =
+      is_unchanged_same_doc_replacement &&
+      base::FeatureList::IsEnabled(
+          features::kSkipAllInvalidationsForUnchangedSameDocumentReplacement);
+
+  // Evaluate before RequestDeferredNotification() mutates `changed_flags_`, so
+  // `has_pending_notification()` reflects whether an earlier step in
+  // RendererDidNavigate() (e.g. discarding a pending entry) already dirtied
+  // visible state.
+  const bool skip_unchanged_ssl_notification =
+      skip_all_invalidations && !deferred_notifier->has_pending_notification();
+
   // We need to notify the ssl_manager_ before the WebContents so the
   // location bar will have up-to-date information about the security style
   // when it wants to draw.  See http://crbug.com/11157
-  ssl_manager_.DidCommitProvisionalLoad(*details);
+  ssl_manager_.DidCommitProvisionalLoad(*details,
+                                        skip_unchanged_ssl_notification);
 
   // The notification below might be redundant within RendererDidNavigate calls.
   // That function passes in a pointer for `deferred_notifier`, which tells this
   // function to not send the notification immediately. The notification will be
   // sent when RendererDidNavigate returns.
   if (deferred_notifier) {
-    InvalidateTypes changed_flags = INVALIDATE_TYPE_ALL;
-    // A main frame same-document navigation that replaces the current entry
-    // without changing its URL or virtual URL (e.g. history.replaceState() to
-    // the current URL) doesn't change what the address bar shows, so don't
-    // invalidate the URL. Any other request on `deferred_notifier` (e.g. for
-    // discarding a pending entry) still invalidates it.
-    if (details->is_main_frame && details->is_same_document &&
-        details->did_replace_entry &&
-        details->entry->GetURL() == details->previous_main_frame_url &&
-        details->entry->GetVirtualURL() ==
-            deferred_notifier->previous_virtual_url() &&
-        base::FeatureList::IsEnabled(
-            features::
-                kSkipUrlInvalidationForUnchangedSameDocumentReplacement)) {
-      changed_flags = static_cast<InvalidateTypes>(INVALIDATE_TYPE_ALL &
-                                                   ~INVALIDATE_TYPE_URL);
+    if (!skip_all_invalidations) {
+      InvalidateTypes changed_flags = INVALIDATE_TYPE_ALL;
+      // A main frame same-document navigation that replaces the current entry
+      // without changing its URL or virtual URL (e.g. history.replaceState() to
+      // the current URL) doesn't change what the address bar shows, so don't
+      // invalidate the URL. Any other request on `deferred_notifier` (e.g. for
+      // discarding a pending entry) still invalidates it.
+      if (is_unchanged_same_doc_replacement &&
+          base::FeatureList::IsEnabled(
+              features::
+                  kSkipUrlInvalidationForUnchangedSameDocumentReplacement)) {
+        changed_flags = static_cast<InvalidateTypes>(INVALIDATE_TYPE_ALL &
+                                                     ~INVALIDATE_TYPE_URL);
+      }
+      deferred_notifier->RequestDeferredNotification(changed_flags);
     }
-    deferred_notifier->RequestDeferredNotification(changed_flags);
   } else {
     delegate_->NotifyNavigationStateChangedFromController(INVALIDATE_TYPE_ALL);
   }
@@ -5315,7 +5337,30 @@ size_t NavigationControllerImpl::max_entry_count() {
 
 void NavigationControllerImpl::SetActive(bool is_active) {
   if (is_active && needs_reload_) {
-    LoadIfNecessary();
+    // We can become active in the middle of arbitrary UI or content code
+    // (e.g., a visibility change caused by a window being shown, hidden or
+    // moved). Starting a navigation there can synchronously destroy objects
+    // that are still on the stack, e.g., when the early swap of a crashed
+    // RenderFrameHost deletes it. Post the load instead. See
+    // https://crbug.com/592511776.
+    //
+    // Tabs that haven't committed anything yet (e.g., duplicated or restored
+    // tabs) only have an initial empty document, so keep loading those
+    // synchronously, since some callers (e.g., chrome.tabs.duplicate) expect
+    // the load to have started.
+    if (base::FeatureList::IsEnabled(
+            features::kPostLoadIfNecessaryOnSetActive) &&
+        !IsInitialNavigation()) {
+      if (!load_if_necessary_posted_) {
+        load_if_necessary_posted_ = true;
+        GetUIThreadTaskRunner()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&NavigationControllerImpl::RunPostedLoadIfNecessary,
+                           weak_factory_.GetWeakPtr()));
+      }
+    } else {
+      LoadIfNecessary();
+    }
   }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -5324,6 +5369,17 @@ void NavigationControllerImpl::SetActive(bool is_active) {
     cache->SetVisible(is_active);
   }
 #endif  // BUILDFLAG(IS_ANDROID)
+}
+
+void NavigationControllerImpl::RunPostedLoadIfNecessary() {
+  load_if_necessary_posted_ = false;
+  // Note that this intentionally doesn't check whether the controller is still
+  // active. This turns out to be important when activating a crashed tab: this
+  // shows the sad tab, which hides the WebContents' view, so SetActive(false)
+  // is called right after SetActive(true), in the same task and before this
+  // task runs. The reload still needs to happen in that case.
+  // LoadIfNecessary() returns early if a reload is no longer needed.
+  LoadIfNecessary();
 }
 
 void NavigationControllerImpl::LoadIfNecessary() {

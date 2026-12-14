@@ -236,7 +236,6 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/cocoa/keystone_infobar_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "chrome/browser/ui/ui_features.h"
 
 #if defined(ARCH_CPU_X86_64)
 #include "base/mac/mac_util.h"
@@ -457,7 +456,7 @@ StartupProfileInfo CreateInitialProfile(
   TRACE_EVENT0("startup", "ChromeBrowserMainParts::CreateProfile");
   base::Time start = base::Time::Now();
 
-  bool last_used_profile_set = false;
+  bool used_command_line_profile = false;
 
 // If the browser is launched due to activation on Windows native
 // notification, the profile id encoded in the notification launch id should
@@ -468,21 +467,31 @@ StartupProfileInfo CreateInitialProfile(
           parsed_command_line);
   if (!profile_basename.empty()) {
     profiles::SetLastUsedProfile(profile_basename);
-    last_used_profile_set = true;
+    used_command_line_profile = true;
   }
 #endif
 
+#if BUILDFLAG(IS_ANDROID)
+  // On Android, `StartupData` already chose the startup profile. Reconcile
+  // `--profile-directory` and `prefs::kProfileLastUsed` against it.
+  used_command_line_profile =
+      profiles::ReconcileLastUsedProfileForAndroidStartup(
+          ProfileManager::GetInitialProfileDir(),
+          profiles::GetProfileDirFromCommandLine(parsed_command_line,
+                                                 user_data_dir));
+#else
   base::FilePath last_used_profile;
-  if (!last_used_profile_set) {
+  if (!used_command_line_profile) {
     last_used_profile = profiles::GetProfileDirFromCommandLine(
         parsed_command_line, user_data_dir);
   }
   if (!last_used_profile.empty()) {
     profiles::SetLastUsedProfile(last_used_profile);
-    last_used_profile_set = true;
+    used_command_line_profile = true;
   }
+#endif
 
-  if (last_used_profile_set &&
+  if (used_command_line_profile &&
       !parsed_command_line.HasSwitch(switches::kAppId)) {
     // Clear kProfilesLastActive since the user only wants to launch a specific
     // profile. Don't clear it if the user launched a web app, in order to not
@@ -506,7 +515,7 @@ StartupProfileInfo CreateInitialProfile(
       GetStartupProfile(/*cur_dir=*/base::FilePath(), parsed_command_line);
 
   if (profile_info.mode == StartupProfileMode::kError &&
-      !last_used_profile_set) {
+      !used_command_line_profile) {
     profile_info = GetFallbackStartupProfile();
   }
 
@@ -1232,7 +1241,7 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
   }
 #endif
 
-  if (startup_data_->chrome_feature_list_creator()->actual_locale().empty()) {
+  if (startup_data_->actual_locale().empty()) {
     *failed_to_load_resource_bundle = true;
     return CHROME_RESULT_CODE_MISSING_DATA;
   }
@@ -1262,7 +1271,7 @@ int ChromeBrowserMainParts::ApplyFirstRunPrefs() {
   master_prefs_ = std::make_unique<first_run::MasterPrefs>();
 
   std::unique_ptr<installer::InitialPreferences> installer_initial_prefs =
-      startup_data_->chrome_feature_list_creator()->TakeInitialPrefs();
+      ChromeFeatureListCreator::GetInstance()->TakeInitialPrefs();
   if (!installer_initial_prefs) {
     return content::RESULT_CODE_NORMAL_EXIT;
   }
@@ -1303,7 +1312,7 @@ int ChromeBrowserMainParts::ApplyFirstRunPrefs() {
 int ChromeBrowserMainParts::PreCreateThreadsImpl() {
   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreCreateThreadsImpl");
 
-  if (startup_data_->chrome_feature_list_creator()->actual_locale().empty()) {
+  if (startup_data_->actual_locale().empty()) {
     ShowMissingLocaleMessageBox();
     return CHROME_RESULT_CODE_MISSING_DATA;
   }
@@ -1602,6 +1611,13 @@ void ChromeBrowserMainParts::PreProfileInit() {
       ->GetDeleteProfileHelper()
       .CleanUpDeletedProfiles();
 
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // `ProfileManager` is not yet created during `PreCreateThreadsImpl()` when
+  // `ProfileActivityMetricsRecorder::Initialize()` runs.
+  ProfileActivityMetricsRecorder::ObserveProfileManager(
+      g_browser_process->profile_manager());
+#endif
+
   // Inject the publisher dependency to AppService.
   publisher_host_factory_resetter_ =
       apps::AppServiceProxyFactory::GetInstance()->SetPublisherHostFactory(
@@ -1613,8 +1629,7 @@ void ChromeBrowserMainParts::PreProfileInit() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
-  if (base::FeatureList::IsEnabled(features::kViewsJSAppModalDialog) ||
-      headless::IsHeadlessMode()) {
+  if (headless::IsHeadlessMode()) {
     InstallChromeJavaScriptAppModalDialogViewFactory();
   } else {
     InstallChromeJavaScriptAppModalDialogViewCocoaFactory();

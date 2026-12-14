@@ -88,6 +88,7 @@
 #include "chrome/browser/new_tab_page/modules/v2/calendar/google_calendar.mojom.h"
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption.mojom.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform.mojom.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed/recently_closed.mojom.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/ui/webui/new_tab_page/action_chips/action_chips.mojom.h"
 #include "chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h"
@@ -338,22 +339,31 @@ void PopulateChromeWebUIFrameBindersPartsAllPlatforms(
         action_chips::mojom::ActionChipsHandlerFactory, NewTabPageUI>(map);
   }
   if (base::FeatureList::IsEnabled(
-          ntp_features::kNtpMostRelevantTabResumptionModule)) {
+          ntp_features::kNtpMostRelevantTabResumptionModule) ||
+      (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+       ntp_features::kNtpWidgetPlatformTabResumptionParam.Get())) {
     content::RegisterWebUIControllerInterfaceBinder<
         ntp::most_relevant_tab_resumption::mojom::PageHandler, NewTabPageUI>(
         map);
   }
-  if (IsDriveModuleEnabled()) {
+  if (IsDriveModuleEnabled() || IsDriveWidgetEnabled()) {
     content::RegisterWebUIControllerInterfaceBinder<
         file_suggestion::mojom::DriveSuggestionHandler, NewTabPageUI>(map);
   }
-  if (base::FeatureList::IsEnabled(ntp_features::kNtpCalendarModule)) {
+  if (base::FeatureList::IsEnabled(ntp_features::kNtpCalendarModule) ||
+      (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+       ntp_features::kNtpWidgetPlatformCalendarParam.Get())) {
     content::RegisterWebUIControllerInterfaceBinder<
         ntp::calendar::mojom::GoogleCalendarPageHandler, NewTabPageUI>(map);
   }
   if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform)) {
     content::RegisterWebUIControllerInterfaceBinder<
         ntp::widget_platform::mojom::PageHandlerFactory, NewTabPageUI>(map);
+  }
+  if (base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+      ntp_features::kNtpRecentlyClosedWidgetParam.Get()) {
+    content::RegisterWebUIControllerInterfaceBinder<
+        ntp::recently_closed::mojom::PageHandlerFactory, NewTabPageUI>(map);
   }
 #endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
 

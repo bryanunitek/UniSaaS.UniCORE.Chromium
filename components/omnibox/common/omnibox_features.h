@@ -45,6 +45,8 @@ BASE_DECLARE_FEATURE(kHideContextualGroupHeaders);
 BASE_DECLARE_FEATURE(kHideSuggestionGroupHeaders);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchDebouncing);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingForComposebox);
+BASE_DECLARE_FEATURE(kZeroSuggestPrefetchActionChips);
+BASE_DECLARE_FEATURE_PARAM(bool, kZeroSuggestPrefetchActionChipsEarlyPrefetch);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingOnSRP);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingOnWeb);
 // Enables triggering zero-suggest prefetch when a page finishes loading on
@@ -94,6 +96,13 @@ BASE_DECLARE_FEATURE(kOmniboxAimPopupDeferCreation);
 inline constexpr base::FeatureParam<bool>
     kOmniboxAimPopupCreateOnFirstPresentation{
         &kOmniboxAimPopupDeferCreation, "create_on_first_presentation", true};
+// Only applies when `kOmniboxAimPopupCreateOnFirstPresentation` is true. When
+// true, creating the AIM popup content also waits for the active tab's first
+// visually non-empty paint, as `kOmniboxWebUIPopupDeferUntilFirstTabPaint`
+// does for the suggestion popup.
+inline constexpr base::FeatureParam<bool>
+    kOmniboxAimPopupDeferUntilFirstTabPaint{
+        &kOmniboxAimPopupDeferCreation, "defer_until_first_tab_paint", false};
 BASE_DECLARE_FEATURE(kOmniboxWebUIPopupDeferCreation);
 // When true, the deferred suggestion popup content is not created after every
 // browser window's first presentation, only once the omnibox has been focused
@@ -101,6 +110,14 @@ BASE_DECLARE_FEATURE(kOmniboxWebUIPopupDeferCreation);
 // omnibox is never focused never create it.
 inline constexpr base::FeatureParam<bool> kOmniboxWebUIPopupCreateOnFocus{
     &kOmniboxWebUIPopupDeferCreation, "create_on_focus", false};
+// When true, deferred suggestion popup prewarming also waits for the active
+// tab's first visually non-empty paint, so creating the popup WebUI does not
+// compete with the active tab's initial render. With
+// `kOmniboxWebUIPopupCreateOnFocus`, prewarming waits for both omnibox focus
+// and that first tab paint.
+inline constexpr base::FeatureParam<bool>
+    kOmniboxWebUIPopupDeferUntilFirstTabPaint{
+        &kOmniboxWebUIPopupDeferCreation, "defer_until_first_tab_paint", false};
 BASE_DECLARE_FEATURE(kOmniboxWebUIDebounceResize);
 BASE_DECLARE_FEATURE(kOmniboxAimDebounceResize);
 BASE_DECLARE_FEATURE(kOmniboxFullWebUIDebounceResize);
@@ -163,6 +180,12 @@ BASE_DECLARE_FEATURE(kOmniboxUrlBarAimNaturalTextIme);
 BASE_DECLARE_FEATURE(kOmniboxSkipRedundantLocationBarUpdates);
 BASE_DECLARE_FEATURE(kOmniboxDisableTabsForCanvas);
 BASE_DECLARE_FEATURE(kOmniboxAimOpenInNewTab);
+
+// Enables contextual suggestions about the current page in the mobile omnibox:
+// suppresses Most Visited tiles on web zero-suggest and configures contextual
+// suggestions and the Ask Google shortcut. See
+// `omnibox_feature_configs::MobileContextualSuggestions` for the arms.
+BASE_DECLARE_FEATURE(kMobileContextualSuggestions);
 BASE_DECLARE_FEATURE(kAim3pEntrypoint);
 extern const base::FeatureParam<bool> kAim3pEntrypointDebug;
 
@@ -176,12 +199,6 @@ BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdGuidedTour);
 // Navigation experiments.
 BASE_DECLARE_FEATURE(kDefaultTypedNavigationsToHttps);
 extern const char kDefaultTypedNavigationsToHttpsTimeoutParam[];
-
-BASE_DECLARE_FEATURE(kOverrideAndroidOmniboxSpareRendererDelay);
-// The delay value in milliseconds.
-inline constexpr base::FeatureParam<int> kOmniboxSpareRendererDelayMs{
-    &kOverrideAndroidOmniboxSpareRendererDelay,
-    "omnibox_spare_renderer_delay_ms", 1000};
 
 // Omnibox ML scoring.
 BASE_DECLARE_FEATURE(kLogUrlScoringSignals);
@@ -239,7 +256,6 @@ BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdate);
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdateV2);
 BASE_DECLARE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak);
 BASE_DECLARE_FEATURE(kOmniboxValidateDeletionUrl);
-BASE_DECLARE_FEATURE(kExactMatchFavicons);
 BASE_DECLARE_FEATURE(kOmniboxAimImageDownscaling);
 
 // Omnibox suggestions tuning
@@ -330,6 +346,7 @@ BASE_DECLARE_FEATURE(kResetSuggestionsScroll);
 BASE_DECLARE_FEATURE(kOmniboxPostFrameAutocompleteStart);
 BASE_DECLARE_FEATURE(kOmniboxSessionlessVoiceSearch);
 BASE_DECLARE_FEATURE(kSuppressStatusIconDuringHttpNavigation);
+BASE_DECLARE_FEATURE(kOmniboxSuggestSecureUrls);
 BASE_DECLARE_FEATURE(kOmniboxAndroidIntranetRedirect);
 // If enabled, the Omnibox, New Tab Page and toolbar mic buttons delegate voice
 // capture and transcription to the Android Google App Voice Plate.
@@ -356,6 +373,11 @@ BASE_DECLARE_FEATURE(kPlatformAgnosticXGeo);
 // matches for the same URL with different casing, so verbatim input casing is
 // preserved for URL paths, which may be case sensitive.
 BASE_DECLARE_FEATURE(kOmniboxPreserveVerbatimUrlCase);
+
+// If enabled, `ShortcutsBackend` uses `USER_VISIBLE` task priority instead of
+// `BEST_EFFORT` for its database task runner; and enables database loading
+// optimizations during startup.
+BASE_DECLARE_FEATURE(kShortcutsBackendFastStartup);
 
 // If enabled, Inline Location Signaling is enabled gating all development
 // and experimentation for the feature.

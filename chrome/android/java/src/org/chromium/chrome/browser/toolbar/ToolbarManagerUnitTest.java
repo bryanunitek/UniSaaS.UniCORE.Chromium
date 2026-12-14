@@ -27,9 +27,12 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup.MarginLayoutParams;
 import android.view.ViewStub;
+import android.widget.ListAdapter;
+import android.widget.ListView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -69,6 +72,7 @@ import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.RobolectricUtil;
 import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
+import org.chromium.base.test.util.UserActionTester;
 import org.chromium.cc.input.BrowserControlsState;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ActivityTabProvider;
@@ -102,6 +106,7 @@ import org.chromium.chrome.browser.glic.GlicKeyedService;
 import org.chromium.chrome.browser.glic.GlicKeyedServiceFactory;
 import org.chromium.chrome.browser.hub.HubExitNavigationHelper;
 import org.chromium.chrome.browser.hub.HubManager;
+import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponent;
 import org.chromium.chrome.browser.keyboard_accessory.ManualFillingComponentSupplier;
 import org.chromium.chrome.browser.layouts.CompositorModelChangeProcessor;
@@ -151,6 +156,7 @@ import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetManager;
 import org.chromium.chrome.browser.tab_bottom_sheet.TabBottomSheetUtils;
 import org.chromium.chrome.browser.tab_ui.TabContentManager;
 import org.chromium.chrome.browser.tab_ui.TabModelDotInfo;
+import org.chromium.chrome.browser.tab_ui.TabSwitcherUtils.HubShowReason;
 import org.chromium.chrome.browser.tabmodel.IncognitoStateProvider;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
 import org.chromium.chrome.browser.tabmodel.TabCreatorManager;
@@ -175,6 +181,7 @@ import org.chromium.chrome.browser.toolbar.top.TopToolbarCoordinator;
 import org.chromium.chrome.browser.toolbar.top.TopToolbarSceneLayer;
 import org.chromium.chrome.browser.toolbar.top.TopToolbarSceneLayerJni;
 import org.chromium.chrome.browser.ui.actions.ActionId;
+import org.chromium.chrome.browser.ui.actions.ActionProperties;
 import org.chromium.chrome.browser.ui.actions.ActionRegistry;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuDelegate;
@@ -207,7 +214,6 @@ import org.chromium.components.omnibox.AutocompleteInput;
 import org.chromium.components.omnibox.OmniboxFeatureList;
 import org.chromium.components.omnibox.OmniboxFocusReason;
 import org.chromium.components.prefs.PrefChangeRegistrar;
-import org.chromium.components.prefs.PrefChangeRegistrarJni;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.SigninFeatures;
@@ -223,10 +229,12 @@ import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.base.WindowAndroid;
 import org.chromium.ui.display.DisplayAndroid;
 import org.chromium.ui.insets.InsetObserver;
+import org.chromium.ui.listmenu.ListMenuHost;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.test.util.MockitoHelper;
 import org.chromium.ui.util.TokenHolder;
+import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.url.GURL;
 import org.chromium.url.JUnitTestGURLs;
 
@@ -268,7 +276,7 @@ public class ToolbarManagerUnitTest {
     @Mock private ComposeboxQueryControllerBridge.Natives mComposeboxBridgeJni;
     @Mock private PaintPreviewTabServiceFactory.Natives mPaintPreviewTabServiceFactoryNatives;
     @Mock private PictureInPictureWindowManagerBridge.Natives mPictureInPictureBridgeNatives;
-    @Mock private Runnable mOpenGridTabSwitcherHandler;
+    @Mock private Callback<@HubShowReason Integer> mOpenGridTabSwitcherHandler;
     @Mock private Tracker mTracker;
     @Mock private TopToolbarSceneLayer.Natives mTopToolbarSceneLayerNatives;
     @Mock private ResourceFactory.Natives mResourceFactoryJni;
@@ -324,8 +332,8 @@ public class ToolbarManagerUnitTest {
     @Mock private ActorKeyedService mActorKeyedService;
     @Mock private GlicKeyedService mGlicKeyedService;
     @Mock private TabBottomSheetManager mTabBottomSheetManager;
-    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJni;
     @Mock private PrefService mPrefService;
+    @Mock private PrefChangeRegistrar mPrefChangeRegistrar;
     @Mock private TabModel mIncognitoTabModel;
     @Mock private Profile mIncognitoProfile;
     @Mock private SubscriptionEligibilityService mSubscriptionEligibilityService;
@@ -350,6 +358,7 @@ public class ToolbarManagerUnitTest {
     private SettableMonotonicObservableSupplier<TabModel> mCurrentTabModelSupplier;
     private OneshotSupplierImpl<LayoutStateProvider> mLayoutStateProviderSupplier;
     private OneshotSupplierImpl<HubManager> mHubManagerSupplier;
+    private UserActionTester mUserActionTester;
 
     @Before
     @SuppressWarnings("unchecked") // Raw CompositorModelChangeProcessor mock.
@@ -376,8 +385,9 @@ public class ToolbarManagerUnitTest {
                 .thenReturn(null);
         LocationBarModelJni.setInstanceForTesting(mLocationBarModelNatives);
         when(mLocationBarModelNatives.init(any())).thenReturn(mNativeLocationBarModelAndroid);
-        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
-        UserPrefs.setPrefServiceForTesting(mPrefService);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
+        when(mPrefService.createPrefChangeRegistrar()).thenReturn(mPrefChangeRegistrar);
+        UserPrefs.setPrefServiceForTesting(mIncognitoProfile, mPrefService);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
         SceneLayerJni.setInstanceForTesting(mSceneLayerNatives);
         when(mLocationBarModelNatives.getUrlOfVisibleNavigationEntry(any()))
@@ -471,6 +481,9 @@ public class ToolbarManagerUnitTest {
 
     @After
     public void tearDown() {
+        if (mUserActionTester != null) {
+            mUserActionTester.tearDown();
+        }
         DeviceInfo.resetIsDesktopForTesting();
         mToolbarManager.destroy();
         mActivityController.close();
@@ -1323,6 +1336,46 @@ public class ToolbarManagerUnitTest {
     }
 
     @Test
+    public void testTabSwitcherLongTapMenu_passesLongTapMenuExtra() {
+        when(mTabModelSelector.getModel(true)).thenReturn(mTabModel);
+        IncognitoUtils.setEnabledForTesting(true);
+        IncognitoUtils.setShouldOpenIncognitoAsWindowForTesting(false);
+
+        AnchoredPopupWindow[] popupHolder = new AnchoredPopupWindow[1];
+        ListMenuHost.setMenuChangedListenerForTesting(
+                popup -> {
+                    popupHolder[0] = popup;
+                    return popup;
+                });
+
+        View tabSwitcherButton = mActivityController.get().findViewById(R.id.tab_switcher_button);
+        assertTrue(tabSwitcherButton.performLongClick());
+
+        AnchoredPopupWindow popup = popupHolder[0];
+        assertNotNull(popup);
+        ListView listView = popup.getContentView().findViewById(R.id.menu_list);
+        ListAdapter adapter = listView.getAdapter();
+        int newTabIndex = -1;
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (adapter.getItemId(i) == R.id.new_tab_menu_id) {
+                newTabIndex = i;
+                break;
+            }
+        }
+        assertTrue("Expected new_tab_menu_id item in long-tap menu", newTabIndex >= 0);
+        assertTrue(adapter.getView(newTabIndex, null, listView).performClick());
+        popup.dismiss();
+
+        ArgumentCaptor<Bundle> menuItemDataCaptor = ArgumentCaptor.forClass(Bundle.class);
+        verify(mAppMenuDelegate)
+                .onOptionsItemSelected(eq(R.id.new_tab_menu_id), menuItemDataCaptor.capture());
+        Bundle menuItemData = menuItemDataCaptor.getValue();
+        assertNotNull(menuItemData);
+        assertTrue(
+                menuItemData.getBoolean(ToolbarManager.FROM_TAB_SWITCHER_LONG_TAP_MENU_BUNDLE_KEY));
+    }
+
+    @Test
     public void testHomeButtonPressInHub() {
         AppCompatActivity activity = mActivityController.get();
         View homeButton = activity.findViewById(R.id.home_button);
@@ -2080,5 +2133,27 @@ public class ToolbarManagerUnitTest {
         assertEquals(View.VISIBLE, progressBar.getDesiredAndroidVisibility());
         progressBar.setAlpha(1.0f);
         assertEquals(View.VISIBLE, progressBar.getVisibility());
+    }
+
+    @Test
+    public void testBottomBarTabSwitcherAction_recordsUserAction() {
+        mUserActionTester = new UserActionTester();
+        ArgumentCaptor<PropertyModel> modelCaptor = ArgumentCaptor.forClass(PropertyModel.class);
+        verify(mActionRegistry).register(eq(ActionId.TAB_SWITCHER), modelCaptor.capture());
+
+        modelCaptor
+                .getValue()
+                .get(ActionProperties.ON_PRESS_CALLBACK)
+                .onResult(new View(mActivityController.get()));
+
+        assertEquals(1, mUserActionTester.getActionCount("Android.BottomBar.TabSwitcher"));
+        verify(mOpenGridTabSwitcherHandler).onResult(HubShowReason.BOTTOM_BAR_BUTTON);
+
+        View tabSwitcherButton = mActivityController.get().findViewById(R.id.tab_switcher_button);
+        assertNotNull(tabSwitcherButton);
+        tabSwitcherButton.performClick();
+
+        verify(mOpenGridTabSwitcherHandler).onResult(HubShowReason.TOOLBAR_BUTTON);
+        assertEquals(1, mUserActionTester.getActionCount("Android.BottomBar.TabSwitcher"));
     }
 }

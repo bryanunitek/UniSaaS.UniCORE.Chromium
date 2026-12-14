@@ -278,12 +278,14 @@ public class BasicSuggestionProcessorUnitTest {
         mSuggestion =
                 createSuggestionBuilder(OmniboxSuggestionType.STARTER_PACK, "")
                         .setIsSearch(false)
+                        .setUrl(JUnitTestGURLs.URL_1)
                         .setStarterPackId(starterPackId)
                         .build();
         mModel = mProcessor.createModel();
         mProcessor.populateModel(mInput, mSuggestion, mModel, 0);
         OmniboxDrawableState icon = mModel.get(BaseSuggestionViewProperties.ICON);
         assertEquals(expectedDrawableRes, shadowOf(icon.drawable).getCreatedFromResId());
+        verify(mImageSupplier, never()).fetchFavicon(any(), any());
     }
 
     /** Create URL suggestion with supplied text and target URL for test. */
@@ -715,14 +717,14 @@ public class BasicSuggestionProcessorUnitTest {
     public void vectorIcons_shownAsMediumIconsWhenEnabled() {
         mProcessor.onNativeInitialized();
         mIsBookmarked.mState = true;
-        int sizeDp = mResourceProvider.getEdgeSizeDp(IconSize.MEDIUM);
+        int sizePx = mResourceProvider.getEdgeSize(IconSize.MEDIUM);
         doReturn(new BitmapDrawable(ContextUtils.getApplicationContext().getResources(), mBitmap))
                 .when(mImageSupplier)
-                .getVectorIcon(any(), eq(true), eq(sizeDp));
+                .getVectorIcon(any(), eq(true), eq(sizePx));
 
         createUrlSuggestion(OmniboxSuggestionType.URL_WHAT_YOU_TYPED, "");
 
-        verify(mImageSupplier).getVectorIcon(eq(mSuggestion), eq(true), eq(sizeDp));
+        verify(mImageSupplier).getVectorIcon(eq(mSuggestion), eq(true), eq(sizePx));
         OmniboxDrawableState icon = mModel.get(BaseSuggestionViewProperties.ICON);
         assertNotNull(icon);
         assertEquals(IconSize.MEDIUM, icon.size);
@@ -734,10 +736,10 @@ public class BasicSuggestionProcessorUnitTest {
     @EnableFeatures(OmniboxFeatureList.OMNIBOX_NATIVE_VECTOR_ICONS)
     public void vectorIcons_doNotOverrideSuggestionImages() {
         mProcessor.onNativeInitialized();
-        int sizeDp = mResourceProvider.getEdgeSizeDp(IconSize.MEDIUM);
+        int sizePx = mResourceProvider.getEdgeSize(IconSize.MEDIUM);
         doReturn(new BitmapDrawable(ContextUtils.getApplicationContext().getResources(), mBitmap))
                 .when(mImageSupplier)
-                .getVectorIcon(any(), eq(false), eq(sizeDp));
+                .getVectorIcon(any(), eq(false), eq(sizePx));
         // Simulate an image served synchronously from the in-memory cache.
         Drawable image = new ColorDrawable(0xFF0000FF);
         doAnswer(
@@ -1278,5 +1280,27 @@ public class BasicSuggestionProcessorUnitTest {
         assertEquals(
                 "Ask Google - Search with Google Lens",
                 mModel.get(SuggestionViewProperties.TEXT_LINE_1_TEXT).toString());
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.OMNIBOX_SUGGEST_SECURE_URLS)
+    public void urlSuggestion_setsDomainEndIndexWhenFlagEnabled() {
+        createUrlSuggestion(
+                OmniboxSuggestionType.HISTORY_URL,
+                "google.com/search?q=test",
+                JUnitTestGURLs.SEARCH_URL);
+        assertEquals(
+                "google.com".length(),
+                mModel.get(SuggestionViewProperties.TEXT_LINE_2_URL_DOMAIN_END_INDEX));
+    }
+
+    @Test
+    @DisableFeatures(OmniboxFeatureList.OMNIBOX_SUGGEST_SECURE_URLS)
+    public void urlSuggestion_doesNotSetDomainEndIndexWhenFlagDisabled() {
+        createUrlSuggestion(
+                OmniboxSuggestionType.HISTORY_URL,
+                "google.com/search?q=test",
+                JUnitTestGURLs.SEARCH_URL);
+        assertEquals(0, mModel.get(SuggestionViewProperties.TEXT_LINE_2_URL_DOMAIN_END_INDEX));
     }
 }

@@ -48,6 +48,7 @@
 #include "base/process/kill.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
+#include "base/process/process_handle.h"
 #include "base/process/process_iterator.h"
 #include "base/scoped_native_library.h"
 #include "base/strings/cstring_view.h"
@@ -1040,14 +1041,9 @@ void StopProcessesUnderPath(const base::FilePath& path,
         return false;
       }
 
-      DWORD path_len = MAX_PATH;
-      wchar_t path_string[MAX_PATH];
-      if (!::QueryFullProcessImageName(process.Handle(), 0, path_string,
-                                       &path_len)) {
-        return false;
-      }
-
-      return path_prefix_.IsParent(base::FilePath(path_string));
+      const base::FilePath path =
+          base::GetProcessExecutablePath(process.Handle());
+      return !path.empty() && path_prefix_.IsParent(path);
     }
 
    private:
@@ -1577,16 +1573,6 @@ std::wstring StringFromGuid(const GUID& guid) {
   return guid_string;
 }
 
-bool StoreRunTimeEnrollmentToken(const std::string& enrollment_token) {
-  VLOG(1) << __func__ << ": " << enrollment_token;
-  return base::win::RegKey(HKEY_LOCAL_MACHINE,
-                           GetAppClientsKey(kUpdaterAppId).c_str(),
-                           Wow6432(KEY_SET_VALUE))
-             .WriteValue(kRegValueCloudManagementEnrollmentToken,
-                         base::SysUTF8ToWide(enrollment_token).c_str()) ==
-         ERROR_SUCCESS;
-}
-
 std::optional<base::FilePath> GetBundledEnterpriseCompanionExecutablePath(
     UpdaterScope scope) {
   std::optional<base::FilePath> install_dir =
@@ -1740,6 +1726,28 @@ std::optional<base::win::AccessToken> GetLoggedOnUserToken() {
   return base::win::AccessToken::FromProcess(
       process.Handle(), /*impersonation=*/false,
       TOKEN_IMPERSONATE | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE);
+}
+
+namespace internal {
+
+bool IsInteractiveMedium(DWORD session_id,
+                         DWORD integrity_level,
+                         bool is_app_container) {
+  return session_id != 0 && session_id != MAXDWORD &&
+         integrity_level == SECURITY_MANDATORY_MEDIUM_RID && !is_app_container;
+}
+
+}  // namespace internal
+
+bool IsInteractiveMediumToken(const base::win::AccessToken& token) {
+  return internal::IsInteractiveMedium(
+      token.SessionId(), token.IntegrityLevel(), token.IsAppContainer());
+}
+
+bool IsCurrentProcessInteractiveMedium() {
+  const std::optional<base::win::AccessToken> token =
+      base::win::AccessToken::FromCurrentProcess();
+  return token && IsInteractiveMediumToken(*token);
 }
 
 void DismissAppStartingCursor() {

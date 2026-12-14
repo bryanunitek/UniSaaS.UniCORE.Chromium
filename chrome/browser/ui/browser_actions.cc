@@ -163,6 +163,7 @@
 #include "chrome/browser/ui/singleton_tabs.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+#include "chrome/browser/ui/tabs/remote_tabs_menu_util.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_prefs.h"
@@ -228,7 +229,6 @@
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_member.h"
 #include "components/prefs/pref_service.h"
-#include "components/profile_metrics/browser_profile_type.h"
 #include "components/saved_tab_groups/public/features.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
@@ -423,9 +423,7 @@ bool ShouldShowSkillsAndExtensions(Profile* profile) {
 // if unknown.
 base::TimeTicks GetInvocationEventTime(
     const actions::ActionInvocationContext& context) {
-  const base::TimeTicks* event_time =
-      context.GetProperty(chrome::kActionInvocationEventTimeKey);
-  return event_time ? *event_time : base::TimeTicks();
+  return context.GetProperty(chrome::kActionInvocationEventTimeKey);
 }
 
 }  // namespace
@@ -573,8 +571,7 @@ void BrowserActions::InitializeSidePanelActions() {
           kActionSidePanelShowMerchantTrust, bwi, false)
           .Build());
 
-  if (history_clusters::IsSidePanelSupported(profile) &&
-      !base::FeatureList::IsEnabled(features::kByDateHistoryInSidePanel)) {
+  if (history_clusters::IsSidePanelSupported(profile)) {
     root_action_item_->AddChild(
         SidePanelAction(SidePanelEntryId::kHistoryClusters, IDS_HISTORY_TITLE,
                         IDS_HISTORY_CLUSTERS_SHOW_SIDE_PANEL,
@@ -584,17 +581,6 @@ void BrowserActions::InitializeSidePanelActions() {
                         kActionSidePanelShowHistoryCluster, bwi, true)
             .AddSynonyms(GetSynonymsForAction(
                 IDS_ACTION_SYNONYMS_SIDE_PANEL_SHOW_HISTORY_CLUSTER))
-            .Build());
-  }
-
-  if (base::FeatureList::IsEnabled(features::kByDateHistoryInSidePanel)) {
-    root_action_item_->AddChild(
-        SidePanelAction(SidePanelEntryId::kHistory, IDS_HISTORY_TITLE,
-                        IDS_HISTORY_SHOW_SIDE_PANEL,
-                        features::IsRoundedIconsEnabled()
-                            ? vector_icons::kHistoryIcon
-                            : vector_icons::kHistoryChromeRefreshOldIcon,
-                        kActionSidePanelShowHistory, bwi, true)
             .Build());
   }
 
@@ -3724,6 +3710,26 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           .SetActionId(kActionRecentTabsSeeDeviceTabs)
           .Build());
 
+  if (base::FeatureList::IsEnabled(syncer::kCrossDeviceTabsInAppMenu)) {
+    root_action_item_->AddChild(
+        ChromeMenuAction(
+            base::BindRepeating(
+                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
+                   actions::ActionInvocationContext context) {
+                  remote_tabs_menu_util::
+                      EnableHistorySyncFromOtherDeviceTabsMenu(
+                          bwi->GetProfile());
+                },
+                bwi),
+            kActionOtherDeviceTabsSyncHistory,
+            IDS_OTHER_DEVICE_TABS_SYNC_HISTORY,
+            IDS_OTHER_DEVICE_TABS_SYNC_HISTORY,
+            features::IsRoundedIconsEnabled() ? vector_icons::kSyncIcon
+                                              : kSyncRefreshOldIcon,
+            /*is_pinnable=*/false)
+            .Build());
+  }
+
   root_action_item_->AddChild(
       actions::ActionItem::Builder(
           base::BindRepeating(
@@ -4234,13 +4240,6 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           base::BindRepeating(
               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                  actions::ActionInvocationContext context) {
-                if (context.GetProperty(chrome::kActionInvocationSourceKey) ==
-                    chrome::ActionInvocationSource::kAppMenu) {
-                  base::UmaHistogramEnumeration(
-                      "Settings.OpenSettingsFromMenu.PerProfileType",
-                      profile_metrics::GetBrowserProfileType(
-                          bwi->GetProfile()));
-                }
                 chrome::ShowSettings(bwi);
               },
               bwi))
@@ -4882,35 +4881,6 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
           base::BindRepeating(
               [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                  actions::ActionInvocationContext context) {
-                chrome::SharingHub(bwi);
-              },
-              bwi))
-          .SetActionId(kActionSharingHub)
-          .Build());
-
-  root_action_item_->AddChild(
-      actions::ActionItem::Builder(
-          base::BindRepeating(
-              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
-                 actions::ActionInvocationContext context) {
-                chrome::ScreenshotCapture(bwi);
-              },
-              bwi))
-          .SetActionId(kActionSharingHubScreenshot)
-          .SetText(GetCleanTitleText(
-              l10n_util::GetStringUTF16(IDS_SHARING_HUB_SCREENSHOT_LABEL)))
-          .SetTooltipText(GetCleanTooltipText(
-              l10n_util::GetStringUTF16(IDS_SHARING_HUB_SCREENSHOT_LABEL)))
-          .SetImage(ui::ImageModel::FromVectorIcon(
-              features::IsRoundedIconsEnabled() ? kScreenshotRegionIcon
-                                                : kSharingHubScreenshotOldIcon))
-          .Build());
-
-  root_action_item_->AddChild(
-      actions::ActionItem::Builder(
-          base::BindRepeating(
-              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
-                 actions::ActionInvocationContext context) {
                 chrome::OpenFeedbackDialog(
                     bwi, feedback::kFeedbackSourceBrowserCommand);
               },
@@ -5142,6 +5112,18 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
                   : kBrowserToolsUpdateChromeRefreshOldIcon,
               ui::kColorMenuIconOnEmphasizedBackground))
           .SetVisible(false)
+          .Build());
+
+  root_action_item_->AddChild(
+      actions::ActionItem::Builder()
+          .SetActionId(kActionUpgradeSubmenu)
+          .SetText(AppMenuModel::GetUpgradeDialogTitleText())
+          .SetImage(ui::ImageModel::FromVectorIcon(
+              features::IsRoundedIconsEnabled()
+                  ? kRocketLaunchIcon
+                  : kBrowserToolsUpdateChromeRefreshOldIcon,
+              ui::kColorMenuIconOnEmphasizedBackground))
+          .SetVisible(true)
           .Build());
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

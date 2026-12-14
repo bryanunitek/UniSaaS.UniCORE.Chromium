@@ -4259,6 +4259,14 @@ Node::InsertionNotificationRequest HTMLElement::InsertedInto(
   if (IsFormAssociatedCustomElement())
     EnsureElementInternals().InsertedInto(insertion_point);
 
+  // ContainerTiming is created when its first container root is connected.
+  if (insertion_point.isConnected() &&
+      FastHasAttribute(html_names::kContainertimingAttr)) {
+    if (auto* window = GetDocument().domWindow()) {
+      ContainerTiming::From(*window);
+    }
+  }
+
   if (insertion_point.isConnected() &&
       IsOverscrollCommand(GetCommandEventType(
           FastGetAttribute(html_names::kCommandAttr), GetExecutionContext()))) {
@@ -4270,7 +4278,7 @@ Node::InsertionNotificationRequest HTMLElement::InsertedInto(
 
 void HTMLElement::RemovedFrom(ContainerNode& insertion_point) {
   bool was_in_document = insertion_point.isConnected();
-  if (IsPopover() && !GetDocument().StatePreservingAtomicMoveInProgress()) {
+  if (IsPopover() && !IsInAtomicMoveSubtree()) {
     // If a popover is removed from the document, make sure it gets
     // removed from the popover element stack and the top layer.
     if (was_in_document) {
@@ -4286,18 +4294,18 @@ void HTMLElement::RemovedFrom(ContainerNode& insertion_point) {
   }
 
   if (RuntimeEnabledFeatures::UnboundedElementEnabled() &&
-      IsUnboundedElementActive() &&
-      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+      IsUnboundedElementActive() && !IsInAtomicMoveSubtree()) {
     SetUnboundedElementActive(false, UnboundedEvents::kSuppress,
                               /*source=*/nullptr);
   }
 
   // Drop the container timing record when a container root is disconnected,
   // including during atomic moves (moveBefore()).
-  if (was_in_document && FastHasAttribute(html_names::kContainertimingAttr) &&
-      RuntimeEnabledFeatures::ContainerTimingEnabled(GetExecutionContext())) {
+  if (was_in_document && FastHasAttribute(html_names::kContainertimingAttr)) {
     if (auto* window = GetDocument().domWindow()) {
-      ContainerTiming::From(*window).OnContainerRootDisconnected(this);
+      if (auto* container_timing = ContainerTiming::From(*window)) {
+        container_timing->OnContainerRootDisconnected(this);
+      }
     }
   }
 
@@ -4650,7 +4658,7 @@ void HTMLElement::HandleKeypressEvent(KeyboardEvent& event) {
 int HTMLElement::AdjustedOffsetForZoom(LayoutUnit offset) {
   const auto* layout_object = GetLayoutObject();
   DCHECK(layout_object);
-  return AdjustForAbsoluteZoom::AdjustLayoutUnit(offset, layout_object->Style())
+  return absolute_zoom::AdjustLayoutUnit(offset, layout_object->Style())
       .Round();
 }
 
@@ -4828,17 +4836,26 @@ void HTMLElement::OnContainerTimingAttrChanged(
       UseCounter::Count(GetDocument(),
                         WebFeature::kContainerTimingAttributeHasRootName);
     }
+    // To evaluate the value of optimizing for roots on <body> and <html>.
+    if (HasTagName(html_names::kBodyTag) || HasTagName(html_names::kHTMLTag)) {
+      UseCounter::Count(GetDocument(),
+                        WebFeature::kContainerTimingAttributeOnBodyOrHtml);
+    }
   }
 
-  if (!RuntimeEnabledFeatures::ContainerTimingEnabled(GetExecutionContext())) {
+  // Disconnected elements have no records and no layout object, and skipping
+  // them avoids creating ContainerTiming before a root is connected.
+  auto* window = GetDocument().domWindow();
+  if (!window || !isConnected()) {
+    return;
+  }
+  auto* container_timing = ContainerTiming::From(*window);
+  if (!container_timing) {
     return;
   }
 
-  // Drop previous records in ContainerTiming
-  if (auto* window = GetDocument().domWindow()) {
-    ContainerTiming::From(*window).MaybeUpdateContainerRootIdentifier(
-        this, params.new_value);
-  }
+  // Drop previous records in ContainerTiming.
+  container_timing->MaybeUpdateContainerRootIdentifier(this, params.new_value);
 
   bool had_container_timing = !params.old_value.IsNull();
   bool has_container_timing = !params.new_value.IsNull();

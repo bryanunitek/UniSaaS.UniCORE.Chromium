@@ -6,18 +6,33 @@ import("//extensions/buildflags/buildflags.gni")
 
 assert(enable_extensions_core)
 
+source_set("prefs") {
+  sources = [
+    "agent_prefs.cc",
+    "agent_prefs.h",
+  ]
+
+  deps = [ "//components/pref_registry" ]
+}
+
 source_set("agents") {
   public = [
     "agent.h",
+    "agent_navigation_throttle.h",
     "agent_permissions_manager.h",
     "agent_service.h",
     "agent_service_factory.h",
+    "agent_task_permission_request.h",
   ]
 
   public_deps = [
     "//base",
     "//chrome/browser/profiles:profile",
     "//components/keyed_service/core",
+    "//components/origin_gating/core",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//extensions/browser",
     "//extensions/common",
     "//ui/base",
     "//url",
@@ -27,21 +42,34 @@ source_set("agents") {
 source_set("impl") {
   sources = [
     "agent.cc",
+    "agent_navigation_throttle.cc",
     "agent_permissions_manager.cc",
     "agent_service.cc",
     "agent_service_factory.cc",
-    "filler_agents.cc",
-    "filler_agents.h",
+    "agent_task_permission_request.cc",
   ]
 
   deps = [
     ":agents",
+    ":prefs",
     "//base",
+    "//chrome/browser/origin_gating",
     "//chrome/browser/profiles:profile",
     "//chrome/common:chrome_features",
+    "//chrome/common/extensions",
     "//components/keyed_service/core",
+    "//components/origin_gating/core",
+    "//components/prefs",
+    "//components/tabs:public",
     "//components/vector_icons",
+    "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
+    "//ui/base",
     "//ui/color:color_headers",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//url",
   ]
 }
 
@@ -51,9 +79,12 @@ source_set("tab_controller") {
     "agent_tab_controller.h",
   ]
 
-  public_deps = [ "//ui/base/unowned_user_data" ]
-
-  deps = [ "//components/tabs:public" ]
+  public_deps = [
+    ":agents",
+    "//base",
+    "//components/tabs:public",
+    "//ui/base/unowned_user_data",
+  ]
 }
 
 if (!is_android) {
@@ -92,14 +123,23 @@ source_set("unit_tests") {
   deps = [
     ":agents",
     ":impl",
+    ":prefs",
     ":tab_controller",
     "//base",
     "//base/test:test_support",
     "//chrome/common:chrome_features",
     "//chrome/test:test_support",
+    "//components/prefs",
+    "//components/tabs:public",
     "//components/tabs:test_support",
     "//content/test:test_support",
+    "//extensions/browser",
+    "//extensions/common",
+    "//testing/gmock",
     "//testing/gtest",
+    "//ui/base",
+    "//ui/gfx:test_support",
+    "//ui/gfx/geometry",
     "//url",
   ]
 
@@ -109,9 +149,33 @@ source_set("unit_tests") {
       ":window_controller",
       "//chrome/browser/ui/browser_window/test:test_support",
       "//content/public/browser",
-      "//testing/gmock",
       "//ui/base",
       "//ui/base/mojom",
+    ]
+  }
+}
+
+if (!is_android) {
+  source_set("browser_tests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
+    sources = [ "agent_navigation_throttle_browsertest.cc" ]
+
+    deps = [
+      ":agents",
+      "//base/test:test_support",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:chrome_features",
+      "//chrome/test:test_support",
+      "//components/tabs:public",
+      "//content/public/browser",
+      "//content/test:test_support",
+      "//net",
+      "//net:test_support",
+      "//testing/gtest",
+      "//ui/base",
+      "//url",
     ]
   }
 }

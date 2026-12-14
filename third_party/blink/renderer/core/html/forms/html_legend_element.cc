@@ -52,11 +52,13 @@ HTMLElement* HTMLLegendElement::formForBinding() const {
   return nullptr;
 }
 
-void HTMLLegendElement::DetachLayoutTree(bool performing_reattach) {
+void HTMLLegendElement::DetachLayoutTree(DetachReason reason) {
   LayoutObject* object = GetLayoutObject();
-  if (!performing_reattach && object && object->IsRenderedLegend())
+  if (reason != DetachReason::kReattach && object &&
+      object->IsRenderedLegend()) {
     object->Parent()->GetNode()->SetForceReattachLayoutTree();
-  HTMLElement::DetachLayoutTree(performing_reattach);
+  }
+  HTMLElement::DetachLayoutTree(reason);
 }
 
 LayoutObject* HTMLLegendElement::CreateLayoutObject(

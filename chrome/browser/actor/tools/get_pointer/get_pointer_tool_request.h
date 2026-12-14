@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "chrome/browser/actor/tools/get_pointer/pointer_snapshot.h"
@@ -34,12 +35,6 @@ struct PointerLocation {
   bool is_dwell = false;
 };
 
-// What the tool reports.
-struct GetPointerResultOptions {
-  // Whether the user's selection is reported if they are not pointing.
-  bool use_selection = false;
-};
-
 // Asks what the user pointed at in a tab. See `BuildGetPointerResult()` for
 // the answer.
 class GetPointerToolRequest : public TabToolRequest {
@@ -51,21 +46,21 @@ class GetPointerToolRequest : public TabToolRequest {
   // DIP space of the tab's viewport. They come from the caller, which tracks
   // the pointer, and not from the model: the tool takes no arguments. The
   // tool fails if capturing the page takes longer than `capture_timeout`.
-  // If `snapshots` is non-empty, the tool answers directly from those
-  // pre-captured word snapshots instead of capturing the page.
+  // If `snapshot_source` is set, the tool first asks it for the snapshots made
+  // as the user spoke, and answers from those instead of capturing the page if
+  // there are any. The time it waits for them counts towards
+  // `capture_timeout`.
   GetPointerToolRequest(ActorSurfaceHandle actor_surface_handle,
                         std::vector<PointerLocation> locations,
-                        GetPointerResultOptions options,
                         base::TimeDelta capture_timeout,
-                        std::vector<PointerSnapshot> snapshots = {});
+                        PointerSnapshotSource snapshot_source = {});
   GetPointerToolRequest(const GetPointerToolRequest&);
   GetPointerToolRequest& operator=(const GetPointerToolRequest&);
   ~GetPointerToolRequest() override;
 
   // Returns the `ToolId::kGetPointer` tool schema definition. Its description
   // tells the model what a result holds, going by the params of
-  // `kActorGetPointerTool`. Callers take a request's options from the same
-  // params.
+  // `kActorGetPointerTool`.
   static std::optional<ToolDefinition> GetToolDefinition();
 
   // ToolRequest:
@@ -79,9 +74,8 @@ class GetPointerToolRequest : public TabToolRequest {
   // that the user pointed at.
   base::WeakPtr<content::Page> target_page_;
   std::vector<PointerLocation> locations_;
-  GetPointerResultOptions options_;
   base::TimeDelta capture_timeout_;
-  std::vector<PointerSnapshot> snapshots_;
+  PointerSnapshotSource snapshot_source_;
 };
 
 }  // namespace actor

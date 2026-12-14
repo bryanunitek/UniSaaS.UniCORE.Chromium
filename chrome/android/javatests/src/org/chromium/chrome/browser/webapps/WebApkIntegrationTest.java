@@ -6,6 +6,7 @@ package org.chromium.chrome.browser.webapps;
 
 import static org.junit.Assert.assertEquals;
 
+import android.app.Activity;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -18,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.Browser;
 import android.text.TextUtils;
 import android.util.Pair;
@@ -35,12 +37,16 @@ import org.junit.Test;
 import org.junit.rules.RuleChain;
 import org.junit.runner.RunWith;
 
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.CommandLine;
 import org.chromium.base.FileUtils;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
+import org.chromium.base.test.transit.Triggers;
+import org.chromium.base.test.transit.TripBuilder;
 import org.chromium.base.test.util.CallbackHelper;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
@@ -64,11 +70,13 @@ import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.flags.ActivityType;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.test.MockCertVerifierRuleAndroid;
 import org.chromium.chrome.test.ChromeActivityTestRule;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.chrome.test.transit.page.BasePageStation;
 import org.chromium.chrome.test.transit.page.WebPageStation;
+import org.chromium.chrome.test.transit.page.WebappPageStation;
 import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.components.webapk.lib.client.WebApkValidator;
 import org.chromium.components.webapk.proto.WebApkProto;
@@ -78,6 +86,7 @@ import org.chromium.components.webapps.AddToHomescreenProperties;
 import org.chromium.components.webapps.AddToHomescreenViewDelegate;
 import org.chromium.components.webapps.AppType;
 import org.chromium.components.webapps.WebApkInstallResult;
+import org.chromium.content_public.browser.NavigationHandle;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.browser.test.util.JavaScriptUtils;
 import org.chromium.content_public.common.ContentSwitches;
@@ -100,6 +109,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Integration tests for the WebAPK feature.
@@ -416,11 +428,9 @@ public class WebApkIntegrationTest {
         installWatcher.pollInstrumentationThreadUntilSatisfied();
     }
 
-    private static Tab launchOrAwaitInstalledWebApk(
-            Context context,
-            String url,
-            @Nullable Tab tabToReparent,
-            @Nullable String reparentScope) {
+    private static WebappPageStation launchOrAwaitInstalledWebApk(
+            String url, @Nullable Tab tabToReparent, @Nullable String reparentScope) {
+        TripBuilder launchTrip;
         if (!WebApkInstallService.shouldAutoLaunchAfterInstall()) {
             Intent launchIntent =
                     WebApkNavigationClient.createLaunchWebApkIntent(WEBAPK_PACKAGE, url, false);
@@ -436,17 +446,19 @@ public class WebApkIntegrationTest {
                                                 url,
                                                 scope));
             }
-            context.startActivity(launchIntent);
+            launchTrip = Triggers.startActivityTo(launchIntent);
+        } else {
+            launchTrip = Triggers.noopTo();
         }
 
-        WebappActivity webappActivity =
-                ChromeActivityTestRule.waitFor(WebappActivity.class, STARTUP_TIMEOUT);
+        WebappPageStation webappPage =
+                launchTrip
+                        .withTimeout(STARTUP_TIMEOUT)
+                        .reach(WebappPageStation.at(url).inNewWindow());
+        WebappActivity webappActivity = webappPage.getActivity();
         Assert.assertEquals(ActivityType.WEB_APK, webappActivity.getActivityType());
-
-        Tab webappTab = waitForWebApkTab(webappActivity);
-        ChromeTabUtils.waitForTabPageLoaded(webappTab, url);
         WebappActivityTestRule.waitUntilSplashHides(webappActivity);
-        return webappTab;
+        return webappPage;
     }
 
     /** Tests that sending deep link intent to WebAPK launches WebAPK Activity. */
@@ -544,6 +556,146 @@ public class WebApkIntegrationTest {
                 "Boston",
                 "hello-webapk.txt",
                 "WebAPK cross-UID file payload");
+    }
+
+    /**
+     * Tests that warm-starting an already-running {@link WebappActivity} via {@link
+     * WebappLauncherActivity} with a share intent preserves transient URI read grants after {@link
+     * WebappLauncherActivity} is destroyed.
+     */
+    @Test
+    @LargeTest
+    @Feature({"Webapps"})
+    // Cold-load manifest_no_service_worker.html so no same-origin service worker bypasses
+    // ShareTargetWaitForServiceWorker, and use 2000ms for headroom against emulator onDestroy()
+    // scheduling jitter before the upload navigation reads the URI.
+    @Features.EnableFeatures("ShareTargetWaitForServiceWorker:timeout/2000ms")
+    public void testWarmStartWebappActivityShare() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+
+        String initialUrl =
+                WEBAPK_ORIGIN + "/chrome/test/data/banners/manifest_no_service_worker.html";
+        Intent coldLaunchIntent = new Intent(WebappLauncherActivity.ACTION_START_WEBAPP);
+        coldLaunchIntent.setComponent(
+                new ComponentName(
+                        context.getPackageName(), WebappLauncherActivity.class.getName()));
+        coldLaunchIntent.putExtra(WebApkConstants.EXTRA_WEBAPK_PACKAGE_NAME, WEBAPK_PACKAGE);
+        coldLaunchIntent.putExtra(WebApkConstants.EXTRA_URL, initialUrl);
+        coldLaunchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+        WebappPageStation webappPage =
+                Triggers.startActivityTo(coldLaunchIntent)
+                        .withTimeout(STARTUP_TIMEOUT)
+                        .reach(WebappPageStation.at(initialUrl).inNewWindow());
+        WebappActivity webappActivity = webappPage.getActivity();
+        Assert.assertEquals(ActivityType.WEB_APK, webappActivity.getActivityType());
+        Tab tab = webappPage.getTab();
+        WebappActivityTestRule.waitUntilSplashHides(webappActivity);
+
+        Uri fileUri =
+                stageCrossUidFile(
+                        context,
+                        "warm-share.txt",
+                        "text/plain",
+                        "WebAPK warm-start payload",
+                        WEBAPK_PACKAGE);
+        ContentResolver contentResolver = context.getContentResolver();
+        Assert.assertThrows(
+                SecurityException.class, () -> contentResolver.openInputStream(fileUri));
+        int webApkUid = context.getPackageManager().getPackageUid(WEBAPK_PACKAGE, 0);
+        Assert.assertEquals(
+                PackageManager.PERMISSION_GRANTED,
+                context.checkUriPermission(
+                        fileUri, 0, webApkUid, Intent.FLAG_GRANT_READ_URI_PERMISSION));
+
+        AtomicReference<Activity> warmLauncher = new AtomicReference<>();
+        AtomicBoolean launcherDestroyed = new AtomicBoolean();
+        AtomicBoolean sawEchoNavigation = new AtomicBoolean();
+        AtomicBoolean launcherDestroyedBeforeShareNav = new AtomicBoolean();
+        AtomicLong warmLauncherCreatedMs = new AtomicLong(-1L);
+        AtomicLong launcherDestroyedMs = new AtomicLong(-1L);
+        AtomicLong echoNavStartedMs = new AtomicLong(-1L);
+        ApplicationStatus.ActivityStateListener listener =
+                (activity, newState) -> {
+                    if (activity instanceof WebappLauncherActivity) {
+                        if (newState == ActivityState.CREATED
+                                && warmLauncher.compareAndSet(null, activity)) {
+                            warmLauncherCreatedMs.set(SystemClock.elapsedRealtime());
+                        } else if (activity == warmLauncher.get()
+                                && newState == ActivityState.DESTROYED) {
+                            launcherDestroyedMs.set(SystemClock.elapsedRealtime());
+                            launcherDestroyed.set(true);
+                        }
+                    }
+                };
+        TabObserver tabObserver =
+                new TabObserver() {
+                    @Override
+                    public void onDidStartNavigationInPrimaryMainFrame(
+                            Tab observedTab, NavigationHandle navigationHandle) {
+                        if (ECHO_URL.equals(navigationHandle.getUrl().getSpec())
+                                && sawEchoNavigation.compareAndSet(false, true)) {
+                            echoNavStartedMs.set(SystemClock.elapsedRealtime());
+                            launcherDestroyedBeforeShareNav.set(launcherDestroyed.get());
+                        }
+                    }
+                };
+        ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    ApplicationStatus.registerStateListenerForAllActivities(listener);
+                    tab.addObserver(tabObserver);
+                });
+        try {
+            Intent shareIntent = new Intent(WebappLauncherActivity.ACTION_START_WEBAPP);
+            shareIntent.setComponent(
+                    new ComponentName(
+                            context.getPackageName(), WebappLauncherActivity.class.getName()));
+            shareIntent.putExtra(WebApkConstants.EXTRA_WEBAPK_PACKAGE_NAME, WEBAPK_PACKAGE);
+            shareIntent.putExtra(WebApkConstants.EXTRA_URL, ECHO_URL);
+            shareIntent.putExtra(
+                    WebApkConstants.EXTRA_WEBAPK_SELECTED_SHARE_TARGET_ACTIVITY_CLASS_NAME,
+                    SHARE_ACTIVITY);
+            shareIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+
+            launchCrossUidAndAssertEchoContains(
+                    context,
+                    shareIntent,
+                    fileUri.toString(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    "warm-share.txt",
+                    "WebAPK warm-start payload");
+
+            Assert.assertNotNull(
+                    "Expected warm-start WebappLauncherActivity to be created", warmLauncher.get());
+            CriteriaHelper.pollUiThread(
+                    () -> Criteria.checkThat(launcherDestroyed.get(), Matchers.is(true)));
+            Assert.assertTrue(
+                    "Expected existing Tab to observe share navigation to " + ECHO_URL,
+                    sawEchoNavigation.get());
+            long createdMs = warmLauncherCreatedMs.get();
+            long destroyDeltaMs =
+                    launcherDestroyedMs.get() >= 0 && createdMs >= 0
+                            ? launcherDestroyedMs.get() - createdMs
+                            : -1L;
+            long navStartDeltaMs =
+                    echoNavStartedMs.get() >= 0 && createdMs >= 0
+                            ? echoNavStartedMs.get() - createdMs
+                            : -1L;
+            Assert.assertTrue(
+                    "Expected warm-start WebappLauncherActivity to reach DESTROYED before share"
+                            + " navigation started (destroyDeltaMs="
+                            + destroyDeltaMs
+                            + ", navStartDeltaMs="
+                            + navStartDeltaMs
+                            + ")",
+                    launcherDestroyedBeforeShareNav.get());
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> {
+                        tab.removeObserver(tabObserver);
+                        ApplicationStatus.unregisterActivityStateListener(listener);
+                    });
+        }
     }
 
     /**
@@ -685,7 +837,6 @@ public class WebApkIntegrationTest {
     public void testShortcutLaunchAndOutOfScopeToolbarFallback() throws Exception {
         String shortcutUrl =
                 WEBAPK_ORIGIN + "/chrome/test/data/banners/manifest_test_page.html?shortcut=1";
-        Context context = ApplicationProvider.getApplicationContext();
 
         // Use ACTION_VIEW rather than ACTION_MAIN: Android 13+ enforces <intent-filter> matching on
         // cross-app explicit intents, and H2OTransparentLauncherActivity only declares ACTION_VIEW
@@ -695,10 +846,12 @@ public class WebApkIntegrationTest {
         intent.setComponent(new ComponentName(WEBAPK_PACKAGE, LAUNCHER_ACTIVITY));
         intent.setData(Uri.parse(shortcutUrl));
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
 
-        WebappActivity lastActivity =
-                ChromeActivityTestRule.waitFor(WebappActivity.class, STARTUP_TIMEOUT);
+        WebappPageStation webappPage =
+                Triggers.startActivityTo(intent)
+                        .withTimeout(STARTUP_TIMEOUT)
+                        .reach(WebappPageStation.at(shortcutUrl).inNewWindow());
+        WebappActivity lastActivity = webappPage.getActivity();
         Assert.assertEquals(ActivityType.WEB_APK, lastActivity.getActivityType());
         Assert.assertNotNull(lastActivity.getIntentDataProvider().getWebApkExtras());
         List<WebApkExtras.ShortcutItem> shortcutItems =
@@ -710,8 +863,7 @@ public class WebApkIntegrationTest {
         Assert.assertEquals(WEBAPK_ORIGIN + "/icon1.png", shortcutItems.get(0).iconUrl);
         Assert.assertEquals(shortcutUrl, lastActivity.getIntentDataProvider().getUrlToLoad());
 
-        Tab tab = waitForWebApkTab(lastActivity);
-        ChromeTabUtils.waitForTabPageLoaded(tab, shortcutUrl);
+        Tab tab = webappPage.getTab();
         WebappActivityTestRule.waitUntilSplashHides(lastActivity);
 
         waitForStandaloneDisplayMode(tab);
@@ -880,11 +1032,11 @@ public class WebApkIntegrationTest {
 
             installWebApkAndWait(tabbedActivity, tab);
 
-            Tab webappTab =
+            WebappPageStation webappPage =
                     launchOrAwaitInstalledWebApk(
-                            context, pageUrl, /* tabToReparent= */ null, /* reparentScope= */ null);
+                            pageUrl, /* tabToReparent= */ null, /* reparentScope= */ null);
 
-            waitForStandaloneDisplayMode(webappTab);
+            waitForStandaloneDisplayMode(webappPage.getTab());
 
             int remainingTabCount =
                     ThreadUtils.runOnUiThreadBlocking(
@@ -937,12 +1089,10 @@ public class WebApkIntegrationTest {
 
             installWebApkAndWait(tabbedActivity, tab);
 
-            Tab webappTab =
+            WebappPageStation webappPage =
                     launchOrAwaitInstalledWebApk(
-                            context,
-                            inScopeUrl2,
-                            tab,
-                            WEBAPK_ORIGIN + "/chrome/test/data/banners/");
+                            inScopeUrl2, tab, WEBAPK_ORIGIN + "/chrome/test/data/banners/");
+            Tab webappTab = webappPage.getTab();
 
             String reparentMarker =
                     JavaScriptUtils.executeJavaScriptAndWaitForResult(

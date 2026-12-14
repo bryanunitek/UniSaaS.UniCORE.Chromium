@@ -40,7 +40,6 @@
 #include "base/notreached.h"
 #include "base/pickle.h"
 #include "base/process/process_handle.h"
-#include "base/strings/durable_string_view.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -257,7 +256,7 @@ PersistentSparseHistogramDataManager::GetSampleMapRecordsWhileLocked(
   return samples->get();
 }
 
-std::vector<PersistentMemoryAllocator::Reference>
+std::vector<PersistentSparseHistogramDataManager::ReferenceAndSample>
 PersistentSparseHistogramDataManager::LoadRecords(
     PersistentSampleMapRecords* sample_map_records,
     std::optional<HistogramBase::Sample32> until_value) {
@@ -306,23 +305,23 @@ PersistentSparseHistogramDataManager::LoadRecords(
     }
   }
 
-  // Return all references found that have not yet been seen by
+  // Return all records found that have not yet been seen by
   // `sample_map_records`, up until `until_value` (if applicable).
-  std::vector<PersistentMemoryAllocator::Reference> new_references;
+  std::vector<ReferenceAndSample> unseen_records;
   CHECK_GE(found_records.size(), sample_map_records->seen_);
   auto new_found_records =
       span(found_records).subspan(/*offset=*/sample_map_records->seen_);
-  new_references.reserve(new_found_records.size());
+  unseen_records.reserve(new_found_records.size());
   for (const auto& new_record : new_found_records) {
-    new_references.push_back(new_record.reference);
-    // Maybe references after `until_value` were found. Stop here immediately in
+    unseen_records.push_back(new_record);
+    // Maybe records after `until_value` were found. Stop here immediately in
     // such a case, since the caller will not expect any more samples after
     // `until_value`.
     if (until_value.has_value() && new_record.value == until_value.value()) {
       break;
     }
   }
-  return new_references;
+  return unseen_records;
 }
 
 PersistentSampleMapRecords::PersistentSampleMapRecords(
@@ -336,12 +335,12 @@ PersistentSampleMapRecords::PersistentSampleMapRecords(
 
 PersistentSampleMapRecords::~PersistentSampleMapRecords() = default;
 
-std::vector<PersistentMemoryAllocator::Reference>
+std::vector<PersistentSparseHistogramDataManager::ReferenceAndSample>
 PersistentSampleMapRecords::GetNextRecords(
     std::optional<HistogramBase::Sample32> until_value) {
-  auto references = data_manager_->LoadRecords(this, until_value);
-  seen_ += references.size();
-  return references;
+  auto records = data_manager_->LoadRecords(this, until_value);
+  seen_ += records.size();
+  return records;
 }
 
 PersistentMemoryAllocator::Reference PersistentSampleMapRecords::CreateNew(
@@ -654,8 +653,8 @@ std::unique_ptr<HistogramBase> PersistentHistogramAllocator::AllocateHistogram(
     // parameters prepared above.
     std::unique_ptr<HistogramBase> histogram = CreateHistogram(
         histogram_data, histogram_type, persistent_flags,
-        HistogramBase::NameStorage(DurableStringView(
-            std::string_view(histogram_data->name, name.size()))),
+        HistogramBase::NameStorage::BorrowDurable(
+            std::string_view(histogram_data->name, name.size())),
         name_hash,
         histogram_type == SPARSE_HISTOGRAM ? nullptr : bucket_ranges);
     DCHECK(histogram);
@@ -1144,6 +1143,12 @@ void GlobalHistogramAllocator::CreateWithSharedMemoryRegion(
   Set(new GlobalHistogramAllocator(
       std::make_unique<WritableSharedPersistentMemoryAllocator>(
           std::move(mapping), 0, std::string_view())));
+}
+
+// static
+void GlobalHistogramAllocator::CreateWithAllocatorForTesting(
+    std::unique_ptr<PersistentMemoryAllocator> memory) {
+  Set(new GlobalHistogramAllocator(std::move(memory)));
 }
 
 // static

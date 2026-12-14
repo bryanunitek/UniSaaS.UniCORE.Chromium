@@ -165,6 +165,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
   void UpdateCursor(const ui::Cursor& cursor) override;
   void DisplayCursor(const ui::Cursor& cursor) override;
   input::CursorManager* GetCursorManager() override;
+  std::optional<int> GetCustomCursorSizeInDip() const override;
   void SetIsLoading(bool is_loading) override;
   void RenderProcessGone() override;
   void ShowWithVisibility(PageVisibilityState page_visibility) final;
@@ -236,6 +237,7 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
   void SetEvictOnHide(bool evict_on_hide) override;
   void FocusedNodeChanged(bool is_editable_node,
                           const gfx::Rect& node_bounds_in_screen) override;
+  void OnFocusedWidgetChanged() override;
 #if BUILDFLAG(IS_WIN)
   bool ShouldInitiateStylusWriting() override;
   std::optional<ui::StylusHandwritingPropertiesWin>
@@ -398,8 +400,8 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
 
   // Overridden from aura::client::CursorClientObserver:
   void OnCursorVisibilityChanged(bool is_visible) override;
-
-  // Overridden from aura::client::CursorClientObserver:
+  void OnCustomCursorSizeChanged(
+      std::optional<int> custom_cursor_size) override;
   void OnSystemCursorSizeChanged(const gfx::Size& cursor_size) override;
 
   // Overridden from aura::client::FocusChangeObserver:
@@ -563,7 +565,10 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest,
                            UpdateCursorIfOverSelf);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest,
-                           VisibleViewportTest);
+                           UpdateCursorWhenCapturedOutsideWindow);
+  FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest,
+                           CustomCursorSizeChangeRefreshesContainment);
+  FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest, VisibleViewportTest);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest,
                            OverscrollResetsOnBlur);
   FRIEND_TEST_ALL_PREFIXES(RenderWidgetHostViewAuraTest,
@@ -643,6 +648,10 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
   // Returns the native window of the active unbounded surface, or null when
   // there is no surface or it has no native window (e.g. mid-destruction).
   aura::Window* GetUnboundedSurfaceNativeWindow() const;
+
+  // Returns true if `window_` or its unbounded surface holds mouse capture
+  // outside an active HTML5 drag-and-drop session.
+  bool HasNonDragMouseCapture() const;
 
   // Returns true if the pointer is over `window_` or over the unbounded
   // surface spawned by this view. The surface may live in its own root

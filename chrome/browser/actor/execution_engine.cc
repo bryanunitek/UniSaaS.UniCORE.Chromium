@@ -41,6 +41,7 @@
 #include "base/types/expected.h"
 #include "base/types/optional_ref.h"
 #include "base/types/pass_key.h"
+#include "build/build_config.h"
 #include "chrome/browser/actor/action_tracker_for_metrics.h"
 #include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
@@ -111,6 +112,7 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/base/schemeful_site.h"
 #include "net/http/http_response_headers.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
@@ -122,6 +124,11 @@
 #include "ui/event_dispatcher.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/jni_android.h"
+#include "chrome/browser/actor/android/jni_headers/ActorUtils_jni.h"
+#endif
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
@@ -619,44 +626,6 @@ class BaseDispatcher : public ExecutionEngineDispatcher {
   bool last_request_was_followup_ = false;
   std::vector<ToolResultWithLatencyInfo> results_;
 };
-
-// When operating on an opaque site, we choose to use the precursor's origin
-// when judging whether a user confirmation should be triggered or not. We are
-// effectively using `url::Origin::Create(rfh.GetLastCommittedUrl())` in lieu of
-// `rfh.GetLastCommittedOrigin()` for this "security" purpose, contrary to the
-// guidance here (docs/security/origin-vs-url.md).
-//
-// This is an intentional decision since it relates to user confirmations and it
-// would be confusing to ask the user to distinguish between opaque domains.
-url::Origin OriginOrPrecursorIfOpaque(const url::Origin& origin) {
-  if (!origin.opaque()) {
-    return origin;
-  }
-
-  return url::Origin::Create(
-      origin.GetTupleOrPrecursorTupleIfOpaque().GetURL());
-}
-
-// Returns `url_to_commit` if its origin/precursor already matches
-// `origin_to_commit`'s tuple or precursor (preserving path/query for URL-level
-// policy checks), or if `origin_to_commit` has no tuple/precursor (e.g.
-// browser-initiated about:blank).  Otherwise (e.g. renderer-initiated
-// about:blank or about:srcdoc that inherited a tuple/precursor origin), returns
-// the precursor/tuple origin's GURL so gating evaluates the true security
-// principal rather than "about:blank".
-GURL GetEffectiveUrlForGating(const GURL& url_to_commit,
-                              const url::Origin& origin_to_commit) {
-  const url::Origin effective_origin =
-      OriginOrPrecursorIfOpaque(origin_to_commit);
-  if (effective_origin.opaque()) {
-    return url_to_commit;
-  }
-  if (OriginOrPrecursorIfOpaque(url::Origin::Create(url_to_commit)) ==
-      effective_origin) {
-    return url_to_commit;
-  }
-  return effective_origin.GetURL();
-}
 
 ExecutionEngine::GatingDecision MapGatingDecisionToEngineDecision(
     const origin_gating::GatingDecision& decision) {
@@ -1402,7 +1371,7 @@ void ExecutionEngine::RemoveObserver(StateObserver* observer) {
 }
 
 void ExecutionEngine::DidUninterruptTask() {
-  if (deferred_finish_tool_invoke_) {
+  if (pending_async_completions_ == 0 && deferred_finish_tool_invoke_) {
     std::move(deferred_finish_tool_invoke_).Run();
   }
 }
@@ -1420,6 +1389,7 @@ void ExecutionEngine::CancelOngoingAct(mojom::ActionResultCode reason) {
   TRACE_EVENT0("actor", "ExecutionEngine::CancelOngoingAct");
   deferred_finish_tool_invoke_.Reset();
   inter_action_delay_timer_.Stop();
+  pending_async_completions_ = 0;
   is_settling_pending_observation_ = false;
   CHECK(tool_controller_);
   tool_controller_->Cancel();
@@ -1571,6 +1541,7 @@ bool ExecutionEngine::IsExecutingNestedDispatcher() const {
 
 void ExecutionEngine::ProcessNextFromDispatcher() {
   executing_request_.reset();
+  ++executing_request_id_;
   external_tool_failure_reason_.reset();
 
   ExecutionEngineDispatcher::NextAction next =
@@ -1590,6 +1561,7 @@ void ExecutionEngine::ProcessNextFromDispatcher() {
   }
 
   executing_request_ = std::move(std::get<std::unique_ptr<ToolRequest>>(next));
+  ++executing_request_id_;
   CHECK(executing_request_);
 
   if (IsNavigationGatingEnabled() && kGlicAllowImplicitToolOriginGrants.Get()) {
@@ -1921,11 +1893,13 @@ void ExecutionEngine::FinishToolInvokeWithDialogs(
     std::vector<InterceptedJavaScriptDialog> javascript_dialogs) {
   CHECK_EQ(state_, State::kToolInvoke, base::NotFatalUntil::M161);
 
-  // If the task is waiting on user input, defer returning a result for it. This
-  // prevents the actor state from proceeding and also allows UI to insert an
+  // If the task is waiting on user input or async chooser content analysis is
+  // in flight, defer returning a result for it. This prevents the actor state
+  // from proceeding and also allows UI/DLP to insert an
   // `external_tool_failure_reason` to the action.
-  if (base::FeatureList::IsEnabled(kGlicDeferActUntilUninterrupted) &&
-      task_->GetState() == ActorTask::State::kWaitingOnUser) {
+  if (pending_async_completions_ > 0 ||
+      (base::FeatureList::IsEnabled(kGlicDeferActUntilUninterrupted) &&
+       task_->GetState() == ActorTask::State::kWaitingOnUser)) {
     CHECK(deferred_finish_tool_invoke_.is_null());
     deferred_finish_tool_invoke_ = base::BindOnce(
         &ExecutionEngine::FinishToolInvokeWithDialogs, base::Unretained(this),
@@ -2391,6 +2365,63 @@ void ExecutionEngine::RemoveActorSurface(
 base::WeakPtr<actor_login::ActionSequenceDelegate>
 ExecutionEngine::GetActionSequenceDelegate() {
   return GetActSequenceWeakPtr();
+}
+
+ToolDelegate::BeginDeferredActionCompletionCallback
+ExecutionEngine::GetBeginDeferredActionCompletionCallback() {
+  return base::BindRepeating(
+      [](base::WeakPtr<ExecutionEngine> self)
+          -> ToolDelegate::DeferredActionCompletionCallback {
+        if (!self) {
+          return base::DoNothing();
+        }
+        return self->BeginDeferredActionCompletion();
+      },
+      GetActSequenceWeakPtr());
+}
+
+ToolDelegate::DeferredActionCompletionCallback
+ExecutionEngine::BeginDeferredActionCompletion() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (state_ != State::kToolInvoke || !executing_request_) {
+    return base::DoNothing();
+  }
+  ++pending_async_completions_;
+  const uint64_t expected_request_id = executing_request_id_;
+  return mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&ExecutionEngine::OnDeferredActionCompletionFinished,
+                     GetActSequenceWeakPtr(), expected_request_id),
+      std::nullopt);
+}
+
+void ExecutionEngine::OnDeferredActionCompletionFinished(
+    uint64_t expected_request_id,
+    std::optional<mojom::ActionResultCode> failure_reason) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (pending_async_completions_ == 0) {
+    return;
+  }
+  --pending_async_completions_;
+  if (failure_reason.has_value() &&
+      *failure_reason != mojom::ActionResultCode::kOk && executing_request_ &&
+      executing_request_id_ == expected_request_id &&
+      !external_tool_failure_reason_.has_value()) {
+    external_tool_failure_reason_ = *failure_reason;
+  }
+  if (pending_async_completions_ == 0 && deferred_finish_tool_invoke_ &&
+      (!base::FeatureList::IsEnabled(kGlicDeferActUntilUninterrupted) ||
+       task_->GetState() != ActorTask::State::kWaitingOnUser)) {
+    std::move(deferred_finish_tool_invoke_).Run();
+  }
+}
+
+bool ExecutionEngine::SupportsOffscreenTabCreation() const {
+#if BUILDFLAG(IS_ANDROID)
+  return Java_ActorUtils_isBackgroundActuationEnabled(
+      base::android::AttachCurrentThread());
+#else
+  return false;
+#endif
 }
 
 void ExecutionEngine::OnActionTargetFrameResolved(

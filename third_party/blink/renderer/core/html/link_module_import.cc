@@ -22,6 +22,7 @@
 #include "third_party/blink/renderer/core/script/modulator.h"
 #include "third_party/blink/renderer/core/script/module_script.h"
 #include "third_party/blink/renderer/core/script/value_wrapper_synthetic_module_script.h"
+#include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
 #include "third_party/blink/renderer/platform/loader/fetch/script_fetch_options.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 
@@ -81,19 +82,22 @@ LinkModuleImport::LinkModuleImport(HTMLLinkElement* owner)
 LinkModuleImport::~LinkModuleImport() = default;
 
 void LinkModuleImport::Process(LinkLoadParameters::Reason reason) {
-  // If this link is no longer a module stylesheet (e.g. rel or import changed),
-  // clear the association when reprocessed.
-  // TODO(448174611): Switch the resource type when needed.
-  if (!owner_->IsModuleStyleSheetLink()) {
-    Reset();
-    return;
-  }
+  CHECK(owner_->IsModuleStyleSheetLink());
+
+  UseCounter::Count(GetDocument(), WebFeature::kLinkRelStyleSheetImport);
 
   UpdateMediaQueries();
   if (reason == LinkLoadParameters::Reason::kMediaChange) {
     if (sheet_) {
       GetDocument().GetStyleEngine().ModifiedStyleSheetCandidateNode(*owner_);
     }
+    return;
+  }
+
+  if (owner_->IsInAtomicMoveSubtree()) {
+    // Keep the existing module-map association and pending client without
+    // refetching or firing another event.
+    SetSheet(sheet_.Get());
     return;
   }
 

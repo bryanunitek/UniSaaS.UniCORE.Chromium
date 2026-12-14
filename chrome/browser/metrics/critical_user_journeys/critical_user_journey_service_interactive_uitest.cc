@@ -41,6 +41,7 @@
 #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_sub_menu_model.h"
 #include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/pick_up_cuj_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/split_view_cuj_controller.h"
@@ -56,6 +57,7 @@
 #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h"
 #include "chrome/browser/ui/views/test/vertical_tabs_interactive_test_mixin.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
 #include "chrome/browser/ui/webui/test_support/webui_interactive_test_mixin.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths.h"
@@ -71,6 +73,7 @@
 #include "components/send_tab_to_self/stub_send_tab_to_self_sync_service.h"
 #include "components/sync_device_info/device_info.h"
 #include "components/sync_device_info/remote_device_info.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/download_test_observer.h"
@@ -658,12 +661,28 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
 
   // Toolbar Split View opens an NTP 2nd pane; exiting without populating it
   // routes to the exit branch (`JourneyResult::kAbandoned`).
-  RunTestSequence(WaitForShow(kToolbarSplitTabsToolbarButtonElementId),
-                  PressButton(kToolbarSplitTabsToolbarButtonElementId),
-                  PressButton(kToolbarSplitTabsToolbarButtonElementId),
-                  WaitForShow(SplitTabMenuModel::kExitSplitMenuItem),
-                  SelectMenuItem(SplitTabMenuModel::kExitSplitMenuItem),
-                  WaitForHide(SplitTabMenuModel::kExitSplitMenuItem));
+  RunTestSequence(
+      WaitForShow(kToolbarSplitTabsToolbarButtonElementId),
+      PressButton(kToolbarSplitTabsToolbarButtonElementId),
+      PollUntil(
+          [this]() {
+            tabs::TabInterface* const tab =
+                browser()->GetTabStripModel()->GetActiveTab();
+            return tab && tab->IsSplit();
+          },
+          "Wait for the active tab to be split."),
+      // The WebUI split tabs button opens its menu only once it has received
+      // the split state; pressing it earlier requests another split instead.
+      Check(
+          [this]() {
+            return !GetWebUIToolbarWebView(browser()) ||
+                   FlushWebUIToolbarPipes(browser());
+          },
+          "Flush the WebUI toolbar state."),
+      PressButton(kToolbarSplitTabsToolbarButtonElementId),
+      WaitForShow(SplitTabMenuModel::kExitSplitMenuItem),
+      SelectMenuItem(SplitTabMenuModel::kExitSplitMenuItem),
+      WaitForHide(SplitTabMenuModel::kExitSplitMenuItem));
 
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return histograms.GetBucketCount(
@@ -1379,6 +1398,43 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
   CloseBrowserSynchronously(incognito_browser);
   histograms.ExpectTotalCount(step_reached, 0);
   histograms.ExpectTotalCount(result, 0);
+}
+
+class PickUpCriticalUserJourneyInteractiveTest : public InteractiveBrowserTest {
+ public:
+  PickUpCriticalUserJourneyInteractiveTest() {
+    feature_list_.InitWithFeaturesAndParameters(
+        {{kCriticalUserJourneyService, {}},
+         {kPickUpJourney, {{kPickUpDwellThreshold.name, "100ms"}}}},
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(PickUpCriticalUserJourneyInteractiveTest,
+                       ControllerWiredToServiceCompletesJourney) {
+  base::HistogramTester histograms;
+  PickUpCujController::NotifyRevisit(
+      PickUpCujController::EntryPoint::kBookmark,
+      browser()->GetTabStripModel()->GetActiveWebContents());
+
+  constexpr char kResult[] = "CriticalUserJourney.PickUpJourney.Result";
+  constexpr char kStepReached[] =
+      "CriticalUserJourney.PickUpJourney.StepReached";
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return histograms.GetBucketCount(
+               kResult,
+               CriticalUserJourneySession::JourneyResult::kCompleted) == 1;
+  }));
+  histograms.ExpectUniqueSample(
+      kResult, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
+  histograms.ExpectBucketCount(
+      kStepReached, static_cast<int>(PickUpJourneySteps::kEnteredViaBookmark),
+      1);
+  histograms.ExpectBucketCount(
+      kStepReached, static_cast<int>(PickUpJourneySteps::kCompleted), 1);
 }
 
 }  // namespace metrics

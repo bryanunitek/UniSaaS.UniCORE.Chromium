@@ -41,6 +41,7 @@
 #include "net/storage_access_api/status.h"
 #include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/common/features.h"
+#include "third_party/blink/public/common/frame/user_activation_update_scope.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/mojom/devtools/inspector_issue.mojom-blink.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
@@ -55,9 +56,11 @@
 #include "third_party/blink/renderer/bindings/core/v8/capture_source_location.h"
 #include "third_party/blink/renderer/bindings/core/v8/isolated_world_csp.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
+#include "third_party/blink/renderer/bindings/core/v8/script_state_impl.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_value.h"
 #include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_to_options.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_union_event_undefined.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_void_function.h"
 #include "third_party/blink/renderer/bindings/core/v8/window_proxy.h"
 #include "third_party/blink/renderer/bindings/core/v8/window_proxy_manager.h"
@@ -298,18 +301,11 @@ void LocalDOMWindow::ResetWindowAgent(WindowAgent* agent) {
   CHECK(GetFrame());
   GetFrame()->GetFrameScheduler()->SetAgentClusterId(GetAgentClusterID());
 
-  // This is only called on Android WebView, we need to reassign the microtask
-  // queue if there already is one for the associated context. There shouldn't
-  // be any other worlds with Android WebView so using the MainWorld is fine.
-  auto* microtask_queue = agent->event_loop()->microtask_queue();
-  if (microtask_queue) {
-    v8::HandleScope handle_scope(GetIsolate());
-    v8::Local<v8::Context> main_world_context = ToV8ContextMaybeEmpty(
-        GetFrame(), DOMWrapperWorld::MainWorld(GetIsolate()));
-    if (!main_world_context.IsEmpty()) {
-      main_world_context->SetMicrotaskQueue(microtask_queue);
-    }
-  }
+  // This is only called on Android WebView. Reused contexts across all worlds
+  // stay alive across the agent swap, so reassign their microtask queue to the
+  // new agent's queue.
+  static_cast<LocalWindowProxyManager*>(GetFrame()->GetWindowProxyManager())
+      ->SetMicrotaskQueue(agent->event_loop()->microtask_queue());
 }
 
 void LocalDOMWindow::AcceptLanguagesChanged() {
@@ -320,26 +316,13 @@ void LocalDOMWindow::AcceptLanguagesChanged() {
   DispatchEvent(*Event::Create(event_type_names::kLanguagechange));
 }
 
-ScriptValue LocalDOMWindow::event(ScriptState* script_state) {
-  // If current event is null, or belongs to a different world than the
-  // calling one (mirroring the check made before event listeners are
-  // invoked, see JSBasedEventListener::Invoke()), return undefined.
-  if (!current_event_ ||
-      !current_event_->CanBeDispatchedInWorld(script_state->World())) {
-    return ScriptValue(script_state->GetIsolate(),
-                       v8::Undefined(script_state->GetIsolate()));
+V8UnionEventOrUndefined::Ret LocalDOMWindow::event(ScriptState* script_state) {
+  if (Event* current_event =
+          static_cast<ScriptStateImpl*>(script_state)->CurrentEvent()) {
+    CHECK(current_event->CanBeDispatchedInWorld(script_state->World()));
+    return V8UnionEventOrUndefined::Ret(script_state, current_event);
   }
-
-  return ScriptValue(script_state->GetIsolate(),
-                     ToV8Traits<Event>::ToV8(script_state, CurrentEvent()));
-}
-
-Event* LocalDOMWindow::CurrentEvent() const {
-  return current_event_.Get();
-}
-
-void LocalDOMWindow::SetCurrentEvent(Event* new_event) {
-  current_event_ = new_event;
+  return V8UnionEventOrUndefined::Ret(script_state, ToV8UndefinedGenerator());
 }
 
 TrustedTypePolicyFactory* LocalDOMWindow::GetTrustedTypesForWorld(
@@ -912,19 +895,7 @@ void LocalDOMWindow::CountUseOnlyInCrossSiteIframe(
 }
 
 bool LocalDOMWindow::HasInsecureContextInAncestors() const {
-  for (Frame* parent = GetFrame()->Tree().Parent(); parent;
-       parent = parent->Tree().Parent()) {
-    // Stop the walk at a secure-context root; see
-    // `ContentBrowserClient::IsSecureContextRoot()` for details.
-    if (parent->GetSecurityContext()->IsSecureContextRoot()) {
-      return false;
-    }
-    auto* origin = parent->GetSecurityContext()->GetSecurityOrigin();
-    if (!origin->IsPotentiallyTrustworthy()) {
-      return true;
-    }
-  }
-  return false;
+  return GetFrame()->HasInsecureContextInAncestors();
 }
 
 Document* LocalDOMWindow::InstallNewDocument(const DocumentInit& init) {
@@ -1788,8 +1759,8 @@ int LocalDOMWindow::innerHeight() const {
     return 0;
   }
 
-  return AdjustForAbsoluteZoom::AdjustInt(GetViewportSize().height(),
-                                          GetFrame()->LayoutZoomFactor());
+  return absolute_zoom::AdjustInt(GetViewportSize().height(),
+                                  GetFrame()->LayoutZoomFactor());
 }
 
 int LocalDOMWindow::innerWidth() const {
@@ -1797,8 +1768,8 @@ int LocalDOMWindow::innerWidth() const {
     return 0;
   }
 
-  return AdjustForAbsoluteZoom::AdjustInt(GetViewportSize().width(),
-                                          GetFrame()->LayoutZoomFactor());
+  return absolute_zoom::AdjustInt(GetViewportSize().width(),
+                                  GetFrame()->LayoutZoomFactor());
 }
 
 int LocalDOMWindow::screenX() const {
@@ -1870,8 +1841,8 @@ double LocalDOMWindow::scrollX() const {
   // TODO(bokan): This is wrong when the document.rootScroller is non-default.
   // crbug.com/505516.
   double viewport_x = view->LayoutViewport()->GetWebExposedScrollOffset().x();
-  return AdjustForAbsoluteZoom::AdjustScroll(viewport_x,
-                                             GetFrame()->LayoutZoomFactor());
+  return absolute_zoom::AdjustScroll(viewport_x,
+                                     GetFrame()->LayoutZoomFactor());
 }
 
 double LocalDOMWindow::scrollY() const {
@@ -1893,8 +1864,8 @@ double LocalDOMWindow::scrollY() const {
   // TODO(bokan): This is wrong when the document.rootScroller is non-default.
   // crbug.com/505516.
   double viewport_y = view->LayoutViewport()->GetWebExposedScrollOffset().y();
-  return AdjustForAbsoluteZoom::AdjustScroll(viewport_y,
-                                             GetFrame()->LayoutZoomFactor());
+  return absolute_zoom::AdjustScroll(viewport_y,
+                                     GetFrame()->LayoutZoomFactor());
 }
 
 DOMViewport* LocalDOMWindow::viewport() {
@@ -2649,7 +2620,6 @@ void LocalDOMWindow::Trace(Visitor* visitor) const {
   visitor->Trace(viewport_);
   visitor->Trace(visualViewport_);
   visitor->Trace(event_listener_observers_);
-  visitor->Trace(current_event_);
   visitor->Trace(trusted_types_map_);
   visitor->Trace(input_method_controller_);
   visitor->Trace(spell_checker_);
@@ -2797,7 +2767,11 @@ bool LocalDOMWindow::CanResizeWindow(const char* method_name,
   }
 
   if (IsPictureInPictureWindow()) {
-    if (!LocalFrame::ConsumeTransientUserActivation(GetFrame())) {
+    // Only consume locally in the renderer so the browser-side handler
+    // (WebContentsImpl::SetWindowRect / ResizeWindowTo) can authoritatively
+    // check and consume transient user activation.
+    if (!LocalFrame::ConsumeTransientUserActivation(
+            GetFrame(), UserActivationUpdateScope::kCurrentRenderer)) {
       exception_state.ThrowDOMException(
           DOMExceptionCode::kNotAllowedError,
           StrCat({method_name,

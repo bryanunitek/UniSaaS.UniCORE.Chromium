@@ -260,7 +260,7 @@ enum class ClientLoadErrorReason {
 
   // Timeouts when waiting for the web client to connect or become ready.
   // In the webview world, these are owned by the chrome://glic host page.
-  // In the no-webview world, GlicNoWebviewContentsManager owns the load
+  // In the no-webview world, GlicWebContentsManagerImpl owns the load
   // timeout.
 
   // The host page or manager gave up waiting for the web client to connect
@@ -358,9 +358,19 @@ enum class ClientLoadErrorReason {
   // followed from an inline login page).
   kGuestOriginBlockedGoogleDomain = 30,
 
-  kMaxValue = kGuestOriginBlockedGoogleDomain,
+  // The guest committed the provider's own in-page error document
+  // (GuestState::kGuestError, e.g. the /sorry/ abuse or CAPTCHA challenge),
+  // which is shown directly so the user can resolve it. No web client can
+  // connect from such a page. Reported as kUnknown before M161.
+  kGuestErrorPage = 31,
+
+  // The user can choose whether to switch to Gemini Enterprise, and the prompt
+  // asking them is shown instead of the client.
+  kAssistantChoicePrompt = 32,
+
+  kMaxValue = kAssistantChoicePrompt,
 };
-// LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/host/glic_page_handler.cc:ToClientLoadErrorReason,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_handler.cc:ClientLoadErrorReasonToDiagnosticString)
+// LINT.ThenChange(//tools/metrics/structured/sync/structured.xml,//chrome/browser/glic/service/metrics/glic_structured_metrics_conversions.cc:ToStructuredClientLoadErrorReason,//chrome/browser/glic/service/glic_invoke_handler.cc:ClientLoadErrorReasonToDiagnosticString)
 
 // Why a Glic instance was removed. Invocations still running on the instance
 // fail with the matching GlicInvokeError::kInstanceDestroyed* value.

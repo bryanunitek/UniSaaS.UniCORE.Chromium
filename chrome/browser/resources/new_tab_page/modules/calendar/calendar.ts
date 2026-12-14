@@ -2,13 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 import './calendar_event.js';
+import './calendar_timeline.js';
 
 import {assert} from 'chrome://resources/js/assert.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import type {CalendarEvent} from '../../calendar_data.mojom-webui.js';
-import {I18nMixinLit} from '../../i18n_setup.js';
+import {I18nMixinLit, loadTimeData} from '../../i18n_setup.js';
 import {recordSmallCount} from '../../metrics_utils.js';
 import {WindowProxy} from '../../window_proxy.js';
 
@@ -54,8 +55,11 @@ export class CalendarElement extends CalendarElementBase {
   accessor events: CalendarEvent[] = [];
   accessor moduleName: string = '';
 
+  protected readonly widgetPlatformEnabled_: boolean =
+      loadTimeData.getBoolean('widgetPlatformEnabled');
   private accessor doubleBookedIndices_: number[] = [];
-  private accessor expandedEventIndex_: number = -1;
+  protected accessor expandedEventIndex_: number = -1;
+  private lastUpdatedMs_: number = 0;
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
@@ -63,6 +67,7 @@ export class CalendarElement extends CalendarElementBase {
     if (changedProperties.has('events')) {
       recordSmallCount(
           `NewTabPage.${this.moduleName}.ShownEvents`, this.events.length);
+      this.lastUpdatedMs_ = WindowProxy.getInstance().currentTimeMs();
       this.expandedEventIndex_ = this.computeExpandedEventIndex_();
       if (this.expandedEventIndex_ !== -1) {
         this.sortEvents_();
@@ -133,20 +138,18 @@ export class CalendarElement extends CalendarElementBase {
   }
 
   private computeExpandedEventIndex_(): number {
-    const now = WindowProxy.getInstance().currentTimeMs();
-
     // Find the indices of all meetings that are not over.
     let expandableEventIndices: number[] = this.events.map((_, i) => i);
     expandableEventIndices = expandableEventIndices.filter((eventIndex) => {
       const expandableEvent = this.events[eventIndex]!;
-      return toJsTimestamp(expandableEvent.endTime) > now;
+      return toJsTimestamp(expandableEvent.endTime) > this.lastUpdatedMs_;
     });
 
     if (expandableEventIndices.length === 0) {
       return -1;
     }
 
-    const in5Minutes = now + (5 * 60 * 1000);
+    const in5Minutes = this.lastUpdatedMs_ + (5 * 60 * 1000);
     expandableEventIndices.sort(
         (a, b) => this.compareEventPriority_(a, b, in5Minutes));
 
@@ -163,6 +166,13 @@ export class CalendarElement extends CalendarElementBase {
 
   protected isExpanded_(index: number) {
     return index === this.expandedEventIndex_;
+  }
+
+  protected getVisibleEvents_(): Array<{event: CalendarEvent, index: number}> {
+    return this.events.map((event, index) => ({event, index}))
+        .filter(
+            item => !this.widgetPlatformEnabled_ ||
+                toJsTimestamp(item.event.endTime) > this.lastUpdatedMs_);
   }
 
   protected onSeeMoreClick_() {

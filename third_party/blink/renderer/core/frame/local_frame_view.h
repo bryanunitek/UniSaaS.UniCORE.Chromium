@@ -240,8 +240,6 @@ class CORE_EXPORT LocalFrameView final
 
   bool LoadAllLazyLoadedIframes();
 
-  void UpdateStyleAndLayout();
-
   // Marks this frame, and ancestor frames, as needing one intersection
   // observation. This overrides throttling for one frame through
   // kPrePaintClean. The order of these enums is important - they must proceed
@@ -715,6 +713,12 @@ class CORE_EXPORT LocalFrameView final
   // Same as ShouldThrottleRendering, but with an AllowThrottlingScope in scope.
   bool ShouldThrottleRenderingForTest() const;
 
+  // Returns true if this frame was render-throttled and skipped pre-paint
+  // during the most recent lifecycle update.
+  bool WasThrottledDuringLastLifecycle() const {
+    return was_throttled_during_last_lifecycle_;
+  }
+
   bool CanThrottleRendering() const override;
   void UpdateRenderThrottlingStatus(bool hidden_for_throttling,
                                     bool subtree_throttled,
@@ -981,6 +985,8 @@ class CORE_EXPORT LocalFrameView final
   void ProcessDeferredScrollEvents();
 
  private:
+  // For UpdateStyleAndLayout().
+  friend class Document;
   friend class NaturalSizeLayoutScope;
 
   LocalFrameView(LocalFrame&, gfx::Rect);
@@ -1073,6 +1079,7 @@ class CORE_EXPORT LocalFrameView final
   cc::PropertyChangeForcesCommitCriteria ForceCommitCriteria() const;
 
   void PrepareForLifecycleUpdateRecursive();
+  void SetWasThrottledDuringLastLifecycleRecursive(bool throttled);
 
   // Returns whether the lifecycle was successfully updated to the
   // target state.
@@ -1099,6 +1106,11 @@ class CORE_EXPORT LocalFrameView final
   bool HasPendingResponsiveIframeResize();
   void UpdateResponsiveIframeSizesIfNeeded();
   void UpdateStyleAndLayoutIfNeededRecursive();
+  // Updates style and layout for this frame. Outside this class, call
+  // Document::UpdateStyleAndLayout() instead: when layout was already clean,
+  // this leaves the document's lifecycle wherever the style update put it, and
+  // only Document::UpdateStyleAndLayout() then advances it to kLayoutClean.
+  void UpdateStyleAndLayout();
   bool UpdateStyleAndLayoutInternal();
   void UpdateLayout();
   void PerformLayout();
@@ -1187,6 +1199,8 @@ class CORE_EXPORT LocalFrameView final
 
   bool RunContainerQueryListSteps();
 
+  // Runs post-prepaint view transition steps. Returns true if the lifecycle
+  // needs to be repeated.
   bool RunViewTransitionSteps(DocumentLifecycle::LifecycleState target_state);
 
   bool CheckLayoutInvalidationIsAllowed() const;
@@ -1197,8 +1211,7 @@ class CORE_EXPORT LocalFrameView final
   // again before proceeding.
   bool RunPostLayoutIntersectionObserverSteps();
   // This is a recursive helper for determining intersection observations which
-  // need to happen in post-layout. Returns true if there are any active
-  // post-layout observations.
+  // need to happen in post-layout.
   void ComputePostLayoutIntersections(
       IntersectionObservation::ComputeFlags parent_flags,
       ComputeIntersectionsContext&);
@@ -1324,6 +1337,9 @@ class CORE_EXPORT LocalFrameView final
   bool force_throttling_ = false;
   // Used by UpdateLifecyclePhasesForHitTest()
   bool throttle_child_frames_ = false;
+  // True if this frame was render-throttled and skipped pre-paint during the
+  // most recent lifecycle update.
+  bool was_throttled_during_last_lifecycle_ = false;
 
   // This is set on the local root frame view only.
   DocumentLifecycle::LifecycleState target_state_;

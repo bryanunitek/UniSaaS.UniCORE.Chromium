@@ -11,6 +11,7 @@ import {PageHandlerRemote} from 'chrome://resources/cr_components/composebox/com
 import {AimButtonMode} from 'chrome://resources/cr_components/composebox/composebox_aim_button.js';
 import type {ComposeboxEmbedderMixinInterface} from 'chrome://resources/cr_components/composebox/composebox_mixin.js';
 import {ComposeboxProxyImpl} from 'chrome://resources/cr_components/composebox/composebox_proxy.js';
+import type {ComposeboxVoiceSearchElement} from 'chrome://resources/cr_components/composebox/composebox_voice_search.js';
 import type {ContextualEntrypointAndMenuElement} from 'chrome://resources/cr_components/composebox/contextual_entrypoint_and_menu.js';
 import type {ContextualEntrypointButtonElement} from 'chrome://resources/cr_components/composebox/contextual_entrypoint_button.js';
 import type {ComposeboxFileCarouselElement} from 'chrome://resources/cr_components/composebox/file_carousel.js';
@@ -52,7 +53,7 @@ async function pollUntil(
 function createFuseboxActionRequest(
     overrides: Partial<FuseboxAction> = {}, suggestion = '') {
   const fuseboxAction: FuseboxAction = {
-    queryActionOverride: null,
+    queryActionOverride: QueryActionOverride.kPaste,
     preferredInventory: null,
     preselectedInputSource: null,
     preselectedModel: null,
@@ -2023,6 +2024,24 @@ suite('ComposeboxMixinTest', () => {
     assertEquals(1, metrics.count(`${metricName}.ProNoGenUiModel`, 0));
   });
 
+  test(
+      'metrics are recorded for tools and models outside the Mojom enums',
+      () => {
+        element.composeboxSource = 'TestEmbedder';
+
+        const metricName =
+            'TestEmbedder.AimEntrypoint.AimPopup.ContextualElement.Clicked';
+        const unknownKey: number = 999;
+        element.onToolClick(new CustomEvent('tool-click', {
+          detail: {toolMode: unknownKey},
+        }));
+        element.onModelClick(new CustomEvent('model-click', {
+          detail: {model: unknownKey},
+        }));
+        assertEquals(2, metrics.count(metricName, ContextType.UNKNOWN));
+        assertEquals(2, metrics.count(`${metricName}.Unknown`, 0));
+      });
+
   test('metrics are recorded for file uploads', () => {
     element.composeboxSource = 'TestEmbedder';
 
@@ -2559,6 +2578,133 @@ suite('ComposeboxMixinTest', () => {
 
     assertFalse(eventFired);
     assertFalse(element.isListening);
+  });
+
+  test(
+      'isVoicePermissionPromptOpen reactively updates isListening',
+      async () => {
+        element.inVoiceSearchMode = true;
+        element.hasVoiceSearchError = false;
+        await element.updateComplete;
+        assertTrue(element.isListening);
+
+        element.isVoicePermissionPromptOpen = true;
+        await element.updateComplete;
+        assertFalse(element.isListening);
+
+        element.isVoicePermissionPromptOpen = false;
+        await element.updateComplete;
+        assertTrue(element.isListening);
+      });
+
+  test(
+      'voiceSearchEndCleanup clears stuck permission prompt state',
+      async () => {
+        searchboxHandler.setPromiseResolveFor(
+            'getPageClassification', {metricSource: ''});
+        element.showVoiceSearch = true;
+        element.inVoiceSearchMode = true;
+        element.hasVoiceSearchError = false;
+        await element.updateComplete;
+
+        const voiceSearch =
+            element.shadowRoot.querySelector<ComposeboxVoiceSearchElement>(
+                '#voiceSearch');
+        assertTrue(!!voiceSearch);
+        voiceSearch.isPermissionPromptOpen = true;
+
+        element.onVoicePermissionChanged(
+            new CustomEvent('voice-permission-changed', {
+              detail: {
+                isOpened: true,
+                height: 200,
+                width: 300,
+              },
+            }));
+        await element.updateComplete;
+
+        assertTrue(voiceSearch.classList.contains('permission-prompt-showing'));
+        assertTrue(element.$.animatedSearchElement.classList.contains(
+            'permission-prompt-showing'));
+        assertEquals(
+            '200px',
+            voiceSearch.style.getPropertyValue(
+                '--cr_composebox_minimum_height'));
+        assertEquals(
+            '300px',
+            voiceSearch.style.getPropertyValue(
+                '--cr_composebox_minimum_width'));
+
+        let closeEventDetail: any = null;
+        element.addEventListener(
+            'voice-permission-prompt-changed', (e: Event) => {
+              closeEventDetail = (e as CustomEvent).detail;
+            });
+
+        element.voiceSearchEndCleanup();
+        await element.updateComplete;
+
+        assertFalse(
+            voiceSearch.classList.contains('permission-prompt-showing'));
+        assertFalse(element.$.animatedSearchElement.classList.contains(
+            'permission-prompt-showing'));
+        assertEquals(
+            '',
+            voiceSearch.style.getPropertyValue(
+                '--cr_composebox_minimum_height'));
+        assertEquals(
+            '',
+            voiceSearch.style.getPropertyValue(
+                '--cr_composebox_minimum_width'));
+        assertFalse(voiceSearch.isPermissionPromptOpen);
+        assertTrue(!!closeEventDetail);
+        assertFalse(closeEventDetail.isOpened);
+      });
+
+  test('resetSession clears stuck permission prompt state', async () => {
+    searchboxHandler.setPromiseResolveFor(
+        'getPageClassification', {metricSource: ''});
+    element.showVoiceSearch = true;
+    element.inVoiceSearchMode = true;
+    element.hasVoiceSearchError = false;
+    await element.updateComplete;
+
+    const voiceSearch =
+        element.shadowRoot.querySelector<ComposeboxVoiceSearchElement>(
+            '#voiceSearch');
+    assertTrue(!!voiceSearch);
+    voiceSearch.isPermissionPromptOpen = true;
+
+    element.onVoicePermissionChanged(
+        new CustomEvent('voice-permission-changed', {
+          detail: {
+            isOpened: true,
+            height: 220,
+            width: 320,
+          },
+        }));
+    await element.updateComplete;
+
+    let closeEventDetail: any = null;
+    element.addEventListener('voice-permission-prompt-changed', (e: Event) => {
+      closeEventDetail = (e as CustomEvent).detail;
+    });
+
+    element.resetSession();
+    await element.updateComplete;
+
+    assertFalse(voiceSearch.classList.contains('permission-prompt-showing'));
+    assertFalse(element.$.animatedSearchElement.classList.contains(
+        'permission-prompt-showing'));
+    assertEquals(
+        '',
+        voiceSearch.style.getPropertyValue('--cr_composebox_minimum_height'));
+    assertEquals(
+        '',
+        voiceSearch.style.getPropertyValue('--cr_composebox_minimum_width'));
+    assertFalse(voiceSearch.isPermissionPromptOpen);
+    assertTrue(!!closeEventDetail);
+    assertFalse(closeEventDetail.isOpened);
   });
 
   test('handleFuseboxAction maps state and preserves hint', async () => {

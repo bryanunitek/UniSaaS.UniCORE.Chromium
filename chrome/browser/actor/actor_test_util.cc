@@ -65,6 +65,7 @@
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test_utils.h"
@@ -828,14 +829,18 @@ std::unique_ptr<ToolRequest> MakeScriptToolRequest(
       name, input_arguments);
 }
 
-std::unique_ptr<ToolRequest> MakePlayMediaRequest(tabs::TabInterface& tab) {
+std::unique_ptr<ToolRequest> MakePlayMediaRequest(
+    tabs::TabInterface& tab,
+    content::MediaSession::SuspendType suspend_type) {
   return std::make_unique<PlayMediaToolRequest>(
-      ActorSurfaceHandle::From(tab.GetHandle()));
+      ActorSurfaceHandle::From(tab.GetHandle()), suspend_type);
 }
 
-std::unique_ptr<ToolRequest> MakePauseMediaRequest(tabs::TabInterface& tab) {
+std::unique_ptr<ToolRequest> MakePauseMediaRequest(
+    tabs::TabInterface& tab,
+    content::MediaSession::SuspendType suspend_type) {
   return std::make_unique<PauseMediaToolRequest>(
-      ActorSurfaceHandle::From(tab.GetHandle()));
+      ActorSurfaceHandle::From(tab.GetHandle()), suspend_type);
 }
 
 std::unique_ptr<ToolRequest> MakeSeekMediaRequest(tabs::TabInterface& tab,
@@ -1057,6 +1062,10 @@ EnterprisePolicyChecker::UrlBlockReason MockPolicyChecker::Evaluate(
   return reason_;
 }
 
+bool MockPolicyChecker::HasUrlPolicy() const {
+  return false;
+}
+
 void MockPolicyChecker::ValidateContentSentToRenderer(
     content::RenderFrameHost* frame,
     const std::string& content,
@@ -1084,8 +1093,9 @@ const TaskSourceInfo& TestTaskSourceInfo() {
 
 void AddTabToTask(tabs::TabInterface& tab, ActorTask& actor_task) {
   base::test::TestFuture<mojom::ActionResultPtr> add_tab_future;
-  actor_task.AddTab(tab.GetHandle(), /*stop_task_on_detach=*/true,
-                    add_tab_future.GetCallback());
+  actor_task.AddActorSurface(ActorSurfaceHandle::From(tab.GetHandle()),
+                             /*stop_task_on_detach=*/true,
+                             add_tab_future.GetCallback());
   ExpectOkResult(add_tab_future);
 }
 

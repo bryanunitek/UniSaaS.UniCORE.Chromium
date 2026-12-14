@@ -9,6 +9,7 @@
 
 #include "base/callback_list.h"
 #include "base/check_is_test.h"
+#include "base/check_op.h"
 #include "base/command_line.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -383,11 +384,11 @@ base::AutoReset<bool> TabHoverCardController::ScopedSuppressHoverCardShow() {
 
 void TabHoverCardController::OnLockCreated() {
   hide_hover_card_lock_count_++;
-  delayed_show_timer_.Stop();
-  HideHoverCard();
+  UpdateHoverCard(nullptr, HoverCardUpdateType::kAnimating);
 }
 
 void TabHoverCardController::OnLockDestroyed() {
+  CHECK_GT(hide_hover_card_lock_count_, 0);
   hide_hover_card_lock_count_--;
 }
 
@@ -596,11 +597,19 @@ void TabHoverCardController::StartThumbnailObservation(
     return;
   }
 
+  // If our desire to capture changed while we were waiting, don't do anything.
+  //
+  // TODO(https://crbug.com/594302174): The wait state is not always updated
+  // consistently to match the state of the chard, and the timer which fires
+  // this method is also used to show the card. This makes it hard to quantify
+  // or reason about what state the controller could be in at any given time.
+  // Fixing this will likely require a refactor of the controller.
+  if (!waiting_for_preview()) {
+    return;
+  }
+
   CHECK(anchor_target, base::NotFatalUntil::M162);
   CHECK(hover_card_, base::NotFatalUntil::M162);
-  // TODO(crbug.com/584203133): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK(waiting_for_preview());
 
   const TabCardData& card_data = std::get<TabCardData>(anchor_target->data());
   auto thumbnail = card_data.thumbnail;

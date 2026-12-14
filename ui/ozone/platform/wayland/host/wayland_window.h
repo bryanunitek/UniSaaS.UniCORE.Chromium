@@ -404,13 +404,9 @@ class WaylandWindow : public PlatformWindow,
   WaylandWindow* GetXdgParentWindow();
 
   // Called by the WaylandSurface attached to this window when that surface
-  // becomes partially or fully within the scanout region of an output that it
-  // wasn't before.
-  void OnEnteredOutput();
-
-  // Called by the WaylandSurface attached to this window when that surface
-  // becomes fully outside of one of outputs that it previously resided on.
-  void OnLeftOutput();
+  // enters or leaves an output. Popups and bubbles take their entered outputs
+  // from the parent window, so this does nothing by default.
+  virtual void OnEnteredOutputsChanged() {}
 
   // Returns true iff this window is opaque.
   bool IsOpaqueWindow() const;
@@ -589,6 +585,7 @@ class WaylandWindow : public PlatformWindow,
   struct PendingConfigureState {
     std::optional<PlatformWindowState> window_state;
     std::optional<WindowTiledEdges> tiled_edges;
+    std::optional<WindowManagerCapabilities> wm_capabilities;
     std::optional<gfx::Rect> bounds_dip;
     std::optional<gfx::Size> geometry_size_dip;
     std::optional<gfx::Size> size_px;
@@ -628,9 +625,6 @@ class WaylandWindow : public PlatformWindow,
 
   // Initializes the WaylandWindow with supplied properties.
   bool Initialize(PlatformWindowInitProperties properties);
-
-  // Called when the set of outputs the root surface is on changes.
-  void OnEnteredOutputsChanged();
 
   uint32_t DispatchEventToDelegate(const PlatformEvent& native_event);
 
@@ -740,10 +734,6 @@ class WaylandWindow : public PlatformWindow,
 
   // Set when the window enters in shutdown process.
   bool shutting_down_ = false;
-
-  // The last known result of GetPreferredEnteredOutputId(), used to notify the
-  // delegate when the window moves to another output.
-  std::optional<WaylandOutput::Id> last_preferred_entered_output_id_;
 
   // The bounds of the platform window before it went maximized or fullscreen in
   // dip.

@@ -5,6 +5,7 @@
 #include "chrome/browser/glic/host/glic_web_client_handler.h"
 
 #include <utility>
+#include <variant>
 
 #include "base/auto_reset.h"
 #include "base/callback_list.h"
@@ -30,7 +31,6 @@
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
 #include "chrome/browser/glic/actor/glic_actor_task_manager.h"
-#include "chrome/browser/glic/common/glic_navigation.h"
 #include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_manager.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
@@ -77,7 +77,6 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/safe_browsing/safe_browsing_service.h"
 #include "chrome/browser/send_tab_to_self/send_tab_to_self_page_handler.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
@@ -86,15 +85,12 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
-#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "components/optimization_guide/core/model_quality/model_quality_util.h"
 #include "components/policy/core/common/management/management_service.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
-#include "components/safe_browsing/content/browser/interstitials/ui_manager.h"
-#include "components/safe_browsing/core/common/safe_browsing_prefs.h"
-#include "components/security_interstitials/core/unsafe_resource.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/send_tab_to_self/metrics_util.h"
 #include "components/send_tab_to_self/page_context.h"
 #include "components/send_tab_to_self/send_tab_to_self_entry.h"
@@ -111,9 +107,13 @@
 #include "mojo/public/cpp/bindings/remote_set.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/base_window.h"
-#include "ui/base/mojom/window_open_disposition.mojom.h"
-#include "ui/base/page_transition_types.h"
-#include "ui/display/screen.h"
+
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
+#include "chrome/browser/safe_browsing/safe_browsing_service.h"
+#include "components/safe_browsing/content/browser/interstitials/ui_manager.h"
+#include "components/safe_browsing/core/common/safe_browsing_prefs.h"
+#include "components/security_interstitials/core/unsafe_resource.h"
+#endif
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "base/unguessable_token.h"
@@ -491,32 +491,10 @@ class GlicWebClientHandler
 
   void UpdateConversationStatus(mojom::ConversationStatusPtr status) override {
     LogApiRequest(GlicHostApiRequestId::kUpdateConversationStatus);
-    host().instance_delegate().OnConversationStatusChanged(std::move(status));
-  }
-
-  void OpenLinkInPopup(const ::GURL& url,
-                       int32_t popup_width,
-                       int32_t popup_height) override {
-    if (!url.SchemeIsHTTPOrHTTPS()) {
-      return;
-    }
-
-    content::WebContents* parent_web_contents = host_->webui_contents();
-    gfx::NativeView native_view = parent_web_contents->GetContentNativeView();
-    const display::Display& display =
-        display::Screen::Get()->GetDisplayNearestView(native_view);
-    const gfx::Rect work_area = display.work_area();
-
-    // Calculate the center coordinates.
-    const int x = work_area.x() + (work_area.width() - popup_width) / 2;
-    const int y = work_area.y() + (work_area.height() - popup_height) / 2;
-
-    std::unique_ptr<NavigateParams> params = std::make_unique<NavigateParams>(
-        profile_, url, ui::PAGE_TRANSITION_LINK);
-    params->disposition = ui::mojom::WindowOpenDisposition::kNewPopup;
-    params->opened_by_another_window = true;
-    params->window_features.bounds = gfx::Rect(x, y, popup_width, popup_height);
-    glic::NavigateAsync(std::move(params), base::DoNothing());
+    has_explicit_conversation_status_ = true;
+    host().instance_delegate().OnConversationStatusChanged(
+        std::move(status),
+        Host::InstanceDelegate::ConversationStatusSource::kExplicit);
   }
 
   void ReportApiRequestCount(int32_t request_type_id,
@@ -693,7 +671,6 @@ class GlicWebClientHandler
   mojom::WebClientState web_client_state() const override { return state_; }
 
   void WebClientInitializeFailed() override {
-    host().WebClientInitializeFailed();
     SetState(mojom::WebClientState::kError);
   }
 
@@ -895,7 +872,7 @@ class GlicWebClientHandler
     const GaiaId expected_gaia(options->account_id);
     manager->ShowDrivePicker(
         drive_picker_owner_token_, expected_gaia, is_panel_showing,
-        host_->webui_contents(),
+        host_->active_web_contents(),
         base::BindOnce(
             [](ShowDrivePickerCallback cb,
                base::expected<std::vector<GlicDriveFileSelection>,
@@ -1080,7 +1057,7 @@ class GlicWebClientHandler
       return;
     }
 
-    content::WebContents* web_contents = host().webui_contents();
+    content::WebContents* web_contents = host().active_web_contents();
     ui::WindowAndroid* window_android =
         web_contents ? web_contents->GetTopLevelNativeWindow() : nullptr;
     if (!window_android) {
@@ -1597,6 +1574,7 @@ class GlicWebClientHandler
       int32_t tab_id,
       mojom::CounterAbuseVerdictPtr verdict) override {
     LogApiRequest(GlicHostApiRequestId::kProcessCounterAbuseVerdict);
+#if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
     if (!base::FeatureList::IsEnabled(
             features::kGlicProcessCounterAbuseVerdict)) {
       return;
@@ -1693,6 +1671,7 @@ class GlicWebClientHandler
         ui_manager->DisplayBlockingPage(resource);
       }
     }
+#endif  // BUILDFLAG(SAFE_BROWSING_AVAILABLE)
   }
 
   void ReportScriptToolRejections(
@@ -1730,6 +1709,10 @@ class GlicWebClientHandler
     // TODO(crbug.com/462769104): move this to a non-metrics API.
     GetSharingManagerInternal().OnConversationTurnSubmitted();
     host().instance_delegate().OnUserInputSubmitted(mode, prompt_type);
+    if (mode != mojom::WebClientMode::kAudio) {
+      MaybeSynthesizeConversationStatus(
+          mojom::ConversationStatus::NewResponding(std::monostate{}));
+    }
   }
 
   void OnContextUploadStarted() override {
@@ -1753,6 +1736,8 @@ class GlicWebClientHandler
     host().instance_metrics().RecordAttachedContextTabCount(
         GetSharingManagerInternal().GetNumPinnedTabs());
     host().instance_delegate().OnResponseStarted();
+    MaybeSynthesizeConversationStatus(
+        mojom::ConversationStatus::NewResponding(std::monostate{}));
   }
 
   void OnResponseStopped(mojom::OnResponseStoppedDetailsPtr details) override {
@@ -1763,6 +1748,20 @@ class GlicWebClientHandler
     }
     host().instance_metrics().OnResponseStopped(cause);
     host().instance_delegate().OnResponseStopped(cause);
+    switch (cause) {
+      case mojom::ResponseStopCause::kUser:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewIdle(std::monostate{}));
+        break;
+      case mojom::ResponseStopCause::kOther:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewError(std::monostate{}));
+        break;
+      case mojom::ResponseStopCause::kUnknown:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewResponseReady(std::monostate{}));
+        break;
+    }
   }
 
   void OnSessionTerminated() override {
@@ -1789,6 +1788,8 @@ class GlicWebClientHandler
   void OnActionSubmitted(bool is_retry) override {
     LogApiRequest(GlicHostApiRequestId::kOnActionSubmitted);
     host().instance_metrics().OnActionSubmitted(is_retry);
+    MaybeSynthesizeConversationStatus(
+        mojom::ConversationStatus::NewResponding(std::monostate{}));
   }
 
   void OnTooltipImpression(mojom::TooltipImpressionType impression) override {
@@ -1825,7 +1826,7 @@ class GlicWebClientHandler
           "OS permission.");
       return;
     }
-    system_permission_settings::OpenSystemSettings(host_->webui_contents(),
+    system_permission_settings::OpenSystemSettings(host_->active_web_contents(),
                                                    type);
   }
 
@@ -2106,6 +2107,15 @@ class GlicWebClientHandler
   }
 
  private:
+  void MaybeSynthesizeConversationStatus(mojom::ConversationStatusPtr status) {
+    if (has_explicit_conversation_status_) {
+      return;
+    }
+    host().instance_delegate().OnConversationStatusChanged(
+        std::move(status),
+        Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+  }
+
   bool ComputeCanAttach() const { return floating_panel_can_attach_; }
 
   void NotifyCanAttachChanged() {
@@ -2318,6 +2328,7 @@ class GlicWebClientHandler
   std::unique_ptr<PageMetadataManager> page_metadata_manager_;
   bool floating_panel_can_attach_ = false;
   bool ignore_client_storage_pref_change_ = false;
+  bool has_explicit_conversation_status_ = false;
 #if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<GlicToolsHolder> ai_overlay_tools_;
   const base::UnguessableToken drive_picker_owner_token_ =

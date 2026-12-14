@@ -92,6 +92,7 @@ export {SettingsGlicWebActuationSectionElement} from './glic_page/glic_web_actua
 export {resetGlobalScrollTargetForTesting, setGlobalScrollTarget} from './global_scroll_target_mixin.js';
 export {SettingsHomePageElement} from './home_page/home_page.js';
 export {SettingsHomePageIndexElement} from './home_page/home_page_index.js';
+export {QuickActionChipElement} from './home_page/quick_action_chip.js';
 export {loadTimeData} from './i18n_setup.js';
 // <if expr="not is_chromeos">
 export {convertLanguageCodeForChrome, convertLanguageCodeForTranslate, getBaseLanguage, isTranslateBaseLanguage} from './languages_page/languages_util.js';
@@ -146,6 +147,7 @@ export {SettingsResetProfileBannerElement} from './reset_page/reset_profile_bann
 export {AiSettingsSection, buildRouter, getTopLevelRoute, resetRouterForTesting, routes} from './route.js';
 export {Route, Router} from './router.js';
 export type {SettingsRoutes} from './router.js';
+export {showDeepLinkedSetting} from './search/deep_link.js';
 export {SettingsSearchDropdownElement} from './search/settings_search_dropdown.js';
 export {MAX_SEARCH_RESULTS, SettingsSearchManagerImpl} from './search/settings_search_manager.js';
 export type {SettingsSearchManager, SettingsSearchRequest} from './search/settings_search_manager.js';

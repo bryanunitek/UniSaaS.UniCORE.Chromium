@@ -13,9 +13,11 @@
 #include <vector>
 
 #include "base/auto_reset.h"
+#include "base/byte_size.h"
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/test/scoped_amount_of_physical_memory_override.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
@@ -45,9 +47,6 @@ struct GlicTestEnvironmentConfig {
   bool force_signin_and_glic_capability = true;
   // The default FRE status saved to prefs after profile creation.
   std::optional<prefs::FreStatus> fre_status = prefs::FreStatus::kCompleted;
-  // TODO(b/534807813): Unused; remove once external callers stop setting this
-  // field (crrev.com/c/8887646).
-  std::optional<bool> override_cookie_sync_result;
   // The hosted domain of the default account. Empty for consumer accounts.
   std::string default_account_hosted_domain;
 };
@@ -63,6 +62,12 @@ class GlicTestEnvironmentShared {
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
   base::test::ScopedFeatureList country_and_locale_feature_list_;
+  // Pin simulated physical RAM so Glic tests do not depend on host memory
+  // (e.g. for `kGlicWarmingMinRequiredRamMb`, which defaults to 7168 MiB on
+  // Windows and ChromeOS). Low-memory tests can install a narrower override in
+  // their fixture constructor.
+  base::test::ScopedAmountOfPhysicalMemoryOverride memory_override_{
+      base::GiB(16)};
 };
 
 }  // namespace internal

@@ -423,12 +423,6 @@ void ToastService::RegisterToasts() {
           .Build());
 
   toast_registry_->RegisterToast(
-      ToastId::kRecordReplay,
-      ToastSpecification::Builder(
-          features::IsRoundedIconsEnabled() ? kInfoIcon : kInfoOldIcon)
-          .Build());
-
-  toast_registry_->RegisterToast(
       ToastId::kAutoSignIn,
       ToastSpecification::Builder(features::IsRoundedIconsEnabled()
                                       ? vector_icons::kPasswordManagerIcon
@@ -598,6 +592,13 @@ void ToastService::RegisterToasts() {
       ToastSpecification::Builder(
           features::IsRoundedIconsEnabled() ? kCheckSmallIcon : kCheckOldIcon,
           IDS_REPORT_UNSAFE_SITE_CONFIRMATION_TOAST)
+          .Build());
+
+  toast_registry_->RegisterToast(
+      ToastId::kReadAnythingAiPlaybackFeedback,
+      ToastSpecification::Builder(
+          features::IsRoundedIconsEnabled() ? kCheckSmallIcon : kCheckOldIcon,
+          IDS_READING_MODE_AI_PLAYBACK_FEEDBACK_TOAST)
           .Build());
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -858,6 +859,15 @@ void ToastService::RegisterToasts() {
                                         ? vector_icons::kErrorIcon
                                         : vector_icons::kErrorOldIcon,
                                     IDS_TTC_SAFETY_BLOCKED_ERROR_TOAST)
+            .AddCloseButton()
+            .AddGlobalScoped()
+            .Build());
+    toast_registry_->RegisterToast(
+        ToastId::kTtcPageRestricted,
+        ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                        ? vector_icons::kInfoIcon
+                                        : vector_icons::kInfoRefreshOldIcon,
+                                    IDS_TTC_PAGE_RESTRICTED_TOAST)
             .AddCloseButton()
             .AddGlobalScoped()
             .Build());

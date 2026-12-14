@@ -62,8 +62,6 @@ std::string_view GetToastName(ToastId toast_id) {
       return "Translate";
     case ToastId::kAutofillAiSaveToWalletErrorMessage:
       return "AutofillAiSaveToWalletErrorMessage";
-    case ToastId::kRecordReplay:
-      return "RecordReplay";
     case ToastId::kAutoSignIn:
       return "AutoSignIn";
     case ToastId::kMultistepFilterSuggestion:
@@ -152,6 +150,10 @@ std::string_view GetToastName(ToastId toast_id) {
       return "IndigoWebAndAppActivityOff";
     case ToastId::kEnterpriseNetworkRequestMonitoringDisclaimer:
       return "EnterpriseNetworkRequestMonitoringDisclaimer";
+    case ToastId::kTtcPageRestricted:
+      return "TtcPageRestricted";
+    case ToastId::kReadAnythingAiPlaybackFeedback:
+      return "ReadAnythingAiPlaybackFeedback";
   }
 
   NOTREACHED();

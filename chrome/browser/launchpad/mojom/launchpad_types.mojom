@@ -103,6 +103,9 @@ struct LaunchpadTask {
   array<SourceReference> source_references;
   // Structured next-step actions for completing or continuing this task.
   array<LaunchpadAction> actions;
+  // Localized deadline label (e.g., "Due today", "Due in 2 hours"), or empty
+  // when unset or expired.
+  string deadline_label;
 };
 
 // Generation state and status metadata tracked by `LaunchpadService`
@@ -115,4 +118,13 @@ struct TasksGenerationMetadata {
   mojo_base.mojom.Time? last_generation_time;
   // Whether the last generation attempt failed.
   bool has_error;
+};
+
+// User feedback on a Launchpad task.
+struct TaskFeedback {
+  // Non-empty UTF-8 identifier of the Launchpad task (at most
+  // `launchpad::kMaxTaskIdLength` bytes).
+  string task_id;
+  // Whether the task was liked (`true`) or disliked (`false`) by the user.
+  bool liked;
 };

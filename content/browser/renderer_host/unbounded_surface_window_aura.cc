@@ -9,9 +9,11 @@
 #include "base/feature_list.h"
 #include "base/memory/ptr_util.h"
 #include "base/task/single_thread_task_runner.h"
+#include "components/input/cursor_manager.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "components/viz/common/surfaces/surface_info.h"
 #include "components/viz/host/host_frame_sink_manager.h"
 #include "content/browser/compositor/surface_utils.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
@@ -235,12 +237,21 @@ gfx::NativeCursor UnboundedSurfaceWindowAura::GetCursor(
   // changes, and the owner view caches the last one it received (also for its
   // child frames, through CursorManager), so hand out that cursor rather than
   // the default arrow. This also yields kNone while the pointer is locked.
-  if (!parent_view_) {
+  if (!parent_view_ || parent_view_->destroy_pending() || !window_) {
     return gfx::NativeCursor();
+  }
+  const gfx::Point point_in_parent =
+      point + (GetBounds().origin() - parent_view_->GetViewBounds().origin());
+  if (!parent_view_->IsPointerLocked()) {
+    if (input::CursorManager* cursor_manager = parent_view_->GetCursorManager();
+        cursor_manager && cursor_manager->HasViewUnderCursorOverride()) {
+      cursor_manager->UpdateCursorPositionOverride(
+          gfx::PointF(point_in_parent));
+    }
   }
   // `parent_view_` is always the RenderWidgetHostViewAura given to Create().
   return static_cast<RenderWidgetHostViewAura*>(parent_view_.get())
-      ->GetCursor(point);
+      ->GetCursor(point_in_parent);
 }
 
 int UnboundedSurfaceWindowAura::GetNonClientComponent(
@@ -357,7 +368,8 @@ bool UnboundedSurfaceWindowAura::InitWindow(const gfx::Rect& bounds_in_screen) {
   window_->SetEmbedFrameSinkId(frame_sink_id_);
 
   GetHostFrameSinkManager()->RegisterFrameSinkId(
-      frame_sink_id_, this, viz::ReportFirstSurfaceActivation::kNo);
+      frame_sink_id_, this, viz::ReportFirstSurfaceActivation::kYes,
+      GetTargetViewFrameSinkId());
   GetHostFrameSinkManager()->SetFrameSinkDebugLabel(frame_sink_id_,
                                                     "UnboundedSurfaceWindow");
 
@@ -431,6 +443,26 @@ void UnboundedSurfaceWindowAura::SetBounds(const gfx::Rect& bounds_in_screen) {
   }
 }
 
+void UnboundedSurfaceWindowAura::OnFirstSurfaceActivation(
+    const viz::SurfaceInfo& surface_info) {
+  // Only called for `frame_sink_id_`, with a valid activated `SurfaceId`.
+  if (!window_ || !window_->layer()) {
+    return;
+  }
+  const ActivatedSurfaceId result = MergeActivatedSurfaceId(
+      local_surface_id_allocator_, surface_info.id().local_surface_id());
+  if (result == ActivatedSurfaceId::kNone) {
+    return;
+  }
+  window_->layer()->AsSurface()->SetShowSurface(
+      viz::SurfaceId(frame_sink_id_, GetLocalSurfaceId()),
+      cc::DeadlinePolicy::UseDefaultDeadline(),
+      /*stretch_content_to_fill_bounds=*/false);
+  if (result == ActivatedSurfaceId::kNewAllocationGroup) {
+    NotifyLocalSurfaceIdChanged();
+  }
+}
+
 void UnboundedSurfaceWindowAura::TeardownAndDestroy() {
   if (parent_view_) {
     parent_view_->DestroyUnboundedSurface(GetWeakPtr());
@@ -449,11 +481,18 @@ void UnboundedSurfaceWindowAura::OnKeyEvent(ui::KeyEvent* event) {
   auto* target = static_cast<aura::Window*>(event->target());
   if (event->type() == ui::EventType::kKeyPressed &&
       event->key_code() == ui::VKEY_ESCAPE) {
-    // Only consume Escape in the window that hosts the surface, so that
-    // Escape still reaches unrelated windows (e.g. another browser window).
-    bool in_root_window = root_window_ && root_window_->Contains(target);
+    // Only consume Escape in the top-level window that hosts the surface (or
+    // in the surface's own window / transient descendants), so that Escape
+    // still reaches unrelated windows (including other browser windows sharing
+    // the same root window on ChromeOS).
+    aura::Window* parent_native_view =
+        parent_view_ ? parent_view_->GetNativeView() : nullptr;
+    aura::Window* host_window =
+        parent_native_view ? parent_native_view->GetToplevelWindow() : nullptr;
+    bool in_host_or_surface =
+        (host_window && host_window->Contains(target)) || IsInOwnerView(target);
     Dismiss();
-    if (in_root_window) {
+    if (in_host_or_surface) {
       event->SetHandled();
     }
     return;
@@ -510,20 +549,16 @@ void UnboundedSurfaceWindowAura::OnScrollEvent(ui::ScrollEvent* event) {
   }
 }
 
+bool UnboundedSurfaceWindowAura::HasActiveTouch() const {
+  return pointer_state_.GetPointerCount() > 0;
+}
+
 void UnboundedSurfaceWindowAura::OnTouchEvent(ui::TouchEvent* event) {
   if (event->type() == ui::EventType::kTouchPressed) {
     auto* target = static_cast<aura::Window*>(event->target());
     if (!IsInOwnerView(target)) {
       Dismiss();
       return;
-    }
-    aura::Window* parent_native_view =
-        parent_view_ ? parent_view_->GetNativeView() : nullptr;
-    if (window_ && target == parent_native_view) {
-      if (!window_->GetBoundsInRootWindow().Contains(event->root_location())) {
-        Dismiss();
-        return;
-      }
     }
   }
 

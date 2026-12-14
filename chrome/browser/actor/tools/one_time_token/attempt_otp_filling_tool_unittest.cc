@@ -30,6 +30,7 @@
 #include "chrome/browser/actor/tool_result_data.h"
 #include "chrome/browser/actor/tools/one_time_token/actor_login_flow_verifier.h"
 #include "chrome/browser/actor/tools/one_time_token/attempt_otp_filling_metrics.h"
+#include "chrome/browser/actor/tools/sensitive_data_taint.h"
 #include "chrome/browser/actor/tools/tool_delegate.h"
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/tool_result.h"
@@ -82,11 +83,14 @@ class MockActorOneTimeTokenFillingService
               (content::WebContents*,
                base::span<const autofill::FieldGlobalId>),
               (const, override));
-  MOCK_METHOD(
-      void,
-      OnPasswordFillingStarted,
-      (content::WebContents*, const url::Origin&, bool, base::span<const int>),
-      (override));
+  MOCK_METHOD(void,
+              OnPasswordFillingStarted,
+              (content::WebContents*,
+               const url::Origin&,
+               const url::Origin&,
+               bool,
+               base::span<const int>),
+              (override));
   MOCK_METHOD(void, AbortLoginTracking, (), (override));
   MOCK_METHOD(std::optional<autofill::ActorLoginContext>,
               ConsumeLoginContext,
@@ -94,6 +98,10 @@ class MockActorOneTimeTokenFillingService
               (override));
   MOCK_METHOD(std::optional<url::Origin>,
               GetLoginContextOrigin,
+              (),
+              (const, override));
+  MOCK_METHOD(std::optional<url::Origin>,
+              GetLoginContextFormOrigin,
               (),
               (const, override));
   MOCK_METHOD(bool,
@@ -144,6 +152,7 @@ class MockActorLoginFlowVerifier : public ActorLoginFlowVerifier {
                const url::Origin& otp_frame_origin,
                const url::Origin& main_frame_origin,
                std::optional<url::Origin> context_origin,
+               std::optional<url::Origin> login_form_origin,
                bool should_use_strong_matching,
                base::OnceCallback<std::optional<autofill::ActorLoginContext>()>
                    consume_context_callback,
@@ -228,8 +237,13 @@ class FakeToolDelegate : public ToolDelegate {
       override {
     return nullptr;
   }
+  BeginDeferredActionCompletionCallback
+  GetBeginDeferredActionCompletionCallback() override {
+    return base::NullCallback();
+  }
   void OnActionTargetFrameResolved(
       content::RenderFrameHost& target_frame) override {}
+  bool SupportsOffscreenTabCreation() const override { return false; }
 
  private:
   raw_ptr<Profile> profile_;
@@ -270,6 +284,9 @@ class AttemptOtpFillingToolTest : public testing::Test {
     ON_CALL(delegate_->mock_otp_service(), GetLoginContextOrigin())
         .WillByDefault(
             Return(url::Origin::Create(GURL("https://example.com"))));
+    ON_CALL(delegate_->mock_otp_service(), GetLoginContextFormOrigin())
+        .WillByDefault(
+            Return(url::Origin::Create(GURL("https://example.com"))));
     ON_CALL(delegate_->mock_otp_service(),
             GetLoginContextShouldUseStrongMatching())
         .WillByDefault(Return(false));
@@ -292,6 +309,7 @@ class AttemptOtpFillingToolTest : public testing::Test {
 
   autofill::ActorLoginContext CreateValidLoginContext() {
     return autofill::ActorLoginContext(
+        web_contents_->GetPrimaryMainFrame()->GetLastCommittedOrigin(),
         web_contents_->GetPrimaryMainFrame()->GetLastCommittedOrigin(),
         /*should_use_strong_matching=*/false,
         {{web_contents_->GetPrimaryMainFrame()->GetFrameTreeNodeId(), 1}});
@@ -772,6 +790,32 @@ TEST_F(AttemptOtpFillingToolTest, Invoke_DestroyedDuringLoginFlowVerification) {
   histogram_tester_.ExpectTotalCount(kAttemptOtpFillingToolHistogram, 1);
 }
 
+// The tool passes the main frame origin where the login started and the login
+// form origin on to the verifier, each as its own argument.
+TEST_F(AttemptOtpFillingToolTest, Invoke_PassesLoginFormOriginToVerifier) {
+  const url::Origin context_origin =
+      url::Origin::Create(GURL("https://example.com"));
+  const url::Origin login_form_origin =
+      url::Origin::Create(GURL("https://login.example.com"));
+  ON_CALL(delegate().mock_otp_service(), GetLoginContextFormOrigin())
+      .WillByDefault(Return(login_form_origin));
+
+  auto verifier =
+      std::make_unique<testing::NiceMock<MockActorLoginFlowVerifier>>(
+          fake_affiliation_service_);
+  // Never replies, so the tool keeps waiting.
+  EXPECT_CALL(*verifier,
+              VerifyIsActorLoginFlow(_, _, _, testing::Optional(context_origin),
+                                     testing::Optional(login_form_origin), _, _,
+                                     _));
+  PageTarget target(gfx::Point(10, 10));
+  AttemptOtpFillingTool tool = CreateTool(
+      {target}, /*for_signin=*/true,
+      AttemptOtpFillingToolRequest::OtpType::kUnknown, std::move(verifier));
+  SetupSuccessfulTimeOfUseValidation(tool, target);
+  tool.Invoke(base::DoNothing());
+}
+
 // Destroying the tool during OTP retrieval records
 // `kCancelledDuringOtpRetrieval`.
 TEST_F(AttemptOtpFillingToolTest, Invoke_DestroyedDuringOtpRetrieval) {
@@ -1074,6 +1118,53 @@ TEST_F(AttemptOtpFillingToolTest, Invoke_ErrorFilling) {
   histogram_tester_.ExpectBucketCount(
       kAttemptOtpFillingToolHistogram,
       AttemptOtpFillingToolEvent::kFillingOtpError, 1);
+}
+
+// `Invoke()` taints the page before filling the OTP into it.
+TEST_F(AttemptOtpFillingToolTest, Invoke_TaintsPageBeforeFilling) {
+  EXPECT_CALL(delegate().mock_otp_service(), ConsumeLoginContext())
+      .WillOnce(Return(CreateValidLoginContext()));
+  EXPECT_CALL(delegate().mock_otp_service(), RetrieveOtp)
+      .WillOnce(RunOnceCallback<5>(RetrievedOtp{.value = "123456"}));
+  EXPECT_CALL(delegate().mock_otp_service(), FillOtp(_, _, "123456", _))
+      .WillOnce([this](content::WebContents*,
+                       const std::vector<autofill::FieldGlobalId>&,
+                       const std::string&,
+                       base::OnceCallback<void(bool)> callback) {
+        EXPECT_TRUE(IsDocumentTainted(*web_contents_->GetPrimaryMainFrame()));
+        std::move(callback).Run(true);
+      });
+  PageTarget target(gfx::Point(10, 10));
+  AttemptOtpFillingTool tool = CreateTool({target});
+  SetAutofillGmailOtpFillingEnabled(prefs(), true);
+  SetupSuccessfulTimeOfUseValidation(tool, target);
+  EXPECT_FALSE(IsDocumentTainted(*web_contents_->GetPrimaryMainFrame()));
+
+  TestFuture<ToolResult> future;
+  tool.Invoke(future.GetCallback());
+
+  ExpectOkResult(future.Take());
+  EXPECT_TRUE(IsDocumentTainted(*web_contents_->GetPrimaryMainFrame()));
+}
+
+// `Invoke()` doesn't taint the page if it fails before filling.
+TEST_F(AttemptOtpFillingToolTest, Invoke_NoTaintIfNotFilled) {
+  EXPECT_CALL(delegate().mock_otp_service(), ConsumeLoginContext())
+      .WillOnce(Return(CreateValidLoginContext()));
+  EXPECT_CALL(delegate().mock_otp_service(), RetrieveOtp)
+      .WillOnce(RunOnceCallback<5>(base::unexpected(
+          one_time_tokens::OneTimeTokenRetrievalError::kSubscriptionExpired)));
+  EXPECT_CALL(delegate().mock_otp_service(), FillOtp).Times(0);
+  PageTarget target(gfx::Point(10, 10));
+  AttemptOtpFillingTool tool = CreateTool({target});
+  SetAutofillGmailOtpFillingEnabled(prefs(), true);
+  SetupSuccessfulTimeOfUseValidation(tool, target);
+
+  TestFuture<ToolResult> future;
+  tool.Invoke(future.GetCallback());
+
+  EXPECT_FALSE(future.Take().Ok());
+  EXPECT_FALSE(IsDocumentTainted(*web_contents_->GetPrimaryMainFrame()));
 }
 
 // Shared by the `Invoke_*_AllowPslMatching*` tests below. Invokes the tool and
@@ -1666,6 +1757,7 @@ TEST_F(AttemptOtpFillingToolTest, Invoke_ActorLoginVerificationFailed) {
              const url::Origin& otp_frame_origin,
              const url::Origin& main_frame_origin,
              std::optional<url::Origin> context_origin,
+             std::optional<url::Origin> login_form_origin,
              bool should_use_strong_matching,
              base::OnceCallback<std::optional<autofill::ActorLoginContext>()>
                  consume_context_callback,
@@ -2007,6 +2099,7 @@ TEST_F(AttemptOtpFillingToolTest, Invoke_FrameLostDuringVerification) {
               const url::Origin& otp_frame_origin,
               const url::Origin& main_frame_origin,
               std::optional<url::Origin> context_origin,
+              std::optional<url::Origin> login_form_origin,
               bool should_use_strong_matching,
               base::OnceCallback<std::optional<autofill::ActorLoginContext>()>
                   consume_context_callback,

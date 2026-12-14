@@ -232,7 +232,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                 imageSupplier.getVectorIcon(
                         suggestion,
                         mBookmarkState.isBookmarked(suggestion.getUrl()),
-                        mUiContext.resourceProvider.getEdgeSizeDp(IconSize.MEDIUM));
+                        mUiContext.resourceProvider.getEdgeSize(IconSize.MEDIUM));
         return drawable == null ? null : OmniboxDrawableState.forVectorIcon(drawable);
     }
 
@@ -246,6 +246,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
         final boolean isSearchSuggestion = suggestion.isSearchSuggestion();
         final boolean isDocumentSuggestion =
                 suggestion.getType() == OmniboxSuggestionType.DOCUMENT_SUGGESTION;
+        final boolean isStarterPack = suggestion.getType() == OmniboxSuggestionType.STARTER_PACK;
         final boolean isTabSearch =
                 input.getPageClassification() == PageClassification.ANDROID_TAB_SEARCH_OVERLAY;
         SuggestionSpannable textLine2 = null;
@@ -254,7 +255,7 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
 
         if (!isSearchSuggestion && !isDocumentSuggestion) {
             if (!suggestion.getUrl().isEmpty()
-                    && suggestion.getType() != OmniboxSuggestionType.STARTER_PACK
+                    && !isStarterPack
                     && UrlBarData.shouldShowUrl(suggestion.getUrl(), false)) {
                 textLine2 = new SuggestionSpannable(suggestion.getDisplayText());
                 textLine2Color = mUiContext.resourceProvider.getSuggestionUrlTextColor();
@@ -315,6 +316,11 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
         model.set(SuggestionViewProperties.TEXT_LINE_2_WRAP, suggestion.shouldWrapSecondaryText());
         model.set(SuggestionViewProperties.TEXT_LINE_1_TEXT, textLine1);
         model.set(SuggestionViewProperties.TEXT_LINE_2_TEXT, textLine2);
+        model.set(
+                SuggestionViewProperties.TEXT_LINE_2_URL_DOMAIN_END_INDEX,
+                (!isSearchSuggestion && !isDocumentSuggestion)
+                        ? getSuggestionUrlDomainEndIndex(suggestion, textLine2)
+                        : 0);
 
         String header = model.get(SuggestionCommonProperties.HEADER_TITLE);
         // 1-based index for human-readable announcements.
@@ -341,10 +347,12 @@ public class BasicSuggestionProcessor extends BaseSuggestionViewProcessor {
                                     header));
         }
 
-        // A favicon would replace the icon and drop its badge.
+        // A favicon would replace the icon and drop its badge. Starter pack suggestions keep
+        // their dedicated monochrome vector icons rather than fetching a page favicon.
         if (!isSearchSuggestion
                 && !mBookmarkState.isBookmarked(suggestion.getUrl())
                 && !isDocumentSuggestion
+                && !isStarterPack
                 && !hasTypeIconBadge(suggestion)) {
             fetchSuggestionFavicon(model, suggestion.getUrl());
         }

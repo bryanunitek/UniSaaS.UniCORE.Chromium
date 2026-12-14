@@ -17,7 +17,6 @@
 #import "base/task/sequenced_task_runner.h"
 #import "ios/chrome/browser/intelligence/page_action_menu/ui/page_action_menu_entrypoint_view.h"
 #import "ios/chrome/browser/keyboard/ui_bundled/UIKeyCommand+Chrome.h"
-#import "ios/chrome/browser/menu/ui_bundled/action_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/public/commands/tab_groups_commands.h"
@@ -112,6 +111,9 @@ CGFloat HorizontalMargin() {
   NSLayoutConstraint* _containerLeadingConstraint;
   NSLayoutConstraint* _containerTrailingConstraint;
   NSLayoutConstraint* _containerTopConstraint;
+
+  // The view holding the toolbar's items.
+  UIView* _containerView;
 }
 
 - (instancetype)initWithLayoutGuideCenter:
@@ -179,6 +181,15 @@ CGFloat HorizontalMargin() {
     _selectedTabsLabel.text = l10n_util::GetPluralNSStringF(
         IDS_IOS_TAB_GRID_SELECTED_TABS_TITLE, _selectedTabsCount);
   }
+}
+
+- (void)setButtonsDelegate:(id<TabGridToolbarsGridDelegate>)buttonsDelegate {
+  if (_buttonsDelegate == buttonsDelegate) {
+    return;
+  }
+  _buttonsDelegate = buttonsDelegate;
+  // The menu's actions go to the delegate it was made with.
+  _overflowMenuButton.menu = [self createOverflowMenu];
 }
 
 - (void)setSearchBarDelegate:(id<UISearchBarDelegate>)delegate {
@@ -369,6 +380,12 @@ CGFloat HorizontalMargin() {
 }
 
 #pragma mark - Private
+
+// Returns whether the page control is in the toolbar, rather than floating
+// outside of it.
+- (BOOL)isPageControlInToolbar {
+  return self.pageControl.superview == _containerView;
+}
 
 // Constraints for the selection mode.
 - (NSArray<NSLayoutConstraint*>*)constraintsForSelectionModeWithContainerView:
@@ -617,57 +634,9 @@ CGFloat HorizontalMargin() {
 
 // Configures and returns the overflow menu.
 - (UIMenu*)createOverflowMenu {
-  NSMutableArray<UIMenuElement*>* menuElements = [[NSMutableArray alloc] init];
-
-  ActionFactory* actionFactory = [[ActionFactory alloc]
-      initWithScenario:kMenuScenarioHistogramTabGridEdit];
-  __weak __typeof(self) weakSelf = self;
-
-  [menuElements addObject:[actionFactory actionToCreateEmptyTabGroupWithBlock:^{
-                  [weakSelf.buttonsDelegate createNewTabGroupButtonTapped:nil];
-                }]];
-
-  // Only display the Select Tabs action if there are tabs.
-  if (_selectTabsActionEnabled) {
-    [menuElements addObject:[actionFactory actionToSelectTabsWithBlock:^{
-                    [weakSelf.buttonsDelegate selectTabsButtonTapped:nil];
-                  }]];
-  }
-
-  // Only display the Close All Tabs button if there are open tabs or groups.
-  if (_closeAllActionEnabled) {
-    UIButton* currentOverflowMenuButton = _overflowMenuButton;
-    [menuElements addObject:[actionFactory actionToCloseAllTabsWithBlock:^{
-                    TabGridTopToolbar* strongSelf = weakSelf;
-                    if (!strongSelf) {
-                      return;
-                    }
-                    [strongSelf.buttonsDelegate
-                        closeAllButtonTapped:currentOverflowMenuButton];
-                  }]];
-  }
-
-  if (_closeOtherTabsEnabled) {
-    UIAction* closeOtherTabsAction =
-        [actionFactory actionToCloseAllOtherTabsWithBlock:^{
-          [weakSelf.buttonsDelegate closeOtherTabsButtonTapped:nil];
-        }];
-    UIMenu* closeOtherMenu = [UIMenu menuWithTitle:@""
-                                             image:nil
-                                        identifier:nil
-                                           options:UIMenuOptionsDisplayInline
-                                          children:@[ closeOtherTabsAction ]];
-    [menuElements addObject:closeOtherMenu];
-  }
-
-  if (_page == TabGridPageRegularTabs) {
-    [menuElements
-        addObject:[actionFactory actionToDeleteBrowsingDataWithBlock:^{
-          [weakSelf.buttonsDelegate deleteBrowsingDataButtonTapped:nil];
-        }]];
-  }
-
-  return [UIMenu menuWithChildren:menuElements];
+  return CreateTabGridOverflowMenu(
+      _overflowMenuButton, self.buttonsDelegate, self.page,
+      _selectTabsActionEnabled, _closeAllActionEnabled, _closeOtherTabsEnabled);
 }
 
 // Returns the horizontal side margin for the container view based on OS version
@@ -721,6 +690,7 @@ CGFloat HorizontalMargin() {
 
 // Adds the different views to the view hierarchy and setup their constraints.
 - (void)setUpConstraintsForContainerView:(UIView*)containerView {
+  _containerView = containerView;
   [self addSubview:containerView];
   UILayoutGuide* safeAreaLayoutGuide = self.safeAreaLayoutGuide;
   CGFloat containerSideMargin =
@@ -865,6 +835,16 @@ CGFloat HorizontalMargin() {
                                  animated:animated];
 }
 
+- (void)restorePageControl {
+  if ([self isPageControlInToolbar]) {
+    return;
+  }
+  TabGridPageControl* pageControl = self.pageControl;
+  // Moving the page control out dropped its constraints to the toolbar.
+  [_containerView addSubview:pageControl];
+  AddSameCenterConstraints(_containerView, pageControl);
+}
+
 #pragma mark - UIResponder
 
 - (NSArray<UIKeyCommand*>*)keyCommands {
@@ -958,7 +938,8 @@ CGFloat HorizontalMargin() {
   if (_searchButton && !_searchButton.hidden) {
     [elements addObject:_searchButton];
   }
-  if (_pageControl && !_pageControl.hidden) {
+  // While floating outside the toolbar, the page control is accessed there.
+  if (_pageControl && !_pageControl.hidden && [self isPageControlInToolbar]) {
     [elements addObject:_pageControl];
   }
   if (_selectedTabsLabel && !_selectedTabsLabel.hidden) {

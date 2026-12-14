@@ -20,12 +20,14 @@
 #include "chrome/browser/new_tab_page/modules/v2/calendar/google_calendar_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/v2/most_relevant_tab_resumption/most_relevant_tab_resumption_page_handler.h"
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
+#include "chrome/browser/new_tab_page/modules/widget_platform/widgets/recently_closed/recently_closed_page_handler.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
 #include "chrome/browser/page_image_service/image_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
 #include "chrome/browser/search_provider_logos/logo_service_factory.h"
 #include "chrome/browser/segmentation_platform/segmentation_platform_service_factory.h"
+#include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/themes/theme_service_factory.h"
 #include "chrome/browser/ui/search/ntp_user_data_logger.h"
@@ -182,10 +184,22 @@ void NewTabPageMojoHandlers::Bind(
 void NewTabPageMojoHandlers::Bind(
     mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandlerFactory>
         pending_receiver) {
+  if (!ntp::IsWidgetPlatformEnabled(profile_->GetPrefs())) {
+    return;
+  }
   if (widget_platform_page_factory_receiver_.is_bound()) {
     widget_platform_page_factory_receiver_.reset();
   }
   widget_platform_page_factory_receiver_.Bind(std::move(pending_receiver));
+}
+
+void NewTabPageMojoHandlers::Bind(
+    mojo::PendingReceiver<ntp::recently_closed::mojom::PageHandlerFactory>
+        pending_receiver) {
+  if (recently_closed_page_factory_receiver_.is_bound()) {
+    recently_closed_page_factory_receiver_.reset();
+  }
+  recently_closed_page_factory_receiver_.Bind(std::move(pending_receiver));
 }
 
 void NewTabPageMojoHandlers::Bind(
@@ -447,5 +461,20 @@ void NewTabPageMojoHandlers::CreatePageHandler(
         pending_page_handler) {
   widget_platform_page_handler_ = std::make_unique<WidgetPlatformPageHandler>(
       std::move(pending_page_handler), std::move(pending_page),
-      profile_->GetPrefs(), module_id_details_);
+      profile_->GetPrefs(), module_id_details_,
+      base::BindRepeating(
+          [](Profile* profile) {
+            return ntp::MakeLegacyModuleIds(ntp::IsManagedProfile(profile),
+                                            profile);
+          },
+          base::Unretained(profile_)));
+}
+
+void NewTabPageMojoHandlers::CreatePageHandler(
+    mojo::PendingRemote<ntp::recently_closed::mojom::Page> pending_page,
+    mojo::PendingReceiver<ntp::recently_closed::mojom::PageHandler>
+        pending_page_handler) {
+  recently_closed_handler_ = std::make_unique<RecentlyClosedPageHandler>(
+      std::move(pending_page_handler), std::move(pending_page),
+      TabRestoreServiceFactory::GetForProfile(profile_));
 }

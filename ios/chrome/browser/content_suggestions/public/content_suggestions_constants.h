@@ -66,9 +66,6 @@ enum class ContentNotificationSnackbarEvent {
 // Represents the content suggestions collection view.
 extern NSString* const kContentSuggestionsCollectionIdentifier;
 
-// Represents the Learn More button in the content suggestions.
-extern NSString* const kContentSuggestionsLearnMoreIdentifier;
-
 // Represents the most visited tiles of the content suggestions.
 extern NSString* const
     kContentSuggestionsMostVisitedAccessibilityIdentifierPrefix;
@@ -82,13 +79,6 @@ extern NSString* const kContentSuggestionsAIMModuleAccessibilityIdentifier;
 
 // Represents the Magic Stack ScrollView.
 extern NSString* const kMagicStackScrollViewAccessibilityIdentifier;
-
-// Represents the Magic Stack UIStackView.
-extern NSString* const kMagicStackViewAccessibilityIdentifier;
-
-// Represents the "Done" button in the Magic Stack edit half sheet.
-extern NSString* const
-    kMagicStackEditHalfSheetDoneButtonAccessibilityIdentifier;
 
 // Represents the "Continue with This Tab" module in the magic stack.
 extern NSString* const

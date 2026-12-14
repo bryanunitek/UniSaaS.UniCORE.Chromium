@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -23,7 +24,6 @@
 #include "build/build_config.h"
 #include "chrome/browser/affiliations/affiliation_service_factory.h"
 #include "chrome/browser/autofill/autofill_entity_data_manager_factory.h"
-#include "chrome/browser/autofill/mock_autofill_agent.h"
 #include "chrome/browser/autofill/personal_data_manager_factory.h"
 #include "chrome/browser/autofill/ui/ui_util.h"
 #include "chrome/browser/personal_context/personal_context_eligibility_service_factory.h"
@@ -128,6 +128,7 @@
 #include "chrome/browser/actor/actor_task.h"
 #include "chrome/browser/actor/actor_task_options.h"
 #include "chrome/browser/actor/actor_test_util.h"
+#include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
@@ -558,6 +559,9 @@ TEST_F(ChromeAutofillClientTest,
 
 TEST_F(ChromeAutofillClientTest,
        ShowAutofillSuggestions_AbortsIfQueriedFieldChanges) {
+  testing::NiceMock<MockAutofillPopupController> mock_controller;
+  ON_CALL(mock_controller, MayRecycle).WillByDefault(Return(true));
+  test_api(*client()).set_suggestion_controller(mock_controller.GetWeakPtr());
   auto delegate = std::make_unique<MockAutofillSuggestionDelegate>();
 
   FieldGlobalId field1(LocalFrameToken(base::UnguessableToken::Create()),
@@ -570,8 +574,8 @@ TEST_F(ChromeAutofillClientTest,
   // Because ShowAutofillSuggestionsImpl() early-returns upon detecting a
   // queried field mismatch (field2 != field1), it aborts before creating or
   // showing an AutofillSuggestionController. Thus, no popup session is
-  // created and delegate->OnSuggestionsHidden() must not be called (0 times).
-  EXPECT_CALL(*delegate, OnSuggestionsHidden).Times(0);
+  // created and mock_controller.Show() must not be called (0 times).
+  EXPECT_CALL(mock_controller, Show).Times(0);
 
   client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
                                     delegate->GetWeakPtr());
@@ -585,17 +589,12 @@ TEST_F(ChromeAutofillClientTest,
     run_loop.Run();
   }
 
-  testing::Mock::VerifyAndClearExpectations(delegate.get());
+  testing::Mock::VerifyAndClearExpectations(&mock_controller);
 
   // When the queried field ID matches (field2 == field2),
   // ShowAutofillSuggestionsImpl() passes the guard check and proceeds to
-  // create AutofillSuggestionController and call Show(). In this headless unit
-  // test environment without window focus, Show() immediately dismisses the
-  // popup with kNoFrameHasFocus, triggering delegate->OnSuggestionsHidden()
-  // exactly once.
-  EXPECT_CALL(*delegate,
-              OnSuggestionsHidden(SuggestionHidingReason::kNoFrameHasFocus))
-      .Times(1);
+  // reuse mock_controller and call Show().
+  EXPECT_CALL(mock_controller, Show);
 
   client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
                                     delegate->GetWeakPtr());
@@ -824,8 +823,9 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
 
   // Associate the active tab with the task.
   actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-  task->AddTab(mock_tab_interface().GetHandle(),
-               /*stop_task_on_detach=*/true, base::DoNothing());
+  task->AddActorSurface(
+      actor::ActorSurfaceHandle::From(mock_tab_interface().GetHandle()),
+      /*stop_task_on_detach=*/true, base::DoNothing());
 
   EXPECT_FALSE(client()->IsTabInActorMode());
 
@@ -869,8 +869,9 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
 
   // Associate the active tab with the task.
   actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-  task->AddTab(mock_tab_interface().GetHandle(),
-               /*stop_task_on_detach=*/true, base::DoNothing());
+  task->AddActorSurface(
+      actor::ActorSurfaceHandle::From(mock_tab_interface().GetHandle()),
+      /*stop_task_on_detach=*/true, base::DoNothing());
 
   actor_service->NotifyTaskStateChanged(*task);
   ASSERT_TRUE(client()->GetActorAutofillManager()->active_actor_task());
@@ -890,12 +891,13 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
   EXPECT_TRUE(client()->IsTabInActorMode());
 }
 
-class ChromeAutofillClientActorTaskSourceTest
+class ChromeAutofillClientActorCriticalActionLoggingTest
     : public ChromeAutofillClientTestWithMockWindow {
  protected:
-  // Starts a task created by `source_info`, adds it to the tab and notifies
-  // the client about the task state.
-  void StartTaskOnTab(const actor::TaskSourceInfo& source_info) {
+  // Starts a task with `source_info` and `options`, adds it to the tab, and
+  // notifies the client about the task state.
+  void StartTaskOnTab(const actor::TaskSourceInfo& source_info,
+                      actor::ActorTaskOptions options = {}) {
     auto* actor_service = static_cast<actor::ActorKeyedServiceFake*>(
         actor::ActorKeyedService::Get(profile()));
     ASSERT_TRUE(actor_service);
@@ -907,12 +909,13 @@ class ChromeAutofillClientActorTaskSourceTest
         .Times(::testing::AnyNumber());
 
     actor::TaskId task_id =
-        actor_service->CreateTaskWithSourceInfoForTesting(source_info);
+        actor_service->CreateTaskForTesting(source_info, std::move(options));
     actor::ActorTask* task = actor_service->GetTask(task_id);
     ASSERT_TRUE(task);
     actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-    task->AddTab(mock_tab_interface().GetHandle(),
-                 /*stop_task_on_detach=*/true, base::DoNothing());
+    task->AddActorSurface(
+        actor::ActorSurfaceHandle::From(mock_tab_interface().GetHandle()),
+        /*stop_task_on_detach=*/true, base::DoNothing());
 
     actor_service->NotifyTaskStateChanged(*task);
   }
@@ -922,29 +925,43 @@ class ChromeAutofillClientActorTaskSourceTest
   }
 };
 
-// Tests that `OnActorTaskStateChange()` marks a Glic task's source as
-// supported, so that its fills are logged as critical actions.
-TEST_F(ChromeAutofillClientActorTaskSourceTest,
-       OnActorTaskStateChange_GlicTaskSourceIsSupported) {
+// Tests that `OnActorTaskStateChange()` marks a Glic task as one whose fills
+// are logged as critical actions.
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_GlicTaskLogsCriticalActions) {
   StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
                                        "conversation-123"));
 
   ASSERT_TRUE(active_actor_task());
-  EXPECT_TRUE(active_actor_task()->critical_action_logger_supports_task_source);
+  EXPECT_TRUE(active_actor_task()->should_log_critical_actions);
 }
 
-// Tests that `OnActorTaskStateChange()` marks a non-Glic task's source as
-// unsupported, so that its fills are not logged as critical actions, while the
-// tab stays in actor mode.
-TEST_F(ChromeAutofillClientActorTaskSourceTest,
-       OnActorTaskStateChange_NonGlicTaskSourceIsNotSupported) {
+// Tests that `OnActorTaskStateChange()` marks a task from an unsupported
+// source (e.g. a non-Glic task) as one whose fills are not logged as critical
+// actions, while the tab stays in actor mode.
+TEST_F(ChromeAutofillClientActorCriticalActionLoggingTest,
+       OnActorTaskStateChange_UnsupportedTaskSourceDoesNotLogCriticalActions) {
   StartTaskOnTab(actor::TaskSourceInfo(
       actor::TaskSourceInfo::Client::kExperimentalActor, std::nullopt));
 
   ASSERT_TRUE(active_actor_task());
-  EXPECT_FALSE(
-      active_actor_task()->critical_action_logger_supports_task_source);
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
   EXPECT_TRUE(client()->IsTabInActorMode());
+}
+
+// Tests that `OnActorTaskStateChange()` marks a Glic task that skips history
+// recording as one whose fills are not logged as critical actions.
+TEST_F(
+    ChromeAutofillClientActorCriticalActionLoggingTest,
+    OnActorTaskStateChange_SkipHistoryRecordingDisablesCriticalActionLogging) {
+  actor::ActorTaskOptions options;
+  options.skip_history_recording = true;
+  StartTaskOnTab(actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kGlic,
+                                       "conversation-123"),
+                 std::move(options));
+
+  ASSERT_TRUE(active_actor_task());
+  EXPECT_FALSE(active_actor_task()->should_log_critical_actions);
 }
 
 // Tests that `OnActorTaskStateChange()` on a page without a tab (a headless
@@ -971,8 +988,9 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
   actor::ActorTask* tab_task = actor_service->GetTask(tab_task_id);
   ASSERT_TRUE(tab_task);
   actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-  tab_task->AddTab(mock_tab_interface().GetHandle(),
-                   /*stop_task_on_detach=*/true, base::DoNothing());
+  tab_task->AddActorSurface(
+      actor::ActorSurfaceHandle::From(mock_tab_interface().GetHandle()),
+      /*stop_task_on_detach=*/true, base::DoNothing());
   actor_service->NotifyTaskStateChanged(*tab_task);
 
   EXPECT_TRUE(client()->IsTabInActorMode());
@@ -993,42 +1011,6 @@ TEST_F(ChromeAutofillClientTestWithMockWindow,
       headless_task_id);
   EXPECT_EQ(client()->GetActorAutofillManager()->active_actor_task()->task_id,
             tab_task_id);
-}
-
-// Test that `actor::ActorTaskOptions::skip_history_recording` is forwarded to
-// `ActorAutofillManager::ActorTaskInfo::skip_history_recording`.
-TEST_F(ChromeAutofillClientTestWithMockWindow,
-       OnActorTaskStateChange_PropagatesSkipHistoryRecording) {
-  actor::ActorKeyedServiceFake* actor_service =
-      static_cast<actor::ActorKeyedServiceFake*>(
-          actor::ActorKeyedService::Get(profile()));
-  ASSERT_TRUE(actor_service);
-
-  MockContentAutofillDriver* mock_driver = (*driver_injector_)[web_contents()];
-  ASSERT_TRUE(mock_driver);
-  EXPECT_CALL(*mock_driver, TriggerFormExtractionInAllFrames)
-      .Times(::testing::AnyNumber());
-
-  actor::ActorTaskOptions options;
-  options.skip_history_recording = true;
-  actor::TaskId task_id = actor_service->CreateTaskForTesting(
-      actor::TestTaskSourceInfo(), std::move(options));
-  actor::ActorTask* task = actor_service->GetTask(task_id);
-  ASSERT_TRUE(task);
-
-  actor_service->GetSurfaceRegistry().OnTabCreated(mock_tab_interface());
-  task->AddTab(mock_tab_interface().GetHandle(),
-               /*stop_task_on_detach=*/true, base::DoNothing());
-
-  actor_service->NotifyTaskStateChanged(*task);
-  EXPECT_TRUE(client()->IsTabInActorMode());
-  ASSERT_TRUE(client()->GetActorAutofillManager());
-  ASSERT_TRUE(
-      client()->GetActorAutofillManager()->active_actor_task().has_value());
-  EXPECT_TRUE(client()
-                  ->GetActorAutofillManager()
-                  ->active_actor_task()
-                  ->skip_history_recording);
 }
 
 #endif  //  !BUILDFLAG(IS_ANDROID)
@@ -1093,6 +1075,47 @@ TEST_F(ChromeAutofillClientTest,
       mock_controller,
       UpdateDataListValues(ElementsAre(Field(&SelectOption::value, u"val"))));
   client()->UpdateAutofillDataListValues(token1, options);
+}
+
+// Tests that no suggestions are shown if their delegate is destroyed before
+// the asynchronous task that shows them runs.
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillSuggestions_AbortsIfDelegateIsDestroyed) {
+  NiceMock<MockAutofillPopupController> previous_controller;
+  test_api(*client()).set_suggestion_controller(
+      previous_controller.GetWeakPtr());
+  auto delegate = std::make_unique<MockAutofillSuggestionDelegate>();
+  client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
+                                    delegate->GetWeakPtr());
+  delegate.reset();
+
+  // The previous popup is neither recycled nor replaced.
+  EXPECT_CALL(previous_controller, MayRecycle).Times(0);
+  EXPECT_CALL(previous_controller, Hide).Times(0);
+  task_environment()->RunUntilIdle();
+  EXPECT_EQ(test_api(*client()).suggestion_controller().get(),
+            &previous_controller);
+}
+
+// Tests that `Show()` is not called if recycling the previous controller
+// re-entrantly hides and invalidates it.
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillSuggestions_AbortsIfRecyclingInvalidatesController) {
+  NiceMock<MockAutofillPopupController> previous_controller;
+  test_api(*client()).set_suggestion_controller(
+      previous_controller.GetWeakPtr());
+  NiceMock<MockAutofillSuggestionDelegate> delegate;
+
+  EXPECT_CALL(previous_controller, MayRecycle).WillOnce(Return(true));
+  EXPECT_CALL(previous_controller, Recycle).WillOnce([&] {
+    previous_controller.InvalidateWeakPtrs();
+  });
+  EXPECT_CALL(previous_controller, Show).Times(0);
+
+  client()->ShowAutofillSuggestions(AutofillClient::PopupOpenArgs(),
+                                    delegate.GetWeakPtr());
+  task_environment()->RunUntilIdle();
+  EXPECT_FALSE(test_api(*client()).suggestion_controller());
 }
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -1367,7 +1390,9 @@ class MockAutofillAiAttributionVerificationSheetBridge
 
   MOCK_METHOD(void,
               RequestShowContent,
-              (const std::vector<EntityAttributeUpdateDetails>&,
+              (const std::u16string&,
+               const std::u16string&,
+               const std::vector<EntityAttributeUpdateDetails>&,
                AutofillClient::AutofillAiVerificationDecisionCallback),
               (override));
 };
@@ -1384,13 +1409,19 @@ TEST_F(ChromeAutofillClientTest,
 
   const EntityInstance entity = test::GetPassportEntityInstance(
       {.record_type = EntityInstance::RecordType::kPersonalContext});
+  const std::u16string expected_title = l10n_util::GetStringFUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_TITLE,
+      entity.type().GetNameForI18n());
+  const std::u16string expected_subtitle = l10n_util::GetStringUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE);
   const std::vector<EntityAttributeUpdateDetails> expected_attributes =
       EntityAttributeUpdateDetails::GetUpdatedAttributesDetails(
           entity, /*old_entity=*/std::nullopt, client()->GetAppLocale());
   ASSERT_FALSE(expected_attributes.empty());
 
-  EXPECT_CALL(*bridge_ptr, RequestShowContent(expected_attributes, _))
-      .WillOnce(base::test::RunOnceCallback<1>(
+  EXPECT_CALL(*bridge_ptr, RequestShowContent(expected_title, expected_subtitle,
+                                              expected_attributes, _))
+      .WillOnce(base::test::RunOnceCallback<3>(
           AutofillClient::AutofillAiVerificationDecision::kConfirm));
 
   base::MockCallback<AutofillClient::AutofillAiVerificationDecisionCallback>
@@ -1401,6 +1432,64 @@ TEST_F(ChromeAutofillClientTest,
   client()->ShowAutofillAiAttributionVerification(
       entity, GURL("https://mail.google.com/mail/u/0/#inbox/1"),
       gfx::RectF(0, 0, 10, 10), decision_cb.Get());
+}
+
+TEST_F(ChromeAutofillClientTest,
+       ShowAutofillAiAttributionVerification_UsesSourceSpecificSubtitle) {
+  auto mock_bridge =
+      std::make_unique<MockAutofillAiAttributionVerificationSheetBridge>(
+          web_contents());
+  MockAutofillAiAttributionVerificationSheetBridge* bridge_ptr =
+      mock_bridge.get();
+  test_api(*client()).set_autofill_ai_attribution_verification_sheet_bridge(
+      std::move(mock_bridge));
+
+  using Payload = EntityInstance::PersonalContextRecordTypePayload;
+  const GURL photos_url("https://photos.google.com/photo/1");
+  const GURL gmail_url("https://mail.google.com/mail/u/0/#inbox/1");
+  const EntityInstance entity = test::GetPassportEntityInstance(
+      {.record_type = Payload{
+           .sources = {
+               Payload::Source{GURL(), Payload::PhotosSourceMetadata{}},
+               Payload::Source{photos_url, Payload::PhotosSourceMetadata{}},
+               Payload::Source{gmail_url,
+                               Payload::GmailSourceMetadata{"Passport email"}},
+           }}});
+  const std::u16string expected_title = l10n_util::GetStringFUTF16(
+      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_TITLE,
+      entity.type().GetNameForI18n());
+  const std::vector<EntityAttributeUpdateDetails> expected_attributes =
+      EntityAttributeUpdateDetails::GetUpdatedAttributesDetails(
+          entity, /*old_entity=*/std::nullopt, client()->GetAppLocale());
+
+  EXPECT_CALL(
+      *bridge_ptr,
+      RequestShowContent(
+          expected_title,
+          l10n_util::GetStringUTF16(
+              IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE_PHOTOS),
+          expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, photos_url, gfx::RectF(0, 0, 10, 10), base::DoNothing());
+
+  EXPECT_CALL(
+      *bridge_ptr,
+      RequestShowContent(
+          expected_title,
+          l10n_util::GetStringUTF16(
+              IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE_GMAIL),
+          expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, gmail_url, gfx::RectF(0, 0, 10, 10), base::DoNothing());
+
+  EXPECT_CALL(*bridge_ptr,
+              RequestShowContent(
+                  expected_title,
+                  l10n_util::GetStringUTF16(
+                      IDS_AUTOFILL_AI_ATTRIBUTION_VERIFICATION_SHEET_SUBTITLE),
+                  expected_attributes, _));
+  client()->ShowAutofillAiAttributionVerification(
+      entity, GURL(), gfx::RectF(0, 0, 10, 10), base::DoNothing());
 }
 
 TEST_F(ChromeAutofillClientTest,

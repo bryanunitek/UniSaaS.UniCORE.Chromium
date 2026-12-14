@@ -7,10 +7,12 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "base/apple/foundation_util.h"
+#import "base/functional/bind.h"
 #import "base/memory/raw_ptr.h"
 #import "base/metrics/histogram_functions.h"
 #import "base/metrics/user_metrics.h"
 #import "base/strings/sys_string_conversions.h"
+#import "base/task/sequenced_task_runner.h"
 #import "components/collaboration/public/collaboration_service.h"
 #import "components/collaboration/public/messaging/message.h"
 #import "components/collaboration/public/messaging/messaging_backend_service.h"
@@ -307,8 +309,6 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
   std::set<tab_groups::LocalTabGroupID> _dirtyGroups;
   // `YES` if a local drag operation is in progress.
   BOOL _localDragInProgress;
-  // Tab to close when user confirm closing action.
-  TabSwitcherItem* _tabToClose;
 }
 
 - (instancetype)
@@ -453,46 +453,6 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
 
 - (void)deleteSavedGroupWithID:(const base::Uuid&)savedID {
   _tabGroupSyncService->RemoveGroup(savedID);
-}
-
-- (void)ungroupGroup:(TabGroupItem*)tabGroupItem {
-  if (!self.webStateList || !tabGroupItem.tabGroup) {
-    return;
-  }
-  base::RecordAction(base::UserMetricsAction("MobileTabStripUngroupTabs"));
-
-  const WebStateList::ScopedBatchOperation batch =
-      self.webStateList->StartBatchOperation();
-  self.webStateList->DeleteGroup(tabGroupItem.tabGroup);
-}
-
-- (void)deleteGroup:(TabGroupItem*)tabGroupItem {
-  if (!self.webStateList || !tabGroupItem.tabGroup) {
-    return;
-  }
-  base::RecordAction(base::UserMetricsAction("MobileTabStripDeleteGroup"));
-  CloseAllWebStatesInGroup(*_webStateList, tabGroupItem.tabGroup,
-                           WebStateList::ClosingReason::kUserAction);
-}
-
-- (void)closeSavedTabFromGroup:(TabGroupItem*)tabGroupItem {
-  if (!self.webStateList) {
-    return;
-  }
-  int index = GetWebStateIndex(
-      self.webStateList,
-      WebStateSearchCriteria{
-          .identifier = _tabToClose.identifier,
-          .pinned_state = WebStateSearchCriteria::PinnedState::kNonPinned,
-      });
-  if (index == WebStateList::kInvalidIndex) {
-    return;
-  }
-  CHECK_EQ(tabGroupItem.tabGroup,
-           self.webStateList->GetGroupOfWebStateAt(index));
-  self.webStateList->CloseWebStateAt(index,
-                                     WebStateList::ClosingReason::kUserAction);
-  _tabToClose = nil;
 }
 
 #pragma mark - Public properties
@@ -761,14 +721,12 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
         webStateList->GetGroupOfWebStateAt(activeIndex);
     if (groupOfActiveWebState &&
         groupOfActiveWebState->visual_data().is_collapsed()) {
-      const tab_groups::TabGroupVisualData oldVisualData =
-          groupOfActiveWebState->visual_data();
-      const tab_groups::TabGroupVisualData newVisualData{
-          oldVisualData.title(), oldVisualData.color(), /*is_collapsed=*/false};
+      // `WebStateList` cannot be mutated from an observer callback.
+      __weak __typeof(self) weakSelf = self;
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&WebStateList::UpdateGroupVisualData,
-                                    webStateList->AsWeakPtr(),
-                                    groupOfActiveWebState, newVisualData));
+          FROM_HERE, base::BindOnce(^{
+            [weakSelf expandActiveTabGroupIfCollapsed];
+          }));
     }
   }
 
@@ -1750,6 +1708,29 @@ NSMutableArray<TabStripItemIdentifier*>* CreateItemIdentifiers(
   }
   const TabGroup* groupAtIndex = self.webStateList->GetGroupOfWebStateAt(index);
   return groupAtIndex && groupAtIndex->visual_data().is_collapsed();
+}
+
+// Expands the active `WebState`'s group if it is currently collapsed.
+- (void)expandActiveTabGroupIfCollapsed {
+  WebStateList* webStateList = self.webStateList;
+  if (!webStateList) {
+    return;
+  }
+  const int activeIndex = webStateList->active_index();
+  if (!webStateList->ContainsIndex(activeIndex)) {
+    return;
+  }
+  const TabGroup* group = webStateList->GetGroupOfWebStateAt(activeIndex);
+  if (!group) {
+    return;
+  }
+  const tab_groups::TabGroupVisualData& visualData = group->visual_data();
+  if (!visualData.is_collapsed()) {
+    return;
+  }
+  const tab_groups::TabGroupVisualData newVisualData(
+      visualData.title(), visualData.color(), /*is_collapsed=*/false);
+  webStateList->UpdateGroupVisualData(group, newVisualData);
 }
 
 // Activates a non-collapsed WebState close to the current active WebState. If

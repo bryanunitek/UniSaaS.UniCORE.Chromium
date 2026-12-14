@@ -200,7 +200,9 @@ function addSharedPeopleRoutes(r: Partial<SettingsRoutes>, parent: Route) {
   r.SIGN_OUT.isNavigableDialog = true;
   r.IMPORT_DATA = parent.createChild('/importData');
   r.IMPORT_DATA.isNavigableDialog = true;
-  r.MANAGE_PROFILE = parent.createChild('/manageProfile');
+  if (!loadTimeData.getBoolean('replaceManageProfileWithDialog')) {
+    r.MANAGE_PROFILE = parent.createChild('/manageProfile');
+  }
   // </if>
 
   r.SYNC = parent.createChild('/syncSetup');
@@ -301,6 +303,10 @@ function createRoutes(): SettingsRoutes {
     }
     if (loadTimeData.getBoolean('showDictationControl')) {
       r.DICTATION = r.AI.createChild('/ai/dictation', 'privacy:mic');
+    }
+    if (loadTimeData.getBoolean('showAgentsSettings')) {
+      // TODO(crbug.com/593046030): Use a dedicated Agents icon once finalized.
+      r.AI_AGENTS = r.AI.createChild('/ai/agents', 'settings20:button-magic');
     }
     // <if expr="_google_chrome">
     if (loadTimeData.getBoolean('showOnDeviceAiAdvancedSettings')) {

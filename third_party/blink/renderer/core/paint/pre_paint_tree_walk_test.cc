@@ -693,6 +693,126 @@ TEST_P(PrePaintTreeWalkTest,
   UpdateAllLifecyclePhasesForTest();
 }
 
+TEST_P(PrePaintTreeWalkTest,
+       OverscrollContainerDisplayLockSetNeedsPaintPropertyUpdate) {
+  ScopedCSSScrollSnapTypePairForTest scroll_snap_type_pair_enabled(true);
+  ScopedOverscrollAreasForTest overscroll_areas_enabled(true);
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #lock {
+        contain: strict;
+        overscroll-container-type: overlay;
+        width: 100px; height: 100px; border-radius: 5px;
+      }
+      #menu { width: 50px; height: 50px; bottom: 100%; }
+      #child { width: 20px; height: 20px; }
+    </style>
+    <div id="wrapper">
+      <div id="lock" overscrollcontainer>
+        <div id="menu" overscrollarea></div>
+        <div id="child"></div>
+      </div>
+    </div>
+    <button command="toggle-overscroll" commandfor="menu"></button>
+  )HTML");
+
+  auto* wrapper = GetElementById("wrapper");
+  auto* lock = GetElementById("lock");
+  auto* child = GetElementById("child");
+  lock->setAttribute(html_names::kStyleAttr,
+                     AtomicString("content-visibility: hidden"));
+  UpdateAllLifecyclePhasesForTest();
+
+  child->setAttribute(html_names::kStyleAttr, AtomicString("opacity: 0.5"));
+  GetDocument().UpdateStyleAndLayoutForNode(child, DocumentUpdateReason::kTest);
+  UpdateAllLifecyclePhasesForTest();
+
+  // #lock now preserves DescendantNeedsPaintPropertyUpdate while #wrapper is
+  // clean.
+  lock->setAttribute(
+      html_names::kStyleAttr,
+      AtomicString("content-visibility: hidden; border-radius: 10px"));
+  auto* listener = MakeGarbageCollected<PrePaintTreeWalkMockEventListener>();
+  wrapper->addEventListener(event_type_names::kWheel, listener);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(lock->GetLayoutObject()->NeedsPaintPropertyUpdate());
+  EXPECT_EQ(lock->GetLayoutObject()
+                ->FirstFragment()
+                .PaintProperties()
+                ->InnerBorderRadiusClip()
+                ->PaintClipRect()
+                .GetRadii()
+                .TopLeft()
+                .width(),
+            10.f);
+}
+
+TEST_P(PrePaintTreeWalkTest, DisplayLockUnionsPrePaintSubtreeWalkReasons) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #lock { contain: strict; width: 100px; height: 100px; }
+      #child { width: 50px; height: 50px; }
+    </style>
+    <div id="ancestor">
+      <div id="lock"><div id="child"></div></div>
+    </div>
+  )HTML");
+
+  auto* ancestor = GetElementById("ancestor");
+  auto* lock = GetElementById("lock");
+  auto* child = GetLayoutObjectByElementId("child");
+  lock->setAttribute(html_names::kStyleAttr,
+                     AtomicString("content-visibility: hidden"));
+  UpdateAllLifecyclePhasesForTest();
+
+  // First blocked walk records kBlockingWheelEventHandler.
+  auto* listener = MakeGarbageCollected<PrePaintTreeWalkMockEventListener>();
+  ancestor->addEventListener(event_type_names::kWheel, listener);
+  UpdateAllLifecyclePhasesForTest();
+
+  // Second blocked walk records kEffectiveAllowedTouchAction and must not
+  // overwrite the earlier wheel reason.
+  ancestor->addEventListener(event_type_names::kTouchstart, listener);
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(child->InsideBlockingTouchEventHandler());
+  EXPECT_FALSE(child->InsideBlockingWheelEventHandler());
+
+  lock->removeAttribute(html_names::kStyleAttr);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(child->InsideBlockingTouchEventHandler());
+  EXPECT_TRUE(child->InsideBlockingWheelEventHandler());
+}
+
+TEST_P(PrePaintTreeWalkTest, PrePaintSubtreeWalkOnLockedElementItself) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #lock { contain: strict; width: 100px; height: 100px; }
+      #child { width: 50px; height: 50px; }
+    </style>
+    <div id="lock"><div id="child"></div></div>
+  )HTML");
+
+  auto* lock = GetElementById("lock");
+  auto* child = GetLayoutObjectByElementId("child");
+  lock->setAttribute(html_names::kStyleAttr,
+                     AtomicString("content-visibility: hidden"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(lock->GetLayoutObject()->InsideBlockingWheelEventHandler());
+  EXPECT_FALSE(child->InsideBlockingWheelEventHandler());
+
+  auto* listener = MakeGarbageCollected<PrePaintTreeWalkMockEventListener>();
+  lock->addEventListener(event_type_names::kWheel, listener);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(lock->GetLayoutObject()->InsideBlockingWheelEventHandler());
+  EXPECT_FALSE(child->InsideBlockingWheelEventHandler());
+
+  lock->removeAttribute(html_names::kStyleAttr);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_TRUE(child->InsideBlockingWheelEventHandler());
+}
+
 class SoftNavigationPrePaintTreeWalkTest : public RenderingTest {
  public:
   SoftNavigationPrePaintTreeWalkTest() = default;
@@ -788,12 +908,13 @@ TEST_F(SoftNavigationPrePaintTreeWalkTest,
 
 class ContainerTimingPrePaintTreeWalkTest : public RenderingTest {
  public:
-  ContainerTimingPrePaintTreeWalkTest() = default;
+  ContainerTimingPrePaintTreeWalkTest()
+      : RenderingTest(MakeGarbageCollected<SingleChildLocalFrameClient>()) {}
   ~ContainerTimingPrePaintTreeWalkTest() override = default;
 
   ContainerTimingPaintAttributionTracker* GetTracker() {
     return ContainerTiming::From(*GetDocument().domWindow())
-        .PaintAttributionTracker();
+        ->PaintAttributionTracker();
   }
 
  private:
@@ -885,6 +1006,31 @@ TEST_F(ContainerTimingPrePaintTreeWalkTest,
   ContainerTimingPaintAttributionTracker* tracker = GetTracker();
   ASSERT_TRUE(tracker);
   EXPECT_EQ(tracker->GetContainerRootFor(content.GetNode()), target_element);
+}
+
+TEST_F(ContainerTimingPrePaintTreeWalkTest, ContainerTimingInsideIframe) {
+  SetBodyInnerHTML(R"HTML(
+    <iframe style="width: 200px; height: 200px;"></iframe>
+  )HTML");
+  SetChildFrameHTML(R"HTML(
+    <div id="target" style="width: 100px; height: 100px;">
+      <div id="content">Hello</div>
+    </div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  auto* target = ChildDocument().getElementById(AtomicString("target"));
+  auto* content = ChildDocument().getElementById(AtomicString("content"));
+  target->setAttribute(html_names::kContainertimingAttr,
+                       AtomicString("iframe-container"));
+  UpdateAllLifecyclePhasesForTest();
+
+  EXPECT_FALSE(target->GetLayoutObject()->ShouldInheritContainerTimingRoot());
+  auto* container_timing = ContainerTiming::From(*ChildDocument().domWindow());
+  ASSERT_TRUE(container_timing);
+  auto* tracker = container_timing->PaintAttributionTracker();
+  ASSERT_TRUE(tracker);
+  EXPECT_EQ(tracker->GetContainerRootFor(content), target);
 }
 
 }  // namespace blink

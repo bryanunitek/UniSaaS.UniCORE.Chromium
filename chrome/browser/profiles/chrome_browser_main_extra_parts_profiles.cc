@@ -9,6 +9,7 @@
 
 #include "base/feature_list.h"
 #include "base/no_destructor.h"
+#include "build/android_buildflags.h"
 #include "build/build_config.h"
 #include "build/chromeos_buildflags.h"
 #include "chrome/browser/accessibility/accessibility_labels_service_factory.h"
@@ -230,7 +231,6 @@
 #include "chrome/browser/sessions/session_data_service_factory.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/sharing/sharing_service_factory.h"
-#include "chrome/browser/sharing_hub/sharing_hub_service_factory.h"
 #include "chrome/browser/signin/about_signin_internals_factory.h"
 #include "chrome/browser/signin/account_consistency_mode_manager_factory.h"
 #include "chrome/browser/signin/account_investigator_factory.h"
@@ -333,6 +333,10 @@
 #include "ui/base/device_form_factor.h"
 #include "ui/webui/buildflags.h"
 
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
+#include "chrome/browser/bookmarks/bookmarks_service_host_factory.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/ui/search_promotion/search_promotion_manager_factory.h"
 #endif
@@ -394,13 +398,11 @@
 #include "chrome/browser/picture_in_picture/hats/auto_picture_in_picture_hats_service_factory.h"
 #include "chrome/browser/prefs/persistent_renderer_prefs_manager_factory.h"
 #include "chrome/browser/profile_resetter/reset_report_uploader_factory.h"
-#include "chrome/browser/record_replay/task_parameters_extractor_factory.h"
-#include "chrome/browser/record_replay/task_service_factory.h"
-#include "chrome/browser/record_replay/task_store_factory.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_dialog_service_factory.h"
 #include "chrome/browser/speech/speech_recognition_client_browser_interface_factory.h"
 #include "chrome/browser/speech/speech_recognition_service_factory.h"
 #include "chrome/browser/storage/storage_notification_service_factory.h"
+#include "chrome/browser/text_selection/browser/text_selection_service_factory.h"
 #include "chrome/browser/ui/browser_manager_service_factory.h"
 #include "chrome/browser/ui/desktop_to_mobile_promos/ios_promo_trigger_service_factory.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
@@ -524,8 +526,9 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/browser_actuator/colocation/colocation_proof_service_factory.h"
 #include "chrome/browser/browser_actuator/profile_registry/profile_registry_service_factory.h"
-#endif
+#endif  // BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/win/jumplist_factory.h"
@@ -599,8 +602,10 @@
 #endif
 
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
-#include "chrome/browser/screen_ai/main_content_extraction_service_handler_factory.h"
-#include "chrome/browser/screen_ai/ocr_service_handler_factory.h"
+#include "chrome/browser/screen_ai/screen_ai_library_provider_impl.h"
+#include "components/accessibility/main_content_extraction/main_content_extraction_service_handler_factory.h"
+#include "components/accessibility/ocr/ocr_service_handler_factory.h"
+#include "components/accessibility/screen_ai/screen_ai_library_provider.h"
 #endif
 
 #if BUILDFLAG(ENABLE_SESSION_SERVICE)
@@ -846,6 +851,9 @@ void ChromeBrowserMainExtraPartsProfiles::
   BookmarkMergedSurfaceServiceFactory::GetInstance();
 #endif
   BookmarkModelFactory::GetInstance();
+#if !BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_DESKTOP_ANDROID)
+  BookmarksServiceHostFactory::GetInstance();
+#endif
   BookmarkUndoServiceFactory::GetInstance();
   if (breadcrumbs::IsEnabled(
           g_browser_process ? g_browser_process->local_state() : nullptr)) {
@@ -859,6 +867,7 @@ void ChromeBrowserMainExtraPartsProfiles::
 #endif
   browser_actuator::BrowserActuatorServiceFactory::GetInstance();
 #if BUILDFLAG(IS_MAC)
+  browser_actuator::ColocationProofServiceFactory::GetInstance();
   browser_actuator::ProfileRegistryServiceFactory::GetInstance();
 #endif
   stream_transport::TransportServiceFactory::GetInstance();
@@ -1384,9 +1393,6 @@ void ChromeBrowserMainExtraPartsProfiles::
   ReadingListModelFactory::GetInstance();
 #if !BUILDFLAG(IS_ANDROID)
   context_hub::RecordReplaySidePanelCoordinatorFactory::GetInstance();
-  record_replay::TaskStoreFactory::GetInstance();
-  record_replay::TaskParametersExtractorFactory::GetInstance();
-  record_replay::TaskServiceFactory::GetInstance();
 #endif
   RendererUpdaterFactory::GetInstance();
   regional_capabilities::RegionalCapabilitiesServiceFactory::GetInstance();
@@ -1435,6 +1441,8 @@ void ChromeBrowserMainExtraPartsProfiles::
   SafetyHubHatsServiceFactory::GetInstance();
 #endif
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
+  screen_ai::SetLibraryProviderGetter(
+      &screen_ai::ScreenAILibraryProviderImpl::GetForBrowserContext);
   screen_ai::MainContentExtractionServiceHandlerFactory::EnsureFactoryBuilt();
   screen_ai::OcrServiceHandlerFactory::EnsureFactoryBuilt();
 #endif
@@ -1484,9 +1492,6 @@ void ChromeBrowserMainExtraPartsProfiles::
 #endif
 #if BUILDFLAG(ENABLE_SESSION_SERVICE)
   SessionServiceFactory::GetInstance();
-#endif
-#if !BUILDFLAG(IS_ANDROID)
-  sharing_hub::SharingHubServiceFactory::GetInstance();
 #endif
   SharingServiceFactory::GetInstance();
   ShortcutsBackendFactory::GetInstance();
@@ -1548,6 +1553,9 @@ void ChromeBrowserMainExtraPartsProfiles::
   TemplateURLFetcherFactory::GetInstance();
   TemplateURLPrepopulateData::ResolverFactory::GetInstance();
   TemplateURLServiceFactory::GetInstance();
+#if !BUILDFLAG(IS_ANDROID)
+  text_selection::TextSelectionServiceFactory::GetInstance();
+#endif
 #if BUILDFLAG(IS_ANDROID)
   tips::TipsServiceFactory::GetInstance();
 #endif

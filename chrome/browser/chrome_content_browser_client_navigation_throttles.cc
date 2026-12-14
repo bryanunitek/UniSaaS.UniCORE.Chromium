@@ -180,6 +180,7 @@
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/agents/agent_navigation_throttle.h"
 #include "chrome/browser/enterprise/incognito/incognito_navigation_throttle.h"
 #include "chrome/browser/extensions/chrome_content_browser_client_extensions_part.h"
 #include "chrome/browser/extensions/user_script_listener.h"
@@ -619,6 +620,7 @@ void CreateAndAddChromeThrottlesForNavigation(
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  agents::AgentNavigationThrottle::MaybeCreateAndAdd(registry);
   if (profile && profile->IsIncognitoProfile() && profile->IsOffTheRecord()) {
     enterprise_incognito::IncognitoNavigationThrottle::MaybeCreateAndAdd(
         registry);
@@ -668,6 +670,14 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
   webapps::WebAppUrlLoader::MaybeCreateAndAddNavigationThrottle(registry);
 
   glic::GlicGuestNavigationThrottle::MaybeCreateAndAdd(registry);
+
+#if BUILDFLAG(ENABLE_PDF)
+  if (auto& handle = registry.GetNavigationHandle();
+      !handle.IsSameDocument() && !handle.IsInMainFrame()) {
+    registry.AddThrottle(std::make_unique<pdf::PdfNavigationThrottle>(
+        registry, std::make_unique<ChromePdfStreamDelegate>()));
+  }
+#endif  // BUILDFLAG(ENABLE_PDF)
 
 #if !BUILDFLAG(ENABLE_EXTENSIONS_CORE) && BUILDFLAG(ENABLE_GUEST_VIEW)
   guest_view::MaybeCreateAndAddSlimWebViewNavigationThrottle(registry);

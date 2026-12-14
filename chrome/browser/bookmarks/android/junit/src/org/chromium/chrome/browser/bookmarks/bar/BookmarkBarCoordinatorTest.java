@@ -18,6 +18,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.robolectric.Shadows.shadowOf;
 
 import static org.chromium.ui.test.util.MockitoHelper.clearInvocations;
 
@@ -25,6 +26,7 @@ import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
 import android.view.ViewGroup.MarginLayoutParams;
@@ -43,6 +45,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
@@ -136,6 +139,7 @@ public class BookmarkBarCoordinatorTest {
     @Mock private Callback<Void> mHeightChangeCallback;
     @Mock private ImageServiceBridgeJni mImageServiceBridgeJni;
     @Mock private Profile mProfile;
+    @Mock private Profile mOtherProfile;
     @Mock private Tab mCurrentTab;
     @Mock private BookmarkOpener mBookmarkOpener;
     @Mock private BookmarkManagerOpener mBookmarkManagerOpener;
@@ -145,6 +149,11 @@ public class BookmarkBarCoordinatorTest {
     @Mock private TabObscuringHandler mTabObscuringHandler;
     @Mock private ModalDialogManager mModalDialogManager;
     @Mock private SnackbarManager mSnackbarManager;
+
+    @Captor
+    private ArgumentCaptor<BrowserControlsStateProvider.Observer> mBrowserControlsObserverCaptor;
+
+    @Captor private ArgumentCaptor<SideUiObserver> mSideUiObserverCaptor;
 
     private ShadowLooper mShadowLooper;
     private BookmarkBarCoordinator mCoordinator;
@@ -160,7 +169,7 @@ public class BookmarkBarCoordinatorTest {
 
     @Before
     public void setUp() {
-        mShadowLooper = ShadowLooper.shadowMainLooper();
+        mShadowLooper = shadowOf(Looper.getMainLooper());
 
         mModel = FakeBookmarkModel.createModel();
         mDesktopFolderId = mModel.getDesktopFolderId();
@@ -486,7 +495,7 @@ public class BookmarkBarCoordinatorTest {
                     mDesktopFolderId = mModel.getDesktopFolderId();
                     itemIds = setItemsWithinDesktopFolder(List.of("Item 3", "Item 4"));
                     BookmarkModel.setInstanceForTesting(mModel);
-                    mProfileSupplier.set(Mockito.mock(Profile.class));
+                    mProfileSupplier.set(mOtherProfile);
                     ShadowLooper.runUiThreadTasksIncludingDelayedTasks();
                     assertItemsRenderedCount(2);
                     assertItemRenderedAtIndex(itemIds.get(0), 0);
@@ -536,9 +545,9 @@ public class BookmarkBarCoordinatorTest {
                 .thenAnswer(invocation -> topControlOffset.get());
 
         // Simulate top controls offset changed to non-zero value.
-        final var obs = ArgumentCaptor.forClass(BrowserControlsStateProvider.Observer.class);
-        verify(mBrowserControlsManager).addObserver(obs.capture());
-        obs.getValue()
+        verify(mBrowserControlsManager).addObserver(mBrowserControlsObserverCaptor.capture());
+        mBrowserControlsObserverCaptor
+                .getValue()
                 .onControlsOffsetChanged(
                         mBrowserControlsManager.getTopControlOffset(),
                         mBrowserControlsManager.getTopControlsMinHeightOffset(),
@@ -556,7 +565,8 @@ public class BookmarkBarCoordinatorTest {
 
         // Simulate top controls offset changed to zero value.
         topControlOffset.set(0);
-        obs.getValue()
+        mBrowserControlsObserverCaptor
+                .getValue()
                 .onControlsOffsetChanged(
                         mBrowserControlsManager.getTopControlOffset(),
                         mBrowserControlsManager.getTopControlsMinHeightOffset(),
@@ -671,12 +681,10 @@ public class BookmarkBarCoordinatorTest {
         mSideUiStateProviderSupplier.set(mSideUiStateProvider);
         mShadowLooper.idle();
 
-        ArgumentCaptor<SideUiObserver> observerCaptor =
-                ArgumentCaptor.forClass(SideUiObserver.class);
-        verify(mSideUiStateProvider).addObserver(observerCaptor.capture());
+        verify(mSideUiStateProvider).addObserver(mSideUiObserverCaptor.capture());
 
         mCoordinator.destroy();
-        verify(mSideUiStateProvider).removeObserver(observerCaptor.getValue());
+        verify(mSideUiStateProvider).removeObserver(mSideUiObserverCaptor.getValue());
     }
 
     @Test
@@ -688,10 +696,8 @@ public class BookmarkBarCoordinatorTest {
         assertEquals(100, params.getMarginStart());
         assertEquals(200, params.getMarginEnd());
 
-        ArgumentCaptor<SideUiObserver> observerCaptor =
-                ArgumentCaptor.forClass(SideUiObserver.class);
-        verify(mSideUiStateProvider).addObserver(observerCaptor.capture());
-        SideUiObserver observer = observerCaptor.getValue();
+        verify(mSideUiStateProvider).addObserver(mSideUiObserverCaptor.capture());
+        SideUiObserver observer = mSideUiObserverCaptor.getValue();
 
         SideUiSpecs specs =
                 new SideUiSpecs(/* leftContainerWidth= */ 150, /* rightContainerWidth= */ 250);

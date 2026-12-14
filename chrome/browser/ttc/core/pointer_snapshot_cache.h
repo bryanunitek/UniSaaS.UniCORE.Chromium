@@ -33,6 +33,10 @@ class Page;
 class WebContents;
 }  // namespace content
 
+namespace gfx {
+class PointF;
+}  // namespace gfx
+
 namespace ttc {
 
 class PointerTracker;
@@ -47,6 +51,36 @@ class PointerTracker;
 // get_pointer call.
 class PointerSnapshotCache : public content::WebContentsObserver {
  public:
+  // What happened to a snapshot once its capture started, for the
+  // Ttc.GetPointer.Speech.SnapshotDisposition histogram.
+  //
+  // These values are persisted to logs. Entries should not be renumbered and
+  // numeric values should never be reused.
+  //
+  // LINT.IfChange(TtcGetPointerSnapshotDisposition)
+  enum class SnapshotDisposition {
+    // Returned to a get_pointer call.
+    kSent = 0,
+    // Dropped because the spoken word was retracted.
+    kRetracted = 1,
+    // Dropped because it aged past `Config::max_age`.
+    kExpired = 2,
+    // Dropped to stay within `Config::max_snapshots`.
+    kEvicted = 3,
+    // The capture failed and returned no snapshot.
+    kCaptureFailed = 4,
+    // Dropped at the end of the turn without being sent.
+    kTurnEnded = 5,
+    // Dropped because the page navigated, the tab changed, or the tab closed.
+    kPageOrTabChanged = 6,
+    // Dropped because the session ended or the cache was cleared or destroyed.
+    kSessionEnded = 7,
+    // Still in flight when a waiting TakeSnapshots() call timed out.
+    kTakeTimedOut = 8,
+    kMaxValue = kTakeTimedOut,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/ttc/enums.xml:TtcGetPointerSnapshotDisposition)
+
   struct Config {
     size_t max_snapshots = 3;
     base::TimeDelta max_age = base::Seconds(20);
@@ -63,6 +97,9 @@ class PointerSnapshotCache : public content::WebContentsObserver {
       content::WebContents*,
       actor::PointerSnapshotTarget,
       actor::PointerSnapshotCapturer::SnapshotCallback)>;
+  // Takes where the pointer was when a word was spoken, in root-widget DIPs.
+  using CaptureStartedCallback =
+      base::RepeatingCallback<void(const gfx::PointF&)>;
 
   // Production constructor. `pointer_tracker` must outlive this cache.
   // `enterprise_policy_checker` may be null and must outlive this cache if
@@ -89,6 +126,11 @@ class PointerSnapshotCache : public content::WebContentsObserver {
   // Switches the observed tab. Clears any cached or pending snapshots if the
   // WebContents changed.
   void SetWebContents(content::WebContents* web_contents);
+
+  // Has `callback` run each time the capture for a word starts, which is as
+  // soon as the page is found to be one that may be captured. It does not run
+  // for a word that gets no capture, or whose capture fails at once.
+  void SetCaptureStartedCallback(CaptureStartedCallback callback);
 
   // Called when a deictic word is detected at `word_time`. Starts a capture of
   // where the pointer was then, if it was over the page. Ignored while a
@@ -126,12 +168,21 @@ class PointerSnapshotCache : public content::WebContentsObserver {
   void PrimaryPageChanged(content::Page& page) override;
   void WebContentsDestroyed() override;
 
+  // Whether no word has a snapshot, made or under way.
+  bool empty() const { return entries_.empty(); }
+
   size_t snapshot_count_for_testing() const { return CompletedSnapshotCount(); }
   size_t pending_count_for_testing() const { return PendingEntryCount(); }
   // How many TakeSnapshots() callers are waiting.
   size_t waiting_take_count_for_testing() const {
     return pending_take_callbacks_.size();
   }
+  // Makes entries expire `max_age` after their word instead of
+  // `Config::max_age`, from now on and for those already here. For tests that
+  // capture a real page and give the capture longer than `Config::max_age`. A
+  // shorter age can drop the last entry whose capture is under way, which
+  // answers waiting `TakeSnapshots()` callers before this returns.
+  void SetMaxAgeForTesting(base::TimeDelta max_age);
 
  private:
   // For CreateForTesting(). Leaves `capturer_` null.
@@ -149,6 +200,8 @@ class PointerSnapshotCache : public content::WebContentsObserver {
 
     uint64_t slot_id = 0;
     base::TimeTicks word_time;
+    // Whether `capture_callback_` has been invoked for this entry.
+    bool capture_started = false;
     std::optional<actor::PointerSnapshot> snapshot;
   };
 
@@ -158,6 +211,7 @@ class PointerSnapshotCache : public content::WebContentsObserver {
   void PruneExpired(base::TimeTicks now);
   void ScheduleExpiryTimer();
   void OnExpiryTimerFired();
+  void ClearWithReason(SnapshotDisposition reason);
   void FlushPendingTakes();
   void MaybeFlushPendingTakes();
   void EraseSlot(uint64_t slot_id);
@@ -170,13 +224,16 @@ class PointerSnapshotCache : public content::WebContentsObserver {
                           std::optional<actor::PointerSnapshot> snapshot);
 
   const raw_ref<const PointerTracker> pointer_tracker_;
-  const Config config_;
+  // Only `max_age` changes after construction, by `SetMaxAgeForTesting()`.
+  // `capturer_` has its own copy of `capture_timeout`.
+  Config config_;
   // Null in a cache made by CreateForTesting(). Declared before the callbacks
   // that are bound to it.
   std::unique_ptr<actor::PointerSnapshotCapturer> capturer_;
   PageCheckCallback page_check_callback_;
   CaptureCallback capture_callback_;
   base::RepeatingClosure cancel_captures_callback_;
+  CaptureStartedCallback capture_started_callback_;
 
   // In the order the words were detected. That is the order they were spoken
   // in, unless a revised hypothesis adds a word before one already detected.

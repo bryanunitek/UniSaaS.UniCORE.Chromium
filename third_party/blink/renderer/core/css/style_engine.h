@@ -164,8 +164,7 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
 
    public:
     explicit DOMRemovalScope(StyleEngine& engine)
-        : forbid_slot_recalc_(engine.GetDocument()),
-          in_removal_(&engine.in_dom_removal_, true) {}
+        : in_removal_(&engine.in_dom_removal_, true) {}
 
    private:
     // Recalculating slot assignment during DOM/flat-tree removal can reassign
@@ -300,6 +299,7 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
     return active_tree_scopes_;
   }
 
+  bool InActiveStyleUpdate() const { return in_active_style_update_; }
   bool NeedsActiveStyleUpdate() const;
   void SetNeedsActiveStyleUpdate(TreeScope&);
   void AddStyleSheetCandidateNode(Node&);
@@ -929,6 +929,10 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
   bool ShouldUpdateShadowTreeStyleSheetCollection() const;
 
   void MarkDocumentDirty();
+  // Used by ApplyUserRuleSetChanges() before author-sheet preparation begins to
+  // force document author-sheet re-collection when user font rules change.
+  void MarkDocumentDirtyForUserStyleChange();
+  void MarkDocumentDirtyInternal();
   void MarkTreeScopeDirty(TreeScope&);
   void MarkUserStyleDirty();
 
@@ -1038,6 +1042,10 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
   void ViewportDefiningElementDidChange();
   void PropagateWritingModeAndDirectionToHTMLRoot();
 
+  void RecalcStyleAndRebuildLayoutTree(
+      Element* interleaving_root,
+      StyleRecalcChange change,
+      const StyleRecalcContext* style_recalc_context);
   void RecalcStyle(StyleRecalcChange, const StyleRecalcContext&);
   void RecalcStyleForSizeContainer(Element& container,
                                    StyleRecalcChange change);
@@ -1169,8 +1177,10 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
   bool in_apply_animated_style_{false};
   bool in_apply_animation_update_{false};
   bool in_ensure_computed_style_{false};
+  bool in_active_style_update_{false};
   bool viewport_style_dirty_{false};
   bool fonts_need_update_{false};
+  bool needs_font_face_invalidation_{false};
   bool counter_styles_need_update_{false};
   bool position_try_styles_dirty_{false};
   bool needs_style_update_on_navigation_{false};

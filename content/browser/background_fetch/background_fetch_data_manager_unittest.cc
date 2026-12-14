@@ -4,6 +4,8 @@
 
 #include "content/browser/background_fetch/background_fetch_data_manager.h"
 
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -13,6 +15,7 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
@@ -695,15 +698,10 @@ class BackgroundFetchDataManagerTest
 
     std::string response_data(
         over_quota ? kBackgroundFetchMaxQuotaBytes + 1 : kResponseSize, 'x');
-    auto blob_builder = std::make_unique<storage::BlobDataBuilder>(
-        base::Uuid::GenerateRandomV4().AsLowercaseString());
-    blob_builder->AppendData(response_data);
-    auto handle = background_fetch_data_manager_->blob_storage_context()
-                      ->context()
-                      ->AddFinishedBlob(std::move(blob_builder));
     request_info->SetResult(std::make_unique<BackgroundFetchResult>(
-        std::move(response), base::Time::Now(), base::FilePath(),
-        std::move(*handle), /* file_size= */ 0u));
+        std::move(response), base::Time::Now(),
+        base::MakeRefCounted<base::RefCountedString>(
+            std::move(response_data))));
   }
 
   // BackgroundFetchDataManagerObserver mocks:
@@ -849,7 +847,7 @@ class BackgroundFetchDataManagerTest
   blink::mojom::SerializedBlobPtr BuildBlob(const std::string data) {
     auto blob_data = std::make_unique<storage::BlobDataBuilder>(
         "blob-id:" + base::Uuid::GenerateRandomV4().AsLowercaseString());
-    blob_data->AppendData(data);
+    blob_data->AppendDataForTesting(data);
     std::unique_ptr<storage::BlobDataHandle> blob_handle =
         background_fetch_data_manager_->blob_storage_context_->context()
             ->AddFinishedBlob(std::move(blob_data));
@@ -958,6 +956,35 @@ TEST_F(BackgroundFetchDataManagerTest, ExceedingQuotaFailsCreation) {
   CreateRegistration(registration_id, std::move(requests), std::move(options),
                      SkBitmap(), &error);
   ASSERT_EQ(error, blink::mojom::BackgroundFetchError::QUOTA_EXCEEDED);
+}
+
+TEST_F(BackgroundFetchDataManagerTest, HugeDownloadTotalFailsCreation) {
+  // Tests that a download total that does not fit in an int64_t, which web
+  // content can provide (e.g. `downloadTotal: -1`), is treated as exceeding
+  // the available quota.
+
+  int64_t service_worker_registration_id = RegisterServiceWorker();
+  ASSERT_NE(blink::mojom::kInvalidServiceWorkerRegistrationId,
+            service_worker_registration_id);
+
+  BackgroundFetchRegistrationId registration_id(
+      service_worker_registration_id, storage_key(), kExampleDeveloperId,
+      kExampleUniqueId);
+
+  for (uint64_t download_total :
+       {static_cast<uint64_t>(std::numeric_limits<int64_t>::max()),
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1,
+        std::numeric_limits<uint64_t>::max()}) {
+    SCOPED_TRACE(download_total);
+    auto options = blink::mojom::BackgroundFetchOptions::New();
+    options->download_total = download_total;
+
+    blink::mojom::BackgroundFetchError error;
+    CreateRegistration(registration_id,
+                       CreateValidRequests(storage_key().origin()),
+                       std::move(options), SkBitmap(), &error);
+    EXPECT_EQ(error, blink::mojom::BackgroundFetchError::QUOTA_EXCEEDED);
+  }
 }
 
 TEST_F(BackgroundFetchDataManagerTest, RegistrationLimitIsEnforced) {
